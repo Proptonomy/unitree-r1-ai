@@ -34,7 +34,7 @@ You need: a Mac, [uv](https://docs.astral.sh/uv/), the robot's Wi-Fi AES key, th
 
 1. **Install** (once):
    ```bash
-   git clone https://github.com/mathiash98/unitree-r1-ai && cd unitree-r1-ai
+   git clone https://github.com/Proptonomy/unitree-r1-ai && cd unitree-r1-ai
    brew install portaudio        # needed by the Wi-Fi library
    uv sync --all-extras          # creates .venv with everything
    ```

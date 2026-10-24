@@ -52,6 +52,8 @@ def decide(a: Dict[str, Any], forward_left: float, scan_sign: float) -> Tuple[Op
         return {"turn_deg": SCAN_DEG * scan_sign}, "goal not visible: scanning %s" % ("left" if scan_sign > 0 else "right"), False
     if near is not None and near < PERSON_STOP_M:
         return None, "person at %.1f m: waiting" % near, False
+    if action == "forward" and a.get("low_obstacle"):
+        return None, "%s: waiting" % a["low_obstacle"], False
     if action == "forward":
         if forward_left <= 0.05:
             return None, "forward budget used up", True

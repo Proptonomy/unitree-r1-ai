@@ -26,6 +26,13 @@ P_GOAL_VISIBLE = 0.5
 P_REACHED = 0.7
 P_PERSON_CLOSE = 0.5
 P_PATH_CLEAR = 0.6
+# Dogs and other low things: the person question ignores them (0.03-0.05 for a dog at 0.7 m on the
+# venue sim). Two extra yes/no questions, measured on sim frames, a real phone frame and 11 frames
+# without a dog (2026-10-24): "animal within 1.5 m" 0.75-0.79 at 0.7 m, 0.76 at ~1 m (real),
+# 0.35 at 2 m, <= 0.06 without one; "animal, small child or low object within 1 m in front"
+# 0.73 at 0.7 m, 0.50-0.55 at ~1 m (real), 0.19 at 2 m, <= 0.20 without one.
+P_ANIMAL_CLOSE = 0.5
+P_LOW_CLOSE = 0.4
 TURN_DEADBAND_DEG = 12.0
 # Jev's box sometimes lands on a similar object (asked for the green pillar, it boxed the red one in 3
 # of 5 tries on one sim frame) while its yes/no "is it in the right half?" stayed right (0.99). When the
@@ -58,6 +65,17 @@ def questions(goal: str, stop_when: str = "") -> Dict[str, Dict[str, Any]]:
             "instructions": "Is a person within about 1.5 metres of the robot? The camera is a wide fisheye about 1 m above the floor; a person that close looks tall, filling most of the image height.",
             "criteria": {"true": "a person is within about 1.5 m", "false": "nobody is that close"},
         },
+        "animal_close": {
+            "type": "noul",
+            "instructions": "Is there an animal (for example a dog) within about 1.5 metres of the robot?",
+            "criteria": {"true": "an animal is within about 1.5 m", "false": "no animal is that close"},
+        },
+        "low_close": {
+            "type": "noul",
+            "instructions": "Is an animal (such as a dog or cat), a small child, or any low object on the floor within about 1 metre in front of "
+                            "the robot? The camera is a wide fisheye about 1 m above the floor; something that close appears in the lower part of the image.",
+            "criteria": {"true": "an animal, small child or low object is within about 1 m in front", "false": "nothing low is that close in front"},
+        },
         "path_clear": {
             "type": "noul",
             "instructions": "Is the floor straight ahead of the robot free to walk for at least 1 metre?",
@@ -78,6 +96,14 @@ def to_goal_step(goal: str, answers: Dict[str, Any]) -> Dict[str, Any]:
     p = lambda k: float((answers.get(k) or {}).get("noul", 0.0))
     visible, reached, close, clear = p("goal_visible"), p("goal_reached"), p("person_close"), p("path_clear")
     probs = {"goal_visible": visible, "goal_reached": reached, "person_close": close, "path_clear": clear}
+    low = None
+    if "animal_close" in answers or "low_close" in answers:
+        animal, low_p = p("animal_close"), p("low_close")
+        probs.update(animal_close=animal, low_close=low_p)
+        if animal >= P_ANIMAL_CLOSE:
+            low = "an animal within about 1.5 m (p=%.2f)" % animal
+        elif low_p >= P_LOW_CLOSE:
+            low = "an animal, small child or low object within about 1 m (p=%.2f)" % low_p
     if "stop_when" in answers:
         probs["stop_when"] = p("stop_when")
     box = (answers.get("goal_box") or {}).get("box") or {}
@@ -105,7 +131,7 @@ def to_goal_step(goal: str, answers: Dict[str, Any]) -> Dict[str, Any]:
         goal, "visible" if bearing is not None else "not seen", visible,
         "" if bearing is None else (", %+.0f deg" % bearing if box_rejected is None else
                                     ", box was on something else: turning toward the %s" % ("right" if bearing < 0 else "left")),
-        close, clear)
+        close, clear) + ("" if low is None else "; " + low)
     return {
         "summary": summary,
         "goal_visible": bearing is not None,
@@ -116,7 +142,8 @@ def to_goal_step(goal: str, answers: Dict[str, Any]) -> Dict[str, Any]:
         "people_count": None,
         # the pilot's rules work in metres; map the probabilities onto them conservatively
         "nearest_person_m": 1.0 if close >= P_PERSON_CLOSE else None,
-        "path_ahead_clear_m": 1.5 if clear >= P_PATH_CLEAR else 0.5,
+        "path_ahead_clear_m": 1.5 if clear >= P_PATH_CLEAR and low is None else 0.5,
+        "low_obstacle": low,
         "action": action,
         "turn_deg": round(turn, 1),
         "reason": "rules on Jev probabilities",

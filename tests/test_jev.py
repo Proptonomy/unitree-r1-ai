@@ -85,3 +85,26 @@ def test_box_on_the_wrong_side_is_overruled_by_the_side_answer():
     a = answers()  # centred box: the side answer is a coin toss there, so it never overrules
     a["goal_right"] = {"type": "noul", "noul": 0.95}
     assert jev.to_goal_step("x", a)["action"] == "forward"
+
+
+def test_a_dog_close_blocks_forward_but_not_turning():
+    qs = jev.questions("the glass doors")
+    assert qs["animal_close"]["type"] == "noul" and qs["low_close"]["type"] == "noul"
+    a = answers()
+    a["animal_close"] = {"type": "noul", "noul": 0.77}  # the person question ignores dogs (0.04)
+    a["low_close"] = {"type": "noul", "noul": 0.2}
+    step = jev.to_goal_step("the glass doors", a)
+    assert step["low_obstacle"].startswith("an animal") and step["path_ahead_clear_m"] == 0.5
+    move, why, done = decide(step, 3.0, 1)
+    assert move is None and not done and "animal" in why
+    a["goal_box"]["box"].update(left=0.05, right=0.25)  # goal off to the left: turning is still fine
+    assert decide(jev.to_goal_step("the glass doors", a), 3.0, 1)[0]["turn_deg"] > 0
+    b = answers()
+    b["animal_close"] = {"type": "noul", "noul": 0.1}
+    b["low_close"] = {"type": "noul", "noul": 0.45}  # a low object or small child in front
+    assert decide(jev.to_goal_step("x", b), 3.0, 1)[0] is None
+    c = answers()
+    c["animal_close"] = {"type": "noul", "noul": 0.35}  # a dog 2 m away
+    c["low_close"] = {"type": "noul", "noul": 0.19}
+    assert jev.to_goal_step("x", c)["low_obstacle"] is None
+    assert decide(jev.to_goal_step("x", c), 3.0, 1)[0] == {"forward_m": 0.4}

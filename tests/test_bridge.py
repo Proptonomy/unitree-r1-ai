@@ -268,3 +268,48 @@ def test_static_serves_viewer_scripts_only(sim):
     assert c.get("/static/index.html").status_code == 404
     assert c.get("/static/%2e%2e%2fapp.py").status_code == 404
     assert c.get("/static/nope.js").status_code == 404
+
+
+def test_crop_box():
+    import numpy as np
+
+    from r1ai.camera import crop_box
+
+    rgb = np.zeros((400, 800, 3), dtype=np.uint8)
+    assert crop_box(rgb, 0.25, 0.25, 0.5, 0.5, pad=0).shape == (200, 400, 3)
+    assert crop_box(rgb, 0.25, 0.25, 0.5, 0.5, pad=0.1).shape == (240, 480, 3)
+    assert crop_box(rgb, 0.75, 0.75, 0.5, 0.5, pad=0).shape[:2] == (100, 200)  # clipped at the edges
+    assert all(48 <= n <= 49 for n in crop_box(rgb, 0.5, 0.5, 0.001, 0.001).shape[:2])  # a click-sized box still gives context
+
+
+def test_describe_crops_the_box(sim):
+    class FakeAnalyzer:
+        def __init__(self):
+            self.calls = []
+
+        def latest(self):
+            return {"busy": False, "result": None, "error": None}
+
+        def describe(self, jpeg, label):
+            from PIL import Image
+            import io
+
+            self.calls.append((Image.open(io.BytesIO(jpeg)).size, label))
+            if label == "boom":
+                raise RuntimeError("busy: a description is already running")
+            return {"description": {"name": "red pillar", "description": "a red pillar"}, "model": "fake"}
+
+    fa = FakeAnalyzer()
+    c = TestClient(create_app(sim, SimCamera(sim, 320, 200), Limits(), analyzer=fa))
+    r = c.post("/api/describe", json={"x": 0.25, "y": 0.25, "w": 0.5, "h": 0.5, "label": " chair "})
+    assert r.status_code == 200 and r.json()["description"]["name"] == "red pillar"
+    assert fa.calls[-1] == ((208, 130), "chair")  # 160x100 box + 15% padding per side
+    assert c.post("/api/describe", json={"x": 0.9, "y": 0.1, "w": 0.2, "h": 0.2}).status_code == 200  # clipped, fine
+    for bad in ({"x": -0.1, "y": 0, "w": 0.2, "h": 0.2}, {"x": 0, "y": 0, "w": 0, "h": 0.2}, {"x": 1, "y": 0, "w": 0.1, "h": 0.1}):
+        assert c.post("/api/describe", json=bad).status_code == 400
+    assert c.post("/api/describe", content='{"x": NaN, "y": 0, "w": 0.1, "h": 0.1}', headers={"Content-Type": "application/json"}).status_code == 400
+    assert c.post("/api/describe", json={"x": 0, "y": 0, "w": 0.1, "h": 0.1, "label": "boom"}).status_code == 409
+    assert TestClient(create_app(sim, SimCamera(sim, 320, 200), Limits(), analyzer=False)).post(
+        "/api/describe", json={"x": 0, "y": 0, "w": 0.1, "h": 0.1}).status_code == 404
+    # describing never moves the robot
+    assert not sim.state()["moving"]

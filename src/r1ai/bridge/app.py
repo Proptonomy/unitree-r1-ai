@@ -26,7 +26,7 @@ from pydantic import BaseModel
 from .. import kinematics
 from ..arm_control import ArmController
 from ..backends.base import GESTURES, SAFE_MODE_NAMES, Backend
-from ..camera import Camera
+from ..camera import Camera, crop_box, encode_jpeg
 from ..joints import ARM_SDK_JOINTS, NEUTRAL_POSE
 from ..safety import Limits, clamp_walk, plan_move
 from ..jev import JevLooker
@@ -110,6 +110,16 @@ class PilotReq(BaseModel):
 
 class SequenceReq(BaseModel):
     steps: List[Dict[str, Any]]
+
+
+class DescribeReq(BaseModel):
+    """A box in 0..1 image coordinates (x, y = top left) and the detector's label, if any."""
+
+    x: float
+    y: float
+    w: float
+    h: float
+    label: str = ""
 
 
 class HeadReq(BaseModel):
@@ -505,6 +515,23 @@ def create_app(
         if mode not in ("manual", "auto"):
             raise HTTPException(400, "mode must be manual or auto")
         return analyzer.analyze(mode)
+
+    @app.post("/api/describe", dependencies=[Depends(auth)])
+    def describe(req: DescribeReq) -> Dict[str, object]:
+        """Name and describe the object in a box of the current frame (the viewer's click). Never moves the robot."""
+        if analyzer is None or camera is None:
+            raise HTTPException(404, "no camera, so nothing to describe")
+        _finite(x=req.x, y=req.y, w=req.w, h=req.h)
+        if not (0 <= req.x < 1 and 0 <= req.y < 1 and 0 < req.w <= 1 and 0 < req.h <= 1):
+            raise HTTPException(400, "the box must be inside the image: x, y in 0..1, w, h in (0, 1]")
+        rgb = camera.frame()
+        if rgb is None:
+            raise HTTPException(503, "no fresh camera frame")
+        jpeg = encode_jpeg(crop_box(rgb, req.x, req.y, req.w, req.h), width=512, quality=85)
+        try:
+            return analyzer.describe(jpeg, req.label.strip()[:60])
+        except Exception as e:  # shown in the popup; the bridge keeps running
+            raise HTTPException(409 if str(e).startswith("busy") else 502, "%s: %s" % (type(e).__name__, str(e)[:240]))
 
     @app.get("/api/sim/world", dependencies=[Depends(auth)])
     def world() -> Dict[str, object]:

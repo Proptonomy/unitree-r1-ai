@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import io
+import math
 import threading
 import time
 from typing import Optional, Union
@@ -18,6 +19,18 @@ def encode_jpeg(rgb: np.ndarray, width: Optional[int] = None, quality: int = 80)
     buf = io.BytesIO()
     img.save(buf, format="JPEG", quality=quality)
     return buf.getvalue()
+
+
+def crop_box(rgb: np.ndarray, x: float, y: float, w: float, h: float, pad: float = 0.15, min_px: int = 48) -> np.ndarray:
+    """The part of a frame inside a box given in 0..1 image coordinates, padded by `pad` of its size per side
+    (some surroundings help a vision model name the thing) and at least min_px on each side."""
+    H, W = rgb.shape[:2]
+    cx, cy = (x + w / 2) * W, (y + h / 2) * H
+    hw = max(w * W * (1 + 2 * pad), min_px) / 2
+    hh = max(h * H * (1 + 2 * pad), min_px) / 2
+    x0, x1 = max(0, int(cx - hw)), min(W, int(math.ceil(cx + hw)))
+    y0, y1 = max(0, int(cy - hh)), min(H, int(math.ceil(cy + hh)))
+    return rgb[y0:y1, x0:x1]
 
 
 class Camera:

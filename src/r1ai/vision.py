@@ -65,6 +65,15 @@ class GoalStep(BaseModel):
     reason: str = Field(description="Why this action, in one sentence.")
 
 
+class ObjectDescription(BaseModel):
+    name: str = Field(description="What it is, in a few words.")
+    description: str = Field(description="One or two sentences: what it looks like and anything useful about it (text on it, its state, what it is for).")
+
+
+DESCRIBE_PROMPT = """This is a crop around one thing the person driving clicked on{label}.
+Name it and describe it briefly. If it is a person: describe only clothing, what they hold and what they are doing; never guess who they are."""
+
+
 PILOT_PROMPT = """Goal: {goal}
 Recent steps (oldest first): {history}
 Look at the image and choose the robot's next single action toward the goal.
@@ -105,6 +114,7 @@ class SceneAnalyzer:
         self._error: Optional[str] = None
         self._busy_since = 0.0
         self._busy_model = ""
+        self._describing = threading.Lock()
 
     def _get_client(self):
         if self._client is None:
@@ -164,12 +174,13 @@ class SceneAnalyzer:
                 self._busy = False
         return self.latest()
 
-    def _generate(self, model: str, width: int, prompt: str, schema, minimal_thinking: bool = False):
-        if self.camera is None:
-            raise RuntimeError("the bridge has no camera")
-        jpeg = self.camera.jpeg(width=width, quality=80)
+    def _generate(self, model: str, width: int, prompt: str, schema, minimal_thinking: bool = False, jpeg: Optional[bytes] = None):
         if jpeg is None:
-            raise RuntimeError("no fresh camera frame")
+            if self.camera is None:
+                raise RuntimeError("the bridge has no camera")
+            jpeg = self.camera.jpeg(width=width, quality=80)
+            if jpeg is None:
+                raise RuntimeError("no fresh camera frame")
         from google.genai import types
 
         cfg = dict(
@@ -225,3 +236,15 @@ class SceneAnalyzer:
             parsed, meta = self._generate(MODELS["auto"], 512, prompt, GoalStep, minimal_thinking="lite" in MODELS["auto"])
             meta["fallback"] = "retried on %s after %s" % (MODELS["auto"], type(e).__name__)
         return dict(meta, analysis=parsed.model_dump(), mode="pilot")
+
+    def describe(self, jpeg: bytes, label: str = "") -> Dict[str, Any]:
+        """Name and describe one clicked object (a crop of the frame), with the fast model. One at a time."""
+        if not self._describing.acquire(blocking=False):
+            raise RuntimeError("busy: a description is already running")
+        try:
+            model = MODELS["auto"]
+            prompt = DESCRIBE_PROMPT.format(label=" (the on-screen detector thinks it is: %s)" % label if label else "")
+            parsed, meta = self._generate(model, 0, prompt, ObjectDescription, minimal_thinking="lite" in model, jpeg=jpeg)
+            return dict(meta, description=parsed.model_dump())
+        finally:
+            self._describing.release()

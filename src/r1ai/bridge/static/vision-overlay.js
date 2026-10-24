@@ -2,8 +2,10 @@
 // worker (vision-worker.js), so a slow detection never delays driving or STOP.
 // Hooks from index.html: #cam (the MJPEG <img>), #videoOverlay (exactly over the visible picture), #popupLayer,
 // #overlayTools (status bar), window.r1 = { post, q, headers, css, $, held, stopAll }.
-// Nothing here moves the robot.
-const { css, $ } = window.r1;
+// Nothing here moves the robot unless the person presses an action in the popup (Look at, Walk to).
+const { css, $, post, q, headers } = window.r1;
+await import("/static/vision-follow.js");  // pure helpers (bearing, matching, Follow decision): window.R1Follow
+const F = window.R1Follow;
 const TASKS_VISION = "0.10.35";  // keep in step with scripts/fetch_web_models.sh
 const GCS = "https://storage.googleapis.com/mediapipe-models";
 const SOURCES = {
@@ -50,6 +52,7 @@ window.r1vision = { stats, get dets() { return dets; }, get detAt() { return det
 const pct = (v) => Math.round(v * 100) + "%";
 const shown = (d) => d.score >= (d.label === "person" ? 0.3 : SHOW_MIN);
 const personClose = (d) => d.label === "person" && d.score >= 0.3 && d.box.h >= CLOSE_PERSON_H;
+let sel = null;  // the clicked object: {id, label, score, box, clickBox, name, maskCanvas}
 
 // --- drawing: the canvas fills #videoOverlay, which index.html keeps exactly over the letterboxed picture
 function picture() {
@@ -84,12 +87,17 @@ function draw() {
   const acc = css("--accent") || "#64d2ff", danger = css("--danger") || "#ff453a";
   // the status bar floats over the top of the video on a wide screen: keep labels below it
   const minY = Math.max(0, $("topbar").getBoundingClientRect().bottom - overlay.getBoundingClientRect().top);
+  if (sel && sel.maskCanvas) g.drawImage(sel.maskCanvas, 0, 0, r.w, r.h);
   for (const d of dets) {
     if (!shown(d)) continue;
     const x = d.box.x * r.w, y = d.box.y * r.h, w = d.box.w * r.w, h = d.box.h * r.h, close = personClose(d);
     g.lineWidth = 4; g.strokeStyle = "rgba(0,0,0,0.5)"; g.strokeRect(x, y, w, h);  // halo: readable on bright video
     g.lineWidth = 2; g.strokeStyle = close ? danger : acc; g.strokeRect(x, y, w, h);
     boxLabel(g, x, y, `${d.label} ${pct(d.score)}${close ? " · close" : ""}`, close ? "#fff" : "#111", close ? danger : acc, minY);
+  }
+  if (sel && !sel.label && sel.box) {  // a clicked thing the detector has no name for: its outline's box
+    g.setLineDash([6, 4]); g.lineWidth = 2; g.strokeStyle = acc;
+    g.strokeRect(sel.box.x * r.w, sel.box.y * r.h, sel.box.w * r.w, sel.box.h * r.h); g.setLineDash([]);
   }
 }
 if ("ResizeObserver" in window) new ResizeObserver(draw).observe(overlay);
@@ -132,12 +140,15 @@ function onWorker(ev) {
       stats.ms = Math.round([...msHist].sort((a, b) => a - b)[msHist.length >> 1]);
       setStat(`objects ${Math.round(stats.fps)} fps`);
     }
+    if (sel && sel.label) { const t = F.match(dets, sel.label, sel.box); if (t) sel.box = t.box; }  // keep tracking it
     draw();
     dispatchEvent(new CustomEvent("r1:detections", { detail: { dets, t: m.t } }));
     setTimeout(pump, Math.max(0, MIN_PERIOD_MS - (performance.now() - m.t)));
     return;
   }
+  if (m.type === "seg") { onSegment(m); return; }
   if (m.type === "error") {
+    if (m.of === "segment") { if (sel && sel.id === m.id) info("Couldn't outline it: " + m.error); return; }
     if (m.of === "detect") { busy = false; return; }
     if (m.of !== "init") { dispatchEvent(new CustomEvent("r1:visionerror", { detail: m })); return; }
     stats.error = m.error; setStat("objects: no model", true);
@@ -166,17 +177,182 @@ function setObjects(on) {
   try { localStorage.setItem(OBJ_KEY, on ? "on" : "off"); } catch (e) {}
   toggle.setAttribute("aria-pressed", String(on));
   document.body.classList.toggle("objects-on", on);
-  if (!on) { dets = []; setStat("objects off"); dispatchEvent(new CustomEvent("r1:objectsoff")); }
+  if (!on) { dets = []; closePop(); setStat("objects off"); dispatchEvent(new CustomEvent("r1:objectsoff")); }
   else { startWorker(); if (ready) setStat(`objects ${stats.delegate}`); pump(); }
   draw();
 }
 toggle.onclick = () => setObjects(!objectsOn);
 addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { if (!pop.hidden) closePop(); return; }  // wherever focus is
+  if ((e.key === "h" || e.key === "H") && !pop.hidden) closePop();  // hiding the HUD hides the popup too
   if (e.key !== "o" && e.key !== "O") return;
   const t = e.target;  // same rule as the page's typingIn(): never act while typing
   if (t && t.closest && (t.closest("textarea, select, [contenteditable]") || (t.tagName === "INPUT" && !["checkbox", "radio", "button", "submit", "reset", "range"].includes(t.type)))) return;
   if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
   setObjects(!objectsOn);
 });
+
+// --- click: pick the box under the pointer, outline the object there (interactive segmenter), open the popup
+const pop = document.createElement("div");
+pop.id = "objPop"; pop.className = "glass"; pop.hidden = true;
+pop.setAttribute("role", "dialog"); pop.setAttribute("aria-labelledby", "objTitle");
+pop.innerHTML = `
+  <div class="objhead"><h2 id="objTitle">Object</h2><button class="icon" id="objClose" aria-label="Close object actions">✕</button></div>
+  <div id="objWhere"></div>
+  <div class="objactions">
+    <button class="btn" id="objLook" title="Turn toward it (one turn, approximate)">Look at</button>
+    <button class="btn" id="objWalk" title="Start the AI pilot toward it">Walk to</button>
+    <button class="btn" id="objDescribe" title="Ask the vision model what it is">Describe</button>
+    <button class="btn" id="objRemember" title="Put it on the memory map">Remember</button>
+  </div>
+  <div id="objDesc"></div>
+  <div id="objInfo" class="objinfo" role="status"></div>`;
+$("popupLayer").append(pop);
+const P = (id) => pop.querySelector("#" + id);
+
+let segSeq = 0;
+canvas.addEventListener("click", async (e) => {
+  if (!objectsOn) return;
+  const rect = canvas.getBoundingClientRect();
+  const u = (e.clientX - rect.left) / rect.width, v = (e.clientY - rect.top) / rect.height;
+  if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return;
+  let hit = null;
+  for (const d of dets) {
+    const b = d.box;
+    if (shown(d) && u >= b.x && u <= b.x + b.w && v >= b.y && v <= b.y + b.h && (!hit || b.w * b.h < hit.box.w * hit.box.h)) hit = d;
+  }
+  const id = ++segSeq;
+  sel = { id, label: hit ? hit.label : null, score: hit ? hit.score : null, box: hit ? hit.box : null, clickBox: { x: u, y: v, w: 0, h: 0 }, name: null, maskCanvas: null };
+  openPop();
+  if (ready && worker) {
+    try { const bitmap = await grab(DETECT_W); worker.postMessage({ type: "segment", id, bitmap, x: u, y: v }, [bitmap]); }
+    catch (err) { info("Couldn't read the camera frame."); }
+  }
+  draw();
+});
+function onSegment(m) {
+  if (!sel || sel.id !== m.id) return;
+  const { w, h, mask } = m;
+  let x0 = w, y0 = h, x1 = -1, y1 = -1, n = 0;
+  const c = document.createElement("canvas"); c.width = w; c.height = h;
+  const g = c.getContext("2d"), img = g.createImageData(w, h), px = img.data;
+  const mm = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(css("--accent")) || [0, "64", "d2", "ff"];
+  const R = parseInt(mm[1], 16), G = parseInt(mm[2], 16), B = parseInt(mm[3], 16);
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    if (!mask[i]) continue;
+    n++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+    const edge = x === 0 || y === 0 || x === w - 1 || y === h - 1 || !mask[i - 1] || !mask[i + 1] || !mask[i - w] || !mask[i + w];
+    px[i * 4] = edge ? 255 : R; px[i * 4 + 1] = edge ? 255 : G; px[i * 4 + 2] = edge ? 255 : B; px[i * 4 + 3] = edge ? 255 : 70;
+  }
+  if (!n || n > 0.6 * w * h) { info(sel.label ? "" : "Couldn't find an object there."); return; }  // nothing, or the whole floor
+  g.putImageData(img, 0, 0);
+  sel.maskCanvas = c;
+  info("");
+  if (!sel.box) sel.box = { x: x0 / w, y: y0 / h, w: (x1 - x0 + 1) / w, h: (y1 - y0 + 1) / h };  // no detector box: the outline's
+  placePop(); updatePop(); draw();
+  const id = sel.id;
+  setTimeout(() => { if (sel && sel.id === id) { sel.maskCanvas = null; draw(); } }, 6000);
+}
+
+// --- popup
+function info(text, cls) { const i = P("objInfo"); i.textContent = text; i.className = "objinfo" + (cls ? " " + cls : ""); }
+function openPop() {
+  pop.hidden = false;
+  info(sel.box ? "" : "Outlining…");
+  P("objDesc").replaceChildren();
+  updatePop(); placePop();
+}
+function updatePop() {
+  if (!sel) return;
+  P("objTitle").textContent = sel.label ? `${sel.name || sel.label} ${pct(sel.score)}` : (sel.name || "Object");
+  const b = sel.box, deg = b ? Math.round(F.bearingDeg(b.x + b.w / 2)) : 0;
+  P("objWhere").textContent = b ? `${F.whereWords(b)} · ${Math.abs(deg)}° ${deg >= 0 ? "left" : "right"} (approx.)` : "";
+  for (const id of ["objLook", "objWalk", "objDescribe", "objRemember"]) P(id).disabled = !b;
+}
+function placePop() {
+  if (!sel || pop.hidden) return;
+  const o = overlay.getBoundingClientRect(), b = sel.box || sel.clickBox;
+  const ax = o.left + b.x * o.width, ay = o.top + b.y * o.height, bw = b.w * o.width;
+  const pw = pop.offsetWidth, ph = pop.offsetHeight, m = 16;
+  if (innerWidth <= 760) {  // phone: the video is short; put the actions right under it instead of over the object
+    pop.style.left = Math.round((innerWidth - pw) / 2) + "px";
+    pop.style.top = Math.round(Math.min(o.bottom + 8, innerHeight - ph - m)) + "px";
+    return;
+  }
+  let x = ax + bw + 10;
+  if (x + pw > innerWidth - m) x = ax - pw - 10;  // no room on the right: left of the object
+  if (x < m) x = Math.min(Math.max(m, ax + bw / 2 - pw / 2), innerWidth - pw - m);
+  const y = Math.min(Math.max(ay, m), innerHeight - ph - m);
+  pop.style.left = Math.round(x) + "px"; pop.style.top = Math.round(Math.max(m, y)) + "px";
+}
+function closePop() { pop.hidden = true; sel = null; draw(); }
+P("objClose").onclick = closePop;
+document.addEventListener("pointerdown", (e) => {
+  if (!pop.hidden && !pop.contains(e.target) && e.target !== canvas) closePop();
+}, true);
+addEventListener("r1:videorect", placePop);
+
+// Look at: one turn toward it; bearing from the box centre and the approximate field of view
+P("objLook").onclick = async () => {
+  if (!sel || !sel.box) return;
+  const deg = F.lookTurnDeg(sel.box);
+  if (!deg) { info("Already facing it."); return; }
+  info(`Turning ${Math.abs(deg)}° ${deg > 0 ? "left" : "right"} (approximate)…`);
+  const d = await post("/api/move", { turn_deg: deg });
+  if (d && d.detail) info(d.detail, "bad");
+};
+
+// Walk to: the page's own AI pilot form, so it runs with the chosen engine and its log shows in the AI card
+P("objWalk").onclick = () => {
+  if (!sel || !sel.box) return;
+  const name = sel.name || sel.label;
+  if (!name) { info("Press Describe first, so the pilot knows what to look for."); return; }
+  const goal = `the ${name} ${F.whereWords(sel.box)}`;
+  if (document.body.classList.contains("clean")) $("hideToggle").click();  // show the HUD: the pilot log is in the AI card
+  const card = $("aiPanel");
+  if (card.classList.contains("folded")) card.querySelector(".fold").click();
+  const walkMode = document.querySelector('[data-pmode="walk"]');
+  if (walkMode && walkMode.getAttribute("aria-pressed") !== "true") walkMode.click();  // not the turn-only Find mode
+  $("pilotGoal").value = goal;
+  $("pilotGo").click();
+  info(`AI pilot: walking to “${goal}”. Its steps are in the AI card; STOP ends it.`, "ok");
+};
+
+// Describe: the fast vision model looks at a crop around the box
+P("objDescribe").onclick = async () => {
+  if (!sel || !sel.box) return;
+  const id = sel.id, b = sel.box;
+  info("Looking…");
+  P("objDescribe").disabled = true;
+  try {
+    const r = await fetch(q("/api/describe"), { method: "POST", headers, body: JSON.stringify({ x: b.x, y: b.y, w: b.w, h: b.h, label: sel.label || "" }), signal: AbortSignal.timeout(30000) });
+    const d = await r.json().catch(() => ({}));
+    if (!sel || sel.id !== id) return;
+    if (!r.ok) { info(d.detail || r.statusText, "bad"); return; }
+    sel.name = d.description.name;
+    const t = document.createElement("div"); t.textContent = d.description.description;
+    const meta = document.createElement("div"); meta.className = "meta"; meta.textContent = `${d.model} · ${d.seconds} s`;
+    P("objDesc").replaceChildren(t, meta);
+    info("");
+    updatePop(); placePop();
+  } catch (e) { if (sel && sel.id === id) info(String(e), "bad"); }
+  finally { if (sel && sel.id === id) P("objDescribe").disabled = false; }
+};
+
+// Remember: put it on the memory map, at its bearing and a rough distance
+P("objRemember").onclick = async () => {
+  if (!sel || !sel.box) return;
+  const label = sel.name || sel.label;
+  if (!label) { info("Press Describe first, so it has a name on the map."); return; }
+  const d = rememberBody(label, sel.label, sel.box);
+  const r = await post("/api/memory/landmark", d);
+  if (r && r.detail) info(r.detail, "bad");
+  else if (r) info(`On the map: ${label}, ~${d.distance_m} m ${Math.abs(Math.round(d.bearing_deg))}° ${d.bearing_deg >= 0 ? "left" : "right"}${r.seen > 1 ? ` (seen ${r.seen}×)` : ""}.`, "ok");
+};
+function rememberBody(label, detLabel, box) {
+  const dist = F.roughDistance(detLabel || "", box);
+  return { label, bearing_deg: Math.round(F.bearingDeg(box.x + box.w / 2) * 10) / 10, distance_m: dist.m, source: "detector", note: dist.how };
+}
 
 setObjects(objectsOn);

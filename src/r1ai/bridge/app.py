@@ -10,11 +10,12 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import hmac
+import json
 import math
 import threading
 import time
 from pathlib import Path
-from typing import Dict, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
@@ -27,8 +28,11 @@ from ..backends.base import GESTURES, SAFE_MODE_NAMES, Backend
 from ..camera import Camera
 from ..joints import ARM_SDK_JOINTS, NEUTRAL_POSE
 from ..safety import Limits, clamp_walk, plan_move
+from ..sequence import SequenceError, SequenceRunner
+from ..sequence import validate as validate_sequence
 
 STATIC = Path(__file__).parent / "static"
+SEQUENCES = Path(__file__).resolve().parents[3] / "sequences"  # repo-root sequences/*.json
 STALE_WALK_S = 0.5  # a walk request that waited longer than this (behind a slow call) is dropped
 
 
@@ -61,6 +65,10 @@ class ArmsReq(BaseModel):
     hold_s: float = 0.0
 
 
+class SequenceReq(BaseModel):
+    steps: List[Dict[str, Any]]
+
+
 class HeadReq(BaseModel):
     yaw_deg: float = 0.0
     pitch_deg: float = 0.0
@@ -77,7 +85,9 @@ def create_app(
     analyzer=None,
 ) -> FastAPI:
     limits = limits or Limits()
-    if analyzer is None and camera is not None:
+    if analyzer is False:
+        analyzer = None
+    elif analyzer is None and camera is not None:
         from ..vision import SceneAnalyzer
 
         analyzer = SceneAnalyzer(camera)
@@ -212,6 +222,7 @@ def create_app(
     @app.post("/api/stop", dependencies=[Depends(auth)])
     def stop() -> Dict[str, object]:
         stops[0] += 1  # first, so queued walks see it
+        sequences.cancel()
         with cmd_lock:
             code = backend.stop()
         if code != 0:
@@ -234,6 +245,46 @@ def create_app(
         if code != 0:
             raise HTTPException(409, "robot refused the gesture (code %s)" % code)
         return {"code": code}
+
+    # -- JSON command sequences -------------------------------------------------
+    def seq_move(vals: Dict[str, float]) -> float:
+        vx, vy, wz, duration, _ = plan_move(limits, vals.get("forward_m", 0.0), vals.get("left_m", 0.0), math.radians(vals.get("turn_deg", 0.0)))
+        if duration > 0:
+            do_walk(vx, vy, wz, duration)
+        return duration
+
+    def seq_gesture(name: str) -> None:
+        gesture(NameReq(name=name))
+
+    def seq_stop() -> None:
+        with cmd_lock:
+            backend.stop()
+
+    sequences = SequenceRunner(seq_move, seq_gesture, seq_stop)
+
+    @app.post("/api/sequence", dependencies=[Depends(auth)])
+    def run_sequence(body: SequenceReq) -> Dict[str, object]:
+        try:
+            steps = validate_sequence(body.steps, list(getattr(backend, "gestures", GESTURES)))
+            sequences.start(steps)
+        except SequenceError as e:
+            raise HTTPException(400, str(e))
+        return sequences.status()
+
+    @app.get("/api/sequence", dependencies=[Depends(auth)])
+    def sequence_status() -> Dict[str, object]:
+        return sequences.status()
+
+    @app.get("/api/sequences", dependencies=[Depends(auth)])
+    def saved_sequences() -> Dict[str, object]:
+        """The example sequences shipped in sequences/*.json."""
+        out = {}
+        for f in sorted(SEQUENCES.glob("*.json")):
+            try:
+                out[f.stem] = json.loads(f.read_text())
+            except ValueError:
+                continue
+        return out
 
     @app.post("/api/mode", dependencies=[Depends(auth)])
     def mode(req: NameReq) -> Dict[str, object]:

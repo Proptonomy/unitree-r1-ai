@@ -1,0 +1,8 @@
+[
+  {"gesture": "high_five"},
+  {"wait": 2},
+  {"move": {"forward_m": 0.2}},
+  {"gesture": "wave"},
+  {"move": {"forward_m": -0.2}},
+  {"stop": true}
+]

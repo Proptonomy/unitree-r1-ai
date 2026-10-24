@@ -1,0 +1,7 @@
+[
+  {"move": {"turn_deg": 30}},
+  {"wait": 1},
+  {"move": {"turn_deg": -60}},
+  {"wait": 1},
+  {"move": {"turn_deg": 30}}
+]

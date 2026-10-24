@@ -35,6 +35,8 @@
   .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
   pre { margin: 0; font-size: 12px; white-space: pre-wrap; word-break: break-word; color: var(--muted); max-height: 220px; overflow: auto; }
   #err { color: var(--danger); font-size: 12px; min-height: 1em; margin-top: 6px; }
+  textarea, select { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; width: 100%; box-sizing: border-box; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); margin-top: 8px; }
+  select { width: auto; margin-top: 0; font-family: inherit; }
   .ai { margin-top: 10px; display: grid; gap: 8px; }
   .ai .summary { font-size: 15px; }
   .ai .facts { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -70,6 +72,22 @@
         <span id="aiStatus" class="hint" style="margin:0"></span>
       </div>
       <div id="aiResult" class="ai"></div>
+    </div>
+    <div class="panel">
+      <h2>Sequence (JSON)</h2>
+      <div class="row" style="margin-top:0">
+        <select id="seqPick" aria-label="Saved sequences"><option value="">Load a saved sequence…</option></select>
+        <button id="seqRun">Run</button>
+        <button id="seqStop">Stop</button>
+        <span id="seqStatus" class="hint" style="margin:0"></span>
+      </div>
+      <textarea id="seqText" spellcheck="false" rows="7" aria-label="Sequence JSON">[
+  {"gesture": "wave"},
+  {"wait": 2},
+  {"move": {"turn_deg": 30}},
+  {"move": {"turn_deg": -30}}
+]</textarea>
+      <p class="hint">Steps: <code>{"move": {"forward_m", "left_m", "turn_deg"}}</code>, <code>{"gesture": "wave"}</code>, <code>{"wait": 2}</code>, <code>{"stop": true}</code>. STOP anywhere ends the sequence.</p>
     </div>
     <div class="panel">
       <h2>Drive</h2>
@@ -204,6 +222,36 @@ async function analyze(mode) {
   finally { aiBusy = false; }
 }
 $("analyze").onclick = () => analyze("manual");
+
+// --- sequences
+let saved = {};
+fetch(q("/api/sequences")).then((r) => r.ok ? r.json() : {}).then((d) => {
+  saved = d;
+  for (const name of Object.keys(d)) { const o = document.createElement("option"); o.value = name; o.textContent = name; $("seqPick").append(o); }
+});
+$("seqPick").onchange = () => { const v = $("seqPick").value; if (v) $("seqText").value = JSON.stringify(saved[v], null, 2); };
+function seqShow(st) {
+  const s = $("seqStatus");
+  s.style.color = st.error && st.error !== "stopped" ? css("--danger") : "";
+  if (st.running) s.textContent = `step ${st.step}/${st.total}: ${JSON.stringify(st.current)}`;
+  else if (st.error) s.textContent = st.error;
+  else if (st.done) s.textContent = `done (${st.total} steps)`;
+  else s.textContent = "";
+}
+async function seqPoll() {
+  try {
+    const st = await (await fetch(q("/api/sequence"), { signal: AbortSignal.timeout(2000) })).json();
+    seqShow(st);
+    if (st.running) setTimeout(seqPoll, 400);
+  } catch (e) { setTimeout(seqPoll, 1000); }
+}
+$("seqRun").onclick = async () => {
+  let steps;
+  try { steps = JSON.parse($("seqText").value); } catch (e) { $("seqStatus").textContent = "not valid JSON: " + e.message; $("seqStatus").style.color = css("--danger"); return; }
+  const d = await post("/api/sequence", { steps });
+  if (d && d.running) seqPoll(); else if (d && d.detail) { $("seqStatus").textContent = d.detail; $("seqStatus").style.color = css("--danger"); }
+};
+$("seqStop").onclick = () => { held.clear(); post("/api/stop"); setTimeout(seqPoll, 300); };
 setInterval(() => { if ($("autoAi").checked && !document.hidden) analyze("auto"); }, 5000);
 fetch(q("/api/analysis")).then((r) => r.ok ? r.json() : null).then((d) => { if (d) { $("aiPanel").hidden = false; showAnalysis(d); } });
 

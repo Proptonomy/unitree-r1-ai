@@ -18,6 +18,7 @@ stops by itself when a command runs out. Not tested on a real robot yet.
 from __future__ import annotations
 
 import asyncio
+import logging
 import threading
 import time
 from typing import Any, Dict, List, Optional
@@ -92,6 +93,8 @@ class UnitreeR1WebRTC(Backend):
         self._frame: Optional[np.ndarray] = None
         self._frame_t = 0.0
 
+        # The H.264 decoder warns about every packet until the first keyframe arrives; that's normal.
+        logging.getLogger("aiortc.codecs.h264").setLevel(logging.ERROR)
         self._loop = asyncio.new_event_loop()
         threading.Thread(target=self._loop.run_forever, name="webrtc", daemon=True).start()
         try:
@@ -124,11 +127,14 @@ class UnitreeR1WebRTC(Backend):
             self._fsm_id = int(fsm)
 
     async def _on_track(self, track) -> None:
-        while True:
-            frame = await track.recv()
-            img = frame.to_ndarray(format="rgb24")
-            with self._lock:
-                self._frame, self._frame_t = img, time.monotonic()
+        try:
+            while True:
+                frame = await track.recv()
+                img = frame.to_ndarray(format="rgb24")
+                with self._lock:
+                    self._frame, self._frame_t = img, time.monotonic()
+        except Exception:
+            return  # the track ends when the connection closes; frames just go stale
 
     async def _request(self, topic: str, api_id: int, parameter: Dict[str, Any]) -> int:
         resp = await asyncio.wait_for(

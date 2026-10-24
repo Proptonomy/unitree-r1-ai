@@ -7,7 +7,7 @@
 | Serial number | `E39N1000Q5UB1F0D` |
 | Firmware | v1.4.2 (checked 2026-10-24; supported by unitree_webrtc_connect 2.2) |
 | Remote binding ID | `35R528` (app → Peripheral; to re-pair: change the ID, hold SELECT 3 s, restart the remote) |
-| Wi-Fi AES key | **not obtained yet**. Never commit it here: keep it in `UNITREE_AES_128_KEY` |
+| Wi-Fi AES key | obtained 2026-10-24 from the app's traffic; stored in the macOS Keychain (service `unitree-r1-aes-key`, account = serial). Never commit it |
 | IP on the hotspot | `172.20.10.4` (seen 2026-10-24; WebRTC port 9991 answers, auth mode `data2=3` = AES key required) |
 
 ## Start (one command)
@@ -19,8 +19,8 @@ scripts/robot.sh start                 # bridge on http://127.0.0.1:8765 + opens
 ```
 
 Then `claude` in this folder drives it through the MCP tools (`.mcp.json`).
-Tested 2026-10-24 up to the key check: the laptop reaches the robot, the WebRTC handshake runs,
-and the robot rejects a wrong key with a clear message. Everything after that waits for the key.
+Tested 2026-10-24 on the real robot over the hotspot: connected with the key, state (mode, tilt, joints)
+and the head camera (1280x720, fisheye) come through. Walking not tried yet.
 
 ## How we connect
 

@@ -77,7 +77,7 @@ class PilotRunner:
             st["log"] = list(st["log"])
             return st
 
-    def start(self, goal: str, max_steps: int = 15, max_forward_m: float = 3.0, look: Optional[Callable] = None, engine: str = "") -> None:
+    def start(self, goal: str, max_steps: int = 15, max_forward_m: float = 3.0, look: Optional[Callable] = None, engine: str = "", scan: str = "left") -> None:
         goal = (goal or "").strip()
         if not goal:
             raise ValueError("give the pilot a goal, e.g. 'the glass door'")
@@ -91,6 +91,7 @@ class PilotRunner:
             self._cancel.clear()
             self._status = {"running": True, "goal": goal, "step": 0, "log": [], "result": None, "engine": engine}
             self._run_look = look or self._look
+            self._first_scan = -1.0 if scan == "right" else 1.0
         threading.Thread(target=self._run, args=(goal, max_steps, max_forward_m), name="pilot", daemon=True).start()
 
     def cancel(self) -> None:
@@ -105,7 +106,7 @@ class PilotRunner:
         forward_left = max_forward_m
         history: List[str] = []
         failed = 0
-        scan_sign = 1.0
+        scan_sign = self._first_scan
         result = "step budget used"
         try:
             for step in range(1, max_steps + 1):
@@ -131,6 +132,11 @@ class PilotRunner:
                     result = "stopped"
                     break
                 a = look["analysis"]
+                # scan toward where the goal was last seen, so a goal that slipped out of view is found again quickly
+                if a.get("goal_bearing") in ("left", "slightly_left"):
+                    scan_sign = 1.0
+                elif a.get("goal_bearing") in ("right", "slightly_right"):
+                    scan_sign = -1.0
                 move, why, finished = decide(a, forward_left, scan_sign)
                 self._log({"step": step, "at": look.get("at"), "seconds": look.get("seconds"), "summary": a.get("summary"),
                            "model": look.get("model"), "fallback": look.get("fallback"),

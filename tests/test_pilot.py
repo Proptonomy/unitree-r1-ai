@@ -120,3 +120,16 @@ def test_pilot_look_retries_once_on_a_server_hiccup(monkeypatch):
     monkeypatch.setattr(vision.SceneAnalyzer, "_generate", lambda *a, **k: (_ for _ in ()).throw(ValueError("400 INVALID_ARGUMENT")))
     with pytest.raises(ValueError):
         vision.SceneAnalyzer(camera=object()).pilot_step("the door", [])
+
+
+def test_scan_follows_where_the_goal_was_last_seen(sim, monkeypatch):
+    import r1ai.pilot as p
+
+    monkeypatch.setattr(p, "WAIT_S", 0.05)
+    # seen on the right, then lost: the next scan must go right (negative turn)
+    an = ScriptedAnalyzer([look("turn_right", turn_deg=20, goal_bearing="right"), look("scan", goal_bearing="not_visible"), look("done", goal_reached=True)])
+    c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=an))
+    c.post("/api/pilot", json={"goal": "a person", "engine": "gemini"})
+    st = wait_done(c)
+    moves = [e["move"] for e in st["log"] if e.get("move")]
+    assert moves[0]["turn_deg"] < 0 and moves[1]["turn_deg"] < 0

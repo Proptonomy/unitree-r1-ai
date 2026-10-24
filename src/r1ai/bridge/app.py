@@ -72,6 +72,7 @@ class PilotReq(BaseModel):
     max_steps: int = 15
     max_forward_m: float = 3.0
     engine: str = ""  # "jev" (fast, default when OPENROUTER_API_KEY is set) or "gemini"
+    scan: str = "left"  # which way to look first when the goal isn't in view
 
 
 class SequenceReq(BaseModel):
@@ -338,7 +339,7 @@ def create_app(
         else:
             raise HTTPException(400, "engine must be 'jev' or 'gemini'")
         try:
-            pilot.start(body.goal, body.max_steps, body.max_forward_m, look=look, engine=engine)
+            pilot.start(body.goal, body.max_steps, body.max_forward_m, look=look, engine=engine, scan=body.scan)
         except ValueError as e:
             raise HTTPException(400, str(e))
         return pilot.status()

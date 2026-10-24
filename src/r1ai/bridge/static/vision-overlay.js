@@ -2,8 +2,8 @@
 // worker (vision-worker.js), so a slow detection never delays driving or STOP.
 // Hooks from index.html: #cam (the MJPEG <img>), #videoOverlay (exactly over the visible picture), #popupLayer,
 // #overlayTools (status bar), window.r1 = { post, q, headers, css, $, held, stopAll }.
-// Nothing here moves the robot unless the person presses an action in the popup (Look at, Walk to).
-const { css, $, post, q, headers } = window.r1;
+// Nothing here moves the robot unless the person presses an action in the popup (Look at, Walk to, Follow).
+const { css, $, post, q, headers, held } = window.r1;
 await import("/static/vision-follow.js");  // pure helpers (bearing, matching, Follow decision): window.R1Follow
 const F = window.R1Follow;
 const TASKS_VISION = "0.10.35";  // keep in step with scripts/fetch_web_models.sh
@@ -47,12 +47,13 @@ try { objectsOn = localStorage.getItem(OBJ_KEY) !== "off"; } catch (e) {}
 let worker = null, ready = false, busy = false, busySince = 0, lastSent = 0;
 let dets = [], detAt = -1e9, frameAt = -1e9, lastSig = null;
 // read-only view for the viewer tests and for debugging in the console
-window.r1vision = { stats, get dets() { return dets; }, get detAt() { return detAt; }, get frameAt() { return frameAt; } };
+window.r1vision = { stats, get dets() { return dets; }, get detAt() { return detAt; }, get frameAt() { return frameAt; }, get following() { return follow ? follow.st : null; } };
 
 const pct = (v) => Math.round(v * 100) + "%";
 const shown = (d) => d.score >= (d.label === "person" ? 0.3 : SHOW_MIN);
 const personClose = (d) => d.label === "person" && d.score >= 0.3 && d.box.h >= CLOSE_PERSON_H;
 let sel = null;  // the clicked object: {id, label, score, box, clickBox, name, maskCanvas}
+let follow = null;  // {st, timer}: a running Follow (see below)
 
 // --- drawing: the canvas fills #videoOverlay, which index.html keeps exactly over the letterboxed picture
 function picture() {
@@ -88,12 +89,14 @@ function draw() {
   // the status bar floats over the top of the video on a wide screen: keep labels below it
   const minY = Math.max(0, $("topbar").getBoundingClientRect().bottom - overlay.getBoundingClientRect().top);
   if (sel && sel.maskCanvas) g.drawImage(sel.maskCanvas, 0, 0, r.w, r.h);
+  const target = follow ? follow.st.box : null, ok = css("--ok") || "#34c759";
   for (const d of dets) {
     if (!shown(d)) continue;
     const x = d.box.x * r.w, y = d.box.y * r.h, w = d.box.w * r.w, h = d.box.h * r.h, close = personClose(d);
-    g.lineWidth = 4; g.strokeStyle = "rgba(0,0,0,0.5)"; g.strokeRect(x, y, w, h);  // halo: readable on bright video
-    g.lineWidth = 2; g.strokeStyle = close ? danger : acc; g.strokeRect(x, y, w, h);
-    boxLabel(g, x, y, `${d.label} ${pct(d.score)}${close ? " · close" : ""}`, close ? "#fff" : "#111", close ? danger : acc, minY);
+    const isTarget = target && F.iou(d.box, target) > 0.6, col = close ? danger : isTarget ? ok : acc;
+    g.lineWidth = isTarget ? 5 : 4; g.strokeStyle = "rgba(0,0,0,0.5)"; g.strokeRect(x, y, w, h);  // halo: readable on bright video
+    g.lineWidth = isTarget ? 3 : 2; g.strokeStyle = col; g.strokeRect(x, y, w, h);
+    boxLabel(g, x, y, `${d.label} ${pct(d.score)}${close ? " · close" : ""}${isTarget ? " · following" : ""}`, close ? "#fff" : "#111", col, minY);
   }
   if (sel && !sel.label && sel.box) {  // a clicked thing the detector has no name for: its outline's box
     g.setLineDash([6, 4]); g.lineWidth = 2; g.strokeStyle = acc;
@@ -171,13 +174,20 @@ async function pump() {
 }
 setInterval(pump, 250);  // restarts the loop after a pause (hidden tab, camera reconnect); results chain the rest
 
+// --- the follow banner (in #popupLayer, below STOP)
+const bar = document.createElement("div");
+bar.id = "followBar"; bar.className = "glass"; bar.hidden = true; bar.setAttribute("role", "status");
+bar.innerHTML = '<span id="followText"></span><span id="followWhy"></span><button class="btn" id="followStop">Stop</button>';
+$("popupLayer").append(bar);
+const B = (id) => bar.querySelector("#" + id);
+
 // --- Objects toggle (O): off stops detection and clears the boxes
 function setObjects(on) {
   objectsOn = on;
   try { localStorage.setItem(OBJ_KEY, on ? "on" : "off"); } catch (e) {}
   toggle.setAttribute("aria-pressed", String(on));
   document.body.classList.toggle("objects-on", on);
-  if (!on) { dets = []; closePop(); setStat("objects off"); dispatchEvent(new CustomEvent("r1:objectsoff")); }
+  if (!on) { dets = []; endFollow("objects switched off"); closePop(); setStat("objects off"); dispatchEvent(new CustomEvent("r1:objectsoff")); }
   else { startWorker(); if (ready) setStat(`objects ${stats.delegate}`); pump(); }
   draw();
 }
@@ -204,6 +214,7 @@ pop.innerHTML = `
     <button class="btn" id="objWalk" title="Start the AI pilot toward it">Walk to</button>
     <button class="btn" id="objDescribe" title="Ask the vision model what it is">Describe</button>
     <button class="btn" id="objRemember" title="Put it on the memory map">Remember</button>
+    <button class="btn" id="objFollow">Follow</button>
   </div>
   <div id="objDesc"></div>
   <div id="objInfo" class="objinfo" role="status"></div>`;
@@ -269,6 +280,9 @@ function updatePop() {
   const b = sel.box, deg = b ? Math.round(F.bearingDeg(b.x + b.w / 2)) : 0;
   P("objWhere").textContent = b ? `${F.whereWords(b)} · ${Math.abs(deg)}° ${deg >= 0 ? "left" : "right"} (approx.)` : "";
   for (const id of ["objLook", "objWalk", "objDescribe", "objRemember"]) P(id).disabled = !b;
+  P("objFollow").disabled = !sel.label;
+  P("objFollow").title = sel.label ? "Turn toward it and walk while it is far; stops when it is close or lost, or someone else is close"
+    : "Follow needs an object the detector recognises (a box)";
 }
 function placePop() {
   if (!sel || pop.hidden) return;
@@ -296,6 +310,7 @@ addEventListener("r1:videorect", placePop);
 // Look at: one turn toward it; bearing from the box centre and the approximate field of view
 P("objLook").onclick = async () => {
   if (!sel || !sel.box) return;
+  endFollow("Look at");
   const deg = F.lookTurnDeg(sel.box);
   if (!deg) { info("Already facing it."); return; }
   info(`Turning ${Math.abs(deg)}° ${deg > 0 ? "left" : "right"} (approximate)…`);
@@ -309,6 +324,7 @@ P("objWalk").onclick = () => {
   const name = sel.name || sel.label;
   if (!name) { info("Press Describe first, so the pilot knows what to look for."); return; }
   const goal = `the ${name} ${F.whereWords(sel.box)}`;
+  endFollow("Walk to");
   if (document.body.classList.contains("clean")) $("hideToggle").click();  // show the HUD: the pilot log is in the AI card
   const card = $("aiPanel");
   if (card.classList.contains("folded")) card.querySelector(".fold").click();
@@ -354,5 +370,71 @@ function rememberBody(label, detLabel, box) {
   const dist = F.roughDistance(detLabel || "", box);
   return { label, bearing_deg: Math.round(F.bearingDeg(box.x + box.w / 2) * 10) / 10, distance_m: dist.m, source: "detector", note: dist.how };
 }
+
+// --- Follow: a client-side loop. Every tick re-finds the object and asks vision-follow.js what to do; that
+// decision stops on anything odd (close, lost, someone else close, stale or frozen video, time limit). Opt-in per click.
+const FOLLOW_TICK_MS = 350;
+const DRIVE_KEYS = new Set(["w", "a", "s", "d", "q", "e"]);
+let followBusy = false;  // never queue a walk behind a slow one
+P("objFollow").onclick = async () => {
+  if (!sel || !sel.label) return;
+  if (held.size) { info("Let go of the drive keys first.", "bad"); return; }
+  try {
+    const st = await (await fetch(q("/api/pilot"), { signal: AbortSignal.timeout(2000) })).json();
+    if (st.running) { info("The AI pilot is driving; stop it first.", "bad"); return; }
+  } catch (e) { info("Bridge not responding; not following.", "bad"); return; }
+  if (!sel || held.size) return;  // closed, or someone started driving while we asked
+  endFollow(null);
+  follow = { st: F.startFollow(sel.label, sel.box, performance.now()) };
+  follow.timer = setInterval(followTick, FOLLOW_TICK_MS);
+  B("followText").textContent = `Following ${sel.label}`;
+  bar.classList.remove("ended"); bar.hidden = false;
+  closePop();
+  followTick();
+};
+async function followTick() {
+  if (!follow) return;
+  if (held.size) { endFollow("manual driving"); return; }  // a held drive key always wins
+  const f = follow;
+  const r = F.followStep(f.st, { now: performance.now(), dets, detAt, frameAt });
+  f.st = r.st;
+  B("followWhy").textContent = r.why;
+  if (r.end) { endFollow(r.end); return; }
+  if (r.stop) post("/api/stop");
+  if (!r.cmd || followBusy) return;
+  followBusy = true;
+  let d;
+  try { d = await post("/api/walk", { vx: r.cmd.vx, vy: 0, wz: r.cmd.wz, duration: 0.4 }); } finally { followBusy = false; }
+  if (follow !== f) { post("/api/stop"); return; }  // ended while this walk was on its way: make sure it doesn't run on
+  if (!d || d.detail) endFollow("the bridge refused the walk" + (d && d.detail ? ": " + d.detail : ""));
+}
+let endedTimer = 0;
+function endFollow(why) {
+  if (!follow) return;
+  clearInterval(follow.timer);
+  follow = null;
+  post("/api/stop");
+  draw();
+  if (!why) { bar.hidden = true; return; }
+  B("followText").textContent = "Follow ended";
+  B("followWhy").textContent = why;
+  bar.classList.add("ended");
+  clearTimeout(endedTimer);
+  endedTimer = setTimeout(() => { if (!follow) bar.hidden = true; }, 4000);
+}
+B("followStop").onclick = () => endFollow("stopped");
+// everything that means "stop" or "someone else is driving" ends a follow
+$("stop").addEventListener("click", () => endFollow("STOP"));
+["pilotGo", "pilotStop", "seqRun", "seqStop"].forEach((id) => { const b = $(id); if (b) b.addEventListener("click", () => endFollow("another control took over")); });
+$("pad").addEventListener("pointerdown", () => endFollow("manual driving"));
+addEventListener("blur", () => endFollow("window lost focus"));
+document.addEventListener("visibilitychange", () => { if (document.hidden) endFollow("tab hidden"); });
+addEventListener("keydown", (e) => {
+  if (e.key === "Escape") { endFollow("Escape"); return; }  // wherever focus is
+  const t = e.target;
+  if (t && t.closest && (t.closest("textarea, select, [contenteditable]") || (t.tagName === "INPUT" && !["checkbox", "radio", "button", "submit", "reset", "range"].includes(t.type)))) return;
+  if (e.key === " ") endFollow("STOP (space)");
+  else if (DRIVE_KEYS.has(e.key.toLowerCase())) endFollow("manual driving");
+}, true);
 
 setObjects(objectsOn);

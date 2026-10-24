@@ -69,6 +69,29 @@ uv run r1ai bridge --backend webrtc --robot-ip <robot IP>    # or --serial <seri
 - Keys never drive while you are typing in a text field.
 - The AI view, the AI pilot (a goal field) and the sequence panel (see below) are part of the page.
 
+### Objects
+
+The viewer draws boxes around what it sees (COCO classes: people, chairs, bags, screens…), detected in the browser
+with MediaPipe Tasks Vision (EfficientDet-Lite2 on the GPU, Lite0 on the CPU; Apache-2.0) in a background worker, so
+detection never delays driving or STOP. **O** or the **Objects** button switches it off. A person whose box is at
+least 45% of the frame tall (about 3 m away on the fisheye) is drawn red as "close".
+
+Click an object (or anything: the click outlines it with MediaPipe's interactive segmenter) for:
+
+- **Look at**: one turn toward it (bearing from its position, assuming a ~146° horizontal field of view; approximate).
+- **Walk to**: starts the AI pilot with a goal like "the chair slightly left of center".
+- **Describe**: the fast Gemini model names and describes a crop around it (`POST /api/describe`).
+- **Remember**: puts it on the memory map at its bearing and a rough distance (people from box height, else 2 m).
+- **Follow** (boxes only): every 0.35 s it re-finds the object, turns toward it and walks while it is far and centred.
+  When the object is close it stops and holds (turning only) until it moves away again. It ends, with a stop, when the
+  object is lost for a second, someone else is close, detection stalls or the video freezes, after 60 s, and on STOP,
+  space, Escape, any drive key, the pilot or a sequence starting, a hidden tab or the window losing focus.
+  Thresholds: `bridge/static/vision-follow.js`.
+
+At events with bad internet, cache the library and models once (about 40 MB); the bridge serves them at `/vendor/`,
+otherwise the viewer loads them from jsDelivr and Google's model bucket: `scripts/fetch_web_models.sh`
+(into `~/.cache/r1ai/web`, or `R1AI_WEB_CACHE`).
+
 ## Drive it with Claude Code
 
 1. Start the bridge (`scripts/robot.sh start`) and check in the viewer that the camera shows and the robot is in walking mode.

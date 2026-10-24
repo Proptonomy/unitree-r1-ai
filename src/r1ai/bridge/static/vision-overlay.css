@@ -23,3 +23,14 @@ body.objects-on #objects { pointer-events: auto; cursor: crosshair; touch-action
    "#hud > :not(.col):not(#popupLayer)" outranks it, so the bottom of the video could not be clicked. Same
    specificity, loaded later: */
 #hud > #deck:not(.x) { pointer-events: none; }
+
+/* the follow banner: what it is doing, and its own Stop (the big STOP always works too) */
+#followBar { position: absolute; top: calc(var(--hdr, 44px) + 16px); left: 50%; transform: translateX(-50%); pointer-events: auto;
+  display: flex; align-items: center; gap: 10px; max-width: calc(100vw - 32px); padding: 6px 6px 6px 14px; border-radius: var(--r, 12px);
+  box-shadow: 0 0 0 2px var(--ok), 0 12px 32px rgba(0, 0, 0, .35); }
+#followBar.ended { box-shadow: 0 0 0 2px var(--danger), 0 12px 32px rgba(0, 0, 0, .35); }
+#followText { font-weight: 700; white-space: nowrap; }
+#followWhy { color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+#followStop { background: var(--stop, #e0261f); color: #fff; box-shadow: none; }
+#followBar.ended #followStop { display: none; }
+.objactions #objFollow { grid-column: 1 / -1; }

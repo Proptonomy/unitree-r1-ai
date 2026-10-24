@@ -51,8 +51,6 @@ def _bridge(args: argparse.Namespace) -> None:
 def _mcp(args: argparse.Namespace) -> None:
     if args.bridge:
         os.environ["R1AI_BRIDGE_URL"] = args.bridge
-    if sys.version_info < (3, 10):
-        sys.exit("the MCP server needs Python 3.10+ (run it on the laptop, not the robot)")
     from .mcp_server import main
 
     main()

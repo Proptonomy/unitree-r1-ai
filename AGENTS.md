@@ -1,17 +1,22 @@
 # Notes for coding agents
 
-- Python package in `src/r1ai`. Tests: `uv run pytest` (all run against the simulator; no robot needed).
-- Everything that runs on the robot (`joints`, `kinematics`, `safety`, `arm_control`, `backends`, `camera`, `bridge`)
-  must stay Python 3.8 compatible: `from __future__ import annotations`, `typing.Dict/List/Optional` in pydantic models,
-  no `match`, no `X | Y` at runtime. CI runs the suite on 3.8. `mcp_server.py` and `mimic/` run on the laptop (3.10+).
+- Python package in `src/r1ai`. Tests: `uv run pytest` (simulator and stubbed robot libraries; no robot needed).
+- Python 3.11+ (`requires-python` in pyproject.toml; CI runs 3.11 and 3.12 on the exact versions in `uv.lock`).
+  Everything runs on the laptop; nothing is installed on the robot. After changing dependencies: `uv lock` and commit `uv.lock`.
+- Our robot is an R1 AIR driven over Wi-Fi (`--backend webrtc`); see docs/robot.md for what was measured.
+  The cable/SDK backend (`--backend unitree`) and the arm/head paths only work on an R1 EDU.
+- `CLAUDE.md` is for sessions that drive the real robot through the MCP tools; keep it in line with docs/robot.md.
 - Safety invariants (keep them):
   - every command goes through the bridge; limits are enforced there, not in prompts;
   - walk commands always carry a capped duration; never `continous_move=True`, never `zero_torque`;
+  - over Wi-Fi the bridge streams joystick messages only for that duration, then centres the sticks;
+    a new command or stop replaces the stream at once;
   - mode changes only with `--allow-modes`; never exposed to the MCP server unless `R1AI_ALLOW_MODES=1`;
   - the R1 arm_sdk weight is `LowCmd.mode_pr` (0..100). Slot 29 is head pitch on the R1, unlike the G1;
   - never call MotionSwitcher ReleaseMode in the arm path;
   - every numeric input is checked with math.isfinite (JSON allows NaN, which slips past min/max);
   - motion commands go through the bridge's cmd_lock and the stop counter, so a stop beats queued walks;
+  - gestures are sent outside cmd_lock (some are acknowledged only when finished), so a STOP never waits behind one;
   - the arm controller's self-collision filter (kinematics.clearance) runs on every step; don't bypass it;
   - streaming IK stays on its current branch (solve_arm with q_init never jumps configuration).
 - Joint signs: elbow 0 = 90 degree bend (forearm forward); check new kinematics against `kinematics.frames()` in tests.

@@ -37,7 +37,7 @@ and the head camera (1280x720, fisheye) come through.
 
 ## How we connect
 
-Over Wi-Fi with the Unitree app's protocol (`--backend webrtc`). See the README, "Wi-Fi setup".
+Over Wi-Fi with the Unitree app's protocol (`--backend webrtc`). See the README, "Start the real robot".
 Close the Unitree app on the phone first: the robot accepts one Wi-Fi client at a time.
 
 ```bash

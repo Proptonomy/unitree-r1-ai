@@ -34,7 +34,8 @@ How to work:
   seconds, so a large request moves only part of the way; the reply says what was actually executed.
 - Movement is open loop (no odometry): distances are approximate. Re-check with the camera instead of trusting them.
 - If anything looks wrong (a person or obstacle close in front, stairs, a drop, the image tilted), call `stop` and tell the user.
-- Prefer `look_direction` (turn only the head) to scan before turning the whole body.
+- To scan, turn the body in steps (`move` with turn_deg 30-45). `look_direction` (head only) works only on robots with a
+  head joint (R1 EDU over the cable); on the R1 AIR it returns an error, so don't rely on it.
 A human operator is standing by with the emergency stop.
 """
 

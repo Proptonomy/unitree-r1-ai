@@ -214,7 +214,7 @@ class PilotRunner:
                 self._log({"step": step, "at": look.get("at"), "seconds": look.get("seconds"), "summary": a.get("summary"),
                            "model": look.get("model"), "fallback": look.get("fallback"),
                            "probabilities": a.get("probabilities"),
-                           "goal": "%s, %s m" % (a.get("goal_bearing"), a.get("goal_distance_m")), "decision": why, "move": move})
+                           "goal": a.get("goal_bearing") if a.get("goal_distance_m") is None else "%s, %s m" % (a.get("goal_bearing"), a.get("goal_distance_m")), "decision": why, "move": move})
                 history.append("%s -> %s" % (a.get("action"), why))
                 if finished:
                     result = why

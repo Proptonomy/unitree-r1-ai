@@ -1,0 +1,48 @@
+#!/usr/bin/env bash
+# Our R1 over Wi-Fi, from this laptop. The AES key lives in the macOS Keychain, never in the repo.
+#
+#   scripts/robot.sh save-key <32-hex-key>   store the key (once)
+#   scripts/robot.sh check                   is the robot reachable, is the key there, is the app free?
+#   scripts/robot.sh start [robot-ip]        start the bridge and open the viewer
+#
+# Robot IP: argument, else $UNITREE_ROBOT_IP, else the last one that worked (172.20.10.4 on the hotspot).
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SERVICE="unitree-r1-aes-key"
+SERIAL="E39N1000Q5UB1F0D"
+IP="${2:-${UNITREE_ROBOT_IP:-172.20.10.4}}"
+PORT=8765
+
+key() { security find-generic-password -a "$SERIAL" -s "$SERVICE" -w 2>/dev/null || true; }
+
+reachable() {
+  curl -s -m 3 "http://$IP:9991/con_notify" | base64 -d 2>/dev/null | grep -q '"data2"'
+}
+
+case "${1:-}" in
+  save-key)
+    k="${2:-}"
+    [[ "$k" =~ ^[0-9a-fA-F]{32}$ ]] || { echo "the key is 32 hex characters, e.g. 6c5123…"; exit 1; }
+    security add-generic-password -U -a "$SERIAL" -s "$SERVICE" -w "$k"
+    echo "saved to the Keychain (service $SERVICE, account $SERIAL)"
+    ;;
+  check)
+    if reachable; then echo "robot:  reachable at $IP (WebRTC port 9991)"; else echo "robot:  NOT reachable at $IP: same Wi-Fi/hotspot? robot powered on?"; fi
+    if [ -n "$(key)" ]; then echo "key:    in the Keychain"; else echo "key:    missing: scripts/robot.sh save-key <key>"; fi
+    if lsof -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; then echo "bridge: something already listens on :$PORT (an old bridge? stop it first)"; else echo "bridge: port $PORT free"; fi
+    echo "app:    close the Unitree app on every phone: the robot takes one Wi-Fi client at a time"
+    ;;
+  start)
+    k="$(key)"; k="${k:-${UNITREE_AES_128_KEY:-}}"
+    [ -n "$k" ] || { echo "no key yet: scripts/robot.sh save-key <key>"; exit 1; }
+    reachable || { echo "robot not reachable at $IP (pass the IP: scripts/robot.sh start <ip>)"; exit 1; }
+    (sleep 6 && open "http://127.0.0.1:$PORT/") &
+    cd "$ROOT"
+    UNITREE_AES_128_KEY="$k" exec .venv/bin/r1ai bridge --backend webrtc --robot-ip "$IP" --port "$PORT"
+    ;;
+  *)
+    sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+    exit 1
+    ;;
+esac

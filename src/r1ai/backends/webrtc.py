@@ -53,6 +53,17 @@ MODE_FSM_NAMES: Dict[str, str] = {
 }
 
 
+def _explain(e: BaseException) -> str:
+    kind = type(e).__name__
+    if kind == "AesKeyRejectedError":
+        return "the robot rejected the AES key (wrong key, or the key of another robot)"
+    if kind == "RobotBusyError":
+        return "another client is connected; close the Unitree app on every phone and try again"
+    if isinstance(e, (TimeoutError, asyncio.TimeoutError)) or kind in ("TimeoutError", "ConnectTimeout", "ConnectionError"):
+        return "no answer; is the robot on and on the same Wi-Fi/hotspot as this laptop?"
+    return "%s: %s" % (kind, e)
+
+
 class UnitreeR1WebRTC(Backend):
     name = "webrtc"
 
@@ -83,7 +94,11 @@ class UnitreeR1WebRTC(Backend):
 
         self._loop = asyncio.new_event_loop()
         threading.Thread(target=self._loop.run_forever, name="webrtc", daemon=True).start()
-        self._run(self._connect(video), timeout=30.0)
+        try:
+            self._run(self._connect(video), timeout=30.0)
+        except Exception as e:
+            self._loop.call_soon_threadsafe(self._loop.stop)
+            raise SystemExit("could not connect to the robot%s: %s" % (" at " + ip if ip else "", _explain(e)))
 
     # -- asyncio plumbing ------------------------------------------------------
     def _run(self, coro, timeout: float = REQUEST_TIMEOUT):

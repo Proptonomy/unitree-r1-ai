@@ -158,3 +158,18 @@ def test_bridge_over_webrtc(be):
     # arm streaming needs the cable: a clear 503, not a crash
     r = c.post("/api/head", json={"yaw_deg": 20})
     assert r.status_code == 503 and "Ethernet" in r.json()["detail"]
+
+
+def test_rejected_key_is_one_clear_line(monkeypatch, be):
+    from r1ai.backends import webrtc as w
+
+    class AesKeyRejectedError(Exception):
+        pass
+
+    async def bad_connect(self):
+        raise AesKeyRejectedError("rejected")
+
+    monkeypatch.setattr(FakeConn, "connect", bad_connect)
+    with pytest.raises(SystemExit) as e:
+        w.UnitreeR1WebRTC("192.168.1.50", "00" * 16)
+    assert "rejected the AES key" in str(e.value)

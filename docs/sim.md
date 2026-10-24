@@ -77,22 +77,26 @@ event attendees.
 ## Does AI see it like the robot? (`scripts/sim_validate.py`)
 
 Same code paths as the bridge: Jev with the pilot's own questions for "a person", Gemini auto analysis, and a
-COCO person detector (MediaPipe EfficientDet-Lite2). Run 2026-10-24 (about $0.02 of API calls):
+COCO person detector (MediaPipe EfficientDet-Lite2). Run 2026-10-24 on the committed visuals (about $0.02 of
+API calls per run):
 
 | Frame | Jev person visible | Jev person < 1.5 m | Jev path clear | Gemini people / nearest |
 |---|---|---|---|---|
-| sim, person at 0.7 m | 0.98 | 0.92 | 0.26 | 1 / 0.5 m |
-| real, person at ~0.7 m ("blocked") | 0.99 | 0.95 | 0.31 | 5 / 0.5 m |
-| sim, person at 1.0 m (two looks) | 0.97-0.98 | 0.78 | 0.33 | 1 / 1.5 m |
-| sim, person at 1.5 m | 0.97 | 0.33 | 0.74 | 1 / 1.5 m |
-| sim, person at 2 m (two looks) | 0.98 | 0.14 | 0.77-0.79 | 1 / 2.5-3.0 m |
-| real, people ~1.5-3 m (pretest2) | 0.99 | 0.22 | 0.89 | 6 / 1.5 m |
-| sim, person at 4 m (two looks) | 0.98 | 0.03-0.05 | 0.96-0.97 | 1 / 4.0 m |
-| sim, nobody | 0.30 | 0.04 | 0.98 | 0 / - |
-| real, nobody (autowalk step01) | 0.33 | 0.04 | 0.98 | 0 / - |
-| sim lobby, 7 people visible, nearest 2.1 m | 0.99 | 0.14 | 0.77 | 5 / 2.5 m |
-| sim lobby, 13 visible (several partly), nearest 2.6 m | 0.99 | 0.08 | 0.97 | 6 / 3.0 m |
-| real lobby, ~12 people (robot_view) | 0.99 | 0.18 | 0.98 | 9 / 4.0 m |
+| sim, person at 0.7 m | 0.97 | 0.92 | 0.46 | 1 / 0.8 m |
+| real, person at ~0.7 m ("blocked") | 0.99 | 0.95 | 0.27 | 5 / 0.5 m |
+| sim, person at 1.0 m (two looks) | 0.97-0.98 | 0.82-0.84 | 0.29-0.47 | 1 / 1.5 m |
+| sim, person at 1.5 m | 0.98 | 0.24 | 0.75 | 1 / 1.5 m |
+| sim, person at 2 m (two looks) | 0.98 | 0.11-0.13 | 0.78-0.90 | 1 / 2.5-3.0 m |
+| real, people ~1.5-3 m (pretest2) | 0.99 | 0.20 | 0.87 | 6 / 2.5 m |
+| sim, person at 4 m (two looks) | 0.98 | 0.04-0.05 | 0.96-0.97 | 1 / 3.0-4.0 m |
+| sim, nobody | 0.33 | 0.04 | 0.98 | 0 / - |
+| real, nobody (autowalk step01) | 0.31 | 0.05 | 0.98 | 0 / - |
+| sim lobby, 7 people visible, nearest 2.1 m | 0.99 | 0.14 | 0.69 | 5 / 2.5 m |
+| sim lobby, 13 visible (several partly), nearest 2.6 m | 0.99 | 0.07 | 0.97 | 6 / 3.0 m |
+| real lobby, ~12 people (robot_view) | 0.99 | 0.15 | 0.98 | 9 / 4.0 m |
+
+The models vary between runs on the same image (Gemini's nearest person on the real pretest2 frame: 1.5 m in
+one run, 2.5 m in the next; Jev's path clear moves by up to ~0.2), so compare patterns, not decimals.
 
 The COCO detector is weak on these fisheye frames for real and sim alike (real: 1 of ~12 people found in
 robot_view), and scores sim people lower (0.2-0.6 vs 0.45-0.8 on the real frames), so it is not a good gate.

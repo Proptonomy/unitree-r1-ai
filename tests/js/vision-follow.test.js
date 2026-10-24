@@ -109,3 +109,15 @@ test("rough distance: people from box height, anything else a stated 2 m", () =>
   assert.ok(chair.m === 2 && /fixed/.test(chair.how));
   assert.strictEqual(F.roughDistance("person", { x: 0, y: 0, w: 0.01, h: 0.02 }).m, 2);  // too small to measure
 });
+
+test("a box inside the target and no taller is the target; a taller one in front is someone else", () => {
+  const t = person(0.4, 0.05, 0.2, 0.5);
+  const torso = person(0.42, 0.05, 0.16, 0.46, 0.5);     // upper-body duplicate: low IoU, inside, no taller
+  const front = person(0.38, 0.0, 0.26, 0.7, 0.5);       // someone stepping in front: taller box
+  assert.ok(F.partOfTarget(torso.box, t.box));
+  assert.ok(!F.partOfTarget(front.box, t.box));
+  const r = F.followStep(F.startFollow("person", t.box, 0), { now: 350, dets: [t, torso], detAt: 300, frameAt: 300 });
+  assert.ok(!r.end && r.stop);                            // close target: hold, not "someone else"
+  const r2 = F.followStep(F.startFollow("person", t.box, 0), { now: 350, dets: [t, front], detAt: 300, frameAt: 300 });
+  assert.ok(r2.end && /someone else/.test(r2.end));
+});

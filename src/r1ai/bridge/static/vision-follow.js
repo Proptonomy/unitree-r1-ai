@@ -81,6 +81,16 @@
   }
 
   const isPerson = (label) => label === "person";
+  /**
+   * A second box that is the target itself (a duplicate, or just its upper body) or something behind it: mostly inside
+   * the target's box (or overlapping it a lot) and no taller. A person in FRONT of the target has a taller box, so
+   * it still counts as close.
+   */
+  function partOfTarget(b, t) {
+    const x0 = Math.max(b.x, t.x), y0 = Math.max(b.y, t.y), x1 = Math.min(b.x + b.w, t.x + t.w), y1 = Math.min(b.y + b.h, t.y + t.h);
+    const inside = Math.max(0, x1 - x0) * Math.max(0, y1 - y0) / (b.w * b.h || 1);
+    return (iou(b, t) > 0.5 || inside > 0.7) && b.h <= t.h * 1.1;  // 10%: box jitter between two detections
+  }
   const closeness = (label, box) => (isPerson(label) ? box.h : Math.max(box.w, box.h));
   /** A person close enough that nothing should walk toward them. */
   function personClose(d) { return isPerson(d.label) && d.score >= FOLLOW.MIN_PERSON_SCORE && d.box.h >= FOLLOW.OTHER_PERSON_H; }
@@ -111,7 +121,7 @@
       return { st, cmd: null, stop: false, end: null, why: "looking for the " + st.label };  // the last 0.4 s walk runs out by itself
     }
     for (const d of dets) {
-      if (d !== t && personClose(d) && !(isPerson(st.label) && iou(d.box, t.box) > 0.5)) return finish("someone else is close");
+      if (d !== t && personClose(d) && !partOfTarget(d.box, t.box)) return finish("someone else is close");
     }
     const next = Object.assign({}, st, { box: t.box, lastSeenAt: now });
     const size = closeness(st.label, t.box);
@@ -127,7 +137,7 @@
     return { st: next, cmd: { vx, wz: Math.round(wz * 100) / 100 }, stop: false, end: null, why };
   }
 
-  const api = { FOLLOW, bearingDeg, lookTurnDeg, whereWords, roughDistance, iou, match, personClose, startFollow, followStep };
+  const api = { FOLLOW, bearingDeg, lookTurnDeg, whereWords, roughDistance, iou, partOfTarget, match, personClose, startFollow, followStep };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.R1Follow = api;
 })(typeof self !== "undefined" ? self : this);

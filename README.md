@@ -112,7 +112,7 @@ uv run r1ai poses --dry-run       # watch what it recognises; never sends
 uv run r1ai poses --mirror        # starts paused: space = go live, m = mirror, q = quit
 ```
 
-A pose must be held for 0.8 s, then nothing fires for 8 s while the robot plays it, and the same gesture repeats only after you lower both hands. Details and thresholds: [docs/robot.md](docs/robot.md#webcam-poses---gestures). Thresholds are tuned on synthetic poses, not yet on a real webcam.
+A pose must be held for 0.8 s, then nothing fires for 8 s while the robot plays it, and the same gesture repeats only after you lower both hands. Details and thresholds: [docs/robot.md](docs/robot.md#webcam-poses---gestures). Thresholds are tuned on a real webcam run; not yet tried against the real robot.
 
 ## AI view (Gemini on Vertex)
 

@@ -50,11 +50,11 @@ uv run r1ai poses --camera clip.mov --no-window --dry-run   # a video file, head
 
 | Your pose (in your torso frame, so distance and hips out of view don't matter) | Gesture |
 |---|---|
-| Both wrists above the top of your head, held still | `hands_up` |
-| Right wrist above your head, left hand down, held still (`--mirror`: your **left** hand, as in a mirror) | `right_hand_up` |
-| A raised hand swinging side to side (two swings of ~10 cm+ within 1.5 s) | `wave` |
+| Both wrists above your head (straight arms ~35° up or more), held still | `hands_up` |
+| Right wrist above your head, left hand down, held still (`--mirror`: your **left** hand, as in a mirror). A hand resting on your head doesn't count | `right_hand_up` |
+| A hand at shoulder height or above, forearm up, swinging side to side (two swings of ~10 cm+ within 1.5 s) | `wave` |
 | One arm reaching forward at chest height, fairly straight, other hand down | `shake_hand` |
-| Both hands coming together (or held together) in front of the chest | `clap` |
+| Both hands coming together (or held together) well in front of the chest; crossed arms don't count | `clap` |
 | Both arms spread wide at shoulder height | `hug` |
 
 Not used: `high_five` (it differs from `right_hand_up` / `shake_hand` only by how far forward the hand is,
@@ -65,8 +65,9 @@ gesture nothing fires for 8 s (`--cooldown`, and never before the bridge has ans
 after you lower both hands (neutral) for 0.3 s. The preview shows the recognised pose, the hold bar, the
 cooldown and the bridge's answer: `sent`, `unconfirmed` (sent, but the robot acknowledges some gestures only
 when finished; normal) or `refused` with the reason (e.g. stale state or tilted robot).
-Only the classifier, debounce and sender are tested (synthetic landmarks + the simulator bridge); thresholds
-have not been tuned on a real webcam yet.
+Thresholds were tuned on a guided real-webcam run (2026-10-24, laptop camera, standing ~2 m away): every
+gesture fired on its prompt, and arms down, hand on head, arms crossed, left hand up and touching the chin
+fired nothing. Not yet tried against the real robot.
 
 ## How we connect
 

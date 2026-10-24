@@ -8,13 +8,14 @@ posts the gesture to the bridge. Only POST /api/gesture with a name from the bri
 Poses, all measured in the person's torso frame (x forward, y left, z up, origin between the
 shoulders, lengths in shoulder widths), so they work at any distance and with the hips out of view:
 
-  hands_up       both wrists above the top of the head, held still
+  hands_up       both wrists above the head (a straight arm ~35 degrees up or more), held still
   right_hand_up  the robot's right hand: your right wrist above your head (your left with --mirror),
                  the other hand down, held still. A raised other hand alone does nothing
-  wave           a hand above the shoulders, forearm pointing up, swinging side to side (two
-                 reversals of about 10 cm or more within 1.5 s)
+  wave           a hand at or above shoulder height, forearm pointing up, swinging side to side at
+                 about the same height (two reversals of about 10 cm or more within 1.5 s)
   shake_hand     one arm reaching forward at chest height, fairly straight, the other hand down
-  clap           both hands in front of the chest, coming together (or held together)
+  clap           both hands well in front of the chest, each on its own side, coming together (or
+                 held together). Crossed arms put the wrists on top of each other: not a clap
   hug            both arms spread wide at shoulder height
 
 Not detected on purpose: high_five (it differs from right_hand_up and shake_hand only by how far
@@ -40,12 +41,16 @@ GESTURES = ("hands_up", "right_hand_up", "wave", "shake_hand", "clap", "hug")
 NEUTRAL = "neutral"
 
 # Thresholds in shoulder widths (about 0.35 m on an adult).
-ABOVE_HEAD = 0.5  # wrist this far above the nose (about the top of the head): raised over the head
+ABOVE_HEAD = 0.35  # a straight arm with the wrist this far above the nose: raised over the head
+ABOVE_HEAD_BENT = 0.6  # ...or any arm with the wrist this high (a hand resting on the head stays below)
 DOWN = -0.3  # wrist below the shoulders by this much: not raised
 NEUTRAL_Z = -0.5  # both wrists this far below the shoulders: neutral
 STILL = 0.3  # wrist range over the stillness window, for poses that must be held still
 WAVE_AMPLITUDE = 0.3  # side-to-side swing of the hand (relative to the elbow) that counts as one reversal
-CLAP_TOGETHER = 0.35  # wrist-to-wrist distance for "hands together"
+CLAP_TOGETHER = 0.75  # wrist-to-wrist distance for "hands together" (palms touching: ~0.5, wrists are behind the palms)
+CLAP_FORWARD = 0.65  # both wrists at least this far in front of the shoulders (crossed arms stay closer)
+WAVE_MAX_RISE = 0.6  # a waving hand stays at about the same height (range over the wave window)
+FOREARM_UP = 0.3  # a waving forearm points up at least this much (cosine to vertical); real waves measured 0.5-0.7
 
 
 @dataclass
@@ -104,9 +109,9 @@ def _frame(lm: np.ndarray, vis: np.ndarray, opts: PoseOptions) -> Optional[Tuple
 
 
 def _upright(a: _Arm) -> bool:
-    """Forearm pointing up (within ~50 degrees), as in a wave; an arm held out forward is not."""
+    """Forearm pointing up rather than sideways or down, as in a wave (even a low, forward one)."""
     fore = a.wrist - a.elbow
-    return bool(fore[2] > 0.65 * np.linalg.norm(fore))
+    return bool(fore[2] > FOREARM_UP * np.linalg.norm(fore))
 
 
 def _reversals(ys: Iterable[float], amplitude: float) -> int:
@@ -179,6 +184,9 @@ class PoseClassifier:
         # the hand relative to the elbow, so body sway and shoulder jitter mostly cancel; then a
         # 3-frame average against per-frame landmark noise
         ys = np.array([f[side].wrist[1] - f[side].elbow[1] for f, r in zip(frames, raised) if r])
+        zs = np.array([f[side].wrist[2] for f, r in zip(frames, raised) if r])
+        if np.ptp(zs) > WAVE_MAX_RISE:
+            return False  # the hand is going up or down (raising the arms), not waving at one height
         ys = np.convolve(ys, np.ones(3) / 3, mode="valid")
         return _reversals(ys, WAVE_AMPLITUDE) >= 2
 
@@ -192,7 +200,8 @@ class PoseClassifier:
         both_visible = left.visible and right.visible
 
         def above_head(a: _Arm) -> bool:
-            return a.visible and a.wrist[2] > head + ABOVE_HEAD
+            high = a.wrist[2] - head
+            return a.visible and (high > ABOVE_HEAD_BENT or (high > ABOVE_HEAD and a.straightness > 0.9))
 
         def down(a: _Arm) -> bool:
             # an unseen wrist counts by MediaPipe's guess (hands below the frame at a laptop), but the
@@ -211,8 +220,11 @@ class PoseClassifier:
             abs(a.wrist[1]) > 1.5 and abs(a.wrist[2]) < 0.6 and a.straightness > 0.8 for a in (left, right)
         ):
             return "hug" if self._still("left", now) and self._still("right", now) else None
-        if both_visible and all(a.wrist[0] > 0.25 and -1.2 < a.wrist[2] < 0.4 for a in (left, right)):
-            if float(np.linalg.norm(left.wrist - right.wrist)) < 1.0 and self._clapping(now):
+        in_front = all(a.wrist[0] > CLAP_FORWARD and -1.2 < a.wrist[2] < 0.4 for a in (left, right))
+        # each hand on its own side: with crossed arms the wrists sit on top of each other in the middle
+        own_side = left.wrist[1] > 0.05 and right.wrist[1] < -0.05
+        if both_visible and in_front and own_side:
+            if float(np.linalg.norm(left.wrist - right.wrist)) < 1.2 and self._clapping(now):
                 return "clap"
         for side, other in (("right", "left"), ("left", "right")):
             a, b = arms[side], arms[other]

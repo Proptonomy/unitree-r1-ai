@@ -7,11 +7,13 @@ import numpy as np
 from r1ai.mimic import retarget as rt
 
 
-def human(arms, torso_yaw=0.0, hips_visible=True):
+def human(arms, torso_yaw=0.0, hips_visible=True, wrists=None):
     """Build MediaPipe world landmarks for a person facing the camera.
 
     arms: {"left"/"right": (upper_dir, fore_dir)} in the person's torso frame (x fwd, y left, z up).
     torso_yaw: shoulders turned left relative to the hips, radians.
+    wrists: {"left"/"right": point} puts that wrist at a point in the torso frame (metres from the
+    shoulder midpoint), whatever the forearm length, for poses measured on a real webcam.
     """
     def to_mp(v):  # torso frame -> MediaPipe (x right in image, y down, z away from camera)
         v = np.asarray(v, dtype=float)
@@ -27,6 +29,8 @@ def human(arms, torso_yaw=0.0, hips_visible=True):
         up, fo = arms.get(side, ((0, 0, -1), (0, 0, -1)))
         el = sh + rz @ (0.28 * np.asarray(up) / np.linalg.norm(up))
         wr = el + rz @ (0.25 * np.asarray(fo) / np.linalg.norm(fo))
+        if wrists and side in wrists:
+            wr = neck + rz @ np.asarray(wrists[side], dtype=float)
         idx = (rt.L_SHOULDER, rt.L_ELBOW, rt.L_WRIST) if side == "left" else (rt.R_SHOULDER, rt.R_ELBOW, rt.R_WRIST)
         for i, p in zip(idx, (sh, el, wr)):
             lm[i] = to_mp(p)

@@ -116,13 +116,55 @@ def test_wave(side, freq):
     assert set(labels) <= {"wave", None}
 
 
-def test_arm_held_out_and_swaying_is_not_a_wave():
-    """Seen on a real webcam: an arm reaching forward-out at shoulder height, moving side to side."""
-    def reach(t):
-        a = 0.6 * math.sin(2 * math.pi * 2.0 * t)
-        return {"right": ((0.6, -0.8, -0.2), (math.cos(a), -math.sin(a) - 0.3, 0.5))}
+# Poses measured on a real webcam (2026-10-24, MediaPipe full model in Edge), in shoulder widths
+# converted to metres for a 0.36 m shoulder width.
+SW = 0.36
 
-    assert "wave" not in run(PoseClassifier(), reach, 2.5)
+
+def test_real_low_forward_wave():
+    """A wave with the hand in front at shoulder height, elbow below the shoulder, forearm tilted
+    forward-up (cosine to vertical 0.5-0.7), swinging ~0.35 shoulder widths."""
+    def wave(t):
+        a = 0.5 * math.sin(2 * math.pi * 1.5 * t)
+        return {"left": ((0.7, 0.3, -0.35), (0.75, math.sin(a), 0.6))}
+
+    labels = run(PoseClassifier(), wave, 2.5)
+    assert "wave" in labels and "shake_hand" not in labels
+
+
+def test_raising_both_arms_is_not_a_wave():
+    def sweep(t):
+        a = min(t / 0.8, 1.0) * math.pi  # down -> straight up through the sides in 0.8 s
+        return {s: ((0, k * math.sin(a), -math.cos(a)),) * 2 for s, k in (("left", 1), ("right", -1))}
+
+    assert "wave" not in run(PoseClassifier(), sweep, 1.5)
+
+
+def test_real_palms_together_is_clap():
+    """Palms touching in front of the chest: the wrists stay ~0.5 shoulder widths apart."""
+    wrists = {"left": (0.86 * SW, 0.2 * SW, -0.5 * SW), "right": (0.93 * SW, -0.31 * SW, -0.57 * SW)}
+    labels = run(PoseClassifier(), lambda t: {}, 1.5, wrists=wrists)
+    assert settled(labels) == "clap"
+
+
+def test_real_crossed_arms_are_not_clap():
+    """Crossed arms as MediaPipe sees them: both wrists stacked in the middle, in front of the chest."""
+    wrists = {"left": (0.77 * SW, -0.07 * SW, -0.26 * SW), "right": (0.72 * SW, -0.05 * SW, -0.42 * SW)}
+    labels = run(PoseClassifier(), lambda t: {}, 1.5, wrists=wrists)
+    assert "clap" not in labels
+
+
+def test_real_right_hand_up_diagonal():
+    """Straight arm raised ~40 degrees above horizontal, out to the side and a bit forward:
+    the wrist only ~0.45 shoulder widths above the nose."""
+    assert settled(run(PoseClassifier(), still({"right": ((0.45, -0.62, 0.64),) * 2}), 1.5)) == "right_hand_up"
+
+
+def test_real_hand_on_head_is_not_raised():
+    """Hand resting on top of the head: as high as a diagonal raised arm, but the elbow is bent."""
+    wrists = {"right": (0.48 * SW, -0.54 * SW, 0.88 * SW)}
+    labels = run(PoseClassifier(), lambda t: {"right": ((0.3, -0.9, 0.4), (0, 1, 0))}, 1.5, wrists=wrists)
+    assert set(labels) <= {None, NEUTRAL}
 
 
 def test_raising_a_hand_then_waving_is_a_wave_not_right_hand_up():

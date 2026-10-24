@@ -320,3 +320,36 @@ def test_stream_thread_serves_the_latest_frame_at_once():
         assert f2 is not f1
     finally:
         s.close()
+
+
+def test_a_person_waves_when_the_robot_comes_close_and_looks():
+    lob = sc.load("lobby")
+    lob.people = [p for p in lob.people if p.waves]
+    assert [p.id for p in lob.people] == ["waver"]
+    s, c = sim(scene=lob, start=(-8.0, 0.0, 0.0))  # 3.2 m away, looking at them
+    seen, frames, t_on = [], set(), None
+    for _ in range(int(25 / 0.05)):
+        run(s, c, 0.05)
+        w = s.world()["people"][0]
+        seen.append(w["waving"])
+        if w["waving"]:
+            t_on = t_on if t_on is not None else c.t
+            frames.add(s.people_views()[0].frame)
+    assert t_on is not None and t_on - 100.0 < 6.0  # starts within a few seconds
+    on = sum(seen) * 0.05
+    assert 3.0 <= on <= 4.1  # one wave of 3-4 s, then a 15-25 s pause
+    assert frames == {"wave1", "wave2"}  # the hand swings
+    assert not s.world()["people"][0]["waving"]
+    s2, c2 = sim(scene=lob, start=(-8.0, 0.0, math.pi))  # looking the other way: no wave
+    run(s2, c2, 10.0)
+    assert not any(s2.world()["people"][0]["waving"] for _ in range(1))
+    assert s2._walkers[0].wave_until < 0
+
+
+def test_waving_frames_render_taller_than_the_person_only_by_the_hand():
+    from r1ai.simworld import people
+
+    down, up = people.sprite("p07", "front"), people.sprite("p07", "wave1")
+    assert 1.0 <= up.height_scale < 1.25 and down.height_scale == 1.0
+    drawn = people.draw_person(dict(people.LOOKS["p07"], _frame="wave1"), "wave1")
+    assert drawn.size[1] > 0  # the fallback draws a raised arm too

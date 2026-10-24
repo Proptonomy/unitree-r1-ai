@@ -5,6 +5,7 @@
     uv run python scripts/sim_validate.py --out /tmp/simval --jev --gemini  # + Jev and Gemini (~$0.03 in total)
     uv run python scripts/sim_validate.py --out /tmp/simval --real a.jpg:1.0 b.jpg:none ...
     uv run python scripts/sim_validate.py --out /tmp/simval --outdoor --jev --gemini   # the plaza: people and a dog
+    uv run python scripts/sim_validate.py --out /tmp/simval --waves    # MediaPipe pose on the waving people (free)
 
 Sim cases are deterministic: one generated person straight ahead at 1, 2 and 4 m (two looks), nobody,
 and two views of the full lobby. Real frames are labelled by hand (`path:distance_m`, or `none`).
@@ -147,6 +148,37 @@ def exposure_trace(out: Path) -> List[Tuple[float, float, float]]:
     return rows
 
 
+def wave_check(out: Path) -> List[Dict[str, Any]]:
+    """MediaPipe Pose (full model, as `r1ai poses` uses) on sim frames of the waving lobby person, arm down and
+    in both wave frames, at several distances: is the right wrist above the right shoulder (and the nose)?"""
+    import mediapipe as mp
+    from mediapipe.tasks.python import BaseOptions, vision
+
+    from r1ai.mimic.run import model_path
+
+    lm = vision.PoseLandmarker.create_from_options(vision.PoseLandmarkerOptions(
+        base_options=BaseOptions(model_asset_path=str(model_path("full"))), running_mode=vision.RunningMode.IMAGE, num_poses=2))
+    rows = []
+    for look, scene_name, start in (("p07", "lobby", (-7.0, 1.0, 0.0)), ("o05", "venue", (2.0, 15.0, 0.0))):
+        v = sc.load(scene_name)
+        v.people, v.animals = [], []
+        for d in (1.5, 2.0, 3.0, 4.0):
+            for frame in (None, "wave1", "wave2"):
+                p = rd.PersonView(look, start[0] + d, start[1], math.pi, sc.look_height(look), frame)
+                rgb = render_frame(v, start, [p])
+                if frame and d == 3.0:
+                    Image.fromarray(rgb).save(out / ("wave_%s_%s_%.0fm.jpg" % (look, frame, d)), quality=88)
+                res = lm.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(rgb)))
+                row = {"look": look, "dist_m": d, "frame": frame or "arm down", "pose": bool(res.pose_landmarks)}
+                if res.pose_landmarks:
+                    k = res.pose_landmarks[0]
+                    row.update(wrist_above_shoulder=k[16].y < k[12].y, wrist_above_nose=k[16].y < k[0].y,
+                               wrist_vis=round(k[16].visibility, 2), dy_shoulder=round(k[12].y - k[16].y, 3))
+                rows.append(row)
+                print(row, flush=True)
+    return rows
+
+
 def coco(rgb: np.ndarray) -> Tuple[int, float]:
     import mediapipe as mp
     from mediapipe.tasks.python import BaseOptions, vision
@@ -211,9 +243,17 @@ def main() -> None:
     ap.add_argument("--real", nargs="*", default=[], help="real frames as path:distance_m (or path:none, path:crowd)")
     ap.add_argument("--no-sim", action="store_true")
     ap.add_argument("--outdoor", action="store_true", help="the plaza cases (people, a dog) and the exposure trace through the door")
+    ap.add_argument("--waves", action="store_true", help="only: MediaPipe pose on the waving people")
     args = ap.parse_args()
     out = Path(args.out)
     out.mkdir(parents=True, exist_ok=True)
+    if args.waves:
+        rows = wave_check(out)
+        print("\n| look | distance | frame | pose found | right wrist above shoulder | above nose |\n|---|---|---|---|---|---|")
+        for r in rows:
+            print("| %s | %.1f m | %s | %s | %s | %s |" % (r["look"], r["dist_m"], r["frame"], r["pose"],
+                                                       r.get("wrist_above_shoulder", "-"), r.get("wrist_above_nose", "-")))
+        return
     if args.outdoor:
         trace = exposure_trace(out)
         g0, g1 = trace[0][2], trace[-1][2]

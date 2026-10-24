@@ -107,6 +107,20 @@ class _Walker:
     facing: float
     leg: int = 0
     pause_until: float = 0.0
+    wave_from: float = -1.0  # waving between wave_from and wave_until
+    wave_until: float = -1.0
+    next_wave: float = 0.0
+    base_facing: float = 0.0
+
+    def waving(self, now: float) -> bool:
+        return self.wave_from <= now < self.wave_until
+
+
+WAVE_NEAR_M = 4.0  # a person waves when the robot is this close ...
+WAVE_SEEN_DEG = 50.0  # ... and has them within this angle of its heading
+WAVE_S = (3.0, 4.0)
+WAVE_PAUSE_S = (15.0, 25.0)
+WAVE_HZ = 2.0  # one swing out and back per 1/WAVE_HZ seconds
 
 
 @dataclass
@@ -163,7 +177,8 @@ class R1AirSim(Backend):
         self.soc = float(profile.battery_start_pct if battery_pct is None else battery_pct)
         self._imu_bias = 0.0
         self._gesture: Optional[Tuple[str, float, float]] = None  # name, t0, duration
-        self._walkers = [_Walker(p, p.pos[0], p.pos[1], p.facing) for p in self.scene.people]
+        self._walkers = [_Walker(p, p.pos[0], p.pos[1], p.facing, base_facing=p.facing,
+                                 next_wave=now + float(self.rng.uniform(1.0, 4.0))) for p in self.scene.people]
         by_id = {w.p.id: w for w in self._walkers}
         self._dogs = [_Dog(a, by_id[a.holder], by_id[a.holder].x + 0.9 * math.cos(by_id[a.holder].facing),
                            by_id[a.holder].y + 0.9 * math.sin(by_id[a.holder].facing), by_id[a.holder].facing)
@@ -257,8 +272,30 @@ class R1AirSim(Backend):
         wz *= (pr.turn_gain_left if wz > 0 else pr.turn_gain_right) * self._noise["turn"]
         return (vx, vy, wz)
 
+    def _wave(self, w: _Walker, now: float) -> None:
+        """A friendly person waves at the robot when it comes close and looks at them, then not again for a while."""
+        if w.waving(now):
+            w.facing = math.atan2(self.y - w.y, self.x - w.x)  # turned to the robot while waving
+            return
+        if w.wave_until > 0 and now >= w.wave_until:
+            w.facing, w.wave_until = w.base_facing, -1.0
+        if now < w.next_wave:
+            return
+        dx, dy = w.x - self.x, w.y - self.y
+        if math.hypot(dx, dy) > WAVE_NEAR_M:
+            return
+        off = (math.atan2(dy, dx) - self.heading + math.pi) % (2 * math.pi) - math.pi
+        if abs(off) > math.radians(WAVE_SEEN_DEG):
+            return
+        w.wave_from = now
+        w.wave_until = now + float(self.rng.uniform(*WAVE_S))
+        w.next_wave = w.wave_until + float(self.rng.uniform(*WAVE_PAUSE_S))
+        w.facing = math.atan2(self.y - w.y, self.x - w.x)
+
     def _move_people(self, dt: float, now: float) -> None:
         for w in self._walkers:
+            if w.p.waves:
+                self._wave(w, now)
             path = w.p.path
             if len(path) < 2 or now < w.pause_until:
                 continue
@@ -467,8 +504,15 @@ class R1AirSim(Backend):
             return out
 
     def people_views(self) -> List[rd.PersonView]:
+        now = self.clock()
         with self._lock:
-            return [rd.PersonView(w.p.look, w.x, w.y, w.facing, w.p.height) for w in self._walkers]
+            out = []
+            for w in self._walkers:
+                frame = None
+                if w.waving(now):  # the hand swings out and back: two frames, WAVE_HZ cycles a second
+                    frame = "wave1" if int((now - w.wave_from) * WAVE_HZ * 2) % 2 == 0 else "wave2"
+                out.append(rd.PersonView(w.p.look, w.x, w.y, w.facing, w.p.height, frame))
+            return out
 
     def video_frame(self, width: int = 0, height: int = 0) -> np.ndarray:
         """The latest frame of the camera stream, showing the world ~150 ms ago. Always 1280x720 (like the robot).
@@ -534,7 +578,7 @@ class R1AirSim(Backend):
         w = self.scene.world()
         with self._lock:
             w["people"] = [{"id": k.p.id, "pos": [round(k.x, 2), round(k.y, 2)], "facing_deg": round(math.degrees(k.facing)),
-                            "walking": len(k.p.path) > 1} for k in self._walkers]
+                            "walking": len(k.p.path) > 1, "waving": k.waving(self.clock())} for k in self._walkers]
             w["animals"] = [{"id": g.a.id, "kind": g.a.kind, "pos": [round(g.x, 2), round(g.y, 2)], "facing_deg": round(math.degrees(g.facing)),
                              "radius": DOG_RADIUS, "holder": g.a.holder, "leash_m": g.a.leash} for g in self._dogs]
         return w

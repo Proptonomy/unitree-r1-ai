@@ -91,8 +91,9 @@ ANIMALS: Dict[str, Dict[str, object]] = {
 class Sprite:
     """RGBA float image (premultiplied-free, 0..1) and its mip levels; height_m is head-to-sole."""
 
-    def __init__(self, rgba: np.ndarray, height_m: float) -> None:
+    def __init__(self, rgba: np.ndarray, height_m: float, height_scale: float = 1.0) -> None:
         self.height_m = height_m
+        self.height_scale = height_scale  # sprite box height / person height (a raised hand reaches above the head)
         self.aspect = rgba.shape[1] / rgba.shape[0]
         self.levels: List[np.ndarray] = [rgba]
         while self.levels[-1].shape[0] > 48:
@@ -105,10 +106,9 @@ class Sprite:
         return self.height_m * self.aspect
 
 
-def _to_sprite(im: Image.Image, height_m: float) -> Sprite:
-    rgba = np.asarray(im.convert("RGBA"), np.float32) / 255.0
-    rgba[..., :3] = rgba[..., :3] ** 1.0  # sprites are stored display-referred like the textures
-    return Sprite(rgba, height_m)
+def _to_sprite(im: Image.Image, height_m: float, height_scale: float = 1.0) -> Sprite:
+    rgba = np.asarray(im.convert("RGBA"), np.float32) / 255.0  # display-referred, like the textures
+    return Sprite(rgba, height_m, height_scale)
 
 
 @functools.lru_cache(maxsize=None)
@@ -120,9 +120,17 @@ def sprite(look: str, view: str) -> Sprite:
     p = CACHE / ("%s_%s.png" % (look, view))
     if not p.exists() and view == "side":
         p = CACHE / ("%s_front.png" % look)
+    if view.startswith("wave") and p.exists() and not (CACHE / ("%s_front.png" % look)).exists():
+        p = CACHE / "missing"  # a generated wave next to a drawn body would look odd: draw both
     if p.exists():
-        return _to_sprite(Image.open(p), h)
-    return _to_sprite(draw_person(info, view), h)
+        scale = 1.0
+        meta = p.with_suffix(".json")
+        if meta.exists():
+            import json
+
+            scale = float(json.loads(meta.read_text()).get("height_ratio", 1.0))
+        return _to_sprite(Image.open(p), h, scale)
+    return _to_sprite(draw_person(dict(info, _frame=view), view), h)
 
 
 def have_generated() -> bool:
@@ -158,6 +166,9 @@ def draw_person(info: Dict[str, object], view: str = "front", px_per_m: float = 
     d = ImageDraw.Draw(im)
     skin, hair, top, shirt = info["skin"], info["hair"], info["top"], info["shirt"]
     bottom, shoes = info["bottom"], info["shoes"]
+    wave = view.startswith("wave")
+    if wave:
+        view = "front"
     side = view == "side"
     back = view == "back"
     sw = u * (0.55 if side else 1.0)  # half shoulder width
@@ -194,6 +205,15 @@ def draw_person(info: Dict[str, object], view: str = "front", px_per_m: float = 
     arm_w = u * 0.34
     hand_y = y_crotch + u * 0.15
     arm_xs = [cx - u * 0.05] if side else [cx - sw - arm_w * 0.15, cx + sw + arm_w * 0.15 - arm_w]
+    if wave:  # the right arm (image left) raised beside the head, forearm swinging out (wave1) or in (wave2)
+        sx0 = cx - sw - arm_w * 0.15
+        lean = -0.35 if info.get("_frame") == "wave1" else 0.0
+        ex, ey = sx0 - u * 0.35, y_sh - u * 0.2
+        hx, hy = ex + lean * u + u * 0.15, y_sh - u * 1.45
+        d.line([(sx0 + arm_w / 2, y_sh + u * 0.1), (ex, ey)], fill=_c(top, 0.92), width=int(arm_w))
+        d.line([(ex, ey), (hx, hy + u * 0.25)], fill=_c(top, 0.92), width=int(arm_w * 0.9))
+        d.ellipse([hx - arm_w * 0.5, hy - u * 0.05, hx + arm_w * 0.5, hy + u * 0.35], fill=_c(skin, 0.95))
+        arm_xs = arm_xs[1:]
     for ax in arm_xs:
         x0 = ax if not side else ax - arm_w / 2
         d.polygon([(x0, y_sh + u * 0.05), (x0 + arm_w, y_sh + u * 0.05), (x0 + arm_w * 0.9, hand_y - u * 0.3), (x0 + arm_w * 0.1, hand_y - u * 0.3)],

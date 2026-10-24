@@ -111,6 +111,7 @@ class Person:
     path: List[Tuple[float, float]] = field(default_factory=list)  # walking loop; empty = standing
     speed: float = 0.7
     pause_s: float = 2.0
+    waves: bool = False  # waves now and then when the robot comes close and looks at them
 
 
 @dataclass
@@ -343,7 +344,7 @@ def load(source: Union[str, Path, Dict[str, Any], None] = None) -> Scene:
         look = p.get("look", "p%02d" % (i % 12 + 1))
         people.append(Person(p.get("id", "p%d" % i), look, pos,  # type: ignore[arg-type]
                              math.radians(p.get("facing_deg", 0.0)), p.get("height", look_height(look)), path,  # type: ignore[arg-type]
-                             p.get("speed", 0.7), p.get("pause_s", 2.0)))
+                             p.get("speed", 0.7), p.get("pause_s", 2.0), bool(p.get("waves", False))))
     st = d.get("robot_start", {"x": 0.0, "y": 0.0, "heading_deg": 0.0})
     walls = _walls(d["walls"])
     doors = [w for w in walls if w.mat in ("glass_door", "dark_door", "door_frame")]

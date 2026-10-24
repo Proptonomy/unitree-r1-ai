@@ -82,6 +82,7 @@ class PersonView:
     y: float
     facing: float
     height: float
+    frame: Optional[str] = None  # a pose frame shown instead of the front view, e.g. "wave1"
 
 
 @dataclass
@@ -728,8 +729,10 @@ class Renderer:
             return
         to_cam = math.atan2(-vy, -vx)
         view, mirror = people_mod.pick_view(p.facing, to_cam)
+        if getattr(p, "frame", None) and view == "front":
+            view = p.frame
         spr = people_mod.sprite(p.look, view)
-        Hm = p.height
+        Hm = p.height * spr.height_scale
         Wm = Hm * spr.aspect
         nx, ny = -vx / dist, -vy / dist  # plane normal, toward the camera
         ax, ay = -ny, nx  # the camera's right along the plane

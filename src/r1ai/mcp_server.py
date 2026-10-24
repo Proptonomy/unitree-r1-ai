@@ -10,6 +10,7 @@ bridge's limits apply to everything the AI does. Configure with:
 
 from __future__ import annotations
 
+import logging
 import math
 import os
 import time
@@ -40,6 +41,8 @@ A human operator is standing by with the emergency stop.
 BRIDGE = os.environ.get("R1AI_BRIDGE_URL", "http://127.0.0.1:8765").rstrip("/")
 TOKEN = os.environ.get("R1AI_TOKEN")
 ALLOW_MODES = os.environ.get("R1AI_ALLOW_MODES") == "1"
+
+logging.getLogger("httpx").setLevel(logging.WARNING)  # one INFO line per bridge call is noise on stderr
 
 mcp = MCPServer("unitree-r1", instructions=INSTRUCTIONS)
 _http = httpx.Client(base_url=BRIDGE, headers={"X-R1-Token": TOKEN} if TOKEN else {}, timeout=10.0)
@@ -174,7 +177,9 @@ def gesture(name: str) -> str:
     allowed = [g for g in _call("GET", "/api/state").get("gestures", ["wave", "shake_hand"]) if g not in _NOT_FOR_AI]
     if name not in allowed:
         raise RuntimeError("gesture must be one of %s" % ", ".join(allowed))
-    _call("POST", "/api/gesture", json={"name": name})
+    res = _call("POST", "/api/gesture", json={"name": name})
+    if res.get("confirmed") is False:
+        return "sent %s (the robot hasn't confirmed yet; some gestures confirm only when finished)" % name
     return "started %s" % name
 
 

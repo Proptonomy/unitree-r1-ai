@@ -157,10 +157,12 @@ def test_a_hanging_request_is_a_failure_not_a_hang(be, monkeypatch):
 
     b, conn = be
     monkeypatch.setattr(w, "REQUEST_TIMEOUT", 0.2)
+    monkeypatch.setattr(w, "GESTURE_TIMEOUT", 0.3)
     conn.datachannel.pub_sub.hang = True
     t = time.monotonic()
-    assert b.gesture("wave") != 0
-    assert time.monotonic() - t < 1.5
+    assert b.gesture("wave") == w.UNCONFIRMED  # sent but not acknowledged: not reported as success or refusal
+    assert b.set_mode("stance") == -1  # other requests: a timeout is a failure
+    assert time.monotonic() - t < 2.5
 
 
 def test_bridge_over_webrtc(be):

@@ -22,6 +22,7 @@ never faster) until they are calibrated against the IMU.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import logging
 import os
 import threading
@@ -35,6 +36,9 @@ from ..joints import IDL_INDEX
 from .base import Backend
 
 REQUEST_TIMEOUT = 2.0  # s for any request/response over the data channel
+# Some gestures (wave) are only acknowledged once they have finished playing.
+GESTURE_TIMEOUT = 8.0
+UNCONFIRMED = -2  # the request went out but the robot didn't answer in time; it may well be playing
 
 # Joystick calibration, measured on our R1 AIR over Wi-Fi on 2026-10-24 (env overrides for re-tuning):
 # - turning: rx 0.3 for 2.0 s turned 68 deg against 69 planned, so full stick is about 2.0 rad/s;
@@ -188,18 +192,21 @@ class UnitreeR1WebRTC(Backend):
         except Exception:
             return  # the track ends when the connection closes; frames just go stale
 
-    async def _request(self, topic: str, api_id: int, parameter: Dict[str, Any]) -> int:
+    async def _request(self, topic: str, api_id: int, parameter: Dict[str, Any], timeout: Optional[float] = None) -> int:
         resp = await asyncio.wait_for(
             self._conn.datachannel.pub_sub.publish_request_new(topic, {"api_id": api_id, "parameter": parameter}),
-            REQUEST_TIMEOUT,
+            timeout or REQUEST_TIMEOUT,
         )
         return int(((resp or {}).get("data", {}).get("header", {}).get("status", {}) or {}).get("code", -1))
 
-    def _call(self, topic_key: str, api_key: str, parameter: Dict[str, Any]) -> int:
+    def _call(self, topic_key: str, api_key: str, parameter: Dict[str, Any], timeout: Optional[float] = None, timeout_code: int = -1) -> int:
+        t = timeout or REQUEST_TIMEOUT
         try:
-            return self._run(self._request(self._topic[topic_key], self._api[api_key], parameter))
+            return self._run(self._request(self._topic[topic_key], self._api[api_key], parameter, t), timeout=t)
+        except (asyncio.TimeoutError, TimeoutError, concurrent.futures.TimeoutError):
+            return timeout_code
         except Exception:
-            return -1  # timeout or closed channel: reported as a failure, never as success
+            return -1  # closed channel or similar: reported as a failure, never as success
 
     # -- Backend ---------------------------------------------------------------
     # -- walking: emulate the remote's sticks -----------------------------------
@@ -274,8 +281,10 @@ class UnitreeR1WebRTC(Backend):
     def gesture(self, name: str) -> int:
         if name not in GESTURE_ACTIONS or GESTURE_ACTIONS[name] not in self._actions:
             raise ValueError("unknown gesture %r" % name)
-        code = self._call("ARM_REQUEST", "SET_ARM_TASK", {"data": self._actions[GESTURE_ACTIONS[name]]})
-        if code == 0 and name in HOLD_GESTURES:
+        code = self._call(
+            "ARM_REQUEST", "SET_ARM_TASK", {"data": self._actions[GESTURE_ACTIONS[name]]}, timeout=GESTURE_TIMEOUT, timeout_code=UNCONFIRMED
+        )
+        if code in (0, UNCONFIRMED) and name in HOLD_GESTURES:
             # poses like a handshake stay until released; give them back after a few seconds
             t = threading.Timer(HOLD_S, lambda: self._call("ARM_REQUEST", "SET_ARM_TASK", {"data": self._actions["Release"]}))
             t.daemon = True

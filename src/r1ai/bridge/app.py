@@ -241,10 +241,14 @@ def create_app(
             if stops[0] != stop_seen:
                 raise HTTPException(409, "dropped: a stop arrived while this gesture was waiting")
             check_can_move(backend.state(), "gesture")
-            code = backend.gesture(req.name)
+        # Not under cmd_lock: some gestures are only acknowledged after they finish, and a STOP
+        # must never wait behind that.
+        code = backend.gesture(req.name)
+        if code == -2:
+            return {"code": code, "confirmed": False, "note": "sent; the robot hasn't confirmed yet (some gestures confirm only when finished)"}
         if code != 0:
             raise HTTPException(409, "robot refused the gesture (code %s)" % code)
-        return {"code": code}
+        return {"code": code, "confirmed": True}
 
     # -- JSON command sequences -------------------------------------------------
     def seq_move(vals: Dict[str, float]) -> float:

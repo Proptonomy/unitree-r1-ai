@@ -221,3 +221,23 @@ def test_scene_analysis_endpoints(sim):
     assert fa.modes == ["manual", "auto"]
     # analysis never moves the robot
     assert not sim.state()["moving"]
+
+
+def test_slow_gesture_never_delays_a_stop(sim, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(sim, "gesture", lambda name: (time.sleep(1.5), 0)[1])
+    c = client(sim)
+    t = threading.Thread(target=c.post, args=("/api/gesture",), kwargs={"json": {"name": "wave"}})
+    t.start()
+    time.sleep(0.2)
+    t0 = time.time()
+    assert c.post("/api/stop").status_code == 200
+    assert time.time() - t0 < 0.5
+    t.join()
+
+
+def test_unconfirmed_gesture_is_reported_as_such(sim, monkeypatch):
+    monkeypatch.setattr(sim, "gesture", lambda name: -2)
+    r = client(sim).post("/api/gesture", json={"name": "wave"})
+    assert r.status_code == 200 and r.json()["confirmed"] is False

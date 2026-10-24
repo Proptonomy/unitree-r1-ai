@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "unitree-r1": {
+      "command": "uv",
+      "args": ["run", "--extra", "mcp", "r1ai", "mcp"],
+      "env": {
+        "R1AI_BRIDGE_URL": "${R1AI_BRIDGE_URL:-http://127.0.0.1:8765}",
+        "R1AI_TOKEN": "${R1AI_TOKEN:-}"
+      }
+    }
+  }
+}

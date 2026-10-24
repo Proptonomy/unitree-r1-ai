@@ -1,0 +1,33 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "r1ai"
+version = "0.1.0"
+description = "Drive a Unitree R1 humanoid from a laptop, from Claude Code / Codex (MCP), or by copying a person's pose from a webcam."
+readme = "README.md"
+# The bridge runs on the robot's Jetson, which may still be on Ubuntu 20.04 / Python 3.8.
+requires-python = ">=3.8"
+dependencies = [
+    "numpy>=1.21",
+    "pillow>=9",
+    "fastapi>=0.95",
+    "uvicorn>=0.20",
+    "httpx>=0.24",
+]
+
+[project.optional-dependencies]
+camera = ["opencv-python-headless>=4.5"]
+mcp = ["mcp>=1.2; python_version >= '3.10'"]
+mimic = ["mediapipe>=0.10.14; python_version >= '3.9'", "opencv-python>=4.8"]
+dev = ["pytest>=7"]
+
+[project.scripts]
+r1ai = "r1ai.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/r1ai"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

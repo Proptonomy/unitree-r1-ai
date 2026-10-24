@@ -1,0 +1,97 @@
+"""r1ai command line: `r1ai bridge`, `r1ai mcp`, `r1ai mimic`."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import sys
+from typing import List, Optional
+
+
+def _bridge(args: argparse.Namespace) -> None:
+    import uvicorn
+
+    from .bridge.app import create_app
+    from .camera import open_camera
+    from .safety import Limits
+
+    if args.backend == "sim":
+        from .backends.sim import SimRobot
+
+        backend = SimRobot()
+    else:
+        if not args.iface:
+            sys.exit("--backend unitree needs --iface (the network interface on 192.168.123.x, e.g. eth0)")
+        from .backends.unitree import UnitreeR1
+
+        backend = UnitreeR1(args.iface)
+
+    camera_spec = args.camera or ("sim" if args.backend == "sim" else "none")
+    camera = open_camera(camera_spec, backend, split=args.camera_split)
+    limits = Limits(max_vx=args.max_vx, max_vy=args.max_vy, max_wz=args.max_wz, max_duration=args.max_duration)
+    token = args.token or os.environ.get("R1AI_TOKEN")
+    if args.host not in ("127.0.0.1", "localhost") and not token:
+        print("WARNING: the bridge listens on %s without a token; anyone on this network can move the robot." % args.host)
+    app = create_app(backend, camera, limits, token=token, allow_modes=args.allow_modes)
+    print("r1ai bridge: backend=%s camera=%s  ->  http://%s:%d/" % (args.backend, camera_spec, args.host, args.port))
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+
+
+def _mcp(args: argparse.Namespace) -> None:
+    if args.bridge:
+        os.environ["R1AI_BRIDGE_URL"] = args.bridge
+    if sys.version_info < (3, 10):
+        sys.exit("the MCP server needs Python 3.10+ (run it on the laptop, not the robot)")
+    from .mcp_server import main
+
+    main()
+
+
+def _mimic(args: argparse.Namespace) -> None:
+    from .mimic.run import main
+
+    main(args)
+
+
+def main(argv: Optional[List[str]] = None) -> None:
+    p = argparse.ArgumentParser(prog="r1ai", description=__doc__)
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    b = sub.add_parser("bridge", help="run the HTTP bridge next to the robot (or the simulator)")
+    b.add_argument("--backend", choices=["sim", "unitree"], default="sim")
+    b.add_argument("--iface", help="network interface on the robot network, e.g. eth0 (unitree backend)")
+    b.add_argument("--camera", help="'sim', 'none', a device index, /dev/videoN or a GStreamer pipeline (default: sim for sim, none otherwise)")
+    b.add_argument("--camera-split", choices=["none", "left", "right"], default="none", help="keep one eye of a side-by-side stereo frame")
+    b.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to reach the bridge from another machine")
+    b.add_argument("--port", type=int, default=8765)
+    b.add_argument("--token", help="require this token (X-R1-Token header or ?token=); also R1AI_TOKEN")
+    b.add_argument("--allow-modes", action="store_true", help="allow stand/sit/damp mode changes over HTTP")
+    b.add_argument("--max-vx", type=float, default=0.3)
+    b.add_argument("--max-vy", type=float, default=0.2)
+    b.add_argument("--max-wz", type=float, default=0.6)
+    b.add_argument("--max-duration", type=float, default=2.0)
+    b.set_defaults(func=_bridge)
+
+    m = sub.add_parser("mcp", help="MCP server (stdio) for Claude Code / Codex")
+    m.add_argument("--bridge", help="bridge URL (default R1AI_BRIDGE_URL or http://127.0.0.1:8765)")
+    m.set_defaults(func=_mcp)
+
+    w = sub.add_parser("mimic", help="copy your arm (and waist/head) movements from a webcam")
+    w.add_argument("--bridge", default=os.environ.get("R1AI_BRIDGE_URL", "http://127.0.0.1:8765"))
+    w.add_argument("--token", default=os.environ.get("R1AI_TOKEN"))
+    w.add_argument("--camera", default="0", help="webcam index or a video file")
+    w.add_argument("--mirror", action="store_true", help="mirror image: your right arm moves the robot's left arm")
+    w.add_argument("--no-waist", action="store_true", help="do not turn the waist")
+    w.add_argument("--head", action="store_true", help="also copy head yaw/pitch (noisier)")
+    w.add_argument("--rate", type=float, default=30.0, help="max targets per second sent to the bridge")
+    w.add_argument("--dry-run", action="store_true", help="do not send anything; just show the tracking")
+    w.add_argument("--live", action="store_true", help="start sending immediately instead of paused")
+    w.add_argument("--model", choices=["lite", "full", "heavy"], default="full", help="MediaPipe pose model size")
+    w.set_defaults(func=_mimic)
+
+    args = p.parse_args(argv)
+    args.func(args)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,161 @@
+"""MCP server that lets Claude Code or Codex see through the R1's camera and move it.
+
+It runs on the laptop (stdio) and only talks to the bridge over HTTP, so the
+bridge's limits apply to everything the AI does. Configure with:
+
+  R1AI_BRIDGE_URL     default http://127.0.0.1:8765
+  R1AI_TOKEN          bridge token, if the bridge was started with one
+  R1AI_ALLOW_MODES=1  also expose set_mode (stand up / sit down / damp). Off by default.
+"""
+
+from __future__ import annotations
+
+import math
+import os
+import time
+from typing import Any, Dict, List
+
+import httpx
+
+try:  # mcp >= 2
+    from mcp.server.mcpserver import Image, MCPServer
+except ImportError:  # mcp 1.x
+    from mcp.server.fastmcp import FastMCP as MCPServer  # type: ignore[no-redef]
+    from mcp.server.fastmcp import Image  # type: ignore[no-redef]
+
+INSTRUCTIONS = """\
+You control a real Unitree R1 humanoid robot (about 1.2 m tall) through its head camera.
+Frame: forward is where the robot's body faces, left is positive, turning left is positive.
+
+How to work:
+- Call `look` first. Every movement tool returns a fresh camera image afterwards, so you see the result of each step.
+- Move in small steps (<= 0.5 m, <= 45 degrees) and look again. The bridge caps speed and caps each command at a few
+  seconds, so a large request moves only part of the way; the reply says what was actually executed.
+- Movement is open loop (no odometry): distances are approximate. Re-check with the camera instead of trusting them.
+- If anything looks wrong (a person or obstacle close in front, stairs, a drop, the image tilted), call `stop` and tell the user.
+- Prefer `look_direction` (turn only the head) to scan before turning the whole body.
+A human operator is standing by with the emergency stop.
+"""
+
+BRIDGE = os.environ.get("R1AI_BRIDGE_URL", "http://127.0.0.1:8765").rstrip("/")
+TOKEN = os.environ.get("R1AI_TOKEN")
+ALLOW_MODES = os.environ.get("R1AI_ALLOW_MODES") == "1"
+
+mcp = MCPServer("unitree-r1", instructions=INSTRUCTIONS)
+_http = httpx.Client(base_url=BRIDGE, headers={"X-R1-Token": TOKEN} if TOKEN else {}, timeout=10.0)
+
+
+def _call(method: str, path: str, **kw: Any) -> Dict[str, Any]:
+    try:
+        r = _http.request(method, path, **kw)
+    except httpx.HTTPError as e:
+        raise RuntimeError("cannot reach the robot bridge at %s: %s" % (BRIDGE, e))
+    if r.status_code >= 400:
+        try:
+            detail = r.json().get("detail", r.text)
+        except ValueError:
+            detail = r.text
+        raise RuntimeError("bridge refused (%s): %s" % (r.status_code, detail))
+    return r.json()
+
+
+def _frame(width: int) -> Image:
+    r = _http.get("/api/frame.jpg", params={"width": width, "quality": 80})
+    if r.status_code != 200:
+        raise RuntimeError("no camera frame (%s): %s" % (r.status_code, r.text[:200]))
+    return Image(data=r.content, format="jpeg")
+
+
+def _summary() -> str:
+    s = _call("GET", "/api/state")
+    robot = s["robot"]
+    parts = ["mode=%s" % robot.get("mode")]
+    if s.get("fallen"):
+        parts.append("WARNING: robot looks tipped over")
+    if robot.get("bumped"):
+        parts.append("bumped into something")
+    if "pose" in robot:  # simulator only
+        p = robot["pose"]
+        parts.append("sim pose x=%.2f y=%.2f heading=%.0f deg" % (p["x"], p["y"], p["heading_deg"]))
+    return ", ".join(parts)
+
+
+@mcp.tool(structured_output=False)
+def look(width: int = 640) -> List[Any]:
+    """Get the current head-camera image and a one-line robot status."""
+    return [_summary(), _frame(max(160, min(width, 1280)))]
+
+
+@mcp.tool(structured_output=False)
+def move(forward_m: float = 0.0, left_m: float = 0.0, turn_deg: float = 0.0) -> List[Any]:
+    """Walk relative to the current pose, then return a fresh camera image.
+
+    forward_m: metres forward (negative = backward). left_m: metres sideways to the left (negative = right).
+    turn_deg: degrees to turn left (negative = right). All three can be combined in one command.
+    The bridge caps speed and duration; the reply says what was actually executed.
+    """
+    res = _call("POST", "/api/move", json={"forward_m": forward_m, "left_m": left_m, "turn_deg": turn_deg})
+    duration = float(res.get("duration", 0.0))
+    time.sleep(duration + 0.4)  # let the step finish and the camera settle
+    if duration == 0.0:
+        text = "nothing to do"
+    else:
+        p = res["planned"]
+        text = "executed ~forward %.2f m, left %.2f m, turn %.0f deg in %.1f s" % (p["forward_m"], p["left_m"], p["turn_deg"], duration)
+        if res.get("shortened"):
+            text += " (shortened: request was larger than one command allows; repeat to go further)"
+    return [text + ". " + _summary(), _frame(640)]
+
+
+@mcp.tool(structured_output=False)
+def look_direction(yaw_deg: float = 0.0, pitch_deg: float = 0.0) -> List[Any]:
+    """Turn only the head and return the image. yaw_deg: left positive (about +-65 max). pitch_deg: down positive (about +-28 max).
+
+    The head returns to the robot's control a few seconds later.
+    """
+    res = _call("POST", "/api/head", json={"yaw_deg": yaw_deg, "pitch_deg": pitch_deg, "hold_s": 3.0})
+    applied = res["applied"]
+    time.sleep(0.4 + max(abs(math.radians(applied.get("head_yaw", 0.0))), abs(math.radians(applied.get("head_pitch", 0.0)))) / 1.5)
+    return ["head at yaw %.0f deg, pitch %.0f deg" % (applied.get("head_yaw", 0.0), applied.get("head_pitch", 0.0)), _frame(640)]
+
+
+@mcp.tool()
+def stop() -> str:
+    """Stop walking immediately."""
+    _call("POST", "/api/stop")
+    return "stopped"
+
+
+@mcp.tool()
+def gesture(name: str) -> str:
+    """Play a built-in arm gesture: 'wave', 'wave_and_turn' or 'shake_hand'."""
+    _call("POST", "/api/gesture", json={"name": name})
+    return "started %s" % name
+
+
+@mcp.tool()
+def get_state() -> Dict[str, Any]:
+    """Full robot state from the bridge: mode, body orientation, joint angles, arm control, limits."""
+    s = _call("GET", "/api/state")
+    s.pop("keypoints", None)
+    return s
+
+
+if ALLOW_MODES:
+
+    @mcp.tool()
+    def set_mode(name: str) -> str:
+        """Change the robot's high-level mode: 'stance', 'locomotion', 'damp', 'lie_to_stand', 'stand_to_lie'.
+
+        Only with explicit permission from the user each time. 'locomotion' needs the robot standing in stance.
+        """
+        _call("POST", "/api/mode", json={"name": name})
+        return "mode set to %s" % name
+
+
+def main() -> None:
+    mcp.run()
+
+
+if __name__ == "__main__":
+    main()

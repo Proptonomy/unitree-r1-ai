@@ -1,0 +1,13 @@
+This project uses data derived from Unitree Robotics' open-source repositories,
+all under the BSD-3-Clause license (Copyright (c) Unitree Robotics):
+
+- unitree_sdk2: R1 joint indices (include/unitree/dds_wrapper/robots/r1/defines.h),
+  arm_sdk joint order and weight field (r1_pub.h), arm_sdk gains
+  (example/r1/high_level/r1_arm_sdk_dds_example.cpp)
+  https://github.com/unitreerobotics/unitree_sdk2
+- unitree_sdk2_python: R1 LocoClient API and FSM ids (unitree_sdk2py/r1/loco)
+  https://github.com/unitreerobotics/unitree_sdk2_python
+- unitree_ros: R1 joint geometry and limits (robots/r1_a5_description/r1_a5.urdf)
+  https://github.com/unitreerobotics/unitree_ros
+
+unitree_sdk2py itself is not bundled; it is imported at runtime on the robot.

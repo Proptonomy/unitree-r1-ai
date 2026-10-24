@@ -1,0 +1,212 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>R1 bridge</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1f22; --muted: #6b6f76; --line: #dedbd4;
+    --accent: #2f6fdf; --danger: #c8322e; --ok: #2e8b57;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #15171a; --panel: #1e2125; --ink: #e8e6e1; --muted: #9aa0a8; --line: #33373d; --accent: #6b9cff; --danger: #ff6b63; --ok: #5cc98a; }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 system-ui, -apple-system, sans-serif; }
+  header { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
+  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
+  .pill { padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+  .pill.ok { color: var(--ok); border-color: var(--ok); }
+  .pill.bad { color: var(--danger); border-color: var(--danger); }
+  main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; padding: 16px; }
+  @media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } }
+  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-width: 0; }
+  .panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
+  #cam { width: 100%; border-radius: 6px; background: #000; display: block; aspect-ratio: 8 / 5; object-fit: contain; }
+  canvas { width: 100%; display: block; border-radius: 6px; }
+  .stack { display: grid; gap: 16px; align-content: start; }
+  .controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-width: 260px; }
+  button { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+  button:hover { border-color: var(--accent); }
+  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button.stop { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; grid-column: span 3; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
+  .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
+  pre { margin: 0; font-size: 12px; white-space: pre-wrap; word-break: break-word; color: var(--muted); max-height: 220px; overflow: auto; }
+  #err { color: var(--danger); font-size: 12px; min-height: 1em; margin-top: 6px; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Unitree R1 bridge</h1>
+  <span id="backend" class="pill">…</span>
+  <span id="mode" class="pill">mode …</span>
+  <span id="conn" class="pill">…</span>
+  <span id="armsPill" class="pill">arms: robot</span>
+</header>
+<main>
+  <section class="stack">
+    <div class="panel">
+      <h2>Head camera</h2>
+      <img id="cam" alt="Live head camera">
+    </div>
+    <div class="panel">
+      <h2>Drive</h2>
+      <div class="controls">
+        <button data-k="q" title="Turn left (Q)">⟲ Q</button>
+        <button data-k="w" title="Forward (W)">▲ W</button>
+        <button data-k="e" title="Turn right (E)">⟳ E</button>
+        <button data-k="a" title="Step left (A)">◀ A</button>
+        <button data-k="s" title="Back (S)">▼ S</button>
+        <button data-k="d" title="Step right (D)">▶ D</button>
+        <button class="stop" id="stop">STOP (space)</button>
+      </div>
+      <div class="row">
+        <button data-g="wave">Wave</button>
+        <button data-g="shake_hand">Shake hand</button>
+        <button id="release">Release arms</button>
+      </div>
+      <div id="err"></div>
+      <p class="hint">Hold W/A/S/D/Q/E to move. Each key press sends a short velocity command, so the robot stops by itself when you let go.</p>
+    </div>
+  </section>
+  <section class="stack">
+    <div class="panel" id="mapPanel" hidden>
+      <h2>Sim map (top down)</h2>
+      <canvas id="map" width="400" height="300"></canvas>
+    </div>
+    <div class="panel">
+      <h2>Upper body (front view, as if facing the robot)</h2>
+      <canvas id="body" width="400" height="320"></canvas>
+    </div>
+    <div class="panel">
+      <h2>State</h2>
+      <pre id="state"></pre>
+    </div>
+  </section>
+</main>
+<script>
+const params = new URLSearchParams(location.search);
+const token = params.get("token");
+const q = (p) => token ? p + (p.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token) : p;
+const headers = { "Content-Type": "application/json" };
+if (token) headers["X-R1-Token"] = token;
+const $ = (id) => document.getElementById(id);
+const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+
+async function post(path, body) {
+  try {
+    const r = await fetch(path, { method: "POST", headers, body: JSON.stringify(body || {}) });
+    const j = await r.json().catch(() => ({}));
+    $("err").textContent = r.ok ? "" : (j.detail || r.statusText);
+    return j;
+  } catch (e) { $("err").textContent = String(e); }
+}
+
+// --- driving: while a key is held, resend a 0.4 s command every 200 ms
+const VEL = { w: [0.3, 0, 0], s: [-0.2, 0, 0], a: [0, 0.15, 0], d: [0, -0.15, 0], q: [0, 0, 0.5], e: [0, 0, -0.5] };
+const held = new Set();
+setInterval(() => {
+  if (!held.size) return;
+  let vx = 0, vy = 0, wz = 0;
+  for (const k of held) { vx += VEL[k][0]; vy += VEL[k][1]; wz += VEL[k][2]; }
+  post("/api/walk", { vx, vy, wz, duration: 0.4 });
+}, 200);
+function press(k) { if (VEL[k]) held.add(k); }
+function releaseKey(k) { if (held.delete(k) && !held.size) post("/api/stop"); }
+addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT") return;
+  if (e.key === " ") { e.preventDefault(); held.clear(); post("/api/stop"); return; }
+  press(e.key.toLowerCase());
+});
+addEventListener("keyup", (e) => releaseKey(e.key.toLowerCase()));
+addEventListener("blur", () => { if (held.size) { held.clear(); post("/api/stop"); } });
+document.querySelectorAll("[data-k]").forEach((b) => {
+  const k = b.dataset.k;
+  b.addEventListener("pointerdown", () => press(k));
+  ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => b.addEventListener(ev, () => releaseKey(k)));
+});
+$("stop").onclick = () => { held.clear(); post("/api/stop"); };
+$("release").onclick = () => post("/api/arms/release");
+document.querySelectorAll("[data-g]").forEach((b) => b.onclick = () => post("/api/gesture", { name: b.dataset.g }));
+
+// --- camera
+$("cam").src = q("/api/stream.mjpg?fps=12");
+
+// --- drawing
+let world = null;
+fetch(q("/api/sim/world")).then((r) => r.ok ? r.json() : null).then((w) => { world = w; if (w) $("mapPanel").hidden = false; });
+
+function drawMap(pose) {
+  const c = $("map"), g = c.getContext("2d");
+  const [x0, x1, y0, y1] = world.room;
+  const s = Math.min(c.width / (x1 - x0), c.height / (y1 - y0));
+  // world x right, world y up on screen
+  const P = (x, y) => [(x - x0) * s, c.height - (y - y0) * s];
+  g.clearRect(0, 0, c.width, c.height);
+  g.fillStyle = css("--bg"); g.fillRect(0, 0, c.width, c.height);
+  g.strokeStyle = css("--line");
+  for (let x = Math.ceil(x0); x <= x1; x++) { const [a] = P(x, 0); g.beginPath(); g.moveTo(a, 0); g.lineTo(a, c.height); g.stroke(); }
+  for (let y = Math.ceil(y0); y <= y1; y++) { const [, b] = P(0, y); g.beginPath(); g.moveTo(0, b); g.lineTo(c.width, b); g.stroke(); }
+  const d = world.door, [da, db] = P(d.x, d.y0), [, dc] = P(d.x, d.y1);
+  g.strokeStyle = `rgb(${d.rgb})`; g.lineWidth = 6; g.beginPath(); g.moveTo(da - 3, db); g.lineTo(da - 3, dc); g.stroke(); g.lineWidth = 1;
+  for (const p of world.pillars) {
+    const [a, b] = P(p.pos[0], p.pos[1]);
+    g.fillStyle = `rgb(${p.rgb})`; g.beginPath(); g.arc(a, b, p.r * s, 0, 7); g.fill();
+  }
+  const [rx, ry] = P(pose.x, pose.y), h = pose.heading_deg * Math.PI / 180;
+  // camera field of view wedge, then the robot as a dark disc (pillars own the bright colours)
+  g.fillStyle = "rgba(128,128,128,0.18)"; g.beginPath(); g.moveTo(rx, ry);
+  g.arc(rx, ry, 1.6 * s, -h - 0.87, -h + 0.87); g.closePath(); g.fill();
+  g.fillStyle = css("--ink"); g.beginPath(); g.arc(rx, ry, 0.25 * s, 0, 7); g.fill();
+  g.strokeStyle = css("--bg"); g.lineWidth = 3; g.beginPath(); g.moveTo(rx, ry); g.lineTo(rx + Math.cos(h) * 0.22 * s, ry - Math.sin(h) * 0.22 * s); g.stroke(); g.lineWidth = 1;
+}
+
+function drawBody(kp) {
+  const c = $("body"), g = c.getContext("2d");
+  g.clearRect(0, 0, c.width, c.height);
+  // facing the robot: robot +y (its left) is on the viewer's right; z up
+  // fits hands from ~0.3 m below the pelvis (arms down) to ~0.75 m above it (arms overhead)
+  const s = 300, P = (p) => [c.width / 2 + p[1] * s, c.height - 0.3 * s - p[2] * s];
+  const line = (a, b, w, col) => { const [x0, y0] = P(kp[a]), [x1, y1] = P(kp[b]); g.strokeStyle = col; g.lineWidth = w; g.lineCap = "round"; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke(); };
+  const ink = css("--ink"), acc = css("--accent");
+  line("pelvis", "neck", 8, ink);
+  line("left_shoulder", "right_shoulder", 8, ink);
+  line("neck", "head", 6, ink);
+  for (const side of ["left", "right"]) {
+    line(side + "_shoulder", side + "_elbow", 7, acc);
+    line(side + "_elbow", side + "_wrist", 6, acc);
+    line(side + "_wrist", side + "_hand", 5, acc);
+  }
+  const [hx, hy] = P(kp.head); g.fillStyle = ink; g.beginPath(); g.arc(hx, hy - 10, 16, 0, 7); g.fill();
+  // depth hint: forward reach of each hand
+  g.fillStyle = css("--muted"); g.font = "12px system-ui";
+  g.fillText(`R hand fwd ${kp.right_hand[0].toFixed(2)} m`, 8, 16);
+  g.textAlign = "right"; g.fillText(`L hand fwd ${kp.left_hand[0].toFixed(2)} m`, c.width - 8, 16); g.textAlign = "left";
+}
+
+function pill(el, text, cls) { el.textContent = text; el.className = "pill" + (cls ? " " + cls : ""); }
+
+async function tick() {
+  try {
+    const r = await fetch(q("/api/state"));
+    if (r.ok) {
+      const s = await r.json();
+      pill($("backend"), s.robot.backend);
+      pill($("mode"), "mode " + (s.robot.mode ?? s.robot.fsm_id ?? "?"), s.robot.mode === "locomotion" ? "ok" : "");
+      pill($("conn"), s.fallen ? "TIPPED" : (s.robot.connected ? "connected" : "no state"), s.fallen || !s.robot.connected ? "bad" : "ok");
+      pill($("armsPill"), s.arms.active ? `arms: bridge ${(s.arms.weight * 100) | 0}%` : "arms: robot", s.arms.active ? "ok" : "");
+      if (world && s.robot.pose) drawMap(s.robot.pose);
+      drawBody(s.keypoints);
+      const { keypoints, ...rest } = s;
+      if (rest.robot.joints) rest.robot.joints = Object.fromEntries(Object.entries(rest.robot.joints).map(([k, v]) => [k, +v.toFixed(3)]));
+      $("state").textContent = JSON.stringify(rest, null, 1);
+    }
+  } catch (e) { pill($("conn"), "bridge offline", "bad"); }
+  setTimeout(tick, 150);
+}
+tick();
+</script>
+</body>
+</html>

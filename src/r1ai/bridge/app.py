@@ -29,13 +29,15 @@ from ..camera import Camera
 from ..joints import ARM_SDK_JOINTS, NEUTRAL_POSE
 from ..safety import Limits, clamp_walk, plan_move
 from ..jev import JevLooker
+from ..memory import Memory
 from ..pilot import PilotRunner
 from ..sequence import SequenceError, SequenceRunner
 from ..sequence import validate as validate_sequence
 
 STATIC = Path(__file__).parent / "static"
 SEQUENCES = Path(__file__).resolve().parents[3] / "sequences"  # repo-root sequences/*.json
-STALE_WALK_S = 0.5  # a walk request that waited longer than this (behind a slow call) is dropped
+STALE_WALK_S = 0.5
+LOW_BATTERY_PILOT = 10  # percent: below this the AI pilot doesn't start or keep walking  # a walk request that waited longer than this (behind a slow call) is dropped
 
 
 def _finite(**values: float) -> None:
@@ -65,6 +67,18 @@ class NameReq(BaseModel):
 class ArmsReq(BaseModel):
     targets: Dict[str, float]
     hold_s: float = 0.0
+
+
+class RecordReq(BaseModel):
+    on: bool
+
+
+class LandmarkReq(BaseModel):
+    label: str
+    bearing_deg: float  # left of the robot's heading is positive
+    distance_m: float
+    source: str = ""
+    note: str = ""
 
 
 class PilotReq(BaseModel):
@@ -103,8 +117,10 @@ def create_app(
 
         analyzer = SceneAnalyzer(camera)
     arms = ArmController(backend, limits)
+    memory = Memory(backend, camera)
     if start_threads:
         arms.start()
+        memory.start()
 
     shutting_down = threading.Event()
 
@@ -112,6 +128,7 @@ def create_app(
     async def lifespan(_app: FastAPI):
         yield
         shutting_down.set()
+        memory.shutdown()
         try:
             backend.stop()
         finally:
@@ -122,6 +139,7 @@ def create_app(
 
     app = FastAPI(title="r1ai bridge", lifespan=lifespan)
     app.state.backend, app.state.camera, app.state.arms, app.state.limits = backend, camera, arms, limits
+    app.state.memory = memory
     last_walk: Dict[str, object] = {}
 
     def auth(request: Request, token_q: Optional[str] = Query(None, alias="token")) -> None:
@@ -159,6 +177,8 @@ def create_app(
             st = backend.state()
             check_can_move(st, "walk")
             code = backend.walk(vx, vy, wz, duration)
+            if code == 0:
+                memory.on_walk(vx, vy, wz, duration)
         cmd = {"vx": vx, "vy": vy, "wz": wz, "duration": duration, "clipped": clipped, "code": code, "t": time.time()}
         last_walk.clear()
         last_walk.update(cmd)
@@ -235,6 +255,7 @@ def create_app(
         stops[0] += 1  # first, so queued walks see it
         sequences.cancel()
         pilot.cancel()
+        memory.on_stop()
         with cmd_lock:
             code = backend.stop()
         if code != 0:
@@ -308,6 +329,9 @@ def create_app(
     def pilot_ready() -> bool:
         for _ in range(8):  # state arrives ~1 Hz over Wi-Fi; allow a short gap
             st = backend.state()
+            pct = (st.get("battery") or {}).get("percent")
+            if isinstance(pct, (int, float)) and pct < LOW_BATTERY_PILOT:
+                return False  # don't start or keep walking a long route on an almost empty battery
             if st.get("connected") and st.get("mode") == "locomotion" and not fallen(st):
                 return True
             time.sleep(0.3)
@@ -347,6 +371,36 @@ def create_app(
     @app.get("/api/pilot", dependencies=[Depends(auth)])
     def pilot_status() -> Dict[str, object]:
         return pilot.status()
+
+    # -- memory: estimated path, landmarks, keyframes for 3D -----------------------
+    @app.get("/api/memory", dependencies=[Depends(auth)])
+    def memory_state(path_points: int = 2000) -> Dict[str, object]:
+        return memory.snapshot(max(10, min(path_points, 5000)))
+
+    @app.post("/api/memory/record", dependencies=[Depends(auth)])
+    def memory_record(body: RecordReq) -> Dict[str, object]:
+        if body.on and camera is None:
+            raise HTTPException(404, "no camera, so nothing to record")
+        return memory.set_recording(body.on)
+
+    @app.post("/api/memory/landmark", dependencies=[Depends(auth)])
+    def memory_landmark(body: LandmarkReq) -> Dict[str, object]:
+        try:
+            return memory.add_landmark(body.label, body.bearing_deg, body.distance_m, body.source, body.note)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/api/memory/where", dependencies=[Depends(auth)])
+    def memory_where(label: str) -> Dict[str, object]:
+        hit = memory.where_is(label)
+        if hit is None:
+            raise HTTPException(404, "nothing called %r in memory" % label)
+        return hit
+
+    @app.post("/api/memory/reset", dependencies=[Depends(auth)])
+    def memory_reset() -> Dict[str, object]:
+        memory.reset()
+        return memory.snapshot()
 
     @app.post("/api/mode", dependencies=[Depends(auth)])
     def mode(req: NameReq) -> Dict[str, object]:

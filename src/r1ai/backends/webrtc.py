@@ -138,6 +138,8 @@ class UnitreeR1WebRTC(Backend):
         self._stick_task: Optional[asyncio.Task] = None
         self._stick: Dict[str, Any] = {"lx": 0.0, "ly": 0.0, "rx": 0.0, "until": 0.0, "centred": True}
         self._sport: Dict[str, Any] = {}
+        self._bms: Dict[str, Any] = {}
+        self._bms_t = 0.0
 
         # The H.264 decoder warns about every packet until the first keyframe arrives; that's normal.
         logging.getLogger("aiortc.codecs.h264").setLevel(logging.ERROR)
@@ -166,6 +168,7 @@ class UnitreeR1WebRTC(Backend):
         ps = self._conn.datachannel.pub_sub
         ps.subscribe(self._topic["LOW_STATE"], self._on_low)
         ps.subscribe(self._topic["LF_SPORT_MOD_STATE"], self._on_sport)
+        ps.subscribe(self._topic.get("BMS_STATE", "rt/lf/bmsstate"), self._on_bms)
         if video:
             self._conn.video.switchVideoChannel(True)
             self._conn.video.add_track_callback(self._on_track)
@@ -174,6 +177,12 @@ class UnitreeR1WebRTC(Backend):
         with self._lock:
             self._low = msg.get("data", msg)
             self._low_t = time.monotonic()
+
+    def _on_bms(self, msg: Dict[str, Any]) -> None:
+        data = msg.get("data") or {}
+        with self._lock:
+            self._bms = data
+            self._bms_t = time.monotonic()
 
     def _on_sport(self, msg: Dict[str, Any]) -> None:
         data = msg.get("data") or {}
@@ -323,6 +332,16 @@ class UnitreeR1WebRTC(Backend):
         }
         with self._lock:
             sport = dict(self._sport)
+            bms, bms_age = dict(self._bms), time.monotonic() - self._bms_t
+        if bms:
+            volts = bms.get("bmsvoltage") or []
+            pack_mv = bms.get("pack_voltage", volts[0] if volts else None)
+            out["battery"] = {
+                "percent": bms.get("soc"),
+                "current_ma": bms.get("current"),
+                "voltage_v": round(pack_mv / 1000.0, 2) if isinstance(pack_mv, (int, float)) else None,
+                "age_s": round(bms_age, 1),
+            }
         if sport:
             # the robot's own motion estimate; kept raw except for the bulky arrays we don't need
             out["sport"] = {k: v for k, v in sport.items() if k not in ("foot_force", "foot_position_body", "foot_speed_body", "range_obstacle")}

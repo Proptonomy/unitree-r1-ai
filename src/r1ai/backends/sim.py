@@ -182,6 +182,7 @@ class SimRobot(Backend):
                 "joints": joints,
                 "pose": {"x": round(self.x, 3), "y": round(self.y, 3), "heading_deg": round(math.degrees(self.heading), 1)},
                 "moving": self._v != (0.0, 0.0, 0.0),
+                "battery": {"percent": 87, "current_ma": None, "voltage_v": None, "age_s": 0.0},
                 "bumped": self.bumped,
             }
 

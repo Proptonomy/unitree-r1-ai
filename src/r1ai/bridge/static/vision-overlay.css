@@ -1,0 +1,4 @@
+/* Objects overlay (vision-overlay.js): detector boxes over the video. */
+#objects { position: absolute; inset: 0; width: 100%; height: 100%; display: block; pointer-events: none; }
+#objStat { cursor: default; }
+@media (max-width: 760px) { #objStat { display: none; } }  /* the status bar is crowded on a phone; the button stays */

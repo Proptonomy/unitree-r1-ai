@@ -241,3 +241,30 @@ def test_unconfirmed_gesture_is_reported_as_such(sim, monkeypatch):
     monkeypatch.setattr(sim, "gesture", lambda name: -2)
     r = client(sim).post("/api/gesture", json={"name": "wave"})
     assert r.status_code == 200 and r.json()["confirmed"] is False
+
+
+def test_vendor_serves_cached_files_only(sim, tmp_path):
+    (tmp_path / "tasks-vision" / "wasm").mkdir(parents=True)
+    (tmp_path / "tasks-vision" / "wasm" / "x.wasm").write_bytes(b"\0asm")
+    (tmp_path / "tasks-vision" / "bundle.mjs").write_text("export {};")
+    (tmp_path.parent / "secret.txt").write_text("no")
+    c = TestClient(create_app(sim, SimCamera(sim, 320, 200), Limits(), token="t", web_cache=tmp_path))
+    r = c.get("/vendor/tasks-vision/wasm/x.wasm")  # no token needed: the page can't attach one to wasm loads
+    assert r.status_code == 200 and r.headers["content-type"] == "application/wasm" and r.content == b"\0asm"
+    assert c.get("/vendor/tasks-vision/bundle.mjs").headers["content-type"].startswith("text/javascript")
+    assert c.get("/vendor/tasks-vision/missing.js").status_code == 404
+    assert c.head("/vendor/tasks-vision/wasm/x.wasm").status_code == 200 and c.head("/vendor/nope.wasm").status_code == 404
+    assert c.get("/vendor/tasks-vision").status_code == 404  # a directory
+    assert c.get("/vendor/../secret.txt").status_code == 404
+    assert c.get("/vendor/%2e%2e/secret.txt").status_code == 404
+    assert c.get("/vendor/tasks-vision/%2e%2e/%2e%2e/secret.txt").status_code == 404
+
+
+def test_static_serves_viewer_scripts_only(sim):
+    c = client(sim)
+    r = c.get("/static/vision-overlay.js")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/javascript")
+    assert c.get("/static/vision-overlay.css").headers["content-type"].startswith("text/css")
+    assert c.get("/static/index.html").status_code == 404
+    assert c.get("/static/%2e%2e%2fapp.py").status_code == 404
+    assert c.get("/static/nope.js").status_code == 404

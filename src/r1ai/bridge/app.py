@@ -12,6 +12,7 @@ import contextlib
 import hmac
 import json
 import math
+import os
 import threading
 import time
 from pathlib import Path
@@ -38,6 +39,21 @@ STATIC = Path(__file__).parent / "static"
 SEQUENCES = Path(__file__).resolve().parents[3] / "sequences"  # repo-root sequences/*.json
 STALE_WALK_S = 0.5
 LOW_BATTERY_PILOT = 10  # percent: below this the AI pilot doesn't start or keep walking  # a walk request that waited longer than this (behind a slow call) is dropped
+# Browser libraries and models for the viewer's object detection, cached by scripts/fetch_web_models.sh so the
+# viewer works at events with bad internet. The page tries /vendor/ first and falls back to the CDN.
+WEB_CACHE = Path(os.environ.get("R1AI_WEB_CACHE") or Path.home() / ".cache" / "r1ai" / "web")
+MEDIA_TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json"}
+
+
+def _file_under(root: Path, rel: str) -> Optional[Path]:
+    """root/rel if that is an existing file inside root (no .. or symlink escapes), else None."""
+    try:
+        base = root.resolve()
+        f = (base / rel).resolve()
+        f.relative_to(base)  # ValueError when outside; not is_relative_to (Python 3.9+)
+    except (ValueError, OSError):
+        return None
+    return f if f.is_file() else None
 
 
 def _finite(**values: float) -> None:
@@ -110,8 +126,10 @@ def create_app(
     start_threads: bool = True,
     analyzer=None,
     jev_looker=None,
+    web_cache: Optional[Path] = None,
 ) -> FastAPI:
     limits = limits or Limits()
+    web_cache = web_cache or WEB_CACHE
     if analyzer is False:
         analyzer = None
     elif analyzer is None and camera is not None:
@@ -191,6 +209,22 @@ def create_app(
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
         return FileResponse(STATIC / "index.html")
+
+    # No token on these two: the page loads them as module scripts and MediaPipe builds its wasm URLs itself,
+    # so neither can carry a header. They hold only the viewer's own code and public libraries/models.
+    @app.get("/static/{name}", include_in_schema=False)
+    def static_file(name: str) -> FileResponse:
+        f = _file_under(STATIC, name)
+        if f is None or f.suffix not in (".js", ".css"):
+            raise HTTPException(404, "not found")
+        return FileResponse(f, media_type=MEDIA_TYPES[f.suffix], headers={"Cache-Control": "no-cache"})
+
+    @app.api_route("/vendor/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)  # HEAD: the page probes for a local copy
+    def vendor(path: str) -> FileResponse:
+        f = _file_under(web_cache, path)
+        if f is None:
+            raise HTTPException(404, "not cached here; run scripts/fetch_web_models.sh (the viewer falls back to the CDN)")
+        return FileResponse(f, media_type=MEDIA_TYPES.get(f.suffix, "application/octet-stream"))
 
     @app.get("/api/state", dependencies=[Depends(auth)])
     def state() -> Dict[str, object]:

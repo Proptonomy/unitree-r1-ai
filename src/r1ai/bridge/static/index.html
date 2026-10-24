@@ -925,30 +925,83 @@ fetch(q("/api/sim/world")).then((r) => r.ok ? r.json() : null).then((w) => {
   if (memOk) $("mapViews").hidden = false; else setMapView("sim");
 });
 
+// sim map: the simulator's ground truth (true pose, walls, furniture, people), drawn sharp at any size.
+// World x right, world y up. Old "ideal" worlds have only room/pillars/door; "r1air" adds walls, boxes, people.
+const WALL_STYLE = {
+  wood_wall: ["rgb(139,107,74)", 3], stone_wall: ["rgb(150,150,150)", 3], glass: ["rgba(120,200,255,.85)", 2],
+  glass_door: ["rgba(120,200,255,.85)", 2, [4, 3]], dark_door: ["rgb(120,75,45)", 4], curtain: ["rgb(170,80,110)", 2, [2, 3]],
+};
 function drawMap(pose) {
-  const c = $("map"), g = c.getContext("2d");
-  const [x0, x1, y0, y1] = world.room;
-  const s = Math.min(c.width / (x1 - x0), c.height / (y1 - y0));
-  // world x right, world y up on screen
-  const P = (x, y) => [(x - x0) * s, c.height - (y - y0) * s];
-  g.clearRect(0, 0, c.width, c.height);
-  g.fillStyle = css("--bg"); g.fillRect(0, 0, c.width, c.height);
-  g.strokeStyle = css("--line");
-  for (let x = Math.ceil(x0); x <= x1; x++) { const [a] = P(x, 0); g.beginPath(); g.moveTo(a, 0); g.lineTo(a, c.height); g.stroke(); }
-  for (let y = Math.ceil(y0); y <= y1; y++) { const [, b] = P(0, y); g.beginPath(); g.moveTo(0, b); g.lineTo(c.width, b); g.stroke(); }
-  const d = world.door, [da, db] = P(d.x, d.y0), [, dc] = P(d.x, d.y1);
-  g.strokeStyle = `rgb(${d.rgb})`; g.lineWidth = 6; g.beginPath(); g.moveTo(da - 3, db); g.lineTo(da - 3, dc); g.stroke(); g.lineWidth = 1;
-  for (const p of world.pillars) {
-    const [a, b] = P(p.pos[0], p.pos[1]);
-    g.fillStyle = `rgb(${p.rgb})`; g.beginPath(); g.arc(a, b, p.r * s, 0, 7); g.fill();
+  const c = $("map");
+  if (c.hidden || !c.clientWidth) return;  // not on screen: skip the work (tick calls this ~7 times a second)
+  const [x0, x1, y0, y1] = world.room, dpr = devicePixelRatio || 1;
+  const Wd = c.clientWidth, Hd = Math.round(Math.min(Math.max(Wd * (y1 - y0) / (x1 - x0), 90), 240));
+  if (c.style.height !== Hd + "px") c.style.height = Hd + "px";
+  if (c.width !== Math.round(Wd * dpr) || c.height !== Math.round(Hd * dpr)) { c.width = Math.round(Wd * dpr); c.height = Math.round(Hd * dpr); }
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  const pad = 4;  // keep walls on the room's edge inside the canvas
+  const s = Math.min((Wd - 2 * pad) / (x1 - x0), (Hd - 2 * pad) / (y1 - y0));
+  const ox = (Wd - (x1 - x0) * s) / 2, oy = (Hd - (y1 - y0) * s) / 2;
+  const P = (x, y) => [ox + (x - x0) * s, Hd - oy - (y - y0) * s];
+  g.clearRect(0, 0, Wd, Hd);
+  g.fillStyle = css("--bg"); g.fillRect(0, 0, Wd, Hd);
+  // grid at a round step, ~28 px apart
+  const step = niceStep(28 / s);
+  g.strokeStyle = css("--line"); g.lineWidth = 1; g.setLineDash([]); g.beginPath();
+  for (let x = Math.ceil(x0 / step) * step; x <= x1; x += step) { const [a] = P(x, 0); g.moveTo(a, 0); g.lineTo(a, Hd); }
+  for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) { const [, b] = P(0, y); g.moveTo(0, b); g.lineTo(Wd, b); }
+  g.stroke();
+  // walls by material
+  g.lineCap = "round";
+  for (const w of world.walls || []) {
+    const [col, width, dash] = WALL_STYLE[w.mat] || [css("--muted"), 2];
+    const [ax, ay] = P(w.a[0], w.a[1]), [bx, by] = P(w.b[0], w.b[1]);
+    g.strokeStyle = col; g.lineWidth = width; g.setLineDash(dash || []); g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
   }
-  const [rx, ry] = P(pose.x, pose.y), h = pose.heading_deg * Math.PI / 180;
-  // camera field of view wedge, then the robot as a disc (pillars own the bright colours)
-  g.fillStyle = "rgba(255,255,255,0.12)"; g.beginPath(); g.moveTo(rx, ry);
-  g.arc(rx, ry, 1.6 * s, -h - 0.87, -h + 0.87); g.closePath(); g.fill();
-  g.fillStyle = css("--ink"); g.beginPath(); g.arc(rx, ry, 0.25 * s, 0, 7); g.fill();
-  g.strokeStyle = css("--bg"); g.lineWidth = 3; g.beginPath(); g.moveTo(rx, ry); g.lineTo(rx + Math.cos(h) * 0.22 * s, ry - Math.sin(h) * 0.22 * s); g.stroke(); g.lineWidth = 1;
+  g.setLineDash([]);
+  // boxes: square pillars, desks, banners, screens, chairs, bags (rotated rectangles)
+  for (const b of world.boxes || []) {
+    const [cx, cy] = P(b.pos[0], b.pos[1]), w = Math.max(b.size[0] * s, 2), d = Math.max(b.size[1] * s, 2);
+    g.save(); g.translate(cx, cy); g.rotate(-(b.yaw_deg || 0) * Math.PI / 180);
+    g.fillStyle = `rgb(${b.rgb})`; g.fillRect(-w / 2, -d / 2, w, d);
+    g.strokeStyle = "rgba(0,0,0,.5)"; g.lineWidth = 1; g.strokeRect(-w / 2, -d / 2, w, d);
+    g.restore();
+  }
+  // round obstacles (old pillars; high tables, stools, bins)
+  for (const p of world.pillars || []) {
+    const [a, b] = P(p.pos[0], p.pos[1]);
+    g.fillStyle = `rgb(${p.rgb})`; g.beginPath(); g.arc(a, b, Math.max(p.r * s, 2), 0, 7); g.fill();
+  }
+  // the door (a/b endpoints when given)
+  const d = world.door;
+  if (d) {
+    const a = d.a || [d.x, d.y0], b2 = d.b || [d.x, d.y1], [da, db] = P(a[0], a[1]), [dc, dd] = P(b2[0], b2[1]);
+    g.strokeStyle = `rgb(${d.rgb})`; g.lineWidth = 5; g.beginPath(); g.moveTo(da, db); g.lineTo(dc, dd); g.stroke();
+  }
+  // people: orange dots with a facing tick; a white ring when walking
+  for (const p of world.people || []) {
+    const [a, b] = P(p.pos[0], p.pos[1]), r = Math.max(0.22 * s, 3), f = (p.facing_deg || 0) * Math.PI / 180;
+    g.fillStyle = "#ff9f0a"; g.beginPath(); g.arc(a, b, r, 0, 7); g.fill();
+    g.strokeStyle = "#ff9f0a"; g.lineWidth = 2; g.beginPath(); g.moveTo(a, b); g.lineTo(a + Math.cos(f) * (r + 4), b - Math.sin(f) * (r + 4)); g.stroke();
+    if (p.walking) { g.strokeStyle = "rgba(255,255,255,.85)"; g.lineWidth = 1.5; g.beginPath(); g.arc(a, b, r + 2, 0, 7); g.stroke(); }
+  }
+  const [rx, ry] = P(pose.x, pose.y), h = pose.heading_deg * Math.PI / 180, rr = Math.max(0.25 * s, 4);
+  // camera field of view wedge, then the robot as a disc (the scene owns the bright colours)
+  g.fillStyle = "rgba(255,255,255,0.14)"; g.beginPath(); g.moveTo(rx, ry);
+  g.arc(rx, ry, Math.max(1.6 * s, 24), -h - 1.27, -h + 1.27); g.closePath(); g.fill();
+  g.fillStyle = css("--ink"); g.beginPath(); g.arc(rx, ry, rr, 0, 7); g.fill();
+  g.strokeStyle = css("--bg"); g.lineWidth = 2; g.beginPath(); g.moveTo(rx, ry); g.lineTo(rx + Math.cos(h) * rr * 0.9, ry - Math.sin(h) * rr * 0.9); g.stroke();
+  g.lineWidth = 1;
 }
+// people walk: refresh the world while the sim view is open (once is enough for a static room)
+let worldBusy = false;
+setInterval(async () => {
+  if (!world || !world.people || worldBusy || document.hidden || $("map").hidden || !$("map").clientWidth) return;
+  worldBusy = true;
+  try { const r = await fetch(q("/api/sim/world"), { signal: AbortSignal.timeout(1500) }); if (r.ok) world = await r.json(); } catch (e) {}
+  finally { worldBusy = false; }
+}, 700);
 
 function drawBody(kp) {
   const c = $("body"), g = c.getContext("2d");

@@ -207,7 +207,7 @@
   .engine button { height: 24px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 600; }
   .engine button[aria-pressed="true"] { background: var(--ink); color: #111; }
   @media (hover: hover) and (pointer: fine) { .engine button[aria-pressed="false"]:hover { color: var(--ink); } }
-  .probs { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: 1px; }
+  .probs { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: 1px; }
   .prob { display: inline-flex; align-items: center; gap: 4px; height: 16px; padding: 0 5px; border-radius: 4px; background: var(--raise); font-size: 10px; font-weight: 600; color: var(--muted); }
   .prob i { display: block; width: 18px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.15); overflow: hidden; }
   .prob i b { display: block; height: 100%; background: var(--muted); }
@@ -899,6 +899,9 @@ function showPilot(st) {
       if (p) {
         const probs = el("span", null, "probs");
         if (p.person_close != null) probs.append(prob("person", p.person_close, p.person_close >= 0.5 ? "bad" : ""));
+        // Jev only: an animal within 1.5 m, or something low (a dog, a bag) within 1 m ahead; the pilot waits at these thresholds
+        if (p.animal_close != null) probs.append(prob("animal ≤1.5 m", p.animal_close, p.animal_close >= 0.5 ? "bad" : ""));
+        if (p.low_close != null) probs.append(prob("low/dog ≤1 m", p.low_close, p.low_close >= 0.4 ? "bad" : ""));
         if (p.path_clear != null) probs.append(prob("path", p.path_clear, p.path_clear >= 0.5 ? "good" : ""));
         if (p.stop_when != null) probs.append(prob("stop", p.stop_when, p.stop_when >= 0.6 ? "good" : ""));
         li.append(probs);

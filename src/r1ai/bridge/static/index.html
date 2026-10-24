@@ -3,252 +3,411 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="dark">
 <title>R1 bridge</title>
 <style>
+  /* A pilot console: the video is the instrument, everything else is a quiet HUD around it.
+     Always dark (as drone and camera monitors are): light chrome over live video fights the image. */
   :root {
-    --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1f22; --muted: #6b6f76; --line: #dedbd4;
-    --accent: #2f6fdf; --danger: #c8322e; --ok: #2e8b57;
-    /* overlay cards sit on a bright, busy video: near-opaque fill + blur, never bare text on video */
-    --overlay: rgba(255, 255, 255, 0.88); --overlay-line: rgba(0, 0, 0, 0.1); --chip: rgba(246, 245, 242, 0.96);
-    --shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
-    --stop: #c8322e;  /* same in both themes: white on this red stays readable */
-  }
-  @media (prefers-color-scheme: dark) {
-    :root {
-      --bg: #15171a; --panel: #1e2125; --ink: #e8e6e1; --muted: #9aa0a8; --line: #33373d; --accent: #6b9cff; --danger: #ff6b63; --ok: #5cc98a;
-      --overlay: rgba(20, 22, 26, 0.84); --overlay-line: rgba(255, 255, 255, 0.1); --chip: rgba(36, 39, 44, 0.96);
-      --shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
-    }
+    --bg: #0b0c0e;                       /* page behind the video, map background */
+    --hud: rgba(16, 17, 20, 0.66);       /* glass over video */
+    --hud-strong: rgba(16, 17, 20, 0.86);
+    --raise: rgba(255, 255, 255, 0.06);  /* controls on glass */
+    --raise-hover: rgba(255, 255, 255, 0.11);
+    --hair: rgba(255, 255, 255, 0.09);   /* hairline, drawn as a shadow */
+    --ink: #f4f4f2; --muted: rgba(244, 244, 242, 0.62); --faint: rgba(244, 244, 242, 0.4);
+    --line: rgba(255, 255, 255, 0.07);
+    --accent: #64d2ff;                   /* arms in the body view, focus */
+    --ok: #34c759; --warn: #ffb340; --danger: #ff453a;
+    --stop: #e0261f; --collar: #f5c400; /* emergency-stop red on a yellow collar */
+    --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+    --r: 12px;
+    --z-hud: 1; --z-drawer: 2; --z-stop: 3; --z-alarm: 4;
   }
   * { box-sizing: border-box; }
   [hidden] { display: none !important; }
   html, body { height: 100%; }
-  body { margin: 0; height: 100vh; height: 100dvh; overflow: hidden; background: #000; color: var(--ink); font: 14px/1.4 system-ui, -apple-system, sans-serif; }
+  body { margin: 0; height: 100vh; height: 100dvh; overflow: hidden; background: #000; color: var(--ink);
+    font: 500 13px/1.4 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+  button { font: inherit; color: inherit; }
+  svg { display: block; }
+  .ico { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
-  /* --- the video is the page */
+  /* --- video */
   #camPanel { position: fixed; inset: 0; background: #000; display: grid; place-items: center; }
-  #cam { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
-  .camMsg { color: #b9bcc2; font-size: 13px; padding: 16px; text-align: center; }
+  #cam { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; }
+  .camMsg { color: var(--muted); font-size: 13px; padding: 16px; text-align: center; letter-spacing: .01em; }
   #noCam { display: none; position: fixed; inset: 0; place-items: center; background: #000; }
   #camPanel[hidden] + #noCam { display: grid; }
+  /* scrims keep the HUD legible on a bright frame without boxing the picture in */
+  #camPanel::before, #camPanel::after { content: ""; position: absolute; left: 0; right: 0; pointer-events: none; z-index: 1; }
+  #camPanel::before { top: 0; height: 140px; background: linear-gradient(rgba(0,0,0,.55), rgba(0,0,0,.28) 45%, transparent); }
+  #camPanel::after { bottom: 0; height: 220px; background: linear-gradient(transparent, rgba(0,0,0,.3) 50%, rgba(0,0,0,.6)); }
+  /* alarm: the whole picture is framed red, so it reads from across the room */
+  #alarmFrame { position: fixed; inset: 0; pointer-events: none; z-index: var(--z-alarm); box-shadow: inset 0 0 0 3px var(--danger), inset 0 0 120px rgba(255, 69, 58, .35); }
+  #alarm { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: var(--z-alarm); pointer-events: none;
+    background: var(--danger); color: #fff; font-weight: 700; letter-spacing: .08em; text-transform: uppercase; font-size: 13px;
+    padding: 8px 16px; border-radius: 999px; box-shadow: 0 8px 30px rgba(255, 69, 58, .45); white-space: nowrap; }
+  @media (prefers-reduced-motion: no-preference) {
+    #alarmFrame { animation: alarmPulse 1.4s ease-in-out infinite; }
+  }
+  @keyframes alarmPulse { 50% { opacity: .55; } }
 
-  /* --- overlay layer: top bar, left column (map, AI), right column (body, drive + STOP) */
-  #hud { position: fixed; inset: 0; display: grid; gap: 12px; padding: 12px 16px 16px;
-    grid-template-columns: minmax(0, clamp(260px, 27vw, 360px)) minmax(0, 1fr) minmax(0, 252px);
-    grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "top top top" "left . right";
+  /* --- HUD grid */
+  #hud { position: fixed; inset: 0; z-index: var(--z-hud); display: grid; gap: 12px;
+    padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
+    grid-template-columns: minmax(0, 340px) minmax(0, 1fr) minmax(0, 300px);
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    grid-template-areas: "top top top" "ai . minis" "ai . acts" "deck deck deck";
     pointer-events: none; }
   #hud > :not(.col), .col > * { pointer-events: auto; }
-  .col { display: flex; flex-direction: column; gap: 12px; min-height: 0; pointer-events: none; }
-  #colL { grid-area: left; }
-  #colR { grid-area: right; }
-  #aiPanel, #dock { margin-top: auto; }
+  .col { min-height: 0; pointer-events: none; }
+  #colL { grid-area: ai; display: flex; flex-direction: column; }
+  #colR { grid-area: minis; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; overflow: hidden; padding: 2px; margin: -2px; }
 
-  .card, #topbar, #drawer { background: var(--overlay); border: 1px solid var(--overlay-line); box-shadow: var(--shadow);
-    -webkit-backdrop-filter: blur(12px) saturate(1.2); backdrop-filter: blur(12px) saturate(1.2); }
-  .card { border-radius: 12px; padding: 8px 10px 10px; min-width: 0; min-height: 0; overflow: auto; flex: 0 1 auto; }
-  .cardhead { display: flex; align-items: center; gap: 8px; min-height: 28px; }
-  .cardhead h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0; font-weight: 600; flex: 1; }
-  .card.folded { padding-bottom: 8px; }
-  .cardbody { margin-top: 6px; }
+  .glass { background: var(--hud); box-shadow: 0 0 0 1px var(--hair), 0 12px 32px rgba(0, 0, 0, .35);
+    -webkit-backdrop-filter: blur(18px) saturate(1.4); backdrop-filter: blur(18px) saturate(1.4); border-radius: var(--r); }
 
-  #topbar { grid-area: top; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 8px 6px 12px; border-radius: 12px; }
-  #topbar h1 { font-size: 15px; margin: 0 4px 0 0; font-weight: 600; white-space: nowrap; }
+  /* --- top bar: telemetry chips left, two tools right */
+  #topbar { grid-area: top; display: flex; align-items: flex-start; gap: 8px; min-height: 32px; }
+  .chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 1; min-width: 0; min-height: 32px; }
+  .tools { display: flex; gap: 6px; flex: none; }
+  .brand { font-weight: 700; font-size: 14px; letter-spacing: -.01em; margin-right: 6px; text-shadow: 0 1px 8px rgba(0,0,0,.5); }
   .spacer { flex: 1; }
-  .pill { padding: 2px 9px; border-radius: 99px; border: 1px solid var(--line); background: var(--chip); color: var(--muted); font-size: 12px; white-space: nowrap; }
-  .pill.ok { color: var(--ok); border-color: var(--ok); }
-  .pill.bad { color: var(--danger); border-color: var(--danger); font-weight: 600; }
+  .pill { display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 8px; white-space: nowrap;
+    background: var(--hud); box-shadow: 0 0 0 1px var(--hair); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    color: var(--muted); font-size: 12px; font-weight: 500; }
+  #topbar .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
+  .pill.ok { color: var(--ink); }
+  #topbar .pill.ok::before { background: var(--ok); box-shadow: 0 0 8px var(--ok); }
+  .pill.warn { color: var(--warn); }
+  #topbar .pill.warn::before { background: var(--warn); }
+  .pill.bad { color: #fff; background: rgba(255, 69, 58, .82); box-shadow: 0 0 0 1px rgba(255, 255, 255, .18); }
+  #topbar .pill.bad::before { background: #fff; }
+  #topbar #backend::before { display: none; }
+  #backend { text-transform: uppercase; letter-spacing: .06em; font-size: 11px; font-weight: 600; }
 
-  button { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); cursor: pointer; }
-  button:hover { border-color: var(--accent); }
-  button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; box-shadow: 0 0 0 5px var(--overlay); }
-  button.small { padding: 4px 10px; font-size: 13px; }
-  button.icon { padding: 0; width: 30px; height: 30px; display: inline-grid; place-items: center; font-size: 18px; line-height: 1; flex: none; }
-  .fold::before { content: "\25BE"; }
-  .folded .fold::before { content: "\25B8"; }
-  #hideToggle[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .tool { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 0; border-radius: 9px; cursor: pointer;
+    background: var(--hud); box-shadow: 0 0 0 1px var(--hair); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); color: var(--ink); font-size: 12px; font-weight: 600; }
+  .tool[aria-expanded="true"], .tool[aria-pressed="true"] { background: var(--ink); color: #111; }
+  kbd { font: 600 10px/1 ui-monospace, SFMono-Regular, Menlo, monospace; padding: 3px 5px; border-radius: 5px; background: rgba(255,255,255,.1); box-shadow: inset 0 -1px 0 rgba(255,255,255,.08); color: var(--muted); }
+  .tool[aria-pressed="true"] kbd, .tool[aria-expanded="true"] kbd { background: rgba(0,0,0,.08); color: #444; }
 
-  /* --- drive: pad, gestures; STOP sits outside the card so folding or hiding can never take it away */
-  /* on a short screen the cards shrink and scroll (the body view first); STOP never does */
-  #dock { display: flex; flex-direction: column; gap: 8px; flex: 0 1 auto; min-height: 0; pointer-events: none; }
-  #drivePanel, #aiPanel, #mapPanel { min-height: 46px; }
-  #figPanel { flex-shrink: 1000; min-height: 46px; }
-  #dock > * { pointer-events: auto; }
-  .controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
-  .controls button { min-height: 46px; font-size: 15px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
-  .row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; align-items: center; }
-  #stopWrap { display: grid; gap: 6px; position: relative; z-index: 30; flex: none; }
-  button.stop { background: var(--stop); border: 2px solid rgba(255, 255, 255, 0.85); color: #fff; font-weight: 700; font-size: 18px; letter-spacing: .04em;
-    min-height: 58px; width: 100%; box-shadow: var(--shadow); touch-action: manipulation; }
-  button.stop:hover { filter: brightness(1.08); border-color: #fff; }
-  #err { color: var(--danger); font-size: 12px; font-weight: 600; background: var(--overlay); border: 1px solid var(--danger); border-radius: 8px; padding: 6px 8px;
-    overflow-wrap: anywhere; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
-  #err:empty { display: none; }
-  .hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
-
-  /* --- AI view */
-  #aiStatus { font-size: 12px; color: var(--muted); max-height: 6.5em; overflow: auto; overflow-wrap: anywhere; margin-top: 6px; }
-  #aiStatus:empty { display: none; }
-  .ai { margin-top: 8px; display: grid; gap: 8px; }
-  .ai .summary { font-size: 15px; }
-  .ai .facts { display: flex; flex-wrap: wrap; gap: 6px; }
-  .ai .action { font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
-  .ai .action.go { color: var(--ok); border-color: var(--ok); }
-  .ai .action.hold { color: var(--danger); border-color: var(--danger); }
-  .ai ul { margin: 0; padding-left: 18px; }
-  .ai .hazard { color: var(--danger); font-weight: 600; }
-  .ai .meta { color: var(--muted); font-size: 12px; }
-  .pilot { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
-  .pilot h3 { margin: 0; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
-  #pilotGoal { flex: 1 1 160px; min-width: 0; font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
-  #pilotStatus { font-size: 12px; color: var(--muted); margin-top: 6px; }
-  .pilotlog { margin: 6px 0 0; padding-left: 20px; max-height: 9em; overflow: auto; font-size: 12px; }
-  .pilotlog li { margin-bottom: 3px; }
-  .pilotlog .d { font-weight: 600; }
-  label.check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; cursor: pointer; }
-
-  /* --- small canvases */
-  canvas { width: 100%; display: block; border-radius: 6px; }
-  #figPanel canvas { max-width: 230px; margin: 0 auto; }
-  #mapPanel canvas { max-width: 300px; }
-  #colL #mapPanel { width: min(100%, 300px); }
-
-  /* --- drawer: sequence + raw state, closed by default */
-  #drawer { position: fixed; top: calc(24px + var(--hdr, 44px)); bottom: 16px; left: 12px; width: min(440px, calc(100vw - 24px)); z-index: 20; border-radius: 14px;
-    display: flex; flex-direction: column; padding: 10px 12px 12px; gap: 10px; pointer-events: auto; overflow: auto; }
-  #drawer .cardhead h2 { font-size: 13px; }
-  #drawer section { display: flex; flex-direction: column; flex: none; }
-  #drawer section.grow { flex: 1 0 auto; min-height: 160px; }
-  #drawer h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 6px; font-weight: 600; }
-  pre { margin: 0; font-size: 12px; white-space: pre-wrap; word-break: break-word; color: var(--muted); overflow: auto; flex: 1; min-height: 80px;
-    background: var(--chip); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
-  textarea, select { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; width: 100%; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); margin-top: 8px; }
-  select { width: auto; max-width: 100%; margin-top: 0; font-family: inherit; }
-  #seqStatus { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
-
-  @media (min-width: 761px) and (max-height: 600px) {
-    #hud { gap: 8px; padding: 8px 12px 10px; }
-    .col { gap: 8px; }
-    .controls button { min-height: 38px; }
-    button.stop { min-height: 48px; }
-    #driveBody .hint { display: none; }
+  /* --- shared control behaviour (Emil: hover only where hover exists; press feedback; no transition: all) */
+  button { cursor: pointer; -webkit-tap-highlight-color: transparent; transition: background-color 140ms ease, color 140ms ease, transform 100ms var(--ease-out); }
+  button:active { transform: scale(0.97); }
+  @media (hover: hover) and (pointer: fine) {
+    .tool:hover, .btn:hover, .chipbtn:hover, .icon:hover { background: var(--raise-hover); }
+    .tool[aria-expanded="true"]:hover, .tool[aria-pressed="true"]:hover { background: #fff; }
   }
+  :focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+  @media (prefers-reduced-motion: reduce) { button { transition: none; } button:active { transform: none; } }
 
-  /* --- overlays hidden (H): only the status bar, STOP and its error line stay */
+  .btn { height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--raise); box-shadow: 0 0 0 1px var(--hair); font-size: 12px; font-weight: 600; }
+  .btn.primary { background: var(--ink); color: #111; box-shadow: none; }
+  @media (hover: hover) and (pointer: fine) { .btn.primary:hover { background: #fff; } }
+  .icon { width: 28px; height: 28px; padding: 0; border: 0; border-radius: 7px; background: transparent; display: inline-grid; place-items: center; color: var(--muted); }
+  .fold svg { transition: transform 160ms var(--ease-out); }
+  .folded .fold svg { transform: rotate(-90deg); }
+  @media (prefers-reduced-motion: reduce) { .fold svg { transition: none; } }
+
+  /* --- cards */
+  .card { padding: 10px 12px 12px; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
+  .cardhead { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+  .cardhead h2 { margin: 0; white-space: nowrap; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+  .cardhead .grow { flex: 1; min-width: 0; }
+  .cardbody { margin-top: 8px; }
+  .card.folded { padding-bottom: 10px; }
+
+  /* AI copilot */
+  #aiPanel { max-height: 100%; }
+  #aiPanel.danger { box-shadow: 0 0 0 1.5px var(--danger), 0 12px 32px rgba(255, 69, 58, .25); }
+  #aiBadge { font-size: 10px; height: 20px; padding: 0 8px; border-radius: 6px; }
+  #aiBadge:empty { display: none; }
+  .airow { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+  /* AI pilot: the one AI feature that moves the robot, so it is set apart from the advice above */
+  .pilot { margin-top: 12px; padding-top: 12px; box-shadow: 0 -1px 0 var(--hair); }
+  .pilot .cardhead h3 { margin: 0; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--warn); }
+  .pilotrow { display: flex; gap: 6px; margin-top: 8px; }
+  #pilotGoal { flex: 1 1 140px; min-width: 0; height: 32px; padding: 0 10px; font: inherit; font-size: 13px; color: var(--ink);
+    background: rgba(0,0,0,.35); border: 0; border-radius: 8px; box-shadow: 0 0 0 1px var(--hair); }
+  #pilotGoal::placeholder { color: var(--faint); }
+  #pilotStatus { font-size: 12px; color: var(--muted); margin-top: 8px; overflow-wrap: anywhere; }
+  #pilotStatus:empty { display: none; }
+  .pilotlog { margin: 8px 0 0; padding-left: 22px; max-height: 9.5em; overflow: auto; font-size: 12px; color: var(--muted); display: grid; gap: 3px; }
+  .pilotlog:empty { display: none; }
+  .pilotlog .d { color: var(--ink); font-weight: 600; }
+  .pilotlog .hazard { color: #ff8a82; font-weight: 600; }
+  #pilotPill { color: #1f1400; background: var(--warn); box-shadow: none; font-weight: 700; }
+  #topbar #pilotPill::before { background: #1f1400; }
+  label.check { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; cursor: pointer; user-select: none; }
+  label.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--ink); }
+  #aiStatus { font-size: 12px; color: var(--muted); max-height: 6.5em; overflow: auto; overflow-wrap: anywhere; margin-top: 8px; }
+  #aiStatus:empty { display: none; }
+  .ai { margin-top: 10px; display: grid; gap: 10px; }
+  .ai .summary { font-size: 15px; line-height: 1.45; font-weight: 500; letter-spacing: -.005em; text-wrap: pretty; }
+  .ai .facts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ai .pill { background: var(--raise); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .ai .facts .action { display: none; }  /* the verdict lives in the card header, once */
+  .action { font-weight: 700; text-transform: uppercase; letter-spacing: .06em; font-size: 11px; }
+  .action.go { color: #0b2512; background: var(--ok) !important; box-shadow: none; }
+  .action.hold { color: #fff; background: var(--danger) !important; box-shadow: none; }
+  .ai .pill.bad { background: rgba(255, 69, 58, .2); color: #ff8a82; box-shadow: 0 0 0 1px rgba(255, 69, 58, .5); }
+  .ai .reason { color: var(--muted); }
+  .ai ul { margin: 0; padding-left: 16px; display: grid; gap: 2px; }
+  .ai .hazard { color: #ff8a82; font-weight: 600; }
+  .ai .meta { color: var(--faint); font-size: 11px; }
+  .hint { color: var(--faint); font-size: 11px; margin: 10px 0 0; }
+
+  /* minimap tiles */
+  .tile { width: 200px; padding: 8px; overflow: hidden; flex: 0 1 auto; min-height: 44px; }
+  .tile .cardhead { min-height: 24px; padding-left: 4px; }
+  .tile .cardbody { margin-top: 4px; }
+  canvas { width: 100%; display: block; border-radius: 8px; }
+
+  /* gestures */
+  #actsPanel { grid-area: acts; justify-self: end; align-self: end; width: min(100%, 300px); padding: 8px; }
+  #gestures { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chipbtn { height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--raise); box-shadow: 0 0 0 1px var(--hair); font-size: 12px; font-weight: 600; }
+  #release { color: var(--muted); }
+
+  /* --- deck: pad (left thumb), live command readout, emergency stop (right thumb) */
+  #deck { grid-area: deck; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; gap: 16px; pointer-events: none; }
+  #deck > * { pointer-events: auto; }
+  /* fixed columns: hiding the pad (H) must never move STOP out of the corner */
+  #drivePanel { grid-column: 1; } #cmd { grid-column: 2; } #stopWrap { grid-column: 3; }
+  #drivePanel { padding: 10px; }
+  #drivePanel .cardhead { padding-left: 2px; }
+  .controls { display: grid; grid-template-columns: repeat(3, 60px); gap: 6px; }
+  .key { position: relative; height: 54px; border: 0; border-radius: 10px; padding: 0; display: grid; place-items: center; align-content: center; gap: 3px;
+    background: linear-gradient(rgba(255,255,255,.1), rgba(255,255,255,.05)); box-shadow: 0 0 0 1px var(--hair), inset 0 1px 0 rgba(255,255,255,.08), 0 2px 0 rgba(0,0,0,.35);
+    touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; transition: none; }
+  .key * { pointer-events: none; }
+  .key .ico { width: 18px; height: 18px; color: var(--ink); }
+  .key b { font: 700 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); letter-spacing: .04em; }
+  /* held: instant, no easing (a key you hold is feedback, not decoration) */
+  .key.on { background: var(--ink); box-shadow: 0 0 0 1px #fff, 0 0 22px rgba(255,255,255,.35); transform: translateY(1px); }
+  .key.on .ico { color: #111; } .key.on b { color: #555; }
+  @media (hover: hover) and (pointer: fine) { .key:not(.on):hover { background: linear-gradient(rgba(255,255,255,.15), rgba(255,255,255,.08)); } }
+  .keyhint { display: flex; gap: 10px; align-items: center; margin-top: 8px; padding-left: 2px; color: var(--faint); font-size: 11px; }
+
+  #cmd { justify-self: center; align-self: end; margin-bottom: 8px; height: 30px; padding: 0 14px; display: inline-flex; align-items: center; gap: 10px;
+    border-radius: 999px; font: 600 12px/1 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .02em; color: var(--faint); white-space: nowrap; }
+  #cmd.live { color: #111; background: var(--ink); box-shadow: 0 0 24px rgba(255,255,255,.3); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  #cmd .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+  #cmd.live .dot { background: var(--ok); }
+
+  #stopWrap { position: relative; z-index: var(--z-stop); display: grid; justify-items: center; gap: 8px; }
+  button.stop { width: 112px; height: 112px; border-radius: 50%; border: 0; padding: 0; display: grid; place-items: center; align-content: center; gap: 4px;
+    color: #fff; font-weight: 800; font-size: 20px; letter-spacing: .08em;
+    background: radial-gradient(circle at 50% 35%, #ff5148, var(--stop) 62%, #a8150f);
+    box-shadow: 0 0 0 6px var(--collar), 0 0 0 7px rgba(0,0,0,.4), 0 14px 34px rgba(0,0,0,.55), inset 0 -4px 10px rgba(0,0,0,.25), inset 0 2px 2px rgba(255,255,255,.25);
+    touch-action: manipulation; }
+  button.stop * { pointer-events: none; }
+  button.stop kbd { background: rgba(0,0,0,.22); color: rgba(255,255,255,.85); box-shadow: none; font-size: 9px; }
+  button.stop:active { transform: scale(0.95); }
+  @media (hover: hover) and (pointer: fine) { button.stop:hover { filter: brightness(1.06); } }
+  #err { position: absolute; right: 0; bottom: calc(100% + 16px); width: min(320px, calc(100vw - 32px)); padding: 9px 12px; border-radius: 10px;
+    background: rgba(40, 10, 9, .9); box-shadow: 0 0 0 1px rgba(255, 69, 58, .6), 0 10px 30px rgba(0,0,0,.4); color: #ffb4ae; font-size: 12px; font-weight: 600; overflow-wrap: anywhere;
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px); }
+  #err:empty { display: none; }
+
+  /* --- drawer: sequence + raw state */
+  #drawer { position: fixed; z-index: var(--z-drawer); left: max(16px, env(safe-area-inset-left)); top: calc(24px + var(--hdr, 32px)); bottom: calc(var(--deck, 180px) + 26px);
+    width: min(420px, calc(100vw - 32px)); background: var(--hud-strong); display: flex; flex-direction: column; gap: 12px; padding: 12px 14px 14px; overflow: auto; pointer-events: auto; }
+  @media (prefers-reduced-motion: no-preference) { #drawer { animation: drawerIn 220ms var(--ease-out); } }
+  @keyframes drawerIn { from { opacity: 0; transform: translateX(-12px); } }
+  #drawer section { display: flex; flex-direction: column; flex: none; }
+  #drawer section.grow { flex: 1 0 auto; min-height: 140px; }
+  #drawer h3 { margin: 0 0 8px; font-size: 11px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--faint); }
+  textarea, select { font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--ink); background: rgba(0,0,0,.35); border: 0; box-shadow: 0 0 0 1px var(--hair); border-radius: 9px; }
+  textarea { width: 100%; padding: 10px 12px; margin-top: 8px; resize: vertical; }
+  select { height: 32px; padding: 0 10px; font-family: inherit; font-size: 12px; max-width: 100%; flex: 1; min-width: 0; }
+  .seqrow { display: flex; gap: 6px; align-items: center; }
+  #seqStatus { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; margin-top: 8px; }
+  #seqStatus:empty { display: none; }
+  pre { margin: 0; flex: 1; min-height: 100px; overflow: auto; font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); white-space: pre-wrap; word-break: break-word;
+    background: rgba(0,0,0,.35); box-shadow: 0 0 0 1px var(--hair); border-radius: 9px; padding: 10px 12px; }
+  code { font: 11px ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
+
+  body:has(#drawer:not([hidden])) #aiPanel { visibility: hidden; }  /* the drawer covers it; don't let it bleed through the glass */
+
+  /* --- HUD hidden (H): telemetry, command readout and STOP stay */
   body.clean .card, body.clean #drawer { display: none !important; }
 
-  /* --- phone / narrow: status bar and video stick to the top, cards stack below, STOP pinned to the bottom */
+  /* --- short screens (landscape phone, small laptop) */
+  @media (min-width: 761px) and (max-height: 620px) {
+    #hud { gap: 8px; }
+    .controls { grid-template-columns: repeat(3, 52px); gap: 5px; }
+    .key { height: 44px; }
+    .keyhint { display: none; }
+    button.stop { width: 88px; height: 88px; font-size: 16px; }
+    .tile { width: 160px; }
+    #alarm { top: 52px; }
+    .brand, #backend, #att:not(.warn):not(.bad) { display: none; }
+    #mapPanel { display: none !important; }  /* sim only; no room for it beside the body view */
+  }
+
+  /* --- phone portrait: a handheld controller. Telemetry + video pinned on top, pad + STOP pinned at the thumbs */
   @media (max-width: 760px) {
-    body { height: auto; overflow: visible; background: var(--bg); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px;
-      padding: 0 12px calc(96px + env(safe-area-inset-bottom)); align-content: start;
-      grid-template-areas: "top top" "cam cam" "dock dock" "ai ai" "fig map"; }
-    #hud, .col { display: contents; }
-    #topbar { grid-area: top; position: sticky; top: 0; z-index: 10; margin: 0 -12px; border-radius: 0; border-width: 0 0 1px; box-shadow: none; padding: 6px 12px;
-      padding-top: max(6px, env(safe-area-inset-top)); }
-    #topbar h1 { font-size: 14px; }
-    #camPanel, #noCam { grid-area: cam; position: sticky; inset: auto; top: var(--hdr, 44px); z-index: 9; margin: 0 -12px; height: min(56.25vw, 42vh); }
-    #aiPanel { grid-area: ai; margin-top: 0; }
-    #figPanel { grid-area: fig; }
-    #mapPanel { grid-area: map; }
-    #colL #mapPanel { width: auto; }
-    body:has(#mapPanel[hidden]) #figPanel { grid-column: 1 / -1; }
-    #dock { grid-area: dock; margin-top: 0; }
-    .card { box-shadow: none; overflow: visible; }
-    #stopWrap { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); }
-    .controls button { min-height: 52px; }
-    #drawer { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 78vh; border-radius: 14px 14px 0 0;
-      padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
-    #drawer section.grow { flex: none; min-height: 0; }
-    #drawer pre { flex: none; max-height: 40vh; }
-    #topbar h1, .wide-only { display: none; }
+    body { height: auto; min-height: 100dvh; overflow: visible; background: var(--bg); display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; align-content: start;
+      padding: 0 12px; grid-template-areas: "top" "cam" "ai" "acts" "minis" "deck";
+      grid-template-rows: repeat(5, auto) 1fr; }  /* the deck's row takes the slack, so STOP stays at the thumbs on a short page */
+    #hud, #colL { display: contents; }
+    #topbar { grid-area: top; position: sticky; top: 0; z-index: 3; margin: 0 -12px; padding: max(8px, env(safe-area-inset-top)) 12px 8px; background: var(--bg); gap: 6px; }
+    .brand, #backend, #att:not(.warn):not(.bad) { display: none; }
+    .tool .lbl, .tool kbd { display: none; }
+    .tool { padding: 0 10px; }
+    #camPanel, #noCam { grid-area: cam; position: sticky; inset: auto; top: var(--hdr, 44px); z-index: 2; margin: 0 -12px; height: min(56.25vw, 40vh); }
+    #camPanel::before, #camPanel::after { display: none; }
+    #alarm { top: calc(var(--hdr, 44px) + 12px); }
+    #aiPanel { grid-area: ai; }
+    #actsPanel { width: auto; justify-self: stretch; }
+    #colR { grid-area: minis; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
+    body:has(#mapPanel[hidden]) #colR { grid-template-columns: 1fr; }
+    .tile { width: auto; }
+    .glass { -webkit-backdrop-filter: none; backdrop-filter: none; background: #15161a; }
+    .pill { -webkit-backdrop-filter: none; backdrop-filter: none; }
+    #deck { grid-area: deck; align-self: end; position: sticky; bottom: 0; z-index: 3; margin: 0 -12px; padding: 12px 12px max(14px, env(safe-area-inset-bottom));
+      background: var(--bg); box-shadow: 0 -1px 0 var(--hair); grid-template-columns: minmax(0, 1fr) auto; grid-template-areas: "cmd cmd" "pad stop"; gap: 10px 16px; align-items: center; }
+    #drivePanel, #cmd, #stopWrap { grid-column: auto; }
+    body.clean #drivePanel { display: block !important; }  /* on a phone the pad is the controller: hiding the HUD hides the info, not the pad */
+    #drivePanel { grid-area: pad; background: transparent; box-shadow: none; padding: 0; }
+    #drivePanel .cardhead, .keyhint { display: none; }
+    #drivePanel .cardbody { margin: 0; display: block !important; }
+    .controls { grid-template-columns: repeat(3, minmax(0, 64px)); }
+    #pilotGoal { font-size: 16px; height: 40px; }
+    .pilot .btn { height: 40px; }
+    .key { height: 52px; }
+    #cmd { grid-area: cmd; margin: 0; justify-self: stretch; justify-content: center; }
+    #stopWrap { grid-area: stop; }
+    button.stop { width: 100px; height: 100px; }
+    #err { right: 0; width: calc(100vw - 24px); }
+    #drawer { left: 0; right: 0; top: auto; bottom: var(--deck, 180px); width: auto; max-height: 70vh; border-radius: 16px 16px 0 0; background: #15161a; }
+    @keyframes drawerIn { from { opacity: 0; transform: translateY(16px); } }
   }
 </style>
 </head>
 <body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-up" viewBox="0 0 24 24"><path d="M12 19V5M5 12l7-7 7 7"/></symbol>
+  <symbol id="i-down" viewBox="0 0 24 24"><path d="M12 5v14M19 12l-7 7-7-7"/></symbol>
+  <symbol id="i-left" viewBox="0 0 24 24"><path d="M19 12H5M12 19l-7-7 7-7"/></symbol>
+  <symbol id="i-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></symbol>
+  <symbol id="i-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+  <symbol id="i-cw" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></symbol>
+  <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+  <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></symbol>
+  <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
+</svg>
 <div id="camPanel">
   <div class="camMsg" id="camMsg">Waiting for the head camera…</div>
   <img id="cam" alt="Live head camera">
 </div>
 <div id="noCam"><div class="camMsg">This bridge was started without a camera.</div></div>
+<div id="alarmFrame" hidden></div>
+<div id="alarm" role="alert" hidden></div>
 <div id="hud">
   <header id="topbar">
-    <h1>Unitree R1 bridge</h1>
+    <div class="chips">
+    <span class="brand">R1</span>
     <span id="backend" class="pill">…</span>
-    <span id="mode" class="pill">mode …</span>
     <span id="conn" class="pill">…</span>
+    <span id="mode" class="pill">mode …</span>
     <span id="armsPill" class="pill">arms: robot</span>
+    <span id="att" class="pill" title="Body roll and pitch">tilt …</span>
+    <span id="lat" class="pill" title="Round trip to the bridge">link …</span>
     <span id="seqPill" class="pill" hidden></span>
-    <span class="spacer"></span>
-    <button id="drawerToggle" class="small" aria-expanded="false" aria-controls="drawer">Sequence<span class="wide-only"> &amp; state</span></button>
-    <button id="hideToggle" class="small" aria-pressed="false" title="Hide or show the overlays (H)"><span id="hideLabel">Hide overlays</span><span class="wide-only"> (H)</span></button>
+    <span id="pilotPill" class="pill" hidden></span>
+    </div>
+    <div class="tools">
+    <button id="drawerToggle" class="tool" aria-expanded="false" aria-controls="drawer" aria-label="Sequence and state"><svg class="ico"><use href="#i-code"/></svg><span class="lbl">Sequence</span></button>
+    <button id="hideToggle" class="tool" aria-pressed="false" aria-label="Hide or show the HUD (H)" title="Hide or show the HUD (H)"><svg class="ico"><use href="#i-eye"/></svg><span class="lbl" id="hideLabel">Hide HUD</span><kbd>H</kbd></button>
+    </div>
   </header>
+
   <div class="col" id="colL">
-    <section class="card" id="mapPanel" data-fold="map" hidden>
-      <div class="cardhead"><h2>Sim map (top down)</h2><button class="icon fold" aria-expanded="true" aria-controls="mapBody" aria-label="Collapse sim map"></button></div>
-      <div class="cardbody" id="mapBody"><canvas id="map" width="400" height="300" aria-label="Top-down map of the simulator room"></canvas></div>
-    </section>
-    <section class="card" id="aiPanel" data-fold="ai" hidden>
-      <div class="cardhead"><h2>AI view</h2><button class="icon fold" aria-expanded="true" aria-controls="aiBody" aria-label="Collapse AI view"></button></div>
+    <section class="card glass" id="aiPanel" data-fold="ai" hidden>
+      <div class="cardhead">
+        <h2>AI view</h2><span id="aiBadge" class="pill action"></span><span class="grow"></span>
+        <button class="icon fold" aria-expanded="true" aria-controls="aiBody" aria-label="Collapse AI view"><svg class="ico"><use href="#i-chev"/></svg></button>
+      </div>
       <div class="cardbody" id="aiBody">
-        <div class="row" style="margin-top:0">
-          <button id="analyze" class="small">Analyze now</button>
+        <div class="airow">
+          <button id="analyze" class="btn primary">Analyze now</button>
           <label class="check"><input type="checkbox" id="autoAi"> Auto every 5 s</label>
         </div>
         <div id="aiStatus" role="status"></div>
-        <div id="aiResult" class="ai"><p class="hint" style="margin:0">No analysis yet. Press Analyze now.</p></div>
-        <p class="hint">Advice only: nothing here moves the robot.</p>
+        <div id="aiResult" class="ai"><p class="hint" style="margin:0">No analysis yet.</p></div>
+        <p class="hint">Advice only. Nothing here moves the robot.</p>
         <div class="pilot">
-          <h3>AI pilot</h3>
-          <div class="row" style="margin-top:4px">
-            <input id="pilotGoal" type="text" maxlength="200" placeholder="Walk to… e.g. the glass door" aria-label="Pilot goal">
-            <button id="pilotGo" class="small">Go</button>
-            <button id="pilotStop" class="small">Stop</button>
+          <div class="cardhead"><h3>AI pilot</h3></div>
+          <div class="pilotrow">
+            <input id="pilotGoal" type="text" maxlength="200" placeholder="Walk to… e.g. the glass door" aria-label="Pilot goal" enterkeyhint="go">
+            <button id="pilotGo" class="btn primary">Go</button>
+            <button id="pilotStop" class="btn">Stop</button>
           </div>
-          <div id="pilotStatus" class="meta" role="status"></div>
+          <div id="pilotStatus" role="status"></div>
           <ol id="pilotLog" class="pilotlog" reversed></ol>
           <p class="hint">This one moves the robot: one look and a small step at a time, never closer than 1.5 m to people. STOP ends it.</p>
         </div>
       </div>
     </section>
   </div>
+
   <div class="col" id="colR">
-    <section class="card" id="figPanel" data-fold="fig">
-      <div class="cardhead"><h2 title="Front view, as if facing the robot">Upper body (front)</h2><button class="icon fold" aria-expanded="true" aria-controls="figBody" aria-label="Collapse upper body view"></button></div>
+    <section class="card glass tile" id="figPanel" data-fold="fig">
+      <div class="cardhead"><h2 class="grow" title="Front view, as if facing the robot">Body</h2>
+        <button class="icon fold" aria-expanded="true" aria-controls="figBody" aria-label="Collapse body view"><svg class="ico"><use href="#i-chev"/></svg></button></div>
       <div class="cardbody" id="figBody"><canvas id="body" width="400" height="320" aria-label="Stick figure of the robot's upper body, front view"></canvas></div>
     </section>
-    <div id="dock">
-      <section class="card" id="drivePanel" data-fold="drive">
-        <div class="cardhead"><h2>Drive</h2><button class="icon fold" aria-expanded="true" aria-controls="driveBody" aria-label="Collapse drive controls"></button></div>
-        <div class="cardbody" id="driveBody">
-          <div class="controls" id="pad">
-            <button data-k="q" title="Turn left (Q)" aria-label="Turn left (Q)">⟲ Q</button>
-            <button data-k="w" title="Forward (W)" aria-label="Forward (W)">▲ W</button>
-            <button data-k="e" title="Turn right (E)" aria-label="Turn right (E)">⟳ E</button>
-            <button data-k="a" title="Step left (A)" aria-label="Step left (A)">◀ A</button>
-            <button data-k="s" title="Back (S)" aria-label="Back (S)">▼ S</button>
-            <button data-k="d" title="Step right (D)" aria-label="Step right (D)">▶ D</button>
-          </div>
-          <div class="row" id="gestures">
-            <button id="release" class="small">Release arms</button>
-          </div>
-          <p class="hint">Hold W/A/S/D/Q/E to move; the robot stops by itself when you let go.<span class="wide-only"> H hides the overlays.</span></p>
+    <section class="card glass tile" id="mapPanel" data-fold="map" hidden>
+      <div class="cardhead"><h2 class="grow">Map</h2>
+        <button class="icon fold" aria-expanded="true" aria-controls="mapBody" aria-label="Collapse map"><svg class="ico"><use href="#i-chev"/></svg></button></div>
+      <div class="cardbody" id="mapBody"><canvas id="map" width="400" height="300" aria-label="Top-down map of the simulator room"></canvas></div>
+    </section>
+  </div>
+
+  <section class="card glass" id="actsPanel" aria-label="Gestures">
+    <div id="gestures"><button id="release" class="chipbtn">Release arms</button></div>
+  </section>
+
+  <div id="deck">
+    <section class="card glass" id="drivePanel" data-fold="drive">
+      <div class="cardhead"><h2 class="grow">Drive</h2>
+        <button class="icon fold" aria-expanded="true" aria-controls="driveBody" aria-label="Collapse drive pad"><svg class="ico"><use href="#i-chev"/></svg></button></div>
+      <div class="cardbody" id="driveBody">
+        <div class="controls" id="pad">
+          <button class="key" data-k="q" title="Turn left (Q)" aria-label="Turn left (Q)"><svg class="ico"><use href="#i-ccw"/></svg><b>Q</b></button>
+          <button class="key" data-k="w" title="Forward (W)" aria-label="Forward (W)"><svg class="ico"><use href="#i-up"/></svg><b>W</b></button>
+          <button class="key" data-k="e" title="Turn right (E)" aria-label="Turn right (E)"><svg class="ico"><use href="#i-cw"/></svg><b>E</b></button>
+          <button class="key" data-k="a" title="Step left (A)" aria-label="Step left (A)"><svg class="ico"><use href="#i-left"/></svg><b>A</b></button>
+          <button class="key" data-k="s" title="Back (S)" aria-label="Back (S)"><svg class="ico"><use href="#i-down"/></svg><b>S</b></button>
+          <button class="key" data-k="d" title="Step right (D)" aria-label="Step right (D)"><svg class="ico"><use href="#i-right"/></svg><b>D</b></button>
         </div>
-      </section>
-      <div id="stopWrap">
-        <div id="err" role="status"></div>
-        <button class="stop" id="stop">STOP (space)</button>
+        <div class="keyhint"><span>Hold to move</span><span><kbd>SPACE</kbd> stop</span></div>
       </div>
+    </section>
+    <div id="cmd" class="glass" aria-live="off"><span class="dot"></span><span id="cmdText">idle</span></div>
+    <div id="stopWrap">
+      <div id="err" role="status"></div>
+      <button class="stop" id="stop" aria-label="Stop (space)">STOP<kbd>SPACE</kbd></button>
     </div>
   </div>
-  <aside id="drawer" aria-label="Sequence and state" hidden>
-    <div class="cardhead"><h2>Sequence &amp; state</h2><button class="icon" id="drawerClose" aria-label="Close sequence and state panel">✕</button></div>
+
+  <aside id="drawer" class="glass" aria-label="Sequence and state" hidden>
+    <div class="cardhead"><h2 class="grow">Sequence &amp; state</h2>
+      <button class="icon" id="drawerClose" aria-label="Close sequence and state panel"><svg class="ico"><use href="#i-x"/></svg></button></div>
     <section>
       <h3>Sequence (JSON)</h3>
-      <div class="row" style="margin-top:0">
+      <div class="seqrow">
         <select id="seqPick" aria-label="Saved sequences"><option value="">Load a saved sequence…</option></select>
-        <button id="seqRun" class="small">Run</button>
-        <button id="seqStop" class="small">Stop</button>
+        <button id="seqRun" class="btn primary">Run</button>
+        <button id="seqStop" class="btn">Stop</button>
       </div>
-      <div id="seqStatus" role="status" style="margin-top:6px"></div>
+      <div id="seqStatus" role="status"></div>
       <textarea id="seqText" spellcheck="false" rows="7" aria-label="Sequence JSON">[
   {"gesture": "wave"},
   {"wait": 2},
@@ -292,8 +451,21 @@ setInterval(async () => {
   walkInFlight = true;
   try { await post("/api/walk", { vx, vy, wz, duration: 0.4 }); } finally { walkInFlight = false; }
 }, 200);
-function press(k) { if (VEL[k]) held.add(k); }
-function releaseKey(k) { if (held.delete(k) && !held.size) post("/api/stop"); }
+// what the pad shows: lit keys and the command being sent; display only, the interval above does the sending
+function showHeld() {
+  let vx = 0, vy = 0, wz = 0;
+  for (const k of held) { vx += VEL[k][0]; vy += VEL[k][1]; wz += VEL[k][2]; }
+  document.querySelectorAll("[data-k]").forEach((b) => b.classList.toggle("on", held.has(b.dataset.k)));
+  const parts = [];
+  if (vx) parts.push((vx > 0 ? "FWD " : "BACK ") + Math.abs(vx).toFixed(2) + " m/s");
+  if (vy) parts.push((vy > 0 ? "LEFT " : "RIGHT ") + Math.abs(vy).toFixed(2) + " m/s");
+  if (wz) parts.push((wz > 0 ? "TURN L " : "TURN R ") + Math.abs(wz).toFixed(2) + " rad/s");
+  $("cmd").classList.toggle("live", held.size > 0);
+  $("cmdText").textContent = held.size ? (parts.join(" · ") || "holding") : "idle";
+}
+function press(k) { if (VEL[k]) { held.add(k); showHeld(); } }
+function releaseKey(k) { if (held.delete(k)) { showHeld(); if (!held.size) post("/api/stop"); } }
+function stopAll() { held.clear(); showHeld(); post("/api/stop"); }
 function typingIn(el) {
   if (!el || !el.closest) return false;
   if (el.closest("textarea, select, [contenteditable]")) return true;
@@ -303,7 +475,7 @@ addEventListener("keydown", (e) => {
   // never drive while typing (the sequence editor and any other text field get their own keys);
   // checkboxes and buttons are not typing, so space still means STOP when one of them has focus
   if (typingIn(e.target)) return;
-  if (e.key === " ") { e.preventDefault(); held.clear(); post("/api/stop"); return; }
+  if (e.key === " ") { e.preventDefault(); stopAll(); return; }
   if (e.key === "Escape" && !$("drawer").hidden) { setDrawer(false); return; }
   if ((e.key === "h" || e.key === "H") && !e.metaKey && !e.ctrlKey && !e.altKey) { if (!e.repeat) setOverlays(!ui.clean); return; }
   // Cmd/Ctrl/Alt shortcuts never drive: macOS often swallows their keyup, which would leave the robot walking
@@ -312,14 +484,14 @@ addEventListener("keydown", (e) => {
 });
 // keyup is never guarded: a key released while focus moved into a text field must still stop the walk
 addEventListener("keyup", (e) => releaseKey(e.key.toLowerCase()));
-addEventListener("blur", () => { if (held.size) { held.clear(); post("/api/stop"); } });
+addEventListener("blur", () => { if (held.size) stopAll(); });
 document.querySelectorAll("[data-k]").forEach((b) => {
   const k = b.dataset.k;
   b.addEventListener("pointerdown", () => press(k));
   ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => b.addEventListener(ev, () => releaseKey(k)));
 });
 $("pad").addEventListener("contextmenu", (e) => e.preventDefault());  // long press on a phone must not open a menu
-$("stop").onclick = () => { held.clear(); post("/api/stop"); };
+$("stop").onclick = () => stopAll();
 $("release").onclick = () => post("/api/arms/release");
 let gesturesShown = false;
 function showGestures(names) {
@@ -327,14 +499,14 @@ function showGestures(names) {
   gesturesShown = true;
   for (const n of names) {
     const b = document.createElement("button");
-    b.className = "small";
+    b.className = "chipbtn";
     b.textContent = n.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
     b.onclick = () => post("/api/gesture", { name: n });
     $("gestures").insertBefore(b, $("release"));
   }
 }
 
-// --- overlay layout: hide all (H), fold single cards, drawer; remembered per browser
+// --- HUD layout: hide all (H), fold single cards, drawer; remembered per browser
 const UI_KEY = "r1ai.viewer.ui";
 let ui = { clean: false, drawer: false, folded: {} };
 try { ui = Object.assign(ui, JSON.parse(localStorage.getItem(UI_KEY)) || {}); } catch (e) {}
@@ -344,7 +516,7 @@ function setOverlays(clean) {
   ui.clean = clean; saveUi();
   document.body.classList.toggle("clean", clean);
   $("hideToggle").setAttribute("aria-pressed", String(clean));
-  $("hideLabel").textContent = clean ? "Show overlays" : "Hide overlays";
+  $("hideLabel").textContent = clean ? "Show HUD" : "Hide HUD";
 }
 function setDrawer(open, focus) {
   ui.drawer = open; saveUi();
@@ -371,8 +543,14 @@ $("drawerToggle").onclick = () => setDrawer($("drawer").hidden || ui.clean, true
 $("drawerClose").onclick = () => setDrawer(false, true);
 setOverlays(!!ui.clean);
 setDrawer(!!ui.drawer);
-// on a phone the status bar and the video both stick to the top; the video sits right under the bar
-if ("ResizeObserver" in window) new ResizeObserver(() => document.documentElement.style.setProperty("--hdr", $("topbar").offsetHeight + "px")).observe($("topbar"));
+// the drawer sits between the top bar and the deck; on a phone the video sits right under the bar
+if ("ResizeObserver" in window) {
+  const ro = new ResizeObserver(() => {
+    document.documentElement.style.setProperty("--hdr", $("topbar").offsetHeight + "px");
+    document.documentElement.style.setProperty("--deck", $("deck").offsetHeight + "px");
+  });
+  ro.observe($("topbar")); ro.observe($("deck"));
+}
 
 // --- camera
 $("cam").src = q("/api/stream.mjpg?fps=12");
@@ -400,14 +578,19 @@ function showAnalysis(d) {
   // someone within 1.5 m overrides a "go" suggestion: nobody should be within reach of a moving robot
   const close = a.nearest_person_m != null && a.nearest_person_m < 1.5;
   const hold = ["stop", "wait", "back_up"].includes(act) || close;
-  facts.append(el("span", act.replace(/_/g, " ") + (close && !["stop", "wait", "back_up"].includes(act) ? " (person close!)" : ""), "pill action " + (hold ? "hold" : "go")));
+  const actText = act.replace(/_/g, " ") + (close && !["stop", "wait", "back_up"].includes(act) ? " (person close!)" : "");
+  facts.append(el("span", actText, "pill action " + (hold ? "hold" : "go")));
   facts.append(el("span", `${a.people_count} people` + (a.nearest_person_m != null ? `, nearest ~${a.nearest_person_m} m` : ""), "pill" + (a.nearest_person_m != null && a.nearest_person_m < 1.5 ? " bad" : "")));
   facts.append(el("span", `clear ahead ~${a.path_ahead_clear_m} m`, "pill"));
   box.append(facts);
-  box.append(el("div", a.reason));
+  box.append(el("div", a.reason, "reason"));
   if (a.hazards && a.hazards.length) { const ul = el("ul"); a.hazards.forEach((h) => ul.append(el("li", h, "hazard"))); box.append(ul); }
   if (a.obstacles && a.obstacles.length) { const ul = el("ul"); a.obstacles.forEach((o) => ul.append(el("li", o))); box.append(ul); }
   box.append(el("div", `${r.model} · ${r.seconds} s · ${r.at}`, "meta"));
+  // the same verdict in the card header, so it stays visible when the card is folded
+  $("aiBadge").textContent = actText;
+  $("aiBadge").className = "pill action " + (hold ? "hold" : "go");
+  $("aiPanel").classList.toggle("danger", close);
 }
 async function analyze(mode) {
   if (aiBusy) return;
@@ -455,7 +638,7 @@ $("seqRun").onclick = async () => {
   const d = await post("/api/sequence", { steps });
   if (d && d.running) seqPoll(); else if (d && d.detail) { $("seqStatus").textContent = d.detail; $("seqStatus").style.color = css("--danger"); }
 };
-$("seqStop").onclick = () => { held.clear(); post("/api/stop"); setTimeout(seqPoll, 300); };
+$("seqStop").onclick = () => { stopAll(); setTimeout(seqPoll, 300); };
 setInterval(() => { if ($("autoAi").checked && !document.hidden) analyze("auto"); }, 5000);
 
 // --- AI pilot: walks toward a goal; every step is logged here
@@ -477,6 +660,9 @@ function showPilot(st) {
     }
     ol.append(li);
   }
+  // the robot is moving on its own: say so in the status bar, which stays up when the HUD is hidden
+  $("pilotPill").hidden = !st.running;
+  if (st.running) pill($("pilotPill"), `AI pilot · step ${st.step}`);
 }
 async function pilotPoll() {
   try {
@@ -493,7 +679,7 @@ $("pilotGo").onclick = async () => {
   else if (d && d.detail) { $("pilotStatus").textContent = d.detail; $("pilotStatus").style.color = css("--danger"); }
 };
 $("pilotGoal").addEventListener("keydown", (e) => { if (e.key === "Enter") $("pilotGo").click(); });
-$("pilotStop").onclick = () => { held.clear(); post("/api/stop"); setTimeout(pilotPoll, 300); };
+$("pilotStop").onclick = () => { stopAll(); setTimeout(pilotPoll, 300); };
 fetch(q("/api/pilot")).then((r) => r.ok ? r.json() : null).then((st) => { if (st) { showPilot(st); if (st.running) pilotPoll(); } });
 fetch(q("/api/analysis")).then((r) => r.ok ? r.json() : null).then((d) => { if (d) { $("aiPanel").hidden = false; showAnalysis(d); } });
 
@@ -519,8 +705,8 @@ function drawMap(pose) {
     g.fillStyle = `rgb(${p.rgb})`; g.beginPath(); g.arc(a, b, p.r * s, 0, 7); g.fill();
   }
   const [rx, ry] = P(pose.x, pose.y), h = pose.heading_deg * Math.PI / 180;
-  // camera field of view wedge, then the robot as a dark disc (pillars own the bright colours)
-  g.fillStyle = "rgba(128,128,128,0.18)"; g.beginPath(); g.moveTo(rx, ry);
+  // camera field of view wedge, then the robot as a disc (pillars own the bright colours)
+  g.fillStyle = "rgba(255,255,255,0.12)"; g.beginPath(); g.moveTo(rx, ry);
   g.arc(rx, ry, 1.6 * s, -h - 0.87, -h + 0.87); g.closePath(); g.fill();
   g.fillStyle = css("--ink"); g.beginPath(); g.arc(rx, ry, 0.25 * s, 0, 7); g.fill();
   g.strokeStyle = css("--bg"); g.lineWidth = 3; g.beginPath(); g.moveTo(rx, ry); g.lineTo(rx + Math.cos(h) * 0.22 * s, ry - Math.sin(h) * 0.22 * s); g.stroke(); g.lineWidth = 1;
@@ -544,24 +730,35 @@ function drawBody(kp) {
   }
   const [hx, hy] = P(kp.head); g.fillStyle = ink; g.beginPath(); g.arc(hx, hy - 10, 16, 0, 7); g.fill();
   // depth hint: forward reach of each hand (the canvas is shown at about half size, so the text is drawn large)
-  g.fillStyle = css("--muted"); g.font = "22px system-ui";
-  g.fillText(`R hand fwd ${kp.right_hand[0].toFixed(2)} m`, 8, 24);
-  g.textAlign = "right"; g.fillText(`L hand fwd ${kp.left_hand[0].toFixed(2)} m`, c.width - 8, 24); g.textAlign = "left";
+  g.fillStyle = css("--muted"); g.font = "600 22px ui-monospace, Menlo, monospace";
+  g.fillText(`R ${kp.right_hand[0].toFixed(2)} m`, 8, 24);
+  g.textAlign = "right"; g.fillText(`L ${kp.left_hand[0].toFixed(2)} m`, c.width - 8, 24); g.textAlign = "left";
 }
 
 function pill(el, text, cls) { el.textContent = text; el.className = "pill" + (cls ? " " + cls : ""); }
+// a lost or tipped robot frames the whole picture red, on top of the red status chip
+function setAlarm(text) {
+  $("alarm").hidden = $("alarmFrame").hidden = !text;
+  if (text) $("alarm").textContent = text;
+}
 
 async function tick() {
+  const t0 = performance.now();
   try {
     const r = await fetch(q("/api/state"), { signal: AbortSignal.timeout(1500) });
     if (r.ok) {
       const s = await r.json();
+      const ms = Math.round(performance.now() - t0);
       pill($("backend"), s.robot.backend);
       pill($("mode"), "mode " + (s.robot.mode ?? s.robot.fsm_id ?? "?"), s.robot.mode === "locomotion" ? "ok" : "");
       pill($("conn"), s.fallen ? "TIPPED" : (s.robot.connected ? "connected" : "no state"), s.fallen || !s.robot.connected ? "bad" : "ok");
       pill($("armsPill"),
         s.arms.blocked_by ? `arms stopped: ${s.arms.blocked_by} too close` : (s.arms.active ? `arms: bridge ${(s.arms.weight * 100) | 0}%` : "arms: robot"),
         s.arms.blocked_by ? "bad" : (s.arms.active ? "ok" : ""));
+      pill($("lat"), `link ${ms} ms`, ms > 800 ? "bad" : (ms > 250 ? "warn" : "ok"));
+      const rpy = s.robot.rpy || [0, 0, 0], tilt = Math.max(Math.abs(rpy[0]), Math.abs(rpy[1])), maxTilt = (s.limits && s.limits.max_tilt) || 0.6;
+      pill($("att"), `roll ${(rpy[0] * 57.3).toFixed(0)}° pitch ${(rpy[1] * 57.3).toFixed(0)}°`, tilt > maxTilt ? "bad" : (tilt > maxTilt * 0.6 ? "warn" : ""));
+      setAlarm(s.fallen ? "Robot tipped over" : (s.robot.connected ? "" : "No robot state"));
       showGestures(s.gestures);
       if (!s.camera && !$("camPanel").hidden) { $("camPanel").hidden = true; $("cam").removeAttribute("src"); }
       if (world && s.robot.pose) drawMap(s.robot.pose);
@@ -570,7 +767,7 @@ async function tick() {
       if (rest.robot.joints) rest.robot.joints = Object.fromEntries(Object.entries(rest.robot.joints).map(([k, v]) => [k, +v.toFixed(3)]));
       $("state").textContent = JSON.stringify(rest, null, 1);
     }
-  } catch (e) { pill($("conn"), "bridge not responding", "bad"); pill($("armsPill"), "arms: unknown", "bad"); }
+  } catch (e) { pill($("conn"), "bridge not responding", "bad"); pill($("armsPill"), "arms: unknown", "bad"); pill($("lat"), "link lost", "bad"); setAlarm("Bridge not responding"); }
   setTimeout(tick, 150);
 }
 tick();

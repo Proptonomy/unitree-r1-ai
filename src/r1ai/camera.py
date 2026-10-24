@@ -97,9 +97,15 @@ class OpenCVCamera(Camera):
 
 
 def open_camera(spec: str, backend, split: str = "none") -> Optional[Camera]:
-    """`spec`: "sim", "none", a device index ("0"), a path ("/dev/video0") or a GStreamer pipeline."""
+    """`spec`: "sim", "webrtc", "none", a device index ("0"), a path ("/dev/video0") or a GStreamer pipeline."""
     if spec == "none":
         return None
+    if spec == "webrtc":
+        from .backends.webrtc import UnitreeR1WebRTC, WebRTCCamera
+
+        if not isinstance(backend, UnitreeR1WebRTC):
+            raise SystemExit("--camera webrtc needs --backend webrtc")
+        return WebRTCCamera(backend)
     if spec == "sim":
         if not hasattr(backend, "render"):
             raise SystemExit("--camera sim needs --backend sim")

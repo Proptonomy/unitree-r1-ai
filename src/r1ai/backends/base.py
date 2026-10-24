@@ -20,6 +20,7 @@ GESTURES: List[str] = ["wave", "wave_and_turn", "shake_hand"]
 
 class Backend:
     name = "base"
+    gestures: List[str] = GESTURES  # what gesture() accepts on this backend
 
     def walk(self, vx: float, vy: float, wz: float, duration: float) -> int:
         """Velocity command; the robot stops by itself after `duration` seconds. Returns an SDK code (0 = ok)."""

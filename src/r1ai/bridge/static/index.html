@@ -62,9 +62,7 @@
         <button data-k="d" title="Step right (D)">▶ D</button>
         <button class="stop" id="stop">STOP (space)</button>
       </div>
-      <div class="row">
-        <button data-g="wave">Wave</button>
-        <button data-g="shake_hand">Shake hand</button>
+      <div class="row" id="gestures">
         <button id="release">Release arms</button>
       </div>
       <div id="err"></div>
@@ -131,7 +129,17 @@ document.querySelectorAll("[data-k]").forEach((b) => {
 });
 $("stop").onclick = () => { held.clear(); post("/api/stop"); };
 $("release").onclick = () => post("/api/arms/release");
-document.querySelectorAll("[data-g]").forEach((b) => b.onclick = () => post("/api/gesture", { name: b.dataset.g }));
+let gesturesShown = false;
+function showGestures(names) {
+  if (gesturesShown || !names) return;
+  gesturesShown = true;
+  for (const n of names) {
+    const b = document.createElement("button");
+    b.textContent = n.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+    b.onclick = () => post("/api/gesture", { name: n });
+    $("gestures").insertBefore(b, $("release"));
+  }
+}
 
 // --- camera
 $("cam").src = q("/api/stream.mjpg?fps=12");
@@ -201,6 +209,7 @@ async function tick() {
       pill($("armsPill"),
         s.arms.blocked_by ? `arms stopped: ${s.arms.blocked_by} too close` : (s.arms.active ? `arms: bridge ${(s.arms.weight * 100) | 0}%` : "arms: robot"),
         s.arms.blocked_by ? "bad" : (s.arms.active ? "ok" : ""));
+      showGestures(s.gestures);
       if (!s.camera && !$("camPanel").hidden) { $("camPanel").hidden = true; $("cam").removeAttribute("src"); }
       if (world && s.robot.pose) drawMap(s.robot.pose);
       drawBody(s.keypoints);

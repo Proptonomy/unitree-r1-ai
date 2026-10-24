@@ -21,6 +21,7 @@ dependencies = [
 camera = ["opencv-python-headless>=4.5"]
 mcp = ["mcp>=1.10; python_version >= '3.10'"]
 mimic = ["mediapipe>=0.10.14; python_version >= '3.9'", "opencv-python>=4.8"]
+webrtc = ["unitree_webrtc_connect>=2.2; python_version >= '3.9'"]
 dev = ["pytest>=7"]
 
 [project.scripts]

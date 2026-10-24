@@ -157,6 +157,7 @@ def create_app(
             "limits": limits.as_dict(),
             "allow_modes": allow_modes,
             "camera": camera is not None,
+            "gestures": list(getattr(backend, "gestures", GESTURES)),
             "keypoints": kinematics.keypoints(joints),
         }
 
@@ -214,8 +215,9 @@ def create_app(
 
     @app.post("/api/gesture", dependencies=[Depends(auth)])
     def gesture(req: NameReq) -> Dict[str, object]:
-        if req.name not in GESTURES:
-            raise HTTPException(400, "gesture must be one of %s" % GESTURES)
+        allowed = list(getattr(backend, "gestures", GESTURES))
+        if req.name not in allowed:
+            raise HTTPException(400, "gesture must be one of %s" % allowed)
         if arms.status()["active"]:
             raise HTTPException(409, "arms are being streamed (mimic/head); release them first")
         stop_seen = stops[0]

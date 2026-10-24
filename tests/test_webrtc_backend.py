@@ -1,0 +1,160 @@
+"""The Wi-Fi (WebRTC) backend against a stub unitree_webrtc_connect: the exact requests it sends."""
+
+import asyncio
+import sys
+import time
+import types
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+RTC_TOPIC = {
+    "LOW_STATE": "rt/lf/lowstate",
+    "LF_SPORT_MOD_STATE": "rt/lf/sportmodestate",
+    "SPORT_MOD": "rt/api/sport/request",
+    "ARM_REQUEST": "rt/api/arm/request",
+}
+LOCO_API = {"SET_FSM_ID": 7101, "SET_VELOCITY": 7105, "SET_ARM_TASK": 7106}
+R1_FSM = {"Damping": 1, "Lock": 4, "Run": 811, "StandUp": 701, "LieDown": 702}
+ARM_ACTION = {"Release": 99, "Handshake": 27, "HighWave": 26, "Clap": 17}
+
+
+class FakePubSub:
+    def __init__(self):
+        self.requests = []
+        self.subs = {}
+        self.hang = False
+
+    async def publish_request_new(self, topic, options):
+        self.requests.append((topic, options["api_id"], options["parameter"]))
+        if self.hang:
+            await asyncio.sleep(60)
+        return {"data": {"header": {"status": {"code": 0}}}}
+
+    def subscribe(self, topic, callback=None):
+        self.subs[topic] = callback
+
+
+class FakeFrame:
+    def to_ndarray(self, format):
+        return np.full((4, 6, 3), 7, dtype=np.uint8)
+
+
+class FakeTrack:
+    async def recv(self):
+        await asyncio.sleep(0.01)
+        return FakeFrame()
+
+
+class FakeConn:
+    last = None
+
+    def __init__(self, method, **kw):
+        self.method, self.kw = method, kw
+        self.isConnected = False
+        self.datachannel = types.SimpleNamespace(pub_sub=FakePubSub())
+        self.video = types.SimpleNamespace(switchVideoChannel=lambda on: None, add_track_callback=self._add_track)
+        FakeConn.last = self
+
+    def _add_track(self, cb):
+        asyncio.ensure_future(cb(FakeTrack()))
+
+    async def connect(self):
+        self.isConnected = True
+
+    async def disconnect(self):
+        self.isConnected = False
+
+
+@pytest.fixture
+def be(monkeypatch):
+    pkg = types.ModuleType("unitree_webrtc_connect")
+    consts = types.ModuleType("unitree_webrtc_connect.constants")
+    consts.RTC_TOPIC, consts.LOCO_API, consts.R1_FSM, consts.ARM_ACTION = RTC_TOPIC, LOCO_API, R1_FSM, ARM_ACTION
+    drv = types.ModuleType("unitree_webrtc_connect.webrtc_driver")
+    drv.UnitreeWebRTCConnection = FakeConn
+    drv.WebRTCConnectionMethod = types.SimpleNamespace(LocalSTA="sta", LocalAP="ap")
+    for name, mod in (("unitree_webrtc_connect", pkg), ("unitree_webrtc_connect.constants", consts), ("unitree_webrtc_connect.webrtc_driver", drv)):
+        monkeypatch.setitem(sys.modules, name, mod)
+    from r1ai.backends.webrtc import UnitreeR1WebRTC
+
+    b = UnitreeR1WebRTC("192.168.1.50", "00" * 16)
+    conn = FakeConn.last
+    # one lowstate and one sport-state message, as the robot would publish them
+    motors = [{"q": i / 100.0} for i in range(35)]
+    conn.datachannel.pub_sub.subs[RTC_TOPIC["LOW_STATE"]]({"data": {"motor_state": motors, "imu_state": {"rpy": [0.01, 0.02, 0.5]}}})
+    conn.datachannel.pub_sub.subs[RTC_TOPIC["LF_SPORT_MOD_STATE"]]({"data": {"fsm_id": 811}})
+    yield b, conn
+    b.close()
+
+
+def test_connects_like_the_app(be):
+    b, conn = be
+    assert conn.method == "sta" and conn.kw["ip"] == "192.168.1.50" and conn.kw["device_type"] == "R1"
+    assert conn.kw["aes_128_key"] == "00" * 16
+
+
+def test_walk_and_stop_use_set_velocity_with_a_duration(be):
+    b, conn = be
+    assert b.walk(0.2, 0.0, 0.1, 1.5) == 0
+    assert conn.datachannel.pub_sub.requests[-1] == ("rt/api/sport/request", 7105, {"velocity": [0.2, 0.0, 0.1], "duration": 1.5})
+    b.stop()
+    assert conn.datachannel.pub_sub.requests[-1][2]["velocity"] == [0.0, 0.0, 0.0]
+
+
+def test_gestures_modes_and_handshake_release(be, monkeypatch):
+    import r1ai.backends.webrtc as w
+
+    b, conn = be
+    reqs = conn.datachannel.pub_sub.requests
+    assert "wave" in b.gestures and "clap" in b.gestures and "hug" not in b.gestures  # only what the robot lists
+    b.gesture("wave")
+    assert reqs[-1] == ("rt/api/arm/request", 7106, {"data": 26})
+    monkeypatch.setattr(w, "HOLD_S", 0.05)
+    b.gesture("shake_hand")
+    assert reqs[-1][2] == {"data": 27}
+    time.sleep(0.3)
+    assert reqs[-1][2] == {"data": 99}  # released again by itself
+    b.set_mode("stance")
+    assert reqs[-1] == ("rt/api/sport/request", 7101, {"data": 4})
+    with pytest.raises(ValueError):
+        b.set_mode("zero_torque")
+
+
+def test_state_and_camera(be):
+    from r1ai.backends.webrtc import WebRTCCamera
+
+    b, _ = be
+    s = b.state()
+    assert s["connected"] and s["mode"] == "locomotion" and s["rpy"][2] == pytest.approx(0.5)
+    assert s["joints"]["left_elbow"] == pytest.approx(0.18)
+    time.sleep(0.1)
+    assert WebRTCCamera(b).jpeg()[:2] == b"\xff\xd8"
+
+
+def test_a_hanging_request_is_a_failure_not_a_hang(be, monkeypatch):
+    import r1ai.backends.webrtc as w
+
+    b, conn = be
+    monkeypatch.setattr(w, "REQUEST_TIMEOUT", 0.2)
+    conn.datachannel.pub_sub.hang = True
+    t = time.monotonic()
+    assert b.stop() != 0
+    assert time.monotonic() - t < 1.5
+
+
+def test_bridge_over_webrtc(be):
+    from r1ai.backends.webrtc import WebRTCCamera
+    from r1ai.bridge.app import create_app
+
+    b, conn = be
+    c = TestClient(create_app(b, WebRTCCamera(b)))
+    st = c.get("/api/state").json()
+    assert st["robot"]["backend"] == "webrtc" and "clap" in st["gestures"]
+    # keep the fake robot's state fresh, then walk through the bridge
+    conn.datachannel.pub_sub.subs[RTC_TOPIC["LOW_STATE"]]({"data": {"motor_state": [{"q": 0.0}] * 35, "imu_state": {"rpy": [0, 0, 0]}}})
+    assert c.post("/api/move", json={"forward_m": 0.3}).status_code == 200
+    # arm streaming needs the cable: a clear 503, not a crash
+    r = c.post("/api/head", json={"yaw_deg": 20})
+    assert r.status_code == 503 and "Ethernet" in r.json()["detail"]

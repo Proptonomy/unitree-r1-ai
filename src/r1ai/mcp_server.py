@@ -165,14 +165,15 @@ def stop() -> str:
 
 
 # 'wave_and_turn' is left out on purpose: it turns the whole body outside the walk caps. Use move(turn_deg=...).
-MCP_GESTURES = ("wave", "shake_hand")
+_NOT_FOR_AI = {"wave_and_turn"}
 
 
 @mcp.tool()
 def gesture(name: str) -> str:
-    """Play a built-in arm gesture: 'wave' or 'shake_hand'."""
-    if name not in MCP_GESTURES:
-        raise RuntimeError("gesture must be one of %s" % ", ".join(MCP_GESTURES))
+    """Play a built-in arm gesture, e.g. 'wave' or 'shake_hand'. get_state() lists all gestures this robot has."""
+    allowed = [g for g in _call("GET", "/api/state").get("gestures", ["wave", "shake_hand"]) if g not in _NOT_FOR_AI]
+    if name not in allowed:
+        raise RuntimeError("gesture must be one of %s" % ", ".join(allowed))
     _call("POST", "/api/gesture", json={"name": name})
     return "started %s" % name
 

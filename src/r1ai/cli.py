@@ -19,6 +19,12 @@ def _bridge(args: argparse.Namespace) -> None:
         from .backends.sim import SimRobot
 
         backend = SimRobot()
+    elif args.backend == "webrtc":
+        from .backends.webrtc import UnitreeR1WebRTC
+
+        key = args.aes_key or os.environ.get("UNITREE_AES_128_KEY", "")
+        ip = args.robot_ip or os.environ.get("UNITREE_ROBOT_IP")
+        backend = UnitreeR1WebRTC(ip, key, serial=args.serial or os.environ.get("UNITREE_SERIAL"), video=args.camera in (None, "webrtc"))
     else:
         if not args.iface:
             sys.exit("--backend unitree needs --iface (the network interface on 192.168.123.x, e.g. eth0)")
@@ -26,7 +32,7 @@ def _bridge(args: argparse.Namespace) -> None:
 
         backend = UnitreeR1(args.iface)
 
-    camera_spec = args.camera or ("sim" if args.backend == "sim" else "none")
+    camera_spec = args.camera or {"sim": "sim", "webrtc": "webrtc"}.get(args.backend, "none")
     camera = open_camera(camera_spec, backend, split=args.camera_split)
     limits = Limits(max_vx=args.max_vx, max_vy=args.max_vy, max_wz=args.max_wz, max_duration=args.max_duration)
     token = args.token or os.environ.get("R1AI_TOKEN")
@@ -59,9 +65,18 @@ def main(argv: Optional[List[str]] = None) -> None:
     sub = p.add_subparsers(dest="cmd", required=True)
 
     b = sub.add_parser("bridge", help="run the HTTP bridge next to the robot (or the simulator)")
-    b.add_argument("--backend", choices=["sim", "unitree"], default="sim")
-    b.add_argument("--iface", help="network interface on the robot network, e.g. eth0 (unitree backend)")
-    b.add_argument("--camera", help="'sim', 'none', a device index, /dev/videoN or a GStreamer pipeline (default: sim for sim, none otherwise)")
+    b.add_argument(
+        "--backend",
+        choices=["sim", "webrtc", "unitree"],
+        default="sim",
+        help="sim: simulator. webrtc: the robot over Wi-Fi like the Unitree app (camera, walking, gestures; any R1). "
+        "unitree: the SDK over the Ethernet cable (adds arm/head streaming for the mimic; R1 EDU)",
+    )
+    b.add_argument("--iface", help="network interface on the robot network, e.g. en5 or eth0 (unitree backend)")
+    b.add_argument("--robot-ip", help="robot's IP on your Wi-Fi (webrtc backend; also UNITREE_ROBOT_IP). Omit when on the robot's own hotspot")
+    b.add_argument("--serial", help="robot serial number, to find it on the Wi-Fi instead of --robot-ip (webrtc backend)")
+    b.add_argument("--aes-key", help="the robot's AES-128 key (webrtc backend; better: UNITREE_AES_128_KEY)")
+    b.add_argument("--camera", help="'sim', 'webrtc', 'none', a device index, /dev/videoN or a GStreamer pipeline (default: sim for sim, none otherwise)")
     b.add_argument("--camera-split", choices=["none", "left", "right"], default="none", help="keep one eye of a side-by-side stereo frame")
     b.add_argument("--host", default="127.0.0.1", help="use 0.0.0.0 to reach the bridge from another machine")
     b.add_argument("--port", type=int, default=8765)

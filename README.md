@@ -3,16 +3,16 @@
 Drive a **Unitree R1** humanoid from a laptop, let **Claude Code or Codex** see through its head camera and walk it around, and make it **copy your arm movements from a webcam**.
 
 ```
- laptop                                           robot (R1 EDU, Jetson Orin NX)
-┌──────────────────────────────┐                 ┌────────────────────────────────────────┐
-│ browser viewer ──────────────┼──── HTTP ──────▶│ r1ai bridge  (limits, watchdog, camera)│
-│ Claude Code / Codex          │                 │   ├─ LocoClient: walk / gestures       │
-│   └─ r1ai mcp (stdio) ───────┼──── HTTP ──────▶│   ├─ rt/arm_sdk: arms, waist, head     │
-│ r1ai mimic (webcam+MediaPipe)┼──── HTTP ──────▶│   └─ head camera (V4L2)               │
-└──────────────────────────────┘                 └────────────────────────────────────────┘
+ laptop (everything runs here)                                   robot (nothing installed)
+┌──────────────────────────────────────────────────┐            ┌───────────────────────────┐
+│ browser viewer ─┐                                │   Wi-Fi    │ Unitree's own services    │
+│ Claude / Codex ─┼─ HTTP ─▶ r1ai bridge ──────────┼── WebRTC ─▶│  (same as the phone app): │
+│  (r1ai mcp)     │          limits, stop, watchdog│  or cable  │  camera, walking, gestures│
+│ r1ai mimic ─────┘                                │  (DDS SDK) │  arm joints (cable, EDU)  │
+└──────────────────────────────────────────────────┘            └───────────────────────────┘
 ```
 
-Everything talks to the robot through one small HTTP **bridge**, which runs next to the robot. All the safety limits live there, so it doesn't matter whether a person, a script or an AI sends the command.
+Everything talks to the robot through one small HTTP **bridge**, which runs on your laptop. All the safety limits live there, so it doesn't matter whether a person, a script or an AI sends the command.
 
 | Part | What it does |
 |---|---|
@@ -20,7 +20,7 @@ Everything talks to the robot through one small HTTP **bridge**, which runs next
 | `r1ai mcp` | MCP server for Claude Code / Codex: `look`, `move`, `look_direction`, `stop`, `gesture`, `get_state`. Each movement returns a fresh camera image. |
 | `r1ai mimic` | Webcam → MediaPipe Pose → inverse kinematics on the R1's real arm geometry → arms, waist and (optionally) head follow you. |
 
-> **Status:** everything is tested against the simulator (44 tests, including a real MCP client driving the sim, the robot backend against a stubbed Unitree SDK, and the failure cases from an independent review). The Unitree backend is written from Unitree's official R1 examples but **has not run on a real robot yet**. Do the [first-time robot checks](#first-time-on-the-real-robot) before trusting it.
+> **Status:** everything is tested against the simulator (50 tests, including a real MCP client driving the sim, both robot backends against stubbed libraries, and the failure cases from an independent review). The robot backends follow Unitree's official R1 examples and the app protocol library's R1 examples, but **have not run on a real robot yet**. Follow [Connecting to the real robot](#connecting-to-the-real-robot-two-ways-both-from-the-laptop), with the robot hung up and the remote in hand.
 
 ## Quick start (simulator, no robot needed)
 
@@ -38,11 +38,59 @@ Open <http://127.0.0.1:8765>: camera, top-down map, the robot's upper body, and 
 
 **Copy your arms:** `uv run r1ai mimic`. It starts **paused**; press space to go live, `m` for mirror mode, `q` to quit. On macOS, allow camera access for your terminal.
 
-## The R1 variant matters
+## Connecting to the real robot: two ways, both from the laptop
 
-Only the **R1 EDU** opens the SDK (joint and sensor access, onboard Jetson). The Air and Basic run preset motions from the app and remote only. Check yours before going further.
+| | **Wi-Fi (like the Unitree app)** — `--backend webrtc` | **Ethernet cable (Unitree SDK)** — `--backend unitree` |
+|---|---|---|
+| Installed on the robot | nothing | nothing (the SDK runs on the laptop) |
+| Which R1 | AIR, PRO, EDU | EDU only |
+| Head camera | yes, the app's video stream | no (it is wired to the robot's own computer) |
+| Walking, modes, robot state | yes | yes |
+| Gestures | the app's set: wave, handshake, high five, clap, hands up… | wave, handshake |
+| Direct arm/waist/head control (webcam mimic, `look_direction`) | no | yes |
+| Laptop | macOS or Linux | macOS or Linux (`scripts/setup_sdk_laptop.sh`) |
 
-## First time on the real robot
+Start with **Wi-Fi**: it gives Claude the camera, works on every R1 and needs no cable. Use the cable later for the webcam mimic.
+
+The **physical remote keeps working** either way. It's a separate radio to the robot's own controller, and **L2 + B (hold) = damping stop** works whatever the laptop is doing. Untested until you try it: whether joystick and laptop commands mix (don't drive with both at once), and the order of priority when the laptop holds the arms (cable mode) and you press L2 + B. Check both with the robot hung up.
+
+### Wi-Fi setup (`--backend webrtc`)
+
+1. **Close the Unitree app on your phone.** The robot accepts one Wi-Fi client at a time.
+2. **Same network:** put the robot on your Wi-Fi with the app (then find its IP in the app or your router), or join the robot's own hotspot with the laptop (then leave out `--robot-ip`).
+3. **Install the Wi-Fi library and get the robot's key** (once). The key is per robot; the tool fetches it from your Unitree account:
+   ```bash
+   brew install portaudio                          # macOS; Linux: sudo apt install portaudio19-dev
+   uv pip install unitree_webrtc_connect           # or: uv sync --all-extras
+   uv run unitree-fetch-aes-key --email <your Unitree account email> --device-type R1
+   ```
+   Keep the 32-character key out of the repo, e.g. in your shell profile: `export UNITREE_AES_128_KEY=<key>`.
+4. **Start the bridge** and open <http://127.0.0.1:8765>:
+   ```bash
+   uv run r1ai bridge --backend webrtc --robot-ip <robot IP>
+   ```
+   Check that the camera shows, the mode reads correctly, and the angles in the state panel change when someone moves an arm. Then stand the robot up and put it in walking mode **with the remote**, and tap W.
+5. **Claude:** start `claude` in this folder and ask it to look around.
+
+This uses [unitree_webrtc_connect](https://github.com/legion1581/unitree_webrtc_connect) (MIT), which speaks the app's protocol, including the per-device key that R1 firmware requires. Walking still goes through `SET_VELOCITY` with a duration, so the robot stops by itself after each step.
+
+### Cable setup on the laptop (`--backend unitree`, R1 EDU)
+
+1. Ethernet cable from the laptop to the robot. Give that port the manual address `192.168.123.222`, mask `255.255.255.0`. `ping 192.168.123.164` should answer.
+2. Install Unitree's SDK into this project (builds CycloneDDS; tested on macOS):
+   ```bash
+   bash scripts/setup_sdk_laptop.sh
+   ```
+3. Start the bridge on that interface (the one with `192.168.123.222` in `ifconfig`, e.g. `en6`):
+   ```bash
+   uv run r1ai bridge --backend unitree --iface en6 --camera none
+   ```
+   If the state never shows "connected", start it with `CYCLONEDDS_HOME="$PWD/.deps/cyclonedds/install"` set. If it's still not connected, macOS multicast on that adapter is the likely culprit: a Linux machine on the same cable is the fallback.
+4. Continue with the checks below, from step 6 (arms).
+
+## First time on the real robot (bridge on the robot's Jetson, EDU)
+
+You only need this if you want the bridge *on the robot* (for example, to reach the head camera over the SDK while using the cable). The laptop setups above are simpler.
 
 Do these in order, with the robot hung in its gantry or held by someone, and a second person holding the remote. **Emergency stop: hold L2 + B for 5 s** (damping; the robot sinks to the ground).
 
@@ -82,10 +130,6 @@ Do these in order, with the robot hung in its gantry or held by someone, and a s
 7. **Walking.** Get the robot into locomotion mode with the remote (or start the bridge with `--allow-modes` and use `/api/mode`; Unitree says the robot must be hung up and in stance before `locomotion`). Then tap W in the viewer. Each command is at most 2 s and 0.3 m/s by default.
 
 Only after all of that: connect Claude Code or the webcam mimic.
-
-### Running the bridge on the laptop instead
-
-If you'd rather not install on the Jetson, a **Linux** laptop wired to the robot can run the bridge (`--iface` = the laptop's Ethernet interface). It needs the same SDK install. macOS is not a good fit for CycloneDDS multicast. The camera is only reachable this way if it's exposed on the network.
 
 ## Claude Code and Codex
 
@@ -155,7 +199,7 @@ Robot frame: x forward, y left, z up. Positive turn = left. Joint signs follow t
 ## Development
 
 ```bash
-uv run pytest                 # 44 tests; the MCP test starts a real bridge and MCP client
+uv run pytest                 # 50 tests; the MCP test starts a real bridge and MCP client
 ```
 
 Layout: `src/r1ai/joints.py` (R1 joint map, limits, gains), `kinematics.py` (FK/IK from the URDF), `safety.py`, `arm_control.py`, `backends/{sim,unitree}.py`, `bridge/` (FastAPI and viewer), `mcp_server.py`, `mimic/`.

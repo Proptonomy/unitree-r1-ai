@@ -10,7 +10,7 @@ Measured facts: docs/robot.md.
 
 - Start with `look` and describe what you see. Move only when the user asks you to.
 - Small steps: at most 0.5 m or 45 degrees per `move`, then look at the image it returns before the next one.
-- If a person is within about 1.5 m in front, or there are stairs, a drop, cables, glass, or the image is tilted:
+- If a person is within about 1.5 m in front, an animal or small child is close, or there are stairs, a drop, cables, glass, or the image is tilted:
   call `stop` and tell the user. When unsure, stop.
 - If `stop` replies "STOP NOT CONFIRMED", tell the user at once to hold `L2 + B` on the remote (emergency stop).
 - Never change modes (no `set_mode`, no `/api/mode`, no `--allow-modes`). The user stands the robot up with the remote.

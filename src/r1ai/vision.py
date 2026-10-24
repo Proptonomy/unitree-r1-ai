@@ -86,6 +86,12 @@ def _project() -> Optional[str]:
         return None
 
 
+def _transient(e: Exception) -> bool:
+    """Server-side or timeout errors worth one retry (not bad requests or auth problems)."""
+    text = "%s %s" % (type(e).__name__, e)
+    return any(k in text for k in ("ServerError", "504", "503", "500", "429", "DEADLINE", "UNAVAILABLE", "RESOURCE_EXHAUSTED", "Timeout", "timed out"))
+
+
 class SceneAnalyzer:
     """Runs at most one analysis at a time and keeps the latest result for the viewer."""
 
@@ -199,5 +205,13 @@ class SceneAnalyzer:
     def pilot_step(self, goal: str, history: List[str]) -> Dict[str, Any]:
         """One look toward a goal, with the stronger model. Not rate-limited: the pilot calls it once per step."""
         prompt = PILOT_PROMPT.format(goal=goal, history="; ".join(history[-6:]) or "none yet")
-        parsed, meta = self._generate(MODELS["manual"], 768, prompt, GoalStep)
+        try:
+            parsed, meta = self._generate(MODELS["manual"], 768, prompt, GoalStep)
+        except Exception as e:
+            # Vertex occasionally answers 504 DEADLINE_EXCEEDED / 503 / 429 (seen twice on 2026-10-24).
+            # One hiccup shouldn't end a walk: retry the same look once with the faster model.
+            if not _transient(e):
+                raise
+            parsed, meta = self._generate(MODELS["auto"], 512, prompt, GoalStep, minimal_thinking="lite" in MODELS["auto"])
+            meta["fallback"] = "retried on %s after %s" % (MODELS["auto"], type(e).__name__)
         return dict(meta, analysis=parsed.model_dump(), mode="pilot")

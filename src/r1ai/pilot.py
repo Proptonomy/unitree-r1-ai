@@ -132,6 +132,7 @@ class PilotRunner:
                 a = look["analysis"]
                 move, why, finished = decide(a, forward_left, scan_sign)
                 self._log({"step": step, "at": look.get("at"), "seconds": look.get("seconds"), "summary": a.get("summary"),
+                           "model": look.get("model"), "fallback": look.get("fallback"),
                            "goal": "%s, %s m" % (a.get("goal_bearing"), a.get("goal_distance_m")), "decision": why, "move": move})
                 history.append("%s -> %s" % (a.get("action"), why))
                 if finished:

@@ -99,3 +99,24 @@ def test_pilot_refuses_bad_requests(sim):
     assert c.post("/api/pilot", json={"goal": "  "}).status_code == 400
     assert c.post("/api/pilot", json={"goal": "x", "max_steps": 500}).status_code == 400
     assert c.post("/api/pilot", content='{"goal": "x", "max_forward_m": NaN}', headers={"content-type": "application/json"}).status_code == 400
+
+
+def test_pilot_look_retries_once_on_a_server_hiccup(monkeypatch):
+    from r1ai import vision
+
+    calls = []
+
+    def fake_generate(self, model, width, prompt, schema, minimal_thinking=False):
+        calls.append(model)
+        if len(calls) == 1:
+            raise RuntimeError("ServerError: 504 DEADLINE_EXCEEDED")
+        return schema(**look("forward", summary="ok", goal_visible=True, people_count=0, reason="r")), {"model": model, "seconds": 1.0}
+
+    monkeypatch.setattr(vision.SceneAnalyzer, "_generate", fake_generate)
+    r = vision.SceneAnalyzer(camera=object()).pilot_step("the door", [])
+    assert calls == [vision.MODELS["manual"], vision.MODELS["auto"]] and "retried" in r["fallback"]
+    # a non-transient error (bad request) is not retried
+    calls.clear()
+    monkeypatch.setattr(vision.SceneAnalyzer, "_generate", lambda *a, **k: (_ for _ in ()).throw(ValueError("400 INVALID_ARGUMENT")))
+    with pytest.raises(ValueError):
+        vision.SceneAnalyzer(camera=object()).pilot_step("the door", [])

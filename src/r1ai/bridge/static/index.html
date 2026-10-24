@@ -93,6 +93,20 @@
   .pill.bad { color: #fff; background: rgba(255, 69, 58, .82); box-shadow: 0 0 0 1px rgba(255, 255, 255, .18); }
   #topbar .pill.bad::before { background: #fff; }
   #topbar #backend::before { display: none; }
+  /* battery: a cell glyph that drains, green > 30 %, amber 15-30 %, red < 15 % (the pilot stops below 10 %) */
+  .batt { display: inline-flex; align-items: center; gap: 7px; }
+  .batt .cell { position: relative; width: 22px; height: 11px; padding: 2px; border-radius: 3px; box-shadow: inset 0 0 0 1.5px currentColor; margin-right: 2px; flex: none; }
+  .batt .cell::after { content: ""; position: absolute; right: -3.5px; top: 3px; width: 2px; height: 5px; border-radius: 0 1px 1px 0; background: currentColor; }
+  .batt .fill { display: block; height: 100%; border-radius: 1px; background: var(--ok); }
+  .batt.warn .fill { background: var(--warn); }
+  .batt.bad .fill { background: #fff; }
+  .batt.stale { opacity: .55; }
+  #topbar #battery::before { display: none; }
+  #battery.ok { color: var(--ink); }
+  .vbatt { display: none; position: absolute; z-index: 3; top: calc(var(--vr-top, 0px) + 8px); right: calc(var(--vr-right, 0px) + 8px); height: 26px; padding: 0 9px;
+    border-radius: 8px; background: rgba(0, 0, 0, .58); color: #fff; font-size: 12px; font-weight: 600; box-shadow: 0 0 0 1px rgba(255,255,255,.12); }
+  .vbatt.warn { color: var(--warn); }
+  .vbatt.bad { background: var(--danger); }
   #backend { text-transform: uppercase; letter-spacing: .06em; font-size: 11px; font-weight: 600; }
 
   .tool { display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 12px; border: 0; border-radius: 9px; cursor: pointer;
@@ -275,6 +289,8 @@
     #hud, #colL { display: contents; }
     #topbar { grid-area: top; position: sticky; top: 0; z-index: 3; margin: 0 -12px; padding: max(8px, env(safe-area-inset-top)) 12px 8px; background: var(--bg); gap: 6px; }
     .brand, #backend, #att:not(.warn):not(.bad) { display: none; }
+    #battery { display: none !important; }  /* on a phone the bar is above the video: the battery goes on the picture instead */
+    .vbatt:not([hidden]) { display: inline-flex; }
     .tool .lbl, .tool kbd { display: none; }
     .tool { padding: 0 10px; }
     #camPanel, #noCam { grid-area: cam; position: sticky; inset: auto; top: var(--hdr, 44px); z-index: 2; margin: 0 -12px; height: min(56.25vw, 40vh); }
@@ -324,6 +340,7 @@
   <div class="camMsg" id="camMsg">Waiting for the head camera…</div>
   <img id="cam" alt="Live head camera">
   <div id="videoOverlay"></div>
+  <div id="vBattery" class="batt vbatt" role="img" hidden><span class="cell"><span class="fill"></span></span><span class="pct"></span></div>
 </div>
 <div id="noCam"><div class="camMsg">This bridge was started without a camera.</div></div>
 <div id="alarmFrame" hidden></div>
@@ -334,6 +351,7 @@
     <span class="brand">R1</span>
     <span id="backend" class="pill">…</span>
     <span id="conn" class="pill">…</span>
+    <span id="battery" class="pill batt" role="img" hidden><span class="cell"><span class="fill"></span></span><span class="pct"></span></span>
     <span id="mode" class="pill">mode …</span>
     <span id="armsPill" class="pill">arms: robot</span>
     <span id="att" class="pill" title="Body roll and pitch">tilt …</span>
@@ -592,6 +610,7 @@ function placeVideoOverlay() {
   const key = JSON.stringify(rect);
   if (o.dataset.rect === key) return;
   o.dataset.rect = key; o.dataset.w = w; o.dataset.h = h;
+  box.style.setProperty("--vr-top", rect.top + "px"); box.style.setProperty("--vr-right", (bw - rect.left - vw) + "px");
   Object.assign(o.style, { left: rect.left + "px", top: rect.top + "px", width: vw + "px", height: vh + "px" });
   dispatchEvent(new CustomEvent("r1:videorect", { detail: rect }));
 }
@@ -803,6 +822,24 @@ function drawBody(kp) {
   g.textAlign = "right"; g.fillText(`L ${kp.left_hand[0].toFixed(2)} m`, c.width - 8, 24); g.textAlign = "left";
 }
 
+// battery from the robot's BMS (state.robot.battery); hidden until the backend reports one
+function showBattery(b, lost) {
+  const pct = b && typeof b.percent === "number" ? Math.round(b.percent) : null;
+  for (const id of ["battery", "vBattery"]) {
+    const e = $(id);
+    e.hidden = pct == null;
+    if (pct == null) continue;
+    const level = pct < 15 ? "bad" : (pct <= 30 ? "warn" : "ok");
+    const stale = lost || (b.age_s != null && b.age_s > 15);
+    e.className = (id === "battery" ? "pill batt " : "batt vbatt ") + level + (stale ? " stale" : "");
+    e.querySelector(".fill").style.width = Math.max(6, Math.min(100, pct)) + "%";
+    e.querySelector(".pct").textContent = pct + "%";
+    const label = `Battery ${pct}%` + (b.voltage_v != null ? `, ${b.voltage_v} V` : "") + (stale ? `, last update ${lost ? "before the link dropped" : b.age_s + " s ago"}` : "")
+      + (pct < 10 ? ". The AI pilot won't walk below 10%" : "");
+    e.title = label; e.setAttribute("aria-label", label);
+  }
+}
+let lastBattery = null;
 function pill(el, text, cls) { el.textContent = text; el.className = "pill" + (cls ? " " + cls : ""); }
 // a lost or tipped robot frames the whole picture red, on top of the red status chip
 function setAlarm(text) {
@@ -827,6 +864,8 @@ async function tick() {
       const rpy = s.robot.rpy || [0, 0, 0], tilt = Math.max(Math.abs(rpy[0]), Math.abs(rpy[1])), maxTilt = (s.limits && s.limits.max_tilt) || 0.6;
       pill($("att"), `roll ${(rpy[0] * 57.3).toFixed(0)}° pitch ${(rpy[1] * 57.3).toFixed(0)}°`, tilt > maxTilt ? "bad" : (tilt > maxTilt * 0.6 ? "warn" : ""));
       setAlarm(s.fallen ? "Robot tipped over" : (s.robot.connected ? "" : "No robot state"));
+      lastBattery = s.robot.battery || null;
+      showBattery(lastBattery);
       showGestures(s.gestures);
       if (!s.camera && !$("camPanel").hidden) { $("camPanel").hidden = true; $("cam").removeAttribute("src"); }
       if (world && s.robot.pose) drawMap(s.robot.pose);
@@ -835,7 +874,7 @@ async function tick() {
       if (rest.robot.joints) rest.robot.joints = Object.fromEntries(Object.entries(rest.robot.joints).map(([k, v]) => [k, +v.toFixed(3)]));
       $("state").textContent = JSON.stringify(rest, null, 1);
     }
-  } catch (e) { pill($("conn"), "bridge not responding", "bad"); pill($("armsPill"), "arms: unknown", "bad"); pill($("lat"), "link lost", "bad"); setAlarm("Bridge not responding"); }
+  } catch (e) { pill($("conn"), "bridge not responding", "bad"); pill($("armsPill"), "arms: unknown", "bad"); pill($("lat"), "link lost", "bad"); setAlarm("Bridge not responding"); showBattery(lastBattery, true); }
   setTimeout(tick, 150);
 }
 tick();

@@ -20,7 +20,7 @@ Everything talks to the robot through one small HTTP **bridge**, which runs next
 | `r1ai mcp` | MCP server for Claude Code / Codex: `look`, `move`, `look_direction`, `stop`, `gesture`, `get_state`. Each movement returns a fresh camera image. |
 | `r1ai mimic` | Webcam → MediaPipe Pose → inverse kinematics on the R1's real arm geometry → arms, waist and (optionally) head follow you. |
 
-> **Status:** everything is tested against the simulator (29 tests, including a real MCP client driving the sim). The Unitree backend is written from Unitree's official R1 examples but **has not run on a real robot yet**. Do the [first-time robot checks](#first-time-on-the-real-robot) before trusting it.
+> **Status:** everything is tested against the simulator (32 tests, including a real MCP client driving the sim, and the robot backend against a stubbed Unitree SDK). The Unitree backend is written from Unitree's official R1 examples but **has not run on a real robot yet**. Do the [first-time robot checks](#first-time-on-the-real-robot) before trusting it.
 
 ## Quick start (simulator, no robot needed)
 
@@ -72,6 +72,8 @@ Do these in order, with the robot hung in its gantry or held by someone, and a s
      http://192.168.123.164:8765/api/head -d '{"yaw_deg": 15, "hold_s": 3}'
    ```
    The head (then arms) should move gently and hand back to the robot about 2 s after the hold ends. The R1's arm_sdk weight lives in `LowCmd.mode_pr` (0–100); see `src/r1ai/backends/unitree.py`.
+
+   **If nothing moves:** first try copying `low_state.mode_machine` into the arm `LowCmd` before publishing. Unitree's low-level examples do this, but their R1 arm_sdk example doesn't, so whether the arm path needs it is unknown until it's tried on the robot.
 
 7. **Walking.** Get the robot into locomotion mode with the remote (or start the bridge with `--allow-modes` and use `/api/mode`; Unitree says the robot must be hung up and in stance before `locomotion`). Then tap W in the viewer. Each command is at most 2 s and 0.3 m/s by default.
 
@@ -144,7 +146,7 @@ Robot frame: x forward, y left, z up. Positive turn = left. Joint signs follow t
 ## Development
 
 ```bash
-uv run pytest                 # 29 tests; the MCP test starts a real bridge and MCP client
+uv run pytest                 # 32 tests; the MCP test starts a real bridge and MCP client
 ```
 
 Layout: `src/r1ai/joints.py` (R1 joint map, limits, gains), `kinematics.py` (FK/IK from the URDF), `safety.py`, `arm_control.py`, `backends/{sim,unitree}.py`, `bridge/` (FastAPI and viewer), `mcp_server.py`, `mimic/`.

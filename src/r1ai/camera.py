@@ -52,6 +52,9 @@ class SimCamera(Camera):
         self.width, self.height = width, height
 
     def frame(self) -> Optional[np.ndarray]:
+        video = getattr(self.sim, "video_frame", None)
+        if video is not None:  # the realistic profile: its own size, frame rate and latency, like the robot's stream
+            return video()
         return self.sim.render(self.width, self.height)
 
 

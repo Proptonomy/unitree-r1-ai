@@ -1,0 +1,92 @@
+{
+  "name": "venue lobby",
+  "comment": "A conference venue lobby like the one the real robot walked in on 2026-10-24: 20 x 12 m, marble floor, wood-panelled walls, a glass facade with doors and curtains on the north side, exhibitor stands with roll-up banners, high tables, and a corridor to the east. Metres; x east, y north.",
+  "bounds": [-10.0, 22.0, -6.0, 6.0],
+  "ceiling_h": 3.6,
+  "light_spacing": [2.4, 2.4],
+  "robot_start": {"x": -8.0, "y": 0.0, "heading_deg": 0.0},
+  "walls": [
+    {"name": "facade", "from": [-10.0, 6.0], "to": [10.0, 6.0],
+     "pattern": [["glass", 1.5], ["glass", 1.5], ["curtain", 0.8], ["glass_door", 1.8], ["curtain", 0.8], ["wood_wall", 1.6]]},
+    {"from": [10.0, 6.0], "to": [10.0, 1.5], "mat": "wood_wall"},
+    {"name": "corridor north", "from": [10.0, 1.5], "to": [22.0, 1.5], "pattern": [["wood_wall", 3.2], ["dark_door", 1.6]]},
+    {"name": "corridor end", "from": [22.0, 1.5], "to": [22.0, -1.5], "pattern": [["glass", 1.5]]},
+    {"name": "corridor south", "from": [22.0, -1.5], "to": [10.0, -1.5], "pattern": [["stone_wall", 2.6], ["dark_door", 1.6]]},
+    {"from": [10.0, -1.5], "to": [10.0, -6.0], "mat": "wood_wall"},
+    {"name": "south wall", "from": [10.0, -6.0], "to": [-10.0, -6.0], "pattern": [["wood_wall", 4.2], ["dark_door", 1.8]]},
+    {"name": "west wall", "from": [-10.0, -6.0], "to": [-10.0, 6.0],
+     "pattern": [["wood_wall", 2.4], ["dark_door", 1.8], ["wood_wall", 2.6], ["glass", 1.4], ["glass", 1.4], ["wood_wall", 2.4]]}
+  ],
+  "objects": [
+    {"type": "pillar", "pos": [-4.5, 2.6], "name": "pillar"},
+    {"type": "pillar", "pos": [-4.5, -2.6], "name": "pillar"},
+    {"type": "pillar", "pos": [1.5, 2.6], "name": "pillar"},
+    {"type": "pillar", "pos": [1.5, -2.6], "name": "pillar"},
+    {"type": "pillar", "pos": [6.5, 2.6], "name": "pillar"},
+    {"type": "pillar", "pos": [6.5, -2.6], "name": "pillar"},
+
+    {"type": "banner", "pos": [-8.3, -5.5], "design": 0, "name": "roll-up banner"},
+    {"type": "banner", "pos": [-6.1, -5.5], "design": 1, "name": "roll-up banner"},
+    {"type": "desk", "pos": [-7.2, -4.9], "size": [1.8, 0.7], "name": "exhibitor table"},
+    {"type": "screen", "pos": [-9.4, -3.4], "yaw_deg": -70, "name": "screen"},
+    {"type": "bag", "pos": [-6.0, -4.2], "yaw_deg": 20, "name": "bag"},
+    {"type": "high_table", "pos": [-6.6, -3.0], "name": "high table"},
+
+    {"type": "banner", "pos": [-1.6, -5.5], "design": 2, "name": "roll-up banner"},
+    {"type": "banner", "pos": [0.6, -5.5], "design": 3, "name": "roll-up banner"},
+    {"type": "desk", "pos": [-0.5, -4.9], "size": [1.8, 0.7], "name": "exhibitor table"},
+    {"type": "bag", "pos": [1.3, -4.6], "size": [0.3, 0.22, 0.45], "mat": "rgb:0.12,0.16,0.3", "name": "backpack"},
+
+    {"type": "banner", "pos": [4.2, -5.5], "design": 4, "name": "roll-up banner"},
+    {"type": "banner", "pos": [5.3, -5.5], "design": 0, "name": "roll-up banner"},
+    {"type": "high_table", "pos": [4.8, -3.9], "name": "high table"},
+    {"type": "stool", "pos": [5.4, -4.4], "name": "bar stool"},
+    {"type": "stool", "pos": [4.1, -4.5], "name": "bar stool"},
+
+    {"type": "desk", "pos": [-8.4, 3.2], "yaw_deg": 90, "size": [2.4, 0.75], "name": "registration desk"},
+    {"type": "chair", "pos": [-9.3, 2.6], "yaw_deg": 0, "name": "chair"},
+    {"type": "chair", "pos": [-9.3, 3.8], "yaw_deg": 0, "name": "chair"},
+    {"type": "banner", "pos": [-8.6, 5.1], "yaw_deg": -60, "design": 2, "name": "roll-up banner"},
+
+    {"type": "high_table", "pos": [-2.5, 0.5], "name": "high table"},
+    {"type": "high_table", "pos": [3.6, -1.0], "name": "high table"},
+    {"type": "stool", "pos": [4.2, -0.6], "seat": "white", "name": "bar stool"},
+    {"type": "high_table", "pos": [4.6, 3.8], "name": "high table"},
+    {"type": "high_table", "pos": [8.3, -3.6], "name": "high table"},
+
+    {"type": "bin", "pos": [-3.2, 5.75], "name": "waste bin"},
+    {"type": "bin", "pos": [4.0, 5.75], "name": "waste bin"},
+    {"type": "bin", "pos": [9.6, 5.7], "name": "waste bin"},
+    {"type": "bag", "pos": [-5.3, 5.3], "yaw_deg": -15, "size": [0.34, 0.22, 0.44], "mat": "black", "name": "backpack"},
+
+    {"type": "chair", "pos": [9.4, 2.4], "yaw_deg": 180, "name": "chair"},
+    {"type": "chair", "pos": [9.4, 3.0], "yaw_deg": 180, "name": "chair"},
+    {"type": "chair", "pos": [9.4, 3.6], "yaw_deg": 180, "name": "chair"},
+    {"type": "chair", "pos": [9.4, 4.2], "yaw_deg": 180, "name": "chair"},
+    {"type": "screen", "pos": [9.6, -4.6], "yaw_deg": 110, "name": "screen"},
+
+    {"type": "banner", "pos": [15.0, 1.3], "yaw_deg": 180, "design": 1, "name": "roll-up banner"},
+    {"type": "bin", "pos": [21.6, -1.2], "name": "waste bin"}
+  ],
+  "people": [
+    {"id": "a1", "look": "p01", "pos": [-2.95, 0.75], "facing_deg": -25},
+    {"id": "a2", "look": "p02", "pos": [-2.05, 0.9], "facing_deg": -150},
+    {"id": "a3", "look": "p03", "pos": [-2.45, -0.05], "facing_deg": 90},
+
+    {"id": "b1", "look": "p04", "pos": [-7.2, -5.45], "facing_deg": 90},
+    {"id": "b2", "look": "p05", "pos": [-6.9, -4.0], "facing_deg": -100},
+    {"id": "b3", "look": "p06", "pos": [-7.7, -4.0], "facing_deg": -60},
+
+    {"id": "c1", "look": "p07", "pos": [3.1, -0.7], "facing_deg": -30},
+    {"id": "c2", "look": "p08", "pos": [3.9, -1.55], "facing_deg": 120},
+
+    {"id": "d1", "look": "p09", "pos": [5.2, 4.2], "facing_deg": 200},
+    {"id": "d2", "look": "p10", "pos": [4.1, 4.3], "facing_deg": -20},
+
+    {"id": "r1", "look": "p02", "pos": [-9.15, 3.2], "facing_deg": 0},
+
+    {"id": "w1", "look": "p11", "path": [[-6.0, 1.6], [0.0, 1.6], [5.2, 1.5], [5.4, 0.4], [0.5, -0.3], [-1.0, -1.0], [-6.0, -1.0]], "speed": 0.75, "pause_s": 3.0},
+    {"id": "w2", "look": "p12", "path": [[8.4, -1.0], [8.4, 5.2], [-1.0, 5.2], [-1.0, 3.6], [8.0, 3.3]], "speed": 0.65, "pause_s": 5.0},
+    {"id": "w3", "look": "p05", "path": [[12.0, 0.4], [20.5, 0.4], [20.5, -0.4], [12.0, -0.4]], "speed": 0.8, "pause_s": 2.0}
+  ]
+}

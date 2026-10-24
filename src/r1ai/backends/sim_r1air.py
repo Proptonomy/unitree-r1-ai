@@ -1,0 +1,435 @@
+"""Simulator profile `r1air`: our R1 AIR as measured, in a venue lobby, through its fisheye camera.
+
+The point: code and AI tested here should behave as on the real robot (docs/robot.md). So this backend
+models the robot *behind the joystick*: walk() turns the velocity command into remote-stick values
+exactly as the Wi-Fi backend does (UnitreeR1WebRTC.sticks_for), and the simulated robot then reacts to
+those sticks the way ours was measured to. Everything random draws from one seeded generator.
+
+What is modelled, and where the numbers come from (all overridable in R1AirProfile):
+- forward dead zone: a forward stick under 0.5 doesn't walk (0.3 didn't, 0.5 did); 0.5 stick ~0.4 m/s;
+- start-up: ~0.25 s lost per command from standing (20 deg asked gave 11-13 deg), as a 0.15 s delay
+  plus acceleration; a short ramp-down (a STOP 0.4 s into a turn still turned ~5 deg);
+- turns: right turns go further than left (a 30/-60/30 there-and-back ended at -15 deg), plus per-command
+  scatter (+-30% overall error seen) and slow heading drift while walking;
+- forward distance within about +-10%, with a little sideways drift;
+- state (IMU, joints, mode, battery) arrives ~1 Hz with jitter and the odd longer gap, like rt/lf/lowstate
+  over Wi-Fi; "connected" means a packet younger than STATE_FRESH_S, as in webrtc.py;
+- video ~15 fps with ~150 ms latency, 1280x720 fisheye (146 deg), 1.05 m high, 20 deg down;
+- battery drains (~1 %/min standing, ~2.5 %/min walking; guesses) and the robot stops walking below 5 %;
+- gestures take 4-9 s; wave and face_wave are acknowledged only when finished, and the bridge's 8 s
+  ack timeout returns -2 (unconfirmed) for one that runs longer;
+- modes: walks only in locomotion (FSM 830, Loco20Dof on the AIR). Like the real stick path, a walk in
+  another mode is accepted (code 0) and the robot just doesn't move;
+- no arm/head streaming (the AIR has no arm SDK): read_arm_q/write_arm_cmd raise like webrtc.py.
+The true pose stays available in state()["pose"] (the real robot has no odometry).
+"""
+
+from __future__ import annotations
+
+import collections
+import io
+import math
+import threading
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable, Deque, Dict, FrozenSet, List, Optional, Tuple
+
+import numpy as np
+from PIL import Image
+
+from ..joints import ARM_SDK_JOINTS, NEUTRAL_POSE
+from ..simworld import render as rd
+from ..simworld import scene as sc
+from .base import Backend
+from .webrtc import GESTURE_ACTIONS, GESTURE_TIMEOUT, HOLD_GESTURES, STATE_FRESH_S, UNCONFIRMED, UnitreeR1WebRTC
+
+ROBOT_RADIUS = 0.25
+
+MODE_FSM: Dict[str, int] = {"damp": 1, "stance": 4, "locomotion": 830, "lie_to_stand": 701, "stand_to_lie": 702}
+
+
+@dataclass(frozen=True)
+class R1AirProfile:
+    name: str = "r1air"
+    # the robot's true response to the sticks (the bridge's calibration in webrtc.py may differ: that's the point)
+    vx_full: float = 0.8  # m/s at full forward stick (0.5 stick for 1 s walked ~0.3 m after ~0.25 s start-up)
+    vy_full: float = 1.0  # m/s sideways: not measured; same guess as webrtc.VY_FULL
+    wz_full: float = 2.0  # rad/s (0.3 stick for 2.0 s turned 68 deg)
+    fwd_dead_zone: float = 0.5  # |ly| below this doesn't walk
+    start_delay_s: float = 0.15  # from standing, sticks deflected -> feet start moving
+    accel_v: float = 2.0  # m/s^2  (0.4 m/s reached in 0.2 s: with the delay, ~0.25 s lost per command)
+    accel_w: float = 6.0  # rad/s^2
+    decel_v: float = 2.7  # m/s^2  (stops from 0.4 m/s in 0.15 s)
+    decel_w: float = 8.0  # rad/s^2
+    turn_gain_left: float = 0.88  # right turns go further: 30/-60/30 ended at -15 deg -> g_right - g_left = 0.25
+    turn_gain_right: float = 1.12
+    turn_gain_sigma: float = 0.06  # per command
+    heading_kick_deg: float = 1.5  # per command, spread over the command
+    heading_walk_drift_deg: float = 0.8  # random walk while the gait runs, per sqrt(second)
+    fwd_gain_sigma: float = 0.05  # per command, clipped to +-fwd_gain_max
+    fwd_gain_max: float = 0.10
+    lateral_sigma: float = 0.04  # sideways drift as a fraction of the forward speed, per command
+    # state stream (rt/lf/lowstate over Wi-Fi)
+    state_period_s: float = 1.0
+    state_jitter_s: float = 0.15
+    state_gap_prob: float = 0.01
+    state_gap_s: Tuple[float, float] = (1.5, 3.0)
+    imu_noise_rad: float = 0.004
+    # video
+    video_fps: float = 15.0
+    video_latency_s: float = 0.15
+    # battery (guesses: the real drain hasn't been logged yet)
+    battery_start_pct: float = 85.0
+    drain_idle_pct_min: float = 1.0
+    drain_walk_pct_min: float = 2.5
+    min_walk_pct: float = 5.0
+    current_idle_ma: float = -2500.0
+    current_walk_ma: float = -7000.0
+    # gestures: seconds each takes (range), which are acknowledged only when finished
+    gesture_s: Dict[str, Tuple[float, float]] = field(default_factory=lambda: {
+        "wave": (6.0, 9.0), "face_wave": (5.0, 7.0), "shake_hand": (4.0, 5.0), "high_five": (4.0, 5.0),
+        "clap": (4.5, 6.5), "hug": (5.0, 7.0), "hands_up": (4.0, 5.5), "right_hand_up": (4.0, 5.0),
+    })
+    ack_on_finish: FrozenSet[str] = frozenset({"wave", "face_wave"})
+    ack_rtt_s: float = 0.25
+    # walking sway of the head camera
+    step_hz: float = 1.8
+    bob_deg: float = 1.2
+    sway_deg: float = 1.5
+    start_mode: str = "locomotion"
+
+
+@dataclass
+class _Walker:
+    p: sc.Person
+    x: float
+    y: float
+    facing: float
+    leg: int = 0
+    pause_until: float = 0.0
+
+
+class R1AirSim(Backend):
+    name = "sim"
+    profile_name = "r1air"
+
+    def __init__(
+        self,
+        profile: R1AirProfile = R1AirProfile(),
+        scene: Optional[sc.Scene] = None,
+        seed: Optional[int] = None,
+        battery_pct: Optional[float] = None,
+        start: Optional[Tuple[float, float, float]] = None,
+        clock: Callable[[], float] = time.monotonic,
+        sleep: Callable[[float], None] = time.sleep,
+        start_thread: bool = True,
+        rate_hz: float = 50.0,
+        camera: rd.FisheyeModel = rd.FisheyeModel(),
+    ) -> None:
+        self.profile = profile
+        self.scene = scene or sc.load()
+        self.rng = np.random.default_rng(seed)
+        self.clock, self._sleep = clock, sleep
+        self.gestures: List[str] = list(GESTURE_ACTIONS)
+        self.camera_model = camera
+        self._lock = threading.Lock()
+        self._render_lock = threading.Lock()
+        now = clock()
+        self.x, self.y, self.heading = start or self.scene.start
+        self.v = [0.0, 0.0, 0.0]  # body frame vx, vy, wz (actual)
+        self._stick = {"lx": 0.0, "ly": 0.0, "rx": 0.0, "until": 0.0, "onset": 0.0}
+        self._noise = {"fwd": 1.0, "lat": 0.0, "turn": 1.0, "kick": 0.0}
+        self._gait_on = False
+        self._phase = 0.0
+        self.bumped = False
+        self.mode = profile.start_mode
+        self.soc = float(profile.battery_start_pct if battery_pct is None else battery_pct)
+        self._imu_bias = 0.0
+        self._gesture: Optional[Tuple[str, float, float]] = None  # name, t0, duration
+        self._walkers = [_Walker(p, p.pos[0], p.pos[1], p.facing) for p in self.scene.people]
+        self._hist: Deque[Tuple[float, float, float, float, float, float, float]] = collections.deque(maxlen=250)
+        self._snap: Dict[str, Any] = {}
+        self._snap_t = -1e9
+        self._next_packet = now + float(self.rng.uniform(0.2, 0.6))
+        self._last = now
+        self._renderer: Optional[rd.Renderer] = None
+        self._sensor: Optional[rd.Sensor] = None
+        self._frame: Optional[np.ndarray] = None
+        self._frame_t = -1e9
+        self._stop_evt = threading.Event()
+        self._record(now)
+        if start_thread:
+            self._dt = 1.0 / rate_hz
+            threading.Thread(target=self._run, name="sim-r1air", daemon=True).start()
+
+    # -- time ------------------------------------------------------------------------
+    def _run(self) -> None:
+        while not self._stop_evt.is_set():
+            now = self.clock()
+            self.advance(now - self._last, now)
+            self._last = now
+            time.sleep(self._dt)
+
+    def advance(self, dt: float, now: Optional[float] = None) -> None:
+        now = self.clock() if now is None else now
+        dt = min(max(dt, 0.0), 0.2)
+        pr = self.profile
+        with self._lock:
+            tgt = self._targets(now)
+            moving_cmd = any(abs(t) > 1e-9 for t in tgt)
+            if moving_cmd and not self._gait_on:
+                if now - self._stick["onset"] >= pr.start_delay_s:
+                    self._gait_on = True
+                else:
+                    tgt = (0.0, 0.0, 0.0)
+            v = self.v
+            for i, (a_up, a_dn) in enumerate(((pr.accel_v, pr.decel_v), (pr.accel_v, pr.decel_v), (pr.accel_w, pr.decel_w))):
+                diff = tgt[i] - v[i]
+                rate = a_up if abs(tgt[i]) > abs(v[i]) and tgt[i] * v[i] >= 0 else a_dn
+                v[i] += max(-rate * dt, min(rate * dt, diff))
+            if not moving_cmd and all(abs(a) < 1e-4 for a in v):
+                self.v = [0.0, 0.0, 0.0]
+                self._gait_on = False
+            vx, vy, wz = self.v
+            if self._gait_on:
+                self._phase += 2 * math.pi * pr.step_hz * dt
+                drift = math.radians(pr.heading_walk_drift_deg) * math.sqrt(dt) * float(self.rng.standard_normal())
+                wz_eff = wz + drift / max(dt, 1e-6) + (self._noise["kick"] if moving_cmd else 0.0)
+            else:
+                wz_eff = wz
+            c, s = math.cos(self.heading), math.sin(self.heading)
+            nx = self.x + (c * vx - s * vy) * dt
+            ny = self.y + (s * vx + c * vy) * dt
+            self.heading = (self.heading + wz_eff * dt + math.pi) % (2 * math.pi) - math.pi
+            if (vx or vy) and sc.collides(self.scene, nx, ny, ROBOT_RADIUS, [(w.x, w.y) for w in self._walkers]):
+                self.bumped = True
+                self.v[0] = self.v[1] = 0.0
+            else:
+                self.x, self.y = nx, ny
+            # battery
+            rate = pr.drain_walk_pct_min if self._gait_on else pr.drain_idle_pct_min
+            self.soc = max(0.0, self.soc - rate * dt / 60.0)
+            if self.soc <= 0.0:
+                self.mode = "damp"
+            self._imu_bias += math.radians(0.05) * math.sqrt(dt) * float(self.rng.standard_normal())
+            if self._gesture is not None and now - self._gesture[1] > self._gesture[2]:
+                self._gesture = None
+            self._move_people(dt, now)
+            self._record(now)
+            if now >= self._next_packet:
+                self._packet(now)
+
+    def _targets(self, now: float) -> Tuple[float, float, float]:
+        """The robot's own velocity targets from the sticks it currently receives."""
+        pr, st = self.profile, self._stick
+        if now >= st["until"] or self.mode != "locomotion" or self.soc < pr.min_walk_pct:
+            return (0.0, 0.0, 0.0)
+        ly, lx, rx = st["ly"], st["lx"], st["rx"]
+        vx = 0.0 if abs(ly) < pr.fwd_dead_zone - 1e-9 else ly * pr.vx_full * self._noise["fwd"]
+        vy = -lx * pr.vy_full + vx * self._noise["lat"]
+        wz = -rx * pr.wz_full
+        wz *= (pr.turn_gain_left if wz > 0 else pr.turn_gain_right) * self._noise["turn"]
+        return (vx, vy, wz)
+
+    def _move_people(self, dt: float, now: float) -> None:
+        for w in self._walkers:
+            path = w.p.path
+            if len(path) < 2 or now < w.pause_until:
+                continue
+            tx, ty = path[(w.leg + 1) % len(path)]
+            dx, dy = tx - w.x, ty - w.y
+            d = math.hypot(dx, dy)
+            step = w.p.speed * dt
+            if d <= step:
+                w.x, w.y = tx, ty
+                w.leg = (w.leg + 1) % len(path)
+                if w.leg == 0:
+                    w.pause_until = now + w.p.pause_s
+                continue
+            nx, ny = w.x + dx / d * step, w.y + dy / d * step
+            w.facing = math.atan2(dy, dx)
+            if math.hypot(nx - self.x, ny - self.y) < 0.8 and math.hypot(nx - self.x, ny - self.y) < math.hypot(w.x - self.x, w.y - self.y):
+                continue  # people don't walk into the robot: they wait until it moves
+            w.x, w.y = nx, ny
+
+    def _record(self, now: float) -> None:
+        pr = self.profile
+        g = 1.0 if self._gait_on else 0.0
+        bob = math.radians(pr.bob_deg) * g * math.sin(2 * self._phase)
+        sway = math.radians(pr.sway_deg) * g * math.sin(self._phase)
+        self._hist.append((now, self.x, self.y, self.heading, self.v[2], bob, sway))
+
+    def _packet(self, now: float) -> None:
+        """One rt/lf/lowstate (+ sport mode, bms) arrival."""
+        pr = self.profile
+        n = self.rng.normal(0, pr.imu_noise_rad, 3)
+        _, _, _, _, _, bob, sway = self._hist[-1]
+        rpy = [float(n[0] + 0.6 * sway), float(n[1] + bob), float((self.heading + self._imu_bias + n[2] + math.pi) % (2 * math.pi) - math.pi)]
+        self._snap = {
+            "mode": self.mode,
+            "fsm_id": MODE_FSM.get(self.mode),
+            "rpy": rpy,
+            "joints": self._joints(now),
+            "soc": int(round(self.soc)),
+            "current_ma": pr.current_walk_ma if self._gait_on else pr.current_idle_ma,
+        }
+        self._snap_t = now
+        gap = float(self.rng.uniform(*pr.state_gap_s)) if self.rng.random() < pr.state_gap_prob else 0.0
+        self._next_packet = now + max(0.3, pr.state_period_s + float(self.rng.normal(0, pr.state_jitter_s))) + gap
+
+    def _joints(self, now: float) -> Dict[str, float]:
+        q = dict(NEUTRAL_POSE)
+        if self._gesture is None:
+            return q
+        name, t0, dur = self._gesture
+        t = now - t0
+        env = math.sin(math.pi * min(max(t / dur, 0.0), 1.0))
+        osc = math.sin(2 * math.pi * 1.5 * t)
+        if name in ("wave", "face_wave", "right_hand_up"):
+            q.update(right_shoulder_pitch=-0.6 * env, right_shoulder_roll=-1.9 * env, right_elbow=1.2 - 1.6 * env,
+                     right_shoulder_yaw=0.5 * env * (osc if name != "right_hand_up" else 0.0))
+        elif name in ("shake_hand", "high_five"):
+            q.update(right_shoulder_pitch=-0.9 * env, right_elbow=1.2 - (0.4 if name == "shake_hand" else 1.4) * env)
+        elif name == "hands_up":
+            for side, sgn in (("left", 1), ("right", -1)):
+                q.update({side + "_shoulder_pitch": -2.6 * env, side + "_shoulder_roll": sgn * 0.3 * env, side + "_elbow": 1.2 - 1.1 * env})
+        elif name == "clap":
+            for side, sgn in (("left", 1), ("right", -1)):
+                q.update({side + "_shoulder_pitch": -0.8 * env, side + "_shoulder_roll": sgn * (0.15 + 0.2 * env * (1 + osc) / 2),
+                          side + "_shoulder_yaw": -sgn * 0.5 * env})
+        elif name == "hug":
+            for side, sgn in (("left", 1), ("right", -1)):
+                q.update({side + "_shoulder_pitch": -1.2 * env, side + "_shoulder_roll": sgn * 1.0 * env, side + "_elbow": 1.2 - 0.6 * env})
+        return q
+
+    # -- Backend ---------------------------------------------------------------------
+    def walk(self, vx: float, vy: float, wz: float, duration: float) -> int:
+        lx, ly, rx, hold = UnitreeR1WebRTC.sticks_for(vx, vy, wz, duration)  # exactly what the Wi-Fi backend sends
+        pr = self.profile
+        now = self.clock()
+        with self._lock:
+            st = self._stick
+            if now >= st["until"]:
+                st["onset"] = now  # sticks leave centre now (a continuing stream keeps its onset)
+            st.update(lx=lx, ly=ly, rx=rx, until=now + hold)
+            self.bumped = False
+            turn = float(np.clip(self.rng.normal(1.0, pr.turn_gain_sigma), 0.7, 1.3))
+            fwd = float(np.clip(self.rng.normal(1.0, pr.fwd_gain_sigma), 1 - pr.fwd_gain_max, 1 + pr.fwd_gain_max))
+            lat = float(self.rng.normal(0.0, pr.lateral_sigma))
+            kick = math.radians(float(self.rng.normal(0.0, pr.heading_kick_deg))) / max(hold, 0.3)
+            self._noise = {"fwd": fwd, "lat": lat, "turn": turn, "kick": kick}
+        return 0  # the stick stream is fire-and-forget: the real backend can't tell whether the robot walks
+
+    def stop(self) -> int:
+        with self._lock:
+            self._stick.update(lx=0.0, ly=0.0, rx=0.0, until=0.0)
+        return 0
+
+    def gesture(self, name: str) -> int:
+        if name not in GESTURE_ACTIONS:
+            raise ValueError("unknown gesture %r" % name)
+        pr = self.profile
+        lo, hi = pr.gesture_s.get(name, (4.0, 6.0))
+        with self._lock:
+            dur = float(self.rng.uniform(lo, hi)) + (3.0 if name in HOLD_GESTURES else 0.0)
+            self._gesture = (name, self.clock(), dur)
+        if name in pr.ack_on_finish:
+            if dur > GESTURE_TIMEOUT:
+                self._sleep(GESTURE_TIMEOUT)
+                return UNCONFIRMED
+            self._sleep(dur)
+            return 0
+        self._sleep(pr.ack_rtt_s)
+        return 0
+
+    def set_mode(self, name: str) -> int:
+        if name == "zero_torque":
+            raise ValueError("zero_torque is not allowed from software: the robot would collapse")
+        if name not in MODE_FSM:
+            raise ValueError("mode %r is not allowed" % name)
+        self.stop()
+        self._sleep(self.profile.ack_rtt_s)
+        with self._lock:
+            self.mode = name
+        return 0
+
+    def state(self) -> Dict[str, object]:
+        now = self.clock()
+        with self._lock:
+            snap, age = dict(self._snap), now - self._snap_t
+            moving = self._gait_on or any(abs(a) > 1e-3 for a in self.v)
+            pose = {"x": round(self.x, 3), "y": round(self.y, 3), "heading_deg": round(math.degrees(self.heading), 1)}
+            bumped = self.bumped
+        out: Dict[str, object] = {
+            "backend": self.name,
+            "profile": self.profile.name,
+            "fsm_id": snap.get("fsm_id"),
+            "mode": snap.get("mode"),
+            "connected": bool(snap) and age < STATE_FRESH_S,
+            "gestures": self.gestures,
+            # simulator truth (the real robot has no odometry): for tests and the viewer's map
+            "pose": pose,
+            "moving": moving,
+            "bumped": bumped,
+        }
+        if snap:
+            out["battery"] = {"percent": snap["soc"], "current_ma": snap["current_ma"], "voltage_v": None, "age_s": round(age, 1)}
+            out["rpy"] = snap["rpy"]
+            out["joints"] = snap["joints"]
+        return out
+
+    def read_arm_q(self) -> Dict[str, float]:
+        raise RuntimeError("arm/head streaming needs the SDK over the Ethernet cable (R1 EDU); not available over Wi-Fi")
+
+    def write_arm_cmd(self, q: Dict[str, float], weight: float) -> None:
+        raise RuntimeError("arm/head streaming is not available over Wi-Fi")
+
+    def close(self) -> None:
+        self._stop_evt.set()
+
+    # -- camera ------------------------------------------------------------------------
+    def _pose_at(self, t: float) -> Tuple[float, float, float, float, float, float]:
+        h = self._hist
+        for e in reversed(h):
+            if e[0] <= t:
+                return e[1:]
+        return h[0][1:]
+
+    def people_views(self) -> List[rd.PersonView]:
+        with self._lock:
+            return [rd.PersonView(w.p.look, w.x, w.y, w.facing, w.p.height) for w in self._walkers]
+
+    def video_frame(self, width: int = 0, height: int = 0) -> np.ndarray:
+        """The latest frame of the 15 fps stream, showing the world ~150 ms ago. Always 1280x720 (like the robot)."""
+        pr = self.profile
+        with self._render_lock:
+            now = self.clock()
+            if self._frame is not None and now - self._frame_t < 1.0 / pr.video_fps:
+                return self._frame
+            if self._renderer is None:
+                self._renderer = rd.Renderer(self.scene, self.camera_model)
+                self._sensor = rd.Sensor(self._renderer, np.random.default_rng(int(self.rng.integers(1 << 30))))
+            with self._lock:
+                x, y, hd, wz, bob, sway = self._pose_at(now - pr.video_latency_s)
+            persons = self.people_views()
+            r = self._renderer
+            P, _ = r.panorama(x, y, hd + sway, persons)
+            P = rd.motion_blur_columns(P, abs(wz) * (1.0 / 25.0) * r.ppr)  # ~1/25 s exposure indoors
+            img = r.to_fisheye(P, d_row=-bob * r.ppr)
+            self._frame = self._sensor.develop(img)  # type: ignore[union-attr]
+            self._frame_t = now
+            return self._frame
+
+    render = video_frame
+
+    def jpeg(self, width: int = 0, height: int = 0) -> bytes:
+        buf = io.BytesIO()
+        Image.fromarray(self.video_frame()).save(buf, format="JPEG", quality=85)
+        return buf.getvalue()
+
+    def world(self) -> Dict[str, object]:
+        w = self.scene.world()
+        with self._lock:
+            w["people"] = [{"id": k.p.id, "pos": [round(k.x, 2), round(k.y, 2)], "facing_deg": round(math.degrees(k.facing)),
+                            "walking": len(k.p.path) > 1} for k in self._walkers]
+        return w

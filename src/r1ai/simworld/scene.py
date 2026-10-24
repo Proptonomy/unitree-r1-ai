@@ -1,0 +1,273 @@
+"""A venue scene described as data (JSON), expanded into what the renderer and the physics need.
+
+Primitives (all vertical extrusions, which is what a ground robot's world mostly is):
+- walls: floor-to-ceiling segments with a material ("wood_wall", "glass", "glass_door", "dark_door",
+  "curtain", "stone_wall"); a wall entry can repeat a `pattern` of materials along its length;
+- solids: a circle or rotated rectangle footprint extruded from z0 to z1 (pillars, table tops, posts,
+  counters, bags, banner panels); furniture macros ("high_table", "stool", "chair", "banner", "bag",
+  "bin", "desk", "screen", "pillar") expand into several solids;
+- people: standing (pos + facing) or walking (a loop of waypoints, speed, pauses); drawn as billboards.
+
+To add a reconstructed lobby later, write the same JSON (walls from the floor plan, solids from the
+detected furniture). Coordinates: metres, x east, y north, heading 0 = +x, counter-clockwise positive.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple, Union
+
+SCENES = Path(__file__).parent / "scenes"
+
+
+@dataclass
+class Wall:
+    p1: Tuple[float, float]
+    p2: Tuple[float, float]
+    mat: str
+    u0: float = 0.0  # texture offset along the wall, so patterns continue across sub-segments
+    name: str = ""
+
+
+@dataclass
+class Solid:
+    kind: str  # "circle" or "rect"
+    cx: float
+    cy: float
+    z0: float
+    z1: float
+    mat: str
+    r: float = 0.0  # circle
+    hw: float = 0.0  # rect half width (local x) / half depth (local y), yaw in radians
+    hd: float = 0.0
+    yaw: float = 0.0
+    cap: str = ""  # material of the top/bottom faces ("" = same as the sides, a little lighter)
+    front: str = ""  # rect only: material of the local +y face (a banner print, a screen)
+    name: str = ""
+    obstacle: bool = True
+
+    def bound_r(self) -> float:
+        return self.r if self.kind == "circle" else math.hypot(self.hw, self.hd)
+
+
+@dataclass
+class Person:
+    id: str
+    look: str  # sprite id (people.py)
+    pos: Tuple[float, float]
+    facing: float  # radians
+    height: float = 1.72
+    path: List[Tuple[float, float]] = field(default_factory=list)  # walking loop; empty = standing
+    speed: float = 0.7
+    pause_s: float = 2.0
+
+
+@dataclass
+class Scene:
+    name: str
+    bounds: Tuple[float, float, float, float]
+    ceiling_h: float
+    light_spacing: Tuple[float, float]
+    walls: List[Wall]
+    solids: List[Solid]
+    people: List[Person]
+    start: Tuple[float, float, float]
+    door: Dict[str, Any]
+
+    def world(self) -> Dict[str, object]:
+        """The map for the viewer: the old keys (room, pillars, door) plus walls, boxes and people."""
+        rounds = [s for s in self.solids if s.kind == "circle" and s.obstacle and s.z1 > 0.3]
+        return {
+            "name": self.name,
+            "room": list(self.bounds),
+            "pillars": [{"name": s.name or s.mat, "pos": [s.cx, s.cy], "r": s.r, "rgb": _map_rgb(s.mat)} for s in rounds if s.r >= 0.1],
+            "door": self.door,
+            "walls": [{"a": list(w.p1), "b": list(w.p2), "mat": w.mat} for w in self.walls],
+            "boxes": [
+                {"name": s.name or s.mat, "pos": [s.cx, s.cy], "size": [2 * s.hw, 2 * s.hd], "yaw_deg": round(math.degrees(s.yaw), 1),
+                 "h": s.z1, "rgb": _map_rgb(s.mat)}
+                for s in self.solids if s.kind == "rect" and s.obstacle and s.z1 > 0.05
+            ],
+        }
+
+
+def _map_rgb(mat: str) -> List[int]:
+    table = {"wood": [150, 80, 40], "steel": [170, 170, 175], "chrome": [190, 190, 195], "white": [235, 235, 230],
+             "black": [40, 40, 45], "cloth_black": [30, 30, 35], "stone": [190, 185, 175], "bag": [60, 50, 45]}
+    for k, v in table.items():
+        if mat.startswith(k):
+            return v
+    if mat.startswith("rgb:"):
+        return [int(float(c) * 255) for c in mat[4:].split(",")]
+    return [120, 120, 120]
+
+
+# -- furniture macros -------------------------------------------------------------
+def _expand(o: Dict[str, Any], n: int) -> List[Solid]:
+    t = o["type"]
+    x, y = o["pos"]
+    yaw = math.radians(o.get("yaw_deg", 0.0))
+    name = o.get("name", t)
+    c, s = math.cos(yaw), math.sin(yaw)
+
+    def at(lx: float, ly: float) -> Tuple[float, float]:
+        return x + c * lx - s * ly, y + s * lx + c * ly
+
+    if t == "pillar":  # wood-clad square pillar with a stone base, floor to ceiling
+        w = o.get("size", 0.7) / 2
+        return [Solid("rect", x, y, 0.0, 9.0, "wood_pillar", hw=w, hd=w, yaw=yaw, name=name)]
+    if t == "round_pillar":
+        return [Solid("circle", x, y, 0.0, 9.0, "wood_pillar", r=o.get("r", 0.35), name=name)]
+    if t == "high_table":  # cocktail table: white top at 1.1 m, chrome post and foot
+        r = o.get("r", 0.35)
+        return [
+            Solid("circle", x, y, 1.06, 1.1, o.get("top", "white"), r=r, name=name),
+            Solid("circle", x, y, 0.03, 1.06, "chrome", r=0.03, name=name, obstacle=False),
+            Solid("circle", x, y, 0.0, 0.03, "chrome", r=0.24, name=name, obstacle=False),
+        ]
+    if t == "stool":  # bar stool, black seat at 0.78 m
+        return [
+            Solid("circle", x, y, 0.74, 0.8, o.get("seat", "black"), r=0.19, name=name),
+            Solid("circle", x, y, 0.0, 0.74, "chrome", r=0.025, name=name, obstacle=False),
+            Solid("circle", x, y, 0.28, 0.3, "chrome", r=0.16, name=name, obstacle=False),
+        ]
+    if t == "chair":  # black conference chair, seat facing local +x
+        mat = o.get("mat", "black")
+        bx, by = at(-0.21, 0.0)
+        out = [Solid("rect", x, y, 0.42, 0.47, mat, hw=0.23, hd=0.23, yaw=yaw, name=name),
+               Solid("rect", bx, by, 0.47, 0.88, mat, hw=0.025, hd=0.23, yaw=yaw, name=name, obstacle=False)]
+        for lx, ly in ((-0.2, -0.2), (-0.2, 0.2), (0.2, -0.2), (0.2, 0.2)):
+            px, py = at(lx, ly)
+            out.append(Solid("circle", px, py, 0.0, 0.42, "chrome", r=0.012, name=name, obstacle=False))
+        return out
+    if t == "banner":  # roll-up banner, print facing local +y
+        w = o.get("width", 0.85)
+        px, py = at(0.0, 0.0)
+        return [Solid("rect", x, y, 0.0, 0.09, "steel", hw=w / 2 + 0.02, hd=0.1, yaw=yaw, name=name),
+                Solid("rect", px, py, 0.09, o.get("height", 2.0), "white", hw=w / 2, hd=0.012, yaw=yaw,
+                      front="banner:%d" % o.get("design", n), name=name)]
+    if t == "desk":  # exhibitor / registration table with a black cloth to the floor
+        sx, sy = o.get("size", [1.8, 0.75])
+        return [Solid("rect", x, y, 0.0, 0.75, o.get("mat", "cloth_black"), hw=sx / 2, hd=sy / 2, yaw=yaw, name=name)]
+    if t == "bag":
+        sx, sy, sz = o.get("size", [0.32, 0.2, 0.42])
+        return [Solid("rect", x, y, 0.0, sz, o.get("mat", "bag"), hw=sx / 2, hd=sy / 2, yaw=yaw, name=name)]
+    if t == "bin":  # stainless steel waste bin
+        return [Solid("circle", x, y, 0.0, o.get("h", 0.65), "steel", r=o.get("r", 0.13), name=name)]
+    if t == "screen":  # TV on a black stand, screen facing local +y
+        sx, sy = at(0.0, -0.05)
+        return [Solid("rect", x, y, 0.0, 0.05, "black", hw=0.35, hd=0.3, yaw=yaw, name=name),
+                Solid("rect", sx, sy, 0.05, 1.0, "black", hw=0.04, hd=0.04, yaw=yaw, name=name, obstacle=False),
+                Solid("rect", x, y, 1.0, 1.75, "black", hw=0.62, hd=0.04, yaw=yaw, front="screen", name=name)]
+    if t == "box":
+        sx, sy = o.get("size", [1.0, 1.0])
+        z = o.get("z", [0.0, 1.0])
+        return [Solid("rect", x, y, z[0], z[1], o.get("mat", "white"), hw=sx / 2, hd=sy / 2, yaw=yaw,
+                      front=o.get("front", ""), name=name)]
+    if t == "cylinder":
+        z = o.get("z", [0.0, 1.0])
+        return [Solid("circle", x, y, z[0], z[1], o.get("mat", "white"), r=o.get("r", 0.3), name=name)]
+    raise ValueError("unknown object type %r" % t)
+
+
+def _walls(entries: List[Dict[str, Any]]) -> List[Wall]:
+    out: List[Wall] = []
+    for e in entries:
+        (x1, y1), (x2, y2) = e["from"], e["to"]
+        length = math.hypot(x2 - x1, y2 - y1)
+        pattern = e.get("pattern")
+        if not pattern:
+            out.append(Wall((x1, y1), (x2, y2), e.get("mat", "wood_wall"), name=e.get("name", "")))
+            continue
+        ux, uy = (x2 - x1) / length, (y2 - y1) / length
+        pos, k = 0.0, 0
+        while pos < length - 1e-6:
+            mat, w = pattern[k % len(pattern)]
+            w = min(float(w), length - pos)
+            a = (x1 + ux * pos, y1 + uy * pos)
+            b = (x1 + ux * (pos + w), y1 + uy * (pos + w))
+            out.append(Wall(a, b, mat, u0=0.0, name=e.get("name", "")))
+            pos += w
+            k += 1
+    return out
+
+
+def load(source: Union[str, Path, Dict[str, Any], None] = None) -> Scene:
+    """A scene from a JSON file, a dict, or the name of a built-in scene (default: the venue lobby)."""
+    if source is None:
+        source = "lobby"
+    if isinstance(source, dict):
+        d = source
+    else:
+        p = Path(source)
+        if not p.suffix:
+            p = SCENES / ("%s.json" % source)
+        d = json.loads(p.read_text())
+    solids: List[Solid] = []
+    for i, o in enumerate(d.get("objects", [])):
+        solids.extend(_expand(o, i))
+    people = []
+    for i, p in enumerate(d.get("people", [])):
+        path = [tuple(q) for q in p.get("path", [])]
+        pos = tuple(p.get("pos", path[0] if path else (0.0, 0.0)))
+        people.append(Person(p.get("id", "p%d" % i), p.get("look", "p%02d" % (i % 12)), pos,  # type: ignore[arg-type]
+                             math.radians(p.get("facing_deg", 0.0)), p.get("height", 1.72), path,  # type: ignore[arg-type]
+                             p.get("speed", 0.7), p.get("pause_s", 2.0)))
+    st = d.get("robot_start", {"x": 0.0, "y": 0.0, "heading_deg": 0.0})
+    walls = _walls(d["walls"])
+    doors = [w for w in walls if w.mat in ("glass_door", "dark_door")]
+    door = {"name": "door", "x": 0.0, "y0": 0.0, "y1": 0.0, "h": 2.2, "rgb": [110, 70, 40]}
+    if doors:  # the viewer's map draws one door as a vertical line at x between y0 and y1
+        w = doors[0]
+        door = {"name": "door", "x": w.p1[0], "y0": min(w.p1[1], w.p2[1]), "y1": max(w.p1[1], w.p2[1]), "h": 2.2,
+                "rgb": [110, 70, 40], "a": list(w.p1), "b": list(w.p2)}
+    return Scene(
+        name=d.get("name", "scene"),
+        bounds=tuple(d["bounds"]),  # type: ignore[arg-type]
+        ceiling_h=float(d.get("ceiling_h", 3.6)),
+        light_spacing=tuple(d.get("light_spacing", [2.4, 2.4])),  # type: ignore[arg-type]
+        walls=walls,
+        solids=solids,
+        people=people,
+        start=(float(st["x"]), float(st["y"]), math.radians(float(st.get("heading_deg", 0.0)))),
+        door=door,
+    )
+
+
+# -- collision ----------------------------------------------------------------------
+def _seg_dist(px: float, py: float, a: Tuple[float, float], b: Tuple[float, float]) -> float:
+    ax, ay = a
+    bx, by = b
+    ex, ey = bx - ax, by - ay
+    L2 = ex * ex + ey * ey
+    t = 0.0 if L2 == 0 else max(0.0, min(1.0, ((px - ax) * ex + (py - ay) * ey) / L2))
+    return math.hypot(px - (ax + t * ex), py - (ay + t * ey))
+
+
+def solid_dist(s: Solid, px: float, py: float) -> float:
+    """Distance from a point to the solid's footprint (0 inside)."""
+    if s.kind == "circle":
+        return max(0.0, math.hypot(px - s.cx, py - s.cy) - s.r)
+    c, sn = math.cos(s.yaw), math.sin(s.yaw)
+    lx = c * (px - s.cx) + sn * (py - s.cy)
+    ly = -sn * (px - s.cx) + c * (py - s.cy)
+    qx, qy = max(abs(lx) - s.hw, 0.0), max(abs(ly) - s.hd, 0.0)
+    return math.hypot(qx, qy)
+
+
+def collides(scene: Scene, x: float, y: float, radius: float, people_xy: Optional[List[Tuple[float, float]]] = None,
+             body_h: float = 1.25) -> Optional[str]:
+    """What a body of `radius` at (x, y) would touch, or None. Only solids below `body_h` count."""
+    for w in scene.walls:
+        if _seg_dist(x, y, w.p1, w.p2) < radius:
+            return "wall"
+    for s in scene.solids:
+        if s.obstacle and s.z0 < body_h and solid_dist(s, x, y) < radius:
+            return s.name or s.mat
+    for px, py in people_xy or []:
+        if math.hypot(x - px, y - py) < radius + 0.22:
+            return "person"
+    return None

@@ -1,0 +1,247 @@
+"""The r1air simulator profile: the robot as measured (docs/robot.md), driven with a fake clock."""
+
+import math
+
+import numpy as np
+import pytest
+from fastapi.testclient import TestClient
+
+from r1ai.backends import webrtc
+from r1ai.backends.sim import SimRobot, make_sim
+from r1ai.backends.sim_r1air import R1AirProfile, R1AirSim
+from r1ai.bridge.app import create_app
+from r1ai.camera import SimCamera
+from r1ai.safety import Limits, plan_move
+from r1ai.simworld import scene as sc
+
+OPEN = (-7.0, 0.0, 0.0)  # a free spot in the lobby, facing east down the room
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.t = 100.0
+        self.slept = []
+
+    def __call__(self) -> float:
+        return self.t
+
+    def sleep(self, s: float) -> None:
+        self.slept.append(s)
+        self.t += s
+
+
+def sim(seed=1, profile=R1AirProfile(), **kw):
+    c = Clock()
+    s = R1AirSim(profile=profile, seed=seed, clock=c, sleep=c.sleep, start_thread=False, start=kw.pop("start", OPEN), **kw)
+    return s, c
+
+
+def run(s, c, seconds, dt=0.02):
+    for _ in range(int(round(seconds / dt))):
+        c.t += dt
+        s.advance(dt, c.t)
+
+
+def move(s, c, forward=0.0, turn_deg=0.0, settle=1.5):
+    vx, vy, wz, d, _ = plan_move(Limits(), forward, 0.0, math.radians(turn_deg))
+    assert s.walk(vx, vy, wz, d) == 0
+    run(s, c, d + settle)
+
+
+def test_forward_step_lands_within_ten_percent_and_starts_late():
+    dists = []
+    for seed in range(8):
+        s, c = sim(seed)
+        x0 = s.x
+        vx, vy, wz, d, _ = plan_move(Limits(), 0.3, 0.0, 0.0)
+        s.walk(vx, vy, wz, d)
+        run(s, c, 0.12)
+        assert s.x == x0  # nothing yet: the gait takes a moment to start
+        run(s, c, d + 1.5)
+        dists.append(math.hypot(s.x - x0, s.y))
+    assert np.mean(dists) == pytest.approx(0.3, abs=0.05)
+    assert all(0.22 < d < 0.38 for d in dists)
+    assert np.std(dists) > 0.002  # not a perfect robot
+
+
+def test_forward_dead_zone_like_the_robot(monkeypatch):
+    # if the bridge sent a forward stick under half (as before the dead-zone fix), the robot doesn't walk
+    monkeypatch.setattr(webrtc, "MIN_FWD_STICK", 0.3)
+    s, c = sim()
+    x0 = s.x
+    s.walk(0.24, 0.0, 0.0, 1.0)  # stick 0.3
+    run(s, c, 2.0)
+    assert s.x == pytest.approx(x0, abs=1e-6)
+    s.walk(0.4, 0.0, 0.0, 1.0)  # stick 0.5 walks
+    run(s, c, 2.0)
+    assert s.x - x0 > 0.25
+
+
+def test_turns_are_asymmetric_and_noisy():
+    ends = []
+    for seed in range(10):
+        s, c = sim(seed)
+        for deg in (30, -60, 30):
+            move(s, c, turn_deg=deg)
+        ends.append(math.degrees(s.heading))
+    # measured on the robot: the 30/-60/30 there-and-back ended at -15 deg
+    assert np.mean(ends) == pytest.approx(-15, abs=6)
+    assert np.std(ends) > 1.0
+    s, c = sim(3)
+    move(s, c, turn_deg=45)
+    left = math.degrees(s.heading)
+    s, c = sim(3)
+    move(s, c, turn_deg=-45)
+    assert abs(math.degrees(s.heading)) > left
+
+
+def test_stop_cuts_a_turn_short():
+    s, c = sim()
+    s.walk(0.0, 0.0, 0.6, 2.0)
+    run(s, c, 0.4)
+    s.stop()
+    run(s, c, 1.0)
+    assert 1.0 < math.degrees(s.heading) < 10.0  # robot: a STOP early in a 2 s turn ended after ~5 deg
+
+
+def test_same_seed_same_walk():
+    out = []
+    for _ in range(2):
+        s, c = sim(seed=42)
+        move(s, c, forward=0.3)
+        move(s, c, turn_deg=-40)
+        out.append((s.x, s.y, s.heading))
+    assert out[0] == out[1]
+
+
+def test_state_arrives_about_once_a_second():
+    s, c = sim()
+    assert not s.state()["connected"]  # nothing has arrived yet
+    seen, last = [], None
+    for _ in range(600):  # 12 s
+        run(s, c, 0.02)
+        st = s.state()
+        if st["connected"] and st["rpy"] != last:
+            seen.append(c.t)
+            last = st["rpy"]
+    gaps = np.diff(seen)
+    assert 8 <= len(seen) <= 16
+    assert np.median(gaps) == pytest.approx(1.0, abs=0.25)
+    st = s.state()
+    assert st["mode"] == "locomotion" and st["fsm_id"] == 830
+    assert set(st["battery"]) == {"percent", "current_ma", "voltage_v", "age_s"}
+    assert "pose" in st and "joints" in st
+
+
+def test_state_lags_but_pose_is_live():
+    s, c = sim()
+    run(s, c, 1.5)
+    yaw0 = s.state()["rpy"][2]
+    move(s, c, turn_deg=40, settle=0.0)
+    st = s.state()
+    assert st["pose"]["heading_deg"] > 20  # truth, for tests
+    assert math.degrees(st["rpy"][2] - yaw0) < st["pose"]["heading_deg"]  # the IMU yaw lags (1 Hz)
+
+
+def test_battery_drains_and_robot_stops_walking_when_empty():
+    s, c = sim(battery_pct=5.4)
+    run(s, c, 1.5)
+    assert s.state()["battery"]["percent"] == 5
+    run(s, c, 30)  # 1 %/min standing
+    x0 = s.x
+    s.walk(0.4, 0.0, 0.0, 1.0)
+    run(s, c, 2.0)
+    assert s.soc < 5.0 and s.x == x0
+
+
+def test_walks_only_in_locomotion():
+    s, c = sim()
+    assert s.set_mode("stance") == 0
+    x0 = s.x
+    assert s.walk(0.4, 0.0, 0.0, 1.0) == 0  # the stick stream is accepted, as on the robot ...
+    run(s, c, 2.0)
+    assert s.x == x0  # ... and ignored
+    with pytest.raises(ValueError):
+        s.set_mode("zero_torque")
+
+
+def test_gestures_take_seconds_and_some_ack_only_when_finished():
+    s, c = sim(seed=5)
+    assert "hands_up" in s.gestures and "wave" in s.gestures
+    t0 = c.t
+    code = s.gesture("wave")
+    took = c.t - t0
+    assert 6.0 <= took <= webrtc.GESTURE_TIMEOUT
+    assert code == (webrtc.UNCONFIRMED if took == webrtc.GESTURE_TIMEOUT else 0)
+    t0 = c.t
+    assert s.gesture("clap") == 0 and c.t - t0 < 1.0  # acknowledged at once, plays on
+    codes = set()
+    for seed in range(12):
+        s2, _ = sim(seed=seed)
+        codes.add(s2.gesture("wave"))
+    assert codes == {0, webrtc.UNCONFIRMED}  # sometimes longer than the bridge's 8 s ack timeout
+    with pytest.raises(RuntimeError):
+        s.read_arm_q()  # no arm SDK on the AIR
+
+
+def test_bumps_into_people_and_furniture():
+    s, c = sim(start=(-3.3, 0.5, 0.0))  # facing the high table with three people
+    for _ in range(5):
+        move(s, c, forward=0.3, settle=0.5)
+    assert s.bumped
+    assert s.x < -2.5
+
+
+def test_people_walk_and_world_has_them():
+    s, c = sim()
+    w0 = {p["id"]: p["pos"] for p in s.world()["people"]}
+    run(s, c, 5.0)
+    w = s.world()
+    moved = [p["id"] for p in w["people"] if p["pos"] != w0[p["id"]]]
+    assert set(moved) <= {"w1", "w2", "w3"} and len(moved) >= 2
+    assert {"room", "pillars", "door", "walls", "boxes", "people"} <= set(w)
+    assert w["room"][1] - w["room"][0] >= 20
+
+
+def test_camera_frame_like_the_robot():
+    s, c = sim()
+    run(s, c, 0.5)
+    f = s.video_frame()
+    assert f.shape == (720, 1280, 3) and f.dtype == np.uint8
+    assert s.video_frame() is f  # 15 fps: the same frame until the next one is due
+    c.t += 0.1
+    assert s.video_frame() is not f
+    # corners darker than the centre (fisheye vignetting)
+    assert f[:40, :40].mean() < f[300:420, 560:720].mean()
+
+
+def test_bridge_on_the_r1air_sim():
+    s, c = sim()
+    s.clock = c
+    run(s, c, 1.5)
+    client = TestClient(create_app(s, SimCamera(s), Limits(), analyzer=False))
+    st = client.get("/api/state").json()
+    assert st["robot"]["profile"] == "r1air" and "hands_up" in st["gestures"]
+    assert client.post("/api/move", json={"forward_m": 0.3}).status_code == 200
+    assert client.post("/api/head", json={"yaw_deg": 10}).status_code == 503  # no head motors on the AIR
+    r = client.get("/api/frame.jpg?width=640")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg"
+    s.close()
+
+
+def test_make_sim_profiles():
+    assert isinstance(make_sim("ideal"), SimRobot)
+    with pytest.raises(ValueError):
+        make_sim("perfect")
+
+
+def test_scene_json_round_trip():
+    sc0 = sc.load()
+    assert len(sc0.walls) > 20 and any(w.mat == "glass" for w in sc0.walls)
+    assert any(s.front.startswith("banner") for s in sc0.solids)
+    tiny = sc.load({"bounds": [0, 4, 0, 4], "walls": [{"from": [0, 0], "to": [4, 0]}, {"from": [4, 0], "to": [4, 4]},
+                                                     {"from": [4, 4], "to": [0, 4]}, {"from": [0, 4], "to": [0, 0]}],
+                    "objects": [{"type": "high_table", "pos": [2, 2]}], "people": [{"pos": [3, 3]}],
+                    "robot_start": {"x": 1, "y": 1, "heading_deg": 45}})
+    assert sc.collides(tiny, 2.0, 2.5, 0.25) == "high_table"
+    assert sc.collides(tiny, 1.0, 1.0, 0.25) is None

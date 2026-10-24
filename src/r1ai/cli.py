@@ -18,9 +18,9 @@ def _bridge(args: argparse.Namespace) -> None:
     from .safety import Limits
 
     if args.backend == "sim":
-        from .backends.sim import SimRobot
+        from .backends.sim import make_sim
 
-        backend = SimRobot()
+        backend = make_sim(args.sim_profile, seed=args.sim_seed, battery_pct=args.sim_battery, scene=args.sim_scene)
     elif args.backend == "webrtc":
         from .backends.webrtc import UnitreeR1WebRTC
 
@@ -43,7 +43,8 @@ def _bridge(args: argparse.Namespace) -> None:
     app = create_app(backend, camera, limits, token=token, allow_modes=args.allow_modes)
     if hasattr(signal, "SIGUSR1"):  # `kill -USR1 <pid>` prints every thread's stack, for debugging hangs
         faulthandler.register(signal.SIGUSR1, all_threads=True)
-    print("r1ai bridge: backend=%s camera=%s  ->  http://%s:%d/" % (args.backend, camera_spec, args.host, args.port))
+    what = "%s (%s)" % (args.backend, args.sim_profile) if args.backend == "sim" else args.backend
+    print("r1ai bridge: backend=%s camera=%s  ->  http://%s:%d/" % (what, camera_spec, args.host, args.port))
     # bounded shutdown: an open video stream must not keep Ctrl-C from stopping the robot and releasing the arms
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning", timeout_graceful_shutdown=2)
 
@@ -84,6 +85,12 @@ def main(argv: Optional[List[str]] = None) -> None:
         help="sim: simulator. webrtc: the robot over Wi-Fi like the Unitree app (camera, walking, gestures; any R1). "
         "unitree: the SDK over the Ethernet cable (adds arm/head streaming for the mimic; R1 EDU)",
     )
+    b.add_argument("--sim-profile", choices=["r1air", "ideal"], default="r1air",
+                   help="sim backend: r1air behaves and looks like our R1 AIR as measured (dead zone, turn asymmetry, 1 Hz state, "
+                   "fisheye venue camera); ideal is the old perfect robot in a small room")
+    b.add_argument("--sim-seed", type=int, help="seed for the simulator's randomness (r1air), for repeatable runs")
+    b.add_argument("--sim-battery", type=float, help="battery percent at start (r1air; default 85)")
+    b.add_argument("--sim-scene", help="scene JSON for the r1air simulator (default: the built-in venue lobby)")
     b.add_argument("--iface", help="network interface on the robot network, e.g. en5 or eth0 (unitree backend)")
     b.add_argument("--robot-ip", help="robot's IP on your Wi-Fi (webrtc backend; also UNITREE_ROBOT_IP). Omit when on the robot's own hotspot")
     b.add_argument("--serial", help="robot serial number, to find it on the Wi-Fi instead of --robot-ip (webrtc backend)")

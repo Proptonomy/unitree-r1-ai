@@ -1,4 +1,8 @@
-"""A small simulated R1 for developing without the robot.
+"""A small simulated R1 for developing without the robot (profile `ideal`).
+
+This is the `ideal` profile: perfect kinematics, instant state, a pinhole camera. The default for
+`r1ai bridge --backend sim` is the `r1air` profile (backends/sim_r1air.py), which behaves and looks
+like our real R1 AIR; make_sim() picks between them.
 
 The robot walks around a flat 8 x 6 m room with coloured pillars, a door and a
 tiled floor (1 m tiles). The head camera is rendered with a raycaster, so an
@@ -300,3 +304,18 @@ def _render(ox: float, oy: float, yaw: float, pitch_down: float, width: int, hei
             paint(ok, np.where(ok, tt, 1.0), p["rgb"], float(p["h"]), lam)  # type: ignore[arg-type]
 
     return np.clip(img, 0, 255).astype(np.uint8)
+
+
+PROFILES = ("r1air", "ideal")
+
+
+def make_sim(profile: str = "r1air", seed: Optional[int] = None, battery_pct: Optional[float] = None, scene: Optional[str] = None) -> Backend:
+    """The simulator for `--sim-profile`: "r1air" (as measured on our robot) or "ideal" (the old perfect one)."""
+    if profile == "ideal":
+        return SimRobot()
+    if profile == "r1air":
+        from ..simworld.scene import load
+        from .sim_r1air import R1AirSim
+
+        return R1AirSim(scene=load(scene), seed=seed, battery_pct=battery_pct)
+    raise ValueError("unknown simulator profile %r (one of %s)" % (profile, ", ".join(PROFILES)))

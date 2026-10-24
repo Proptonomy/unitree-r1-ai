@@ -2,10 +2,11 @@
 
 | | |
 |---|---|
-| Model | Unitree R1, **not the EDU** (no SDK / onboard developer computer) |
-| Exact variant | unknown yet (AIR or Basic): check in the Unitree app |
+| Model | Unitree **R1 AIR**, hardware v1.0 (not the EDU: no SDK / onboard developer computer; no waist or head motors) |
+| Robot name (app) | `R1_04033` |
 | Serial number | `E39N1000Q5UB1F0D` |
-| Firmware | unknown yet: check in the Unitree app |
+| Firmware | v1.4.2 (checked 2026-10-24; supported by unitree_webrtc_connect 2.2) |
+| Remote binding ID | `35R528` (app → Peripheral; to re-pair: change the ID, hold SELECT 3 s, restart the remote) |
 | Wi-Fi AES key | **not obtained yet**. Never commit it here: keep it in `UNITREE_AES_128_KEY` |
 | IP on our Wi-Fi | unknown yet |
 
@@ -31,6 +32,9 @@ Once the cloud works again:
 uv run unitree-fetch-aes-key --email <Unitree account> --device-type R1 --sn E39N1000Q5UB1F0D --quiet
 ```
 
+Or read it from the Unitree app's own traffic (the app gets past the bot protection), with
+`scripts/mitm_unitree_key.py`. Steps are in the script's docstring and below under "Key via the app".
+
 Request to send to the seller or Unitree support:
 
 > Hi, we have a Unitree R1 (serial: E39N1000Q5UB1F0D). We'd like to connect to it from a laptop over
@@ -49,3 +53,16 @@ Request to send to the seller or Unitree support:
 | `L2 + Y` | Zero torque (only lying on its back, at shutdown) |
 
 Start from lying on its back or hanging in a frame, not from sitting.
+
+The app's Peripheral → **Remote testing** page shows each button press live: a quick way to check the remote works before standing the robot up.
+
+## Key via the app (mitmproxy)
+
+Laptop and phone on the **same** Wi-Fi (not the phone's own hotspot).
+
+1. Laptop: `mitmdump -q --listen-port 8080 --allow-hosts 'unitree\.com' -s scripts/mitm_unitree_key.py`
+2. iPhone: Settings → Wi-Fi → (i) on the network → Configure Proxy → Manual → server = laptop's Wi-Fi IP, port 8080.
+3. iPhone Safari: open `http://mitm.it`, tap the Apple icon, allow the profile download. Settings → Profile Downloaded → Install.
+   Then Settings → General → About → Certificate Trust Settings → turn on mitmproxy.
+4. Open the Unitree app (log out and in, or reopen the robot list). The laptop prints the serial and `AES key`.
+5. **Undo afterwards:** proxy back to Off; Settings → General → VPN & Device Management → mitmproxy → Remove Profile.

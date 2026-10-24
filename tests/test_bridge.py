@@ -198,3 +198,26 @@ def test_stop_also_drops_a_queued_gesture(sim, monkeypatch):
     tw.join()
     tg.join()
     assert "gesture" not in log and results["g"] == 409
+
+
+def test_scene_analysis_endpoints(sim):
+    class FakeAnalyzer:
+        def __init__(self):
+            self.modes = []
+
+        def latest(self):
+            return {"busy": False, "result": None, "error": None}
+
+        def analyze(self, mode):
+            self.modes.append(mode)
+            return {"busy": False, "result": {"analysis": {"summary": "ok"}}, "error": None}
+
+    fa = FakeAnalyzer()
+    c = TestClient(create_app(sim, SimCamera(sim, 320, 200), Limits(), analyzer=fa))
+    assert c.get("/api/analysis").status_code == 200
+    assert c.post("/api/analyze").json()["result"]["analysis"]["summary"] == "ok"
+    assert c.post("/api/analyze?mode=auto").status_code == 200
+    assert c.post("/api/analyze?mode=bogus").status_code == 400
+    assert fa.modes == ["manual", "auto"]
+    # analysis never moves the robot
+    assert not sim.state()["moving"]

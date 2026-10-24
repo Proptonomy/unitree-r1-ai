@@ -35,6 +35,15 @@
   .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
   pre { margin: 0; font-size: 12px; white-space: pre-wrap; word-break: break-word; color: var(--muted); max-height: 220px; overflow: auto; }
   #err { color: var(--danger); font-size: 12px; min-height: 1em; margin-top: 6px; }
+  .ai { margin-top: 10px; display: grid; gap: 8px; }
+  .ai .summary { font-size: 15px; }
+  .ai .facts { display: flex; flex-wrap: wrap; gap: 6px; }
+  .ai .action { font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+  .ai .action.go { color: var(--ok); border-color: var(--ok); }
+  .ai .action.hold { color: var(--danger); border-color: var(--danger); }
+  .ai ul { margin: 0; padding-left: 18px; }
+  .ai .hazard { color: var(--danger); }
+  .ai .meta { color: var(--muted); font-size: 12px; }
 </style>
 </head>
 <body>
@@ -50,6 +59,17 @@
     <div class="panel" id="camPanel">
       <h2>Head camera</h2>
       <img id="cam" alt="Live head camera">
+    </div>
+    <div class="panel" id="aiPanel" hidden>
+      <h2>AI view</h2>
+      <div class="row" style="margin-top:0">
+        <button id="analyze">Analyze now</button>
+        <label class="hint" style="margin:0; display:flex; align-items:center; gap:6px">
+          <input type="checkbox" id="autoAi"> Auto every 5 s
+        </label>
+        <span id="aiStatus" class="hint" style="margin:0"></span>
+      </div>
+      <div id="aiResult" class="ai"></div>
     </div>
     <div class="panel">
       <h2>Drive</h2>
@@ -143,6 +163,46 @@ function showGestures(names) {
 
 // --- camera
 $("cam").src = q("/api/stream.mjpg?fps=12");
+
+// --- AI view: advice from a vision model about the current frame; it never moves the robot
+let aiBusy = false;
+function el(tag, text, cls) { const e = document.createElement(tag); if (text != null) e.textContent = text; if (cls) e.className = cls; return e; }
+function showAnalysis(d) {
+  const box = $("aiResult");
+  if (d.error) { $("aiStatus").textContent = d.error; $("aiStatus").style.color = css("--danger"); }
+  else { $("aiStatus").textContent = ""; $("aiStatus").style.color = ""; }
+  const r = d.result;
+  if (!r) return;
+  const a = r.analysis;
+  box.replaceChildren();
+  box.append(el("div", a.summary, "summary"));
+  const facts = el("div", null, "facts");
+  const act = a.suggested_action || "?";
+  facts.append(el("span", act.replace(/_/g, " "), "pill action " + (["stop", "wait", "back_up"].includes(act) ? "hold" : "go")));
+  facts.append(el("span", `${a.people_count} people` + (a.nearest_person_m != null ? `, nearest ~${a.nearest_person_m} m` : ""), "pill" + (a.nearest_person_m != null && a.nearest_person_m < 1.5 ? " bad" : "")));
+  facts.append(el("span", `clear ahead ~${a.path_ahead_clear_m} m`, "pill"));
+  box.append(facts);
+  box.append(el("div", a.reason));
+  if (a.hazards && a.hazards.length) { const ul = el("ul"); a.hazards.forEach((h) => ul.append(el("li", h, "hazard"))); box.append(ul); }
+  if (a.obstacles && a.obstacles.length) { const ul = el("ul"); a.obstacles.forEach((o) => ul.append(el("li", o))); box.append(ul); }
+  box.append(el("div", `${r.model} · ${r.seconds} s · ${r.at}`, "meta"));
+}
+async function analyze(mode) {
+  if (aiBusy) return;
+  aiBusy = true;
+  $("aiStatus").style.color = ""; $("aiStatus").textContent = mode === "auto" ? "looking (auto)…" : "looking…";
+  try {
+    const r = await fetch(q("/api/analyze?mode=" + mode), { method: "POST", headers, signal: AbortSignal.timeout(30000) });
+    const d = await r.json();
+    if (!r.ok) { $("aiStatus").textContent = d.detail || r.statusText; return; }
+    $("aiStatus").textContent = d.skipped ? "" : "";
+    showAnalysis(d);
+  } catch (e) { $("aiStatus").textContent = String(e); }
+  finally { aiBusy = false; }
+}
+$("analyze").onclick = () => analyze("manual");
+setInterval(() => { if ($("autoAi").checked && !document.hidden) analyze("auto"); }, 5000);
+fetch(q("/api/analysis")).then((r) => r.ok ? r.json() : null).then((d) => { if (d) { $("aiPanel").hidden = false; showAnalysis(d); } });
 
 // --- drawing
 let world = null;

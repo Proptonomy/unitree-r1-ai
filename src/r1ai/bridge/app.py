@@ -74,8 +74,13 @@ def create_app(
     token: Optional[str] = None,
     allow_modes: bool = False,
     start_threads: bool = True,
+    analyzer=None,
 ) -> FastAPI:
     limits = limits or Limits()
+    if analyzer is None and camera is not None:
+        from ..vision import SceneAnalyzer
+
+        analyzer = SceneAnalyzer(camera)
     arms = ArmController(backend, limits)
     if start_threads:
         arms.start()
@@ -269,6 +274,21 @@ def create_app(
         except RuntimeError as e:
             raise HTTPException(503, str(e))
         return {"applied": {k: round(math.degrees(v), 1) for k, v in applied.items()}}
+
+    @app.get("/api/analysis", dependencies=[Depends(auth)])
+    def analysis() -> Dict[str, object]:
+        if analyzer is None:
+            raise HTTPException(404, "no camera, so no scene analysis")
+        return analyzer.latest()
+
+    @app.post("/api/analyze", dependencies=[Depends(auth)])
+    def analyze(mode: str = "manual") -> Dict[str, object]:
+        """Ask the vision model about the current camera frame. Advice only: nothing here moves the robot."""
+        if analyzer is None:
+            raise HTTPException(404, "no camera, so no scene analysis")
+        if mode not in ("manual", "auto"):
+            raise HTTPException(400, "mode must be manual or auto")
+        return analyzer.analyze(mode)
 
     @app.get("/api/sim/world", dependencies=[Depends(auth)])
     def world() -> Dict[str, object]:

@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+import faulthandler
 import os
+import signal
 import sys
 from typing import List, Optional
 
@@ -39,6 +41,8 @@ def _bridge(args: argparse.Namespace) -> None:
     if args.host not in ("127.0.0.1", "localhost") and not token:
         print("WARNING: the bridge listens on %s without a token; anyone on this network can move the robot." % args.host)
     app = create_app(backend, camera, limits, token=token, allow_modes=args.allow_modes)
+    if hasattr(signal, "SIGUSR1"):  # `kill -USR1 <pid>` prints every thread's stack, for debugging hangs
+        faulthandler.register(signal.SIGUSR1, all_threads=True)
     print("r1ai bridge: backend=%s camera=%s  ->  http://%s:%d/" % (args.backend, camera_spec, args.host, args.port))
     # bounded shutdown: an open video stream must not keep Ctrl-C from stopping the robot and releasing the arms
     uvicorn.run(app, host=args.host, port=args.port, log_level="warning", timeout_graceful_shutdown=2)

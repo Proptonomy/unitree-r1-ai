@@ -107,8 +107,9 @@ def test_walk_streams_joystick_then_centres_and_stop_cuts_it(be):
     time.sleep(0.6)
     msgs = [d for t, d in pub if t == "rt/wirelesscontroller"]
     moving = [m for m in msgs if m["ly"] or m["rx"]]
-    assert 4 <= len(moving) <= 8  # ~20 Hz for 0.3 s
-    assert moving[0]["ly"] == pytest.approx(0.2) and moving[0]["rx"] == pytest.approx(-0.2)  # left turn = negative rx
+    assert 4 <= len(moving) <= 10  # ~20 Hz for 0.3/2 s + 0.25 s ramp lead
+    # forward 0.2 m/s maps to ly 0.25, inside the dead zone: raised to 0.5 (time halved), turn scaled with it
+    assert moving[0]["ly"] == pytest.approx(0.5) and moving[0]["rx"] == pytest.approx(-0.4)  # left turn = negative rx
     assert msgs[-1] == {"lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0, "keys": 0}  # ends centred
     # a long command is cut short by stop()
     pub.clear()
@@ -192,3 +193,18 @@ def test_rejected_key_is_one_clear_line(monkeypatch, be):
     with pytest.raises(SystemExit) as e:
         w.UnitreeR1WebRTC("192.168.1.50", "00" * 16)
     assert "rejected the AES key" in str(e.value)
+
+
+def test_stick_calibration():
+    from r1ai.backends.webrtc import STICK_LEAD_S, UnitreeR1WebRTC as W
+
+    # turn only: no dead zone, held 0.25 s longer for the ramp
+    lx, ly, rx, hold = W.sticks_for(0.0, 0.0, 0.6, 0.58)
+    assert (lx, ly) == (0.0, 0.0) and rx == pytest.approx(-0.3) and hold == pytest.approx(0.58 + STICK_LEAD_S)
+    # forward 0.3 m/s for 1 s (0.3 m): ly 0.375 is in the dead zone -> 0.5 for 0.75 s, same distance at 0.4 m/s
+    lx, ly, rx, hold = W.sticks_for(0.3, 0.0, 0.0, 1.0)
+    assert ly == pytest.approx(0.5) and hold == pytest.approx(0.75 + STICK_LEAD_S)
+    # backwards keeps its sign
+    assert W.sticks_for(-0.3, 0.0, 0.0, 1.0)[1] == pytest.approx(-0.5)
+    # nothing to do -> no hold
+    assert W.sticks_for(0.0, 0.0, 0.0, 0.0)[3] == 0.0

@@ -26,7 +26,7 @@ import logging
 import os
 import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -36,13 +36,20 @@ from .base import Backend
 
 REQUEST_TIMEOUT = 2.0  # s for any request/response over the data channel
 
-# Joystick full scale: the speed the robot uses for a stick at 1.0. Overestimates on purpose, so a
-# command maps to a smaller stick deflection than strictly needed. Forward is 1.0 m/s per the
-# library's notes; sideways and turning are unknown until calibrated (env overrides for that).
-VX_FULL = float(os.environ.get("R1AI_VX_FULL", "1.0"))  # m/s
+# Joystick calibration, measured on our R1 AIR over Wi-Fi on 2026-10-24 (env overrides for re-tuning):
+# - turning: rx 0.3 for 2.0 s turned 68 deg against 69 planned, so full stick is about 2.0 rad/s;
+# - forward: ly 0.3 did not start walking at all; ly 0.5 for 1.0 s walked about 0.3 m. So forward has a
+#   dead zone: below MIN_FWD_STICK the robot stands still. Full stick is taken as 0.8 m/s (0.4 m/s at 0.5);
+# - every command loses about 0.25 s while the robot ramps up (20 deg asked gave 11-13 deg), so the
+#   stick is held STICK_LEAD_S longer than the planned duration.
+# Sideways is not measured yet; 1.0 m/s full scale is a guess that errs on the slow side.
+VX_FULL = float(os.environ.get("R1AI_VX_FULL", "0.8"))  # m/s
 VY_FULL = float(os.environ.get("R1AI_VY_FULL", "1.0"))  # m/s
 WZ_FULL = float(os.environ.get("R1AI_WZ_FULL", "2.0"))  # rad/s
+MIN_FWD_STICK = float(os.environ.get("R1AI_MIN_FWD_STICK", "0.5"))
+STICK_LEAD_S = 0.25
 STICK_HZ = 20.0
+STATE_FRESH_S = 2.5
 
 # Our gesture names -> the app's arm actions (ARM_ACTION ids in unitree_webrtc_connect.constants)
 GESTURE_ACTIONS: Dict[str, str] = {
@@ -231,11 +238,28 @@ class UnitreeR1WebRTC(Backend):
     def _axis(v: float, full: float) -> float:
         return max(-1.0, min(1.0, v / full))
 
+    @staticmethod
+    def sticks_for(vx: float, vy: float, wz: float, duration: float) -> Tuple[float, float, float, float]:
+        """Remote stick values and hold time for a velocity command.
+
+        Axes: ly + forward, lx + strafe right, rx + turn clockwise (right). A forward stick inside the
+        dead zone is raised to MIN_FWD_STICK and the time shortened by the same factor (all axes scaled
+        together), so the robot covers the same distance and turn instead of not walking at all.
+        """
+        lx = -UnitreeR1WebRTC._axis(vy, VY_FULL)
+        ly = UnitreeR1WebRTC._axis(vx, VX_FULL)
+        rx = -UnitreeR1WebRTC._axis(wz, WZ_FULL)
+        if 0 < abs(ly) < MIN_FWD_STICK and duration > 0:
+            k = MIN_FWD_STICK / abs(ly)
+            lx, ly, rx = (max(-1.0, min(1.0, a * k)) for a in (lx, ly, rx))
+            duration /= k
+        hold = duration + STICK_LEAD_S if duration > 0 else 0.0
+        return lx, ly, rx, hold
+
     def walk(self, vx: float, vy: float, wz: float, duration: float) -> int:
-        # remote axes: ly + forward, lx + strafe right, rx + turn clockwise (right)
-        lx, ly, rx = -self._axis(vy, VY_FULL), self._axis(vx, VX_FULL), -self._axis(wz, WZ_FULL)
+        lx, ly, rx, hold = self.sticks_for(vx, vy, wz, duration)
         try:
-            self._run(self._start_sticks(lx, ly, rx, duration))
+            self._run(self._start_sticks(lx, ly, rx, hold))
             return 0
         except Exception:
             return -1
@@ -273,7 +297,8 @@ class UnitreeR1WebRTC(Backend):
             "backend": self.name,
             "fsm_id": fsm,
             "mode": mode,
-            "connected": low is not None and age < 1.0 and bool(self._conn.isConnected),
+            # rt/lf/lowstate is the low-frequency stream (about 1 Hz over Wi-Fi), so allow a gap
+            "connected": low is not None and age < STATE_FRESH_S and bool(self._conn.isConnected),
             "gestures": self.gestures,
         }
         with self._lock:

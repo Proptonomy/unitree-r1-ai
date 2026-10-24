@@ -20,7 +20,20 @@ scripts/robot.sh start                 # bridge on http://127.0.0.1:8765 + opens
 
 Then `claude` in this folder drives it through the MCP tools (`.mcp.json`).
 Tested 2026-10-24 on the real robot over the hotspot: connected with the key, state (mode, tilt, joints)
-and the head camera (1280x720, fisheye) come through. Walking not tried yet.
+and the head camera (1280x720, fisheye) come through.
+
+## Driving over Wi-Fi: what we measured (2026-10-24)
+
+- The walking mode on the AIR is `Loco20Dof` (FSM 830). Stand it up with the remote first (L2+UP, R2+A).
+- `SET_VELOCITY` is refused over Wi-Fi (code 127), so the bridge emulates the remote's joystick.
+- Turning: 30% stick for 2.0 s turned 68 deg against 69 planned. Short commands lose ~0.25 s to ramp-up.
+- Forward: **30% stick does not start walking at all**; 50% for 1 s walked about 0.3 m. The bridge
+  therefore never sends less than 50% forward stick, and shortens the time instead (minimum walking speed
+  is about 0.4 m/s, slightly above the 0.3 m/s cap).
+- STOP during a 2 s turn: stopped after -5.5 deg instead of -69 deg.
+- Sideways: not measured yet.
+- Joint state arrives about once a second over Wi-Fi, so "fresh" means under 2.5 s there.
+- The arm SDK is not implemented on the AIR (GET_ARM_SDK_STATUS -> 3203): arms only via built-in gestures.
 
 ## How we connect
 

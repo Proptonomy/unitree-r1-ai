@@ -1,0 +1,574 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>R1 3D map</title>
+<link rel="icon" href="data:,">
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: #eef0f2; --scene: #e9ebee; --hud: rgba(255, 255, 255, 0.82); --hud-strong: rgba(255, 255, 255, 0.95);
+    --raise: rgba(0, 0, 0, 0.05); --raise-hover: rgba(0, 0, 0, 0.09); --hair: rgba(0, 0, 0, 0.1);
+    --ink: #16181b; --muted: rgba(22, 24, 27, 0.66); --faint: rgba(22, 24, 27, 0.45);
+    --accent: #0a84c2; --path: #e8590c; --robot: #0a84c2; --frustum: #5b6470; --pick: #d6336c; --grid: #c3c8ce;
+    --ok: #2b8a3e; --warn: #b35c00; --danger: #c92a2a;
+    --r: 12px;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root:not([data-theme="light"]) {
+      --bg: #0b0c0e; --scene: #101215; --hud: rgba(16, 17, 20, 0.72); --hud-strong: rgba(16, 17, 20, 0.92);
+      --raise: rgba(255, 255, 255, 0.06); --raise-hover: rgba(255, 255, 255, 0.11); --hair: rgba(255, 255, 255, 0.1);
+      --ink: #f4f4f2; --muted: rgba(244, 244, 242, 0.66); --faint: rgba(244, 244, 242, 0.42);
+      --accent: #64d2ff; --path: #ff922b; --robot: #64d2ff; --frustum: #8a94a0; --pick: #f783ac; --grid: #2a2f35;
+      --ok: #34c759; --warn: #ffb340; --danger: #ff6b6b;
+    }
+  }
+  :root[data-theme="dark"] {
+    --bg: #0b0c0e; --scene: #101215; --hud: rgba(16, 17, 20, 0.72); --hud-strong: rgba(16, 17, 20, 0.92);
+    --raise: rgba(255, 255, 255, 0.06); --raise-hover: rgba(255, 255, 255, 0.11); --hair: rgba(255, 255, 255, 0.1);
+    --ink: #f4f4f2; --muted: rgba(244, 244, 242, 0.66); --faint: rgba(244, 244, 242, 0.42);
+    --accent: #64d2ff; --path: #ff922b; --robot: #64d2ff; --frustum: #8a94a0; --pick: #f783ac; --grid: #2a2f35;
+    --ok: #34c759; --warn: #ffb340; --danger: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body { background: var(--bg); color: var(--ink); overflow: hidden;
+    font: 500 13px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased; font-variant-numeric: tabular-nums; }
+  #view { position: fixed; inset: 0; }
+  #view canvas { display: block; touch-action: none; }
+  .hud { position: fixed; background: var(--hud); backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px);
+    box-shadow: 0 0 0 1px var(--hair), 0 6px 24px rgba(0,0,0,0.12); border-radius: var(--r); }
+  #panel { top: max(12px, env(safe-area-inset-top)); left: 12px; width: 320px; max-height: calc(100dvh - 24px);
+    overflow: auto; padding: 12px 14px; }
+  h1 { font-size: 15px; margin: 0 0 2px; font-weight: 650; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 10px; }
+  label.row, .row { display: flex; align-items: center; gap: 8px; min-height: 30px; }
+  select, button { font: inherit; color: var(--ink); background: var(--raise); border: 0; border-radius: 8px;
+    box-shadow: 0 0 0 1px var(--hair) inset; min-height: 32px; padding: 0 10px; cursor: pointer; }
+  select { flex: 1; min-width: 0; }
+  button:hover, select:hover { background: var(--raise-hover); }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  button[disabled] { opacity: 0.5; cursor: default; }
+  button.on { box-shadow: 0 0 0 1.5px var(--accent) inset; }
+  .sec { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--hair); }
+  .sec h2 { font-size: 11px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--faint); margin: 0 0 4px; font-weight: 650; }
+  .sw { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+  .note { color: var(--muted); font-size: 12px; margin: 4px 0 0; }
+  .warn { color: var(--warn); }
+  .err { color: var(--danger); }
+  .okc { color: var(--ok); }
+  .kv { display: grid; grid-template-columns: auto 1fr; gap: 1px 10px; font-size: 12px; color: var(--muted); }
+  .kv b { color: var(--ink); font-weight: 600; }
+  input[type=checkbox] { width: 16px; height: 16px; accent-color: var(--accent); margin: 0; }
+  input[type=range] { flex: 1; accent-color: var(--accent); }
+  #toggle { display: none; }
+  #shot { right: 12px; bottom: max(12px, env(safe-area-inset-bottom)); width: 360px; padding: 8px; display: none; }
+  #shot img { width: 100%; border-radius: 8px; display: block; background: #000; aspect-ratio: 16 / 9; object-fit: contain; }
+  #shot .cap { display: flex; justify-content: space-between; gap: 8px; padding: 6px 2px 0; color: var(--muted); font-size: 12px; }
+  #shot button { min-height: 26px; padding: 0 8px; }
+  .lbl { position: fixed; left: 0; top: 0; pointer-events: none; padding: 2px 7px; border-radius: 6px; white-space: nowrap;
+    font-size: 12px; font-weight: 600; background: var(--hud-strong); color: var(--ink); box-shadow: 0 0 0 1px var(--hair);
+    transform: translate(-50%, -130%); }
+  #help { right: 12px; top: max(12px, env(safe-area-inset-top)); padding: 6px 10px; color: var(--muted); font-size: 12px; }
+  @media (max-width: 640px) {
+    #panel { left: 8px; right: 8px; width: auto; top: auto; bottom: max(8px, env(safe-area-inset-bottom)); max-height: 46dvh; }
+    #panel.folded .body { display: none; }
+    #toggle { display: inline-flex; align-items: center; margin-left: auto; }
+    #shot { left: 8px; right: 8px; width: auto; top: max(8px, env(safe-area-inset-top)); bottom: auto; }
+    #help { display: none; }
+  }
+</style>
+<script type="importmap">
+{ "imports": {
+    "three": "https://cdnjs.cloudflare.com/ajax/libs/three.js/0.170.0/three.module.min.js",
+    "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+} }
+</script>
+</head>
+<body>
+<div id="view"></div>
+<div id="labels"></div>
+
+<div id="panel" class="hud">
+  <div class="row"><h1>3D map</h1><button id="toggle" aria-expanded="true">Hide</button></div>
+  <p class="sub">What the robot has walked through, from its keyframes</p>
+  <div class="body">
+    <div class="row"><select id="session" aria-label="Session"></select></div>
+    <div class="note" id="sessnote"></div>
+
+    <div class="sec">
+      <h2>Layers</h2>
+      <label class="row"><input type="checkbox" id="l-live" checked><span class="sw" style="background:linear-gradient(135deg,#999,#666)"></span>Live rough 3D <span class="note" id="n-live"></span></label>
+      <label class="row"><input type="checkbox" id="l-recon" checked><span class="sw" style="background:linear-gradient(135deg,#c9a,#79b)"></span>MapAnything 3D <span class="note" id="n-recon"></span></label>
+      <label class="row"><input type="checkbox" id="l-path" checked><span class="sw" style="background:var(--path)"></span>Path and robot</label>
+      <label class="row"><input type="checkbox" id="l-lm" checked><span class="sw" style="background:var(--pick)"></span>Landmarks <span class="note" id="n-lm"></span></label>
+      <label class="row"><input type="checkbox" id="l-cam" checked><span class="sw" style="background:var(--frustum)"></span>Keyframe cameras</label>
+      <label class="row"><input type="checkbox" id="l-aligned">Cameras from MapAnything</label>
+      <label class="row">Point size <input type="range" id="psize" min="1" max="8" value="3" aria-label="Point size"></label>
+      <label class="row">Cut above <input type="range" id="cut" min="0.5" max="3.2" step="0.1" value="3.2" aria-label="Hide points above this height"><span id="cutv" class="note">all</span></label>
+    </div>
+
+    <div class="sec">
+      <h2>Live rough 3D (laptop)</h2>
+      <div class="row"><button id="b-live">Start</button><span class="note" id="s-live"></span></div>
+      <p class="note">Depth Anything V2 Small on each keyframe, scale from the floor (camera 1.05 m up), placed with the
+        dead-reckoned pose. Rough: scale and position can be off by 10-30 %, glass shows up as holes or ghosts.</p>
+    </div>
+
+    <div class="sec">
+      <h2>Metric 3D (MapAnything, GPU pod)</h2>
+      <div class="row"><button id="b-run">Run on RunPod</button><span class="note" id="s-run"></span></div>
+      <div class="kv" id="kv-recon"></div>
+    </div>
+  </div>
+</div>
+
+<div id="help" class="hud">Drag to orbit, right-drag or two fingers to pan, scroll or pinch to zoom. Click a camera to see its frame.</div>
+
+<div id="shot" class="hud" role="dialog" aria-label="Keyframe">
+  <img id="shot-img" alt="Keyframe from the robot's head camera">
+  <div class="cap"><span id="shot-cap"></span><button id="shot-close">Close</button></div>
+</div>
+
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const params = new URLSearchParams(location.search);
+const token = params.get("token");
+const q = (p) => token ? p + (p.includes("?") ? "&" : "?") + "token=" + encodeURIComponent(token) : p;
+const headers = token ? { "X-R1-Token": token } : {};
+const $ = (id) => document.getElementById(id);
+const css = (name) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+async function api(path, opts = {}) {
+  const r = await fetch(q(path), { ...opts, headers: { ...headers, ...(opts.headers || {}) } });
+  if (!r.ok) { let d = r.statusText; try { d = (await r.json()).detail || d; } catch (e) {} throw new Error(d); }
+  return r;
+}
+
+// ---- scene: map frame is x forward, y left, z up (metres) -------------------------------------------------------
+const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+$("view").appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(55, 1, 0.02, 200);
+camera.up.set(0, 0, 1);
+camera.position.set(-3.5, 3.5, 4.5);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true;
+controls.target.set(1, 0, 0.5);
+controls.addEventListener("change", () => { needsRender = true; });
+
+const grid = new THREE.GridHelper(40, 40);
+grid.rotation.x = Math.PI / 2;
+scene.add(grid);
+const axes = new THREE.AxesHelper(0.5);
+scene.add(axes);
+
+function applyTheme() {
+  scene.background = new THREE.Color(css("--scene"));
+  const g = new THREE.Color(css("--grid"));
+  grid.material.color = g; grid.material.vertexColors = false; grid.material.needsUpdate = true;
+  pathMat.color.set(css("--path"));
+  robotMat.color.set(css("--robot"));
+  camMat.color.set(css("--frustum"));
+  camFillMat.color.set(css("--frustum"));
+  camPickMat.color.set(css("--pick"));
+  lmMat.color.set(css("--pick"));
+  needsRender = true;
+}
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", applyTheme);
+
+const cutPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 99);
+renderer.localClippingEnabled = true;
+function pointsMaterial() {
+  return new THREE.PointsMaterial({ size: 0.02, vertexColors: true, sizeAttenuation: true, clippingPlanes: [cutPlane] });
+}
+
+// growable point layer (live chunks get appended)
+class Cloud {
+  constructor() {
+    this.n = 0; this.cap = 0;
+    this.geom = new THREE.BufferGeometry();
+    this.obj = new THREE.Points(this.geom, pointsMaterial());
+    this.obj.frustumCulled = false;
+    scene.add(this.obj);
+  }
+  clear() { this.n = 0; this.geom.setDrawRange(0, 0); needsRender = true; }
+  append(pos, col) {
+    const m = pos.length / 3;
+    if (this.n + m > this.cap) {
+      const cap = Math.max(1 << 16, 2 ** Math.ceil(Math.log2(this.n + m)));
+      const p = new Float32Array(cap * 3), c = new Uint8Array(cap * 3);
+      if (this.n) { p.set(this.geom.attributes.position.array.subarray(0, this.n * 3)); c.set(this.geom.attributes.color.array.subarray(0, this.n * 3)); }
+      this.geom.setAttribute("position", new THREE.BufferAttribute(p, 3));
+      this.geom.setAttribute("color", new THREE.BufferAttribute(c, 3, true));
+      this.cap = cap;
+    }
+    this.geom.attributes.position.array.set(pos, this.n * 3);
+    this.geom.attributes.color.array.set(col, this.n * 3);
+    this.n += m;
+    this.geom.attributes.position.needsUpdate = true;
+    this.geom.attributes.color.needsUpdate = true;
+    this.geom.setDrawRange(0, this.n);
+    needsRender = true;
+  }
+}
+const live = new Cloud(), recon = new Cloud();
+
+// chunks: uint32 n, n*3 float32, n*3 uint8, padding to 4 bytes
+function eachChunk(buf, fn) {
+  const dv = new DataView(buf); let off = 0;
+  while (off + 4 <= buf.byteLength) {
+    const n = dv.getUint32(off, true); off += 4;
+    const pos = new Float32Array(buf, off, n * 3); off += n * 12;
+    const col = new Uint8Array(buf, off, n * 3); off += n * 3 + ((4 - (n * 3) % 4) % 4);
+    fn(pos, col);
+  }
+}
+// binary little-endian PLY with float x y z, uchar red green blue (what recon_session.py writes)
+function parsePly(buf) {
+  const head = new TextDecoder().decode(new Uint8Array(buf, 0, Math.min(buf.byteLength, 1024)));
+  const end = head.indexOf("end_header\n") + "end_header\n".length;
+  const n = parseInt(/element vertex (\d+)/.exec(head)[1], 10);
+  const dv = new DataView(buf, end), pos = new Float32Array(n * 3), col = new Uint8Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    const o = i * 15;
+    pos[i * 3] = dv.getFloat32(o, true); pos[i * 3 + 1] = dv.getFloat32(o + 4, true); pos[i * 3 + 2] = dv.getFloat32(o + 8, true);
+    col[i * 3] = dv.getUint8(o + 12); col[i * 3 + 1] = dv.getUint8(o + 13); col[i * 3 + 2] = dv.getUint8(o + 14);
+  }
+  return { pos, col, n };
+}
+
+// path, robot, cameras, landmarks
+const pathMat = new THREE.LineBasicMaterial({ color: 0xff8800, depthTest: false });  // drawn over the floor points
+const path = new THREE.Line(new THREE.BufferGeometry(), pathMat);
+path.position.z = 0.01;
+path.renderOrder = 2;
+scene.add(path);
+const robotMat = new THREE.MeshBasicMaterial({ color: 0x00aaff });
+const robot = new THREE.Group();
+{
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.18, 1.2, 20), new THREE.MeshBasicMaterial({ color: 0x888888, transparent: true, opacity: 0.25 }));
+  body.rotation.x = Math.PI / 2; body.position.z = 0.6;
+  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.12, 0.35, 16), robotMat);
+  nose.rotation.z = -Math.PI / 2; nose.position.set(0.3, 0, 0.02);
+  robot.add(body, nose);
+}
+robot.visible = false;
+scene.add(robot);
+const camMat = new THREE.LineBasicMaterial({ color: 0x777777 });
+const camFillMat = new THREE.MeshBasicMaterial({ color: 0x777777, transparent: true, opacity: 0.06, side: THREE.DoubleSide, depthWrite: false });
+const camPickMat = new THREE.MeshBasicMaterial({ color: 0xff0066, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false });
+const cams = new THREE.Group(); scene.add(cams);
+const lmMat = new THREE.MeshBasicMaterial({ color: 0xff0066 });
+const lms = new THREE.Group(); scene.add(lms);
+let labels = [];
+
+function frustum(c2w, K, wh, depth) {
+  // corners of the image plane at `depth` along the optical axis, OpenCV camera -> map with c2w (row-major 4x4)
+  const [w, h] = wh, f = K[0][0], cx = K[0][2], cy = K[1][2];
+  const m = new THREE.Matrix4().set(...c2w.flat());
+  const pts = [[0, 0], [w, 0], [w, h], [0, h]].map(([u, v]) => new THREE.Vector3((u - cx) / f * depth, (v - cy) / f * depth, depth).applyMatrix4(m));
+  const o = new THREE.Vector3(0, 0, 0).applyMatrix4(m);
+  return { o, pts };
+}
+
+let S = null;          // the session being shown
+let liveErrorUntil = 0, runErrorUntil = 0;
+let liveSince = 0;
+let currentSession = null, recording = false;
+let pickables = [];
+let picked = null;  // keyframe index shown in the photo panel
+
+function drawCameras() {
+  cams.clear(); pickables = [];
+  if (!S) return;
+  const useAligned = $("l-aligned").checked && S.recon_cameras;
+  const K = S.recon_cameras ? S.recon_cameras.K : null;
+  const wh = S.recon_cameras ? S.recon_cameras.proc_wh : [518, 336];
+  const Kd = K || [[181.354, 0, 259], [0, 181.354, 168], [0, 0, 1]];  // the rectified 110-degree view
+  const byI = {};
+  if (S.recon_cameras) for (const c of S.recon_cameras.cameras) byI[c.i] = c;
+  for (const k of S.keyframes) {
+    const c2w = useAligned && byI[k.i] ? byI[k.i].c2w : k.c2w;
+    const { o, pts } = frustum(c2w, Kd, wh, 0.22);
+    const lines = [o, pts[0], o, pts[1], o, pts[2], o, pts[3], pts[0], pts[1], pts[1], pts[2], pts[2], pts[3], pts[3], pts[0]];
+    cams.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(lines), camMat));
+    const g = new THREE.BufferGeometry().setFromPoints([o, pts[0], pts[1], o, pts[1], pts[2], o, pts[2], pts[3], o, pts[3], pts[0], pts[0], pts[1], pts[2], pts[0], pts[2], pts[3]]);
+    const mesh = new THREE.Mesh(g, k.i === picked ? camPickMat : camFillMat);
+    mesh.userData.kf = k;
+    cams.add(mesh); pickables.push(mesh);
+  }
+  needsRender = true;
+}
+
+function drawPath(points) {
+  path.geometry.dispose();
+  path.geometry = new THREE.BufferGeometry().setFromPoints(points.map(([x, y]) => new THREE.Vector3(x, y, 0)));
+  needsRender = true;
+}
+
+function drawLandmarks(list) {
+  lms.clear();
+  for (const l of labels) l.el.remove();
+  labels = [];
+  for (const lm of list || []) {
+    const pin = new THREE.Mesh(new THREE.SphereGeometry(0.06, 14, 10), lmMat);
+    pin.position.set(lm.x, lm.y, 0.06);
+    const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.01, 0.01, 0.8, 6), lmMat);
+    stick.rotation.x = Math.PI / 2; stick.position.set(lm.x, lm.y, 0.4);
+    lms.add(pin, stick);
+    const el = document.createElement("div");
+    el.className = "lbl"; el.textContent = lm.label + (lm.seen > 1 ? " ×" + lm.seen : "");
+    $("labels").appendChild(el);
+    labels.push({ el, pos: new THREE.Vector3(lm.x, lm.y, 0.85) });
+  }
+  $("n-lm").textContent = (list || []).length ? "(" + list.length + ")" : "";
+  needsRender = true;
+}
+
+function fmt(v, d = 2) { return v == null ? "–" : Number(v).toFixed(d); }
+
+function showStatus() {
+  if (!S) return;
+  const L = S.live;
+  const ls = $("s-live");
+  if (Date.now() < liveErrorUntil) {
+    // keep a refusal (e.g. the depth extra isn't installed) readable for a while
+  } else if (S.live_active) {
+    $("b-live").textContent = "Stop"; $("b-live").classList.add("on");
+    ls.className = "note";
+    ls.textContent = L ? (L.state + " · " + (L.frames_done || 0) + "/" + (L.frames_total || S.keyframes.length) + " frames" +
+      (L.ms_per_frame ? " · " + Math.round(L.ms_per_frame.total_ms) + " ms/frame" : "")) : "starting…";
+  } else {
+    $("b-live").textContent = L && L.frames_done ? "Update" : "Start"; $("b-live").classList.remove("on");
+    ls.className = S.live_exit ? "note err" : "note";
+    ls.textContent = S.live_exit ? "worker stopped with an error (see live/worker.log)" :
+      L ? (L.frames_done + " frames · " + (L.ms_per_frame ? Math.round(L.ms_per_frame.total_ms) + " ms/frame on " + L.device : "")) : "not run yet";
+  }
+  $("n-live").textContent = live.n ? "(" + (live.n / 1000).toFixed(0) + "k)" : "";
+  const R = S.run && S.run.status ? S.run.status : S.run;
+  const rs = $("s-run");
+  if (Date.now() < runErrorUntil) {
+    // keep a refusal (no R1AI_ALLOW_RUNPOD) readable for a while
+  } else if (S.run_active || (R && !["done", "failed"].includes(R.state))) {
+    rs.className = "note"; rs.textContent = R ? R.state + ": " + (R.message || "") : "starting…";
+    $("b-run").disabled = true;
+  } else {
+    $("b-run").disabled = false;
+    rs.className = R && R.state === "failed" ? "note err" : "note";
+    rs.textContent = R ? (R.state === "failed" ? "failed: " + R.message : "") : "";
+  }
+  const M = S.recon, kv = $("kv-recon");
+  kv.innerHTML = "";
+  if (M) {
+    const a = M.alignment || {}, run = M.run || {}, pod = M.pod || {};
+    const rows = [["views", M.views], ["points", (M.points / 1000).toFixed(0) + "k"],
+      ["align scale", fmt(a.scale, 3) + " (dead reckoning ÷ MapAnything)"], ["centre error", fmt(a.rms_m) + " m rms" + (a.cameras ? " (" + a.cameras_used + "/" + a.cameras + " cameras)" : "")],
+      ["rotation error", fmt(a.rot_err_deg, 1) + "°"], ["GPU", (pod.gpu || run.gpu || "–") + (run.cloud ? " · " + run.cloud : "")],
+      ["inference", fmt(pod.seconds_inference, 1) + " s"], ["pod time", run.pod_seconds ? Math.round(run.pod_seconds) + " s" : "–"],
+      ["cost", run.cost_usd_est != null ? "$" + fmt(run.cost_usd_est, 2) : "–"], ["made", M.made]];
+    for (const [k, v] of rows) { const a1 = document.createElement("span"); a1.textContent = k; const b = document.createElement("b"); b.textContent = v; kv.append(a1, b); }
+    $("n-recon").textContent = recon.n ? "(" + (recon.n / 1000).toFixed(0) + "k)" : "";
+  } else {
+    kv.innerHTML = "<span>none yet</span><b></b>";
+    $("n-recon").textContent = "";
+  }
+  $("l-aligned").disabled = !S.recon_cameras;
+}
+
+let reconLoadedFor = null;
+async function loadSession(name, fit) {
+  const r = await (await api("/api/recon/session?name=" + encodeURIComponent(name))).json();
+  const changed = !S || S.name !== r.name;
+  const nKf = S ? S.keyframes.length : -1;
+  S = r;
+  if (changed) { live.clear(); recon.clear(); liveSince = 0; reconLoadedFor = null; $("shot").style.display = "none"; }
+  if (changed || nKf !== S.keyframes.length || $("l-aligned").dataset.drawn !== String($("l-aligned").checked)) {
+    drawCameras(); $("l-aligned").dataset.drawn = String($("l-aligned").checked);
+  }
+  if (!(currentSession === S.name)) drawPath(S.keyframes.map((k) => [k.x, k.y]));
+  drawLandmarks(S.landmarks);
+  const isCur = currentSession === S.name;
+  $("sessnote").textContent = S.keyframes.length + " keyframes" + (isCur ? (recording ? " · recording now" : " · current session") : "") +
+    (S.camera ? " · " + (S.camera.kind === "equidistant" ? "fisheye" : "simulator") + " camera " + S.camera.width + "×" + S.camera.height : "");
+  if (S.recon && reconLoadedFor !== S.recon.made) {
+    reconLoadedFor = S.recon.made;
+    const buf = await (await api("/api/recon/points.ply?name=" + encodeURIComponent(S.name))).arrayBuffer();
+    const p = parsePly(buf);
+    recon.clear(); recon.append(p.pos, p.col);
+  }
+  await pullLive();
+  if (fit) fitView();
+  showStatus();
+}
+
+async function pullLive() {
+  if (!S) return;
+  for (let guard = 0; guard < 20; guard++) {
+    const r = await api("/api/recon/live/points?name=" + encodeURIComponent(S.name) + "&since=" + liveSince);
+    const last = parseInt(r.headers.get("X-Last-Chunk") || "0", 10);
+    const buf = await r.arrayBuffer();
+    if (buf.byteLength) eachChunk(buf, (pos, col) => live.append(pos, col));
+    if (last === liveSince) break;
+    liveSince = last;
+  }
+}
+
+function fitView() {
+  const box = new THREE.Box3();
+  for (const k of S.keyframes) box.expandByPoint(new THREE.Vector3(k.x, k.y, 1));
+  if (box.isEmpty()) box.expandByPoint(new THREE.Vector3(0, 0, 0));
+  box.expandByScalar(2.5);
+  const c = box.getCenter(new THREE.Vector3()); c.z = 0.6;
+  const size = box.getSize(new THREE.Vector3()).length();
+  controls.target.copy(c);
+  // look from behind and above the start, so "forward" points into the screen
+  camera.position.set(c.x - size * 0.55, c.y + size * 0.25, size * 0.55);
+  controls.update(); needsRender = true;
+}
+
+async function refreshSessions() {
+  const r = await (await api("/api/recon/sessions")).json();
+  currentSession = r.current; recording = r.recording;
+  const sel = $("session"), prev = sel.value;
+  sel.innerHTML = "";
+  for (const s of r.sessions) {
+    const o = document.createElement("option");
+    o.value = s.name;
+    o.textContent = s.name + " · " + s.frames + " frames" + (s.recon ? " · 3D" : "") + (s.name === r.current ? (r.recording ? " · recording" : " · current") : "");
+    sel.appendChild(o);
+  }
+  const want = params.get("session") || prev || r.current || (r.sessions[0] && r.sessions[0].name);
+  if (want) sel.value = want;
+  return sel.value;
+}
+
+// the robot itself, when the shown session is the one being recorded
+async function pollMemory() {
+  if (!S || S.name !== currentSession) { robot.visible = false; return; }
+  try {
+    const m = await (await api("/api/memory?path_points=2000")).json();
+    drawPath(m.path);
+    robot.visible = $("l-path").checked;
+    robot.position.set(m.pose.x, m.pose.y, 0);
+    robot.rotation.z = m.pose.yaw_deg * Math.PI / 180;
+    drawLandmarks(m.landmarks);
+  } catch (e) { robot.visible = false; }
+  needsRender = true;
+}
+
+// ---- UI -------------------------------------------------------------------------------------------------------
+$("session").addEventListener("change", () => loadSession($("session").value, true).catch(showError));
+for (const [id, obj] of [["l-live", live.obj], ["l-recon", recon.obj], ["l-cam", cams], ["l-lm", lms]]) {
+  $(id).addEventListener("change", () => { obj.visible = $(id).checked; if (id === "l-lm") labels.forEach((l) => l.el.hidden = !obj.visible); needsRender = true; });
+}
+$("l-path").addEventListener("change", () => { path.visible = $("l-path").checked; robot.visible = path.visible && S && S.name === currentSession; needsRender = true; });
+$("l-aligned").addEventListener("change", () => { drawCameras(); $("l-aligned").dataset.drawn = String($("l-aligned").checked); });
+$("psize").addEventListener("input", () => { const s = 0.007 * $("psize").value; live.obj.material.size = s; recon.obj.material.size = s; needsRender = true; });
+$("cut").addEventListener("input", () => {
+  const v = parseFloat($("cut").value);
+  cutPlane.constant = v >= 3.2 ? 99 : v;
+  $("cutv").textContent = v >= 3.2 ? "all" : v.toFixed(1) + " m";
+  needsRender = true;
+});
+$("toggle").addEventListener("click", () => {
+  const f = $("panel").classList.toggle("folded");
+  $("toggle").textContent = f ? "Show" : "Hide"; $("toggle").setAttribute("aria-expanded", String(!f));
+});
+$("b-live").addEventListener("click", async () => {
+  if (!S) return;
+  try {
+    await api("/api/recon/live", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: S.name, on: !S.live_active }) });
+    await loadSession(S.name, false);
+  } catch (e) { $("s-live").className = "note err"; $("s-live").textContent = e.message; liveErrorUntil = Date.now() + 8000; }
+});
+$("b-run").addEventListener("click", async () => {
+  if (!S) return;
+  if (!confirm("Rent a GPU pod on RunPod and run MapAnything on " + S.keyframes.length + " keyframes? About $0.10-0.40 per run; the pod is removed afterwards.")) return;
+  try {
+    await api("/api/recon/run", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: S.name }) });
+    await loadSession(S.name, false);
+  } catch (e) { $("s-run").className = "note err"; $("s-run").textContent = e.message; runErrorUntil = Date.now() + 8000; }
+});
+$("shot-close").addEventListener("click", () => {
+  $("shot").style.display = "none"; picked = null;
+  for (const m of pickables) m.material = camFillMat;
+  needsRender = true;
+});
+function showError(e) { $("sessnote").innerHTML = ""; const s = document.createElement("span"); s.className = "err"; s.textContent = e.message || String(e); $("sessnote").appendChild(s); }
+
+// click a camera to see its frame
+const ray = new THREE.Raycaster();
+let downAt = null;
+renderer.domElement.addEventListener("pointerdown", (e) => { downAt = [e.clientX, e.clientY]; });
+renderer.domElement.addEventListener("pointerup", (e) => {
+  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 5 || !cams.visible) return;
+  const r = renderer.domElement.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1), camera);
+  const hit = ray.intersectObjects(pickables, false)[0];
+  if (!hit) return;
+  const k = hit.object.userData.kf;
+  picked = k.i;
+  for (const m of pickables) m.material = m === hit.object ? camPickMat : camFillMat;
+  $("shot-img").src = q("/api/recon/frame?name=" + encodeURIComponent(S.name) + "&file=" + encodeURIComponent(k.file));
+  const t = k.t ? new Date(k.t * 1000).toLocaleTimeString() : "";
+  $("shot-cap").textContent = "#" + k.i + " · " + t + " · x " + k.x.toFixed(2) + " y " + k.y.toFixed(2) + " m · " + Math.round(k.yaw * 180 / Math.PI) + "°";
+  $("shot").style.display = "block";
+  needsRender = true;
+});
+
+// ---- render loop ---------------------------------------------------------------------------------------------
+let needsRender = true;
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h); camera.aspect = w / h; camera.updateProjectionMatrix(); needsRender = true;
+}
+addEventListener("resize", resize);
+const v3 = new THREE.Vector3();
+function loop() {
+  requestAnimationFrame(loop);
+  if (controls.update()) needsRender = true;
+  if (!needsRender) return;
+  needsRender = false;
+  renderer.render(scene, camera);
+  for (const l of labels) {
+    v3.copy(l.pos).project(camera);
+    const vis = v3.z < 1 && lms.visible;
+    l.el.style.display = vis ? "" : "none";
+    if (vis) l.el.style.transform = "translate(" + ((v3.x + 1) / 2 * innerWidth) + "px," + ((1 - v3.y) / 2 * innerHeight) + "px) translate(-50%,-130%)";
+  }
+}
+resize(); applyTheme(); loop();
+if (matchMedia("(max-width: 640px)").matches) {  // phones: start with the panel folded so the 3D view is visible
+  $("panel").classList.add("folded"); $("toggle").textContent = "Show"; $("toggle").setAttribute("aria-expanded", "false");
+}
+
+(async () => {
+  try {
+    const name = await refreshSessions();
+    if (!name) { $("sessnote").textContent = "No sessions yet: start recording in the viewer (Memory → Record) and walk."; return; }
+    await loadSession(name, true);
+  } catch (e) { showError(e); }
+  setInterval(() => { if (S) loadSession(S.name, false).catch(() => {}); }, 2000);
+  setInterval(pollMemory, 1000);
+  setInterval(() => refreshSessions().catch(() => {}), 10000);
+})();
+// for headless checks: layer sizes, the session, and where keyframe i's camera is on screen
+window.__map3d = {
+  live, recon, get S() { return S; },
+  cameraScreenXY(i) {
+    const m = pickables.find((p) => p.userData.kf.i === i);
+    if (!m) return null;
+    const p = m.geometry.attributes.position, c = new THREE.Vector3();
+    for (const j of [1, 2, 4, 5]) c.add(new THREE.Vector3().fromBufferAttribute(p, j));
+    c.multiplyScalar(0.25).project(camera);
+    return [(c.x + 1) / 2 * innerWidth, (1 - c.y) / 2 * innerHeight];
+  },
+};
+</script>
+</body>
+</html>

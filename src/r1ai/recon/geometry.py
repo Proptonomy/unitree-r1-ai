@@ -1,0 +1,265 @@
+"""Camera models, rectification and poses for 3D from the head camera (numpy only).
+
+Frames:
+- map/body: x forward, y left, z up (memory.py's map frame; z = 0 is the floor under the start pose).
+- camera: OpenCV, x right, y down, z along the optical axis.
+
+The R1 AIR head camera is a wide fisheye. We model it as **equidistant** (r = f * theta, theta = angle from the
+optical axis) with a 146 degree horizontal field of view across the full image width and the principal point at the
+image centre: f = (W / 2) / radians(73), i.e. 502 px at 1280 x 720, 314 px at 800 x 450. Mounted 1.05 m above the
+floor, pitched 20 degrees down (the URDF camera_joint, same as the simulator). These are estimates, not a
+calibration: rectified door frames and window mullions come out straight with them, and the floor/wall line sits
+where 20 degrees of pitch puts it.
+
+Depth networks and MapAnything expect pinhole images, so frames are first rectified to a centred pinhole view
+(110 degrees wide by default; the outer fisheye rim with the lens housing is dropped).
+
+The simulator renders a level pinhole (100 degrees) with the principal point shifted up by f * tan(20 deg) (its
+"shear" pitch), which is exactly a perspective camera; rectifying it into the same pitched virtual camera makes the
+two cases identical downstream.
+"""
+
+from __future__ import annotations
+
+import math
+import struct
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Optional, Tuple
+
+import numpy as np
+
+CAM_HEIGHT_M = 1.05
+CAM_PITCH_DEG = 20.0
+FISHEYE_HFOV_DEG = 146.0
+SIM_HFOV_DEG = 100.0
+RECT_HFOV_DEG = 110.0
+
+
+@dataclass
+class CameraModel:
+    """A source camera: 'equidistant' fisheye or 'pinhole'. pitch_deg is the optical axis' tilt below level."""
+
+    kind: str
+    width: int
+    height: int
+    f: float
+    cx: float
+    cy: float
+    pitch_deg: float = CAM_PITCH_DEG
+    height_m: float = CAM_HEIGHT_M
+
+    def scaled(self, width: int, height: int) -> "CameraModel":
+        """The same lens at another image size (frames saved at 800 px wide, say)."""
+        sx, sy = width / self.width, height / self.height
+        return CameraModel(self.kind, width, height, self.f * sx, self.cx * sx, self.cy * sy, self.pitch_deg, self.height_m)
+
+    def project(self, d: np.ndarray) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Camera-frame directions (..., 3) -> pixel u, v and a validity mask."""
+        x, y, z = d[..., 0], d[..., 1], d[..., 2]
+        if self.kind == "equidistant":
+            theta = np.arctan2(np.hypot(x, y), z)
+            phi = np.arctan2(y, x)
+            r = self.f * theta
+            u, v = self.cx + r * np.cos(phi), self.cy + r * np.sin(phi)
+            ok = theta < math.radians(95)
+        elif self.kind == "pinhole":
+            zs = np.where(z > 1e-6, z, 1e-6)
+            u, v = self.cx + self.f * x / zs, self.cy + self.f * y / zs
+            ok = z > 1e-6
+        else:
+            raise ValueError("unknown camera kind %r" % self.kind)
+        ok = ok & (u >= 0) & (u <= self.width - 1) & (v >= 0) & (v <= self.height - 1)
+        return u, v, ok
+
+    def as_dict(self) -> dict:
+        return {k: (round(v, 3) if isinstance(v, float) else v) for k, v in asdict(self).items()}
+
+
+def r1_fisheye(width: int = 1280, height: int = 720, hfov_deg: float = FISHEYE_HFOV_DEG) -> CameraModel:
+    f = (width / 2) / math.radians(hfov_deg / 2)
+    return CameraModel("equidistant", width, height, f, width / 2, height / 2, CAM_PITCH_DEG, CAM_HEIGHT_M)
+
+
+def sim_pinhole(width: int = 1280, height: int = 800, hfov_deg: float = SIM_HFOV_DEG) -> CameraModel:
+    f = (width / 2) / math.tan(math.radians(hfov_deg / 2))
+    return CameraModel("pinhole", width, height, f, width / 2, height / 2 - f * math.tan(math.radians(CAM_PITCH_DEG)), 0.0, CAM_HEIGHT_M)
+
+
+@dataclass
+class Pinhole:
+    """The rectified (virtual) camera: centred pinhole, pitched pitch_deg down, height_m above the floor."""
+
+    width: int
+    height: int
+    f: float
+    pitch_deg: float = CAM_PITCH_DEG
+    height_m: float = CAM_HEIGHT_M
+
+    @property
+    def cx(self) -> float:
+        return self.width / 2
+
+    @property
+    def cy(self) -> float:
+        return self.height / 2
+
+    @property
+    def K(self) -> np.ndarray:
+        return np.array([[self.f, 0, self.cx], [0, self.f, self.cy], [0, 0, 1]], dtype=np.float64)
+
+    @property
+    def hfov_deg(self) -> float:
+        return math.degrees(2 * math.atan(self.width / 2 / self.f))
+
+    def rays(self) -> np.ndarray:
+        """(H, W, 3) camera-frame directions with z = 1 (so depth_z * ray is the 3D point)."""
+        u, v = np.meshgrid(np.arange(self.width) + 0.5, np.arange(self.height) + 0.5)
+        return np.stack([(u - self.cx) / self.f, (v - self.cy) / self.f, np.ones_like(u)], -1)
+
+    def as_dict(self) -> dict:
+        return {"width": self.width, "height": self.height, "f": round(self.f, 3), "cx": self.cx, "cy": self.cy,
+                "hfov_deg": round(self.hfov_deg, 2), "pitch_deg": self.pitch_deg, "height_m": self.height_m}
+
+
+def make_pinhole(width: int, height: int, hfov_deg: float = RECT_HFOV_DEG, src: Optional[CameraModel] = None) -> Pinhole:
+    f = (width / 2) / math.tan(math.radians(hfov_deg / 2))
+    return Pinhole(width, height, f, CAM_PITCH_DEG, src.height_m if src else CAM_HEIGHT_M)
+
+
+# -- rotations ----------------------------------------------------------------------------------------------------
+def body_from_camera(pitch_deg: float) -> np.ndarray:
+    """Columns: the camera's x (right), y (down), z (optical axis) in body axes, for a camera pitched down."""
+    p = math.radians(pitch_deg)
+    fwd = [math.cos(p), 0.0, -math.sin(p)]
+    down = [-math.sin(p), 0.0, -math.cos(p)]
+    right = [0.0, -1.0, 0.0]
+    return np.array([right, down, fwd], dtype=np.float64).T
+
+
+def rot_z(a: float) -> np.ndarray:
+    c, s = math.cos(a), math.sin(a)
+    return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]], dtype=np.float64)
+
+
+def camera_to_map(x: float, y: float, yaw: float, pitch_deg: float = CAM_PITCH_DEG, height_m: float = CAM_HEIGHT_M) -> np.ndarray:
+    """4x4 cam-to-map pose of the head camera when the robot stands at (x, y) with heading yaw (rad, left positive)."""
+    T = np.eye(4)
+    T[:3, :3] = rot_z(yaw) @ body_from_camera(pitch_deg)
+    T[:3, 3] = [x, y, height_m]
+    return T
+
+
+# -- rectification --------------------------------------------------------------------------------------------------
+def rectify_maps(src: CameraModel, dst: Pinhole) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """For every pixel of the virtual pinhole, where to sample the source image (u, v, valid)."""
+    d = dst.rays()
+    R = body_from_camera(src.pitch_deg).T @ body_from_camera(dst.pitch_deg)  # virtual camera -> source camera
+    return src.project(d @ R.T)
+
+
+def remap(img: np.ndarray, u: np.ndarray, v: np.ndarray, ok: np.ndarray) -> np.ndarray:
+    """Bilinear sampling of img (H, W, C) at float pixel coordinates; invalid pixels are black."""
+    h, w = img.shape[:2]
+    uu = np.clip(u - 0.5, 0, w - 1.001)
+    vv = np.clip(v - 0.5, 0, h - 1.001)
+    x0, y0 = uu.astype(np.int64), vv.astype(np.int64)
+    ax, ay = (uu - x0)[..., None], (vv - y0)[..., None]
+    im = img.astype(np.float32)
+    out = (im[y0, x0] * (1 - ax) * (1 - ay) + im[y0, x0 + 1] * ax * (1 - ay)
+           + im[y0 + 1, x0] * (1 - ax) * ay + im[y0 + 1, x0 + 1] * ax * ay)
+    out[~ok] = 0
+    return np.clip(out + 0.5, 0, 255).astype(np.uint8)
+
+
+class Rectifier:
+    """Caches the sampling maps per source image size."""
+
+    def __init__(self, model: CameraModel, out_w: int = 640, out_h: int = 400, hfov_deg: float = RECT_HFOV_DEG) -> None:
+        self.model = model
+        self.pinhole = make_pinhole(out_w, out_h, hfov_deg, model)
+        self._maps: dict = {}
+
+    def __call__(self, rgb: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
+        h, w = rgb.shape[:2]
+        if (w, h) not in self._maps:
+            self._maps[(w, h)] = rectify_maps(self.model.scaled(w, h), self.pinhole)
+        u, v, ok = self._maps[(w, h)]
+        return remap(rgb, u, v, ok), ok
+
+
+# -- points ---------------------------------------------------------------------------------------------------------
+def floor_depth(pin: Pinhole) -> np.ndarray:
+    """Depth (along the optical axis) at which each pixel's ray meets a flat floor; inf above the horizon."""
+    d = pin.rays() @ body_from_camera(pin.pitch_deg).T  # body-frame directions (z component < 0 looks down)
+    dz = d[..., 2]
+    with np.errstate(divide="ignore"):
+        return np.where(dz < -1e-6, pin.height_m / -dz, np.inf)
+
+
+def backproject(depth: np.ndarray, pin: Pinhole) -> np.ndarray:
+    """(H, W) z-depth -> (H, W, 3) camera-frame points."""
+    return pin.rays() * depth[..., None]
+
+
+def transform(T: np.ndarray, pts: np.ndarray) -> np.ndarray:
+    return pts @ T[:3, :3].T + T[:3, 3]
+
+
+def voxel_keys(pts: np.ndarray, voxel: float) -> np.ndarray:
+    """One int64 key per point for its voxel (handles +-50 km per axis at 1 cm voxels)."""
+    q = np.floor(pts / voxel).astype(np.int64) + (1 << 20)
+    return (q[:, 0] << 42) | (q[:, 1] << 21) | q[:, 2]
+
+
+def voxel_downsample(pts: np.ndarray, cols: np.ndarray, voxel: float) -> Tuple[np.ndarray, np.ndarray]:
+    """Keep the first point per voxel (cheap; colours stay real pixel colours)."""
+    if len(pts) == 0:
+        return pts, cols
+    _, idx = np.unique(voxel_keys(pts, voxel), return_index=True)
+    return pts[idx], cols[idx]
+
+
+# -- PLY --------------------------------------------------------------------------------------------------------------
+def write_ply(path: Path, pts: np.ndarray, cols: np.ndarray) -> None:
+    rec = np.empty(len(pts), dtype=[("x", "<f4"), ("y", "<f4"), ("z", "<f4"), ("red", "u1"), ("green", "u1"), ("blue", "u1")])
+    rec["x"], rec["y"], rec["z"] = pts[:, 0], pts[:, 1], pts[:, 2]
+    rec["red"], rec["green"], rec["blue"] = cols[:, 0], cols[:, 1], cols[:, 2]
+    head = ("ply\nformat binary_little_endian 1.0\nelement vertex %d\nproperty float x\nproperty float y\nproperty float z\n"
+            "property uchar red\nproperty uchar green\nproperty uchar blue\nend_header\n" % len(pts))
+    Path(path).write_bytes(head.encode() + rec.tobytes())
+
+
+def read_ply(path: Path) -> Tuple[np.ndarray, np.ndarray]:
+    """Reads the binary xyz + rgb PLY that write_ply (and the pod script) write."""
+    data = Path(path).read_bytes()
+    end = data.index(b"end_header\n") + len(b"end_header\n")
+    head = data[:end].decode()
+    n = int(next(l.split()[2] for l in head.splitlines() if l.startswith("element vertex")))
+    rec = np.frombuffer(data, dtype=[("x", "<f4"), ("y", "<f4"), ("z", "<f4"), ("red", "u1"), ("green", "u1"), ("blue", "u1")], count=n, offset=end)
+    pts = np.stack([rec["x"], rec["y"], rec["z"]], 1).astype(np.float32)
+    cols = np.stack([rec["red"], rec["green"], rec["blue"]], 1).astype(np.uint8)
+    return pts, cols
+
+
+def pack_points(pts: np.ndarray, cols: np.ndarray) -> bytes:
+    """The page's point format: uint32 count, count*3 float32 xyz, count*3 uint8 rgb, zero padding to 4 bytes.
+
+    Chunks can be concatenated; the padding keeps every chunk's floats 4-byte aligned for a JS Float32Array."""
+    pts = np.ascontiguousarray(pts, dtype="<f4")
+    cols = np.ascontiguousarray(cols, dtype=np.uint8)
+    return struct.pack("<I", len(pts)) + pts.tobytes() + cols.tobytes() + b"\0" * (-3 * len(pts) % 4)
+
+
+def unpack_points(data: bytes) -> Tuple[np.ndarray, np.ndarray]:
+    pts_all, cols_all, off = [], [], 0
+    while off < len(data):
+        (n,) = struct.unpack_from("<I", data, off)
+        off += 4
+        pts_all.append(np.frombuffer(data, "<f4", n * 3, off).reshape(n, 3))
+        off += n * 12
+        cols_all.append(np.frombuffer(data, np.uint8, n * 3, off).reshape(n, 3))
+        off += n * 3 + (-3 * n % 4)
+    if not pts_all:
+        return np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint8)
+    return np.concatenate(pts_all), np.concatenate(cols_all)

@@ -1,0 +1,243 @@
+import json
+import math
+from pathlib import Path
+
+import numpy as np
+import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from r1ai.backends.sim import CAMERA_HEIGHT, CAMERA_PITCH, SimRobot
+from r1ai.bridge.app import create_app
+from r1ai.camera import SimCamera
+from r1ai.recon import routes as recon_routes
+from r1ai.recon.geometry import (
+    CAM_HEIGHT_M, Rectifier, backproject, body_from_camera, camera_to_map, floor_depth, make_pinhole, pack_points,
+    r1_fisheye, read_ply, rectify_maps, sim_pinhole, transform, unpack_points, voxel_downsample, write_ply,
+)
+from r1ai.recon.session import list_sessions, open_session
+from r1ai.safety import Limits
+from recon_data import make_session
+
+
+# -- camera models ---------------------------------------------------------------------------------------------------
+def test_fisheye_model_constants():
+    m = r1_fisheye(1280, 720)
+    assert m.f == pytest.approx(640 / math.radians(73))
+    # a ray 73 degrees right of the optical axis lands on the right edge, the axis on the centre
+    u, v, ok = m.project(np.array([[math.sin(math.radians(73)), 0, math.cos(math.radians(73))], [0, 0, 1.0]]))
+    assert u[0] == pytest.approx(1280, abs=1e-6) and u[1] == 640 and v[1] == 360
+    assert m.scaled(800, 450).f == pytest.approx(m.f * 800 / 1280)
+
+
+def test_rectified_view_samples_the_fisheye_where_a_3d_point_lands():
+    src = r1_fisheye(800, 450)
+    pin = make_pinhole(518, 336, 110)
+    u, v, ok = rectify_maps(src, pin)
+    # same pitch: a point seen by the pinhole at pixel (100, 250) must be at that fisheye pixel too
+    d = np.array([(100.5 - pin.cx) / pin.f, (250.5 - pin.cy) / pin.f, 1.0])
+    su, sv, sok = src.project(d[None])
+    assert ok[250, 100] and u[250, 100] == pytest.approx(su[0]) and v[250, 100] == pytest.approx(sv[0])
+    assert u[168, 259] == pytest.approx(400, abs=1) and v[168, 259] == pytest.approx(225, abs=1)
+
+
+def test_sim_camera_rectifies_into_the_pitched_view():
+    """The simulator's level, shifted pinhole and our pitched virtual camera see a floor point at the same place."""
+    w, h = 640, 400
+    sim = sim_pinhole(w, h)
+    pin = make_pinhole(518, 336, 110)
+    u, v, ok = rectify_maps(sim, pin)
+    # floor point 2 m ahead, 0.5 m left of the camera: the sim renderer's own formula
+    f = (w / 2) / math.tan(math.radians(50))
+    horizon = h / 2 - f * math.tan(CAMERA_PITCH)
+    su, sv = w / 2 - f * 0.5 / 2.0, horizon + f * CAMERA_HEIGHT / 2.0
+    # where the pitched virtual camera sees it
+    p_body = np.array([2.0, 0.5, -CAMERA_HEIGHT])
+    pc = body_from_camera(pin.pitch_deg).T @ p_body
+    pu, pv = pin.cx + pin.f * pc[0] / pc[2], pin.cy + pin.f * pc[1] / pc[2]
+    iu, iv = int(pu), int(pv)
+    assert ok[iv, iu]
+    assert u[iv, iu] == pytest.approx(su, abs=2) and v[iv, iu] == pytest.approx(sv, abs=2)
+
+
+def test_floor_pixels_back_project_onto_the_floor():
+    pin = make_pinhole(320, 200, 110)
+    fd = floor_depth(pin)
+    assert np.isinf(fd[0, 160])  # the top row looks above the horizon at 20 degrees pitch... or far: no floor
+    pts = backproject(np.where(np.isfinite(fd), fd, 0), pin)
+    T = camera_to_map(1.0, 2.0, 0.7)
+    world = transform(T, pts[np.isfinite(fd)])
+    assert np.allclose(world[:, 2], 0.0, atol=1e-9)
+    assert T[2, 3] == CAM_HEIGHT_M
+
+
+def test_rectifier_output_and_mask():
+    img = np.full((450, 800, 3), 200, np.uint8)
+    out, ok = Rectifier(r1_fisheye(800, 450), 518, 336)(img)
+    assert out.shape == (336, 518, 3) and ok[168, 259] and out[168, 259].tolist() == [200, 200, 200]
+    assert not ok.all()  # the fisheye's 450 px height doesn't cover the pinhole's corners
+    assert (out[~ok] == 0).all()
+
+
+# -- point formats ----------------------------------------------------------------------------------------------------
+def test_pack_points_chunks_concatenate_with_alignment():
+    a = (np.arange(15, dtype=np.float32).reshape(5, 3), np.arange(15, dtype=np.uint8).reshape(5, 3))
+    b = (np.ones((2, 3), np.float32), np.full((2, 3), 7, np.uint8))
+    data = pack_points(*a) + pack_points(*b) + pack_points(np.zeros((0, 3)), np.zeros((0, 3)))
+    assert len(pack_points(*a)) % 4 == 0
+    p, c = unpack_points(data)
+    assert p.shape == (7, 3) and np.array_equal(p[:5], a[0]) and np.array_equal(c[5:], b[1])
+
+
+def test_ply_round_trip_and_voxels(tmp_path):
+    pts = np.array([[0.01, 0.01, 0.01], [0.02, 0.02, 0.02], [1.0, 1.0, 1.0], [-0.04, 0.0, 0.0]], np.float32)
+    cols = np.array([[1, 2, 3], [4, 5, 6], [7, 8, 9], [10, 11, 12]], np.uint8)
+    write_ply(tmp_path / "a.ply", pts, cols)
+    p, c = read_ply(tmp_path / "a.ply")
+    assert np.array_equal(p, pts) and np.array_equal(c, cols)
+    p2, _ = voxel_downsample(pts, cols, 0.05)
+    assert len(p2) == 3  # the first two share a 5 cm voxel
+
+
+def test_session_reading_and_camera_choice(tmp_path):
+    s = make_session(tmp_path)
+    kfs = s.keyframes()
+    assert [k["i"] for k in kfs] == [1, 2, 3, 4] and kfs[1]["x"] == 0.3
+    assert s.camera().kind == "equidistant" and s.camera().width == 800
+    assert s.landmarks()[0]["label"] == "door"
+    sim = make_session(tmp_path, "simrun", n=2, size=(1280, 800), backend=None)
+    assert sim.camera().kind == "pinhole" and sim.camera().cy < 400  # 16:10 without session.json: the simulator
+    names = [x["name"] for x in list_sessions(tmp_path)]
+    assert set(names) == {"20261024-120000", "simrun"}
+    for bad in ("..", "../x", "a/b", ""):
+        with pytest.raises((ValueError, FileNotFoundError)):
+            open_session(tmp_path, bad)
+    with pytest.raises(ValueError):
+        s.frame_path("../poses.jsonl")
+
+
+# -- endpoints ------------------------------------------------------------------------------------------------------
+class FakeMemory:
+    def __init__(self, root, session=None, recording=False):
+        self.root, self.session, self.recording = root, session, recording
+
+    def snapshot(self, n=10):
+        return {"session": str(self.session) if self.session else None, "recording": self.recording}
+
+
+class FakeProc:
+    def __init__(self):
+        self.code = None
+
+    def poll(self):
+        return self.code
+
+    def terminate(self):
+        self.code = -15
+
+
+@pytest.fixture
+def recon_client(tmp_path):
+    s = make_session(tmp_path)
+    launched = []
+
+    def launcher(cmd, log):
+        launched.append((cmd, log))
+        return FakeProc()
+
+    app = FastAPI()
+    procs = recon_routes.ReconProcesses(launcher, live_check=lambda: None, run_check=lambda: None)
+    recon_routes.mount_recon(app, FakeMemory(tmp_path, s.path, True), lambda: None, procs)
+    return TestClient(app), s, launched
+
+
+def test_session_endpoints(recon_client):
+    c, s, _ = recon_client
+    r = c.get("/api/recon/sessions").json()
+    assert r["current"] == s.name and r["sessions"][0]["frames"] == 4
+    info = c.get("/api/recon/session").json()  # no name: the session being recorded
+    assert info["name"] == s.name and len(info["keyframes"]) == 4 and info["camera"]["kind"] == "equidistant"
+    assert np.allclose(info["keyframes"][1]["c2w"], camera_to_map(0.3, 0, 0), atol=1e-5)
+    assert info["recon"] is None and info["live"] is None and info["landmarks"][0]["label"] == "door"
+    assert c.get("/api/recon/frame", params={"name": s.name, "file": "frames/000002.jpg"}).content[:2] == b"\xff\xd8"
+    assert c.get("/api/recon/frame", params={"name": s.name, "file": "../poses.jsonl"}).status_code == 400
+    assert c.get("/api/recon/frame", params={"name": "..", "file": "frames/000001.jpg"}).status_code == 400
+    assert c.get("/api/recon/points.ply", params={"name": s.name}).status_code == 404
+    assert c.get("/map3d").status_code == 200
+
+
+def test_live_points_stream_in_order(recon_client):
+    c, s, _ = recon_client
+    (s.path / "live" / "chunks").mkdir(parents=True)
+    for i in (1, 2, 3):
+        (s.path / "live" / "chunks" / ("%06d.bin" % i)).write_bytes(pack_points(np.array([[i, 0, 0]], np.float32), np.zeros((1, 3), np.uint8)))
+    r = c.get("/api/recon/live/points", params={"name": s.name, "since": 1})
+    p, _ = unpack_points(r.content)
+    assert r.headers["X-Last-Chunk"] == "3" and p[:, 0].tolist() == [2.0, 3.0]
+    r = c.get("/api/recon/live/points", params={"name": s.name, "since": 3})
+    assert r.content == b"" and r.headers["X-Last-Chunk"] == "3"
+
+
+def test_live_worker_and_pod_run_are_separate_processes(recon_client, monkeypatch):
+    c, s, launched = recon_client
+    r = c.post("/api/recon/live", json={"on": True}).json()
+    assert r["started"] and launched[0][0][1:3] == ["-m", "r1ai.recon.live"] and "--follow" in launched[0][0]
+    assert c.post("/api/recon/live", json={"on": True}).json()["started"] is False  # one worker per session
+    assert c.get("/api/recon/session").json()["live_active"] is True
+    assert c.post("/api/recon/live", json={"on": False}).json()["stopped"] is True
+    assert c.post("/api/recon/live", json={"on": True, "model": "large"}).status_code == 400
+
+    monkeypatch.delenv("R1AI_ALLOW_RUNPOD", raising=False)
+    assert c.post("/api/recon/run", json={"name": s.name}).status_code == 403  # costs money: opt-in only
+    assert len(launched) == 1
+    monkeypatch.setenv("R1AI_ALLOW_RUNPOD", "1")
+    r = c.post("/api/recon/run", json={"name": s.name}).json()
+    assert r["started"] and launched[-1][0][1].endswith("scripts/recon_session.py") and launched[-1][0][2] == str(s.path)
+    assert c.get("/api/recon/run", params={"name": s.name}).json()["run_active"] is True
+
+
+def test_live_and_run_refuse_when_not_installed(tmp_path, monkeypatch):
+    s = make_session(tmp_path)
+    app = FastAPI()
+    procs = recon_routes.ReconProcesses(lambda cmd, log: FakeProc(), live_check=lambda: "live 3D needs torch: uv sync --extra depth",
+                                        run_check=lambda: "this version has no MapAnything runner")
+    recon_routes.mount_recon(app, FakeMemory(tmp_path, s.path, True), lambda: None, procs)
+    c = TestClient(app)
+    r = c.post("/api/recon/live", json={"on": True})
+    assert r.status_code == 501 and "uv sync --extra depth" in r.json()["detail"]
+    monkeypatch.setenv("R1AI_ALLOW_RUNPOD", "1")
+    assert c.post("/api/recon/run", json={"name": s.name}).status_code == 501
+    assert procs.live == {} and procs.runs == {}
+
+
+def test_bridge_serves_the_3d_page_and_sessions(tmp_path, monkeypatch):
+    monkeypatch.setenv("R1AI_SESSIONS_DIR", str(tmp_path))
+    sim = SimRobot()
+    try:
+        c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=False))
+        page = c.get("/map3d")
+        assert page.status_code == 200 and "three.module" in page.text and "importmap" in page.text
+        rec = c.post("/api/memory/record", json={"on": True}).json()
+        info = json.loads((Path(rec["session"]) / "session.json").read_text())
+        assert info["backend"] == "sim"
+        assert c.get("/api/recon/sessions").json()["current"] == Path(rec["session"]).name
+    finally:
+        sim.close()
+
+
+def test_recon_endpoints_need_the_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("R1AI_SESSIONS_DIR", str(tmp_path))
+    s = make_session(tmp_path)
+    sim = SimRobot()
+    try:
+        c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=False, token="sekret"))
+        frame = {"name": s.name, "file": "frames/000001.jpg"}
+        assert c.get("/api/recon/sessions").status_code == 401
+        assert c.get("/api/recon/frame", params=frame).status_code == 401
+        assert c.post("/api/recon/live", json={"on": True, "name": s.name}).status_code == 401
+        assert c.get("/api/recon/sessions", headers={"X-R1-Token": "sekret"}).status_code == 200
+        assert c.get("/api/recon/frame", params=dict(frame, token="sekret")).status_code == 200
+        assert c.get("/map3d").status_code == 200  # the page itself is public, like the viewer; its data is not
+    finally:
+        sim.close()

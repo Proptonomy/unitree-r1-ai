@@ -10,6 +10,7 @@
       frames/000001.jpg ...           camera images
       poses.jsonl                     one line per frame: {"i", "t", "file", "x", "y", "yaw", "moving"}
       landmarks.json                  the landmark list (rewritten on change)
+      session.json                    {"backend": ...}: which camera took the frames
   Nothing leaves the laptop from here; the 3D step decides what to upload.
 - Landmarks: labelled things placed on the map from a bearing and a rough distance (from the detector
   in the browser, the AI pilot, or by hand). The same label within MERGE_M is treated as the same thing.
@@ -157,6 +158,8 @@ class Memory:
                 if self.session is None:
                     self.session = self.root / time.strftime("%Y%m%d-%H%M%S")
                     (self.session / "frames").mkdir(parents=True, exist_ok=True)
+                    # which camera took the frames (the 3D step picks the lens model from it)
+                    (self.session / "session.json").write_text(json.dumps({"backend": getattr(self.backend, "name", None)}))
                 self.recording = True
                 self._last_kf = 0.0
             elif not on:

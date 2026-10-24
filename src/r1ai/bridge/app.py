@@ -31,6 +31,7 @@ from ..joints import ARM_SDK_JOINTS, NEUTRAL_POSE
 from ..safety import Limits, clamp_walk, plan_move
 from ..jev import JevLooker
 from ..memory import Memory
+from ..recon.routes import mount_recon
 from ..pilot import PilotRunner
 from ..sequence import SequenceError, SequenceRunner
 from ..sequence import validate as validate_sequence
@@ -149,6 +150,7 @@ def create_app(
         yield
         shutting_down.set()
         memory.shutdown()
+        app.state.recon.shutdown()
         try:
             backend.stop()
         finally:
@@ -444,6 +446,10 @@ def create_app(
     def memory_reset() -> Dict[str, object]:
         memory.reset()
         return memory.snapshot()
+
+    # -- 3D from the keyframes: the /map3d page, live depth worker, MapAnything runs (separate processes) ---------
+    recon = mount_recon(app, memory, auth)
+    app.state.recon = recon
 
     @app.post("/api/mode", dependencies=[Depends(auth)])
     def mode(req: NameReq) -> Dict[str, object]:

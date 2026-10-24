@@ -2,85 +2,235 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>R1 bridge</title>
 <style>
   :root {
     --bg: #f6f5f2; --panel: #ffffff; --ink: #1d1f22; --muted: #6b6f76; --line: #dedbd4;
     --accent: #2f6fdf; --danger: #c8322e; --ok: #2e8b57;
+    /* overlay cards sit on a bright, busy video: near-opaque fill + blur, never bare text on video */
+    --overlay: rgba(255, 255, 255, 0.88); --overlay-line: rgba(0, 0, 0, 0.1); --chip: rgba(246, 245, 242, 0.96);
+    --shadow: 0 6px 24px rgba(0, 0, 0, 0.28);
+    --stop: #c8322e;  /* same in both themes: white on this red stays readable */
   }
   @media (prefers-color-scheme: dark) {
-    :root { --bg: #15171a; --panel: #1e2125; --ink: #e8e6e1; --muted: #9aa0a8; --line: #33373d; --accent: #6b9cff; --danger: #ff6b63; --ok: #5cc98a; }
+    :root {
+      --bg: #15171a; --panel: #1e2125; --ink: #e8e6e1; --muted: #9aa0a8; --line: #33373d; --accent: #6b9cff; --danger: #ff6b63; --ok: #5cc98a;
+      --overlay: rgba(20, 22, 26, 0.84); --overlay-line: rgba(255, 255, 255, 0.1); --chip: rgba(36, 39, 44, 0.96);
+      --shadow: 0 6px 24px rgba(0, 0, 0, 0.5);
+    }
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 14px/1.4 system-ui, -apple-system, sans-serif; }
-  header { display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-bottom: 1px solid var(--line); flex-wrap: wrap; }
-  header h1 { font-size: 16px; margin: 0; font-weight: 600; }
-  .pill { padding: 2px 8px; border-radius: 99px; border: 1px solid var(--line); color: var(--muted); font-size: 12px; }
+  [hidden] { display: none !important; }
+  html, body { height: 100%; }
+  body { margin: 0; height: 100vh; height: 100dvh; overflow: hidden; background: #000; color: var(--ink); font: 14px/1.4 system-ui, -apple-system, sans-serif; }
+
+  /* --- the video is the page */
+  #camPanel { position: fixed; inset: 0; background: #000; display: grid; place-items: center; }
+  #cam { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; display: block; }
+  .camMsg { color: #b9bcc2; font-size: 13px; padding: 16px; text-align: center; }
+  #noCam { display: none; position: fixed; inset: 0; place-items: center; background: #000; }
+  #camPanel[hidden] + #noCam { display: grid; }
+
+  /* --- overlay layer: top bar, left column (map, AI), right column (body, drive + STOP) */
+  #hud { position: fixed; inset: 0; display: grid; gap: 12px; padding: 12px 16px 16px;
+    grid-template-columns: minmax(0, clamp(260px, 27vw, 360px)) minmax(0, 1fr) minmax(0, 252px);
+    grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "top top top" "left . right";
+    pointer-events: none; }
+  #hud > :not(.col), .col > * { pointer-events: auto; }
+  .col { display: flex; flex-direction: column; gap: 12px; min-height: 0; pointer-events: none; }
+  #colL { grid-area: left; }
+  #colR { grid-area: right; }
+  #aiPanel, #dock { margin-top: auto; }
+
+  .card, #topbar, #drawer { background: var(--overlay); border: 1px solid var(--overlay-line); box-shadow: var(--shadow);
+    -webkit-backdrop-filter: blur(12px) saturate(1.2); backdrop-filter: blur(12px) saturate(1.2); }
+  .card { border-radius: 12px; padding: 8px 10px 10px; min-width: 0; min-height: 0; overflow: auto; flex: 0 1 auto; }
+  .cardhead { display: flex; align-items: center; gap: 8px; min-height: 28px; }
+  .cardhead h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0; font-weight: 600; flex: 1; }
+  .card.folded { padding-bottom: 8px; }
+  .cardbody { margin-top: 6px; }
+
+  #topbar { grid-area: top; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 6px 8px 6px 12px; border-radius: 12px; }
+  #topbar h1 { font-size: 15px; margin: 0 4px 0 0; font-weight: 600; white-space: nowrap; }
+  .spacer { flex: 1; }
+  .pill { padding: 2px 9px; border-radius: 99px; border: 1px solid var(--line); background: var(--chip); color: var(--muted); font-size: 12px; white-space: nowrap; }
   .pill.ok { color: var(--ok); border-color: var(--ok); }
-  .pill.bad { color: var(--danger); border-color: var(--danger); }
-  main { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 16px; padding: 16px; }
-  @media (max-width: 860px) { main { grid-template-columns: minmax(0, 1fr); } }
-  .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-width: 0; }
-  .panel h2 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 8px; font-weight: 600; }
-  #cam { width: 100%; border-radius: 6px; background: #000; display: block; aspect-ratio: 8 / 5; object-fit: contain; }
-  canvas { width: 100%; display: block; border-radius: 6px; }
-  .stack { display: grid; gap: 16px; align-content: start; }
-  .controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; max-width: 260px; }
-  button { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); cursor: pointer; }
+  .pill.bad { color: var(--danger); border-color: var(--danger); font-weight: 600; }
+
+  button { font: inherit; padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); cursor: pointer; }
   button:hover { border-color: var(--accent); }
-  button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-  button.stop { background: var(--danger); border-color: var(--danger); color: #fff; font-weight: 600; grid-column: span 3; }
-  .row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; }
-  .hint { color: var(--muted); font-size: 12px; margin-top: 8px; }
-  pre { margin: 0; font-size: 12px; white-space: pre-wrap; word-break: break-word; color: var(--muted); max-height: 220px; overflow: auto; }
-  #err { color: var(--danger); font-size: 12px; min-height: 1em; margin-top: 6px; }
-  textarea, select { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; width: 100%; box-sizing: border-box; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); margin-top: 8px; }
-  select { width: auto; margin-top: 0; font-family: inherit; }
-  .ai { margin-top: 10px; display: grid; gap: 8px; }
+  button:focus-visible, select:focus-visible, textarea:focus-visible, input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; box-shadow: 0 0 0 5px var(--overlay); }
+  button.small { padding: 4px 10px; font-size: 13px; }
+  button.icon { padding: 0; width: 30px; height: 30px; display: inline-grid; place-items: center; font-size: 18px; line-height: 1; flex: none; }
+  .fold::before { content: "\25BE"; }
+  .folded .fold::before { content: "\25B8"; }
+  #hideToggle[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: #fff; }
+
+  /* --- drive: pad, gestures; STOP sits outside the card so folding or hiding can never take it away */
+  /* on a short screen the cards shrink and scroll (the body view first); STOP never does */
+  #dock { display: flex; flex-direction: column; gap: 8px; flex: 0 1 auto; min-height: 0; pointer-events: none; }
+  #drivePanel, #aiPanel, #mapPanel { min-height: 46px; }
+  #figPanel { flex-shrink: 1000; min-height: 46px; }
+  #dock > * { pointer-events: auto; }
+  .controls { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .controls button { min-height: 46px; font-size: 15px; touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+  .row { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 8px; align-items: center; }
+  #stopWrap { display: grid; gap: 6px; position: relative; z-index: 30; flex: none; }
+  button.stop { background: var(--stop); border: 2px solid rgba(255, 255, 255, 0.85); color: #fff; font-weight: 700; font-size: 18px; letter-spacing: .04em;
+    min-height: 58px; width: 100%; box-shadow: var(--shadow); touch-action: manipulation; }
+  button.stop:hover { filter: brightness(1.08); border-color: #fff; }
+  #err { color: var(--danger); font-size: 12px; font-weight: 600; background: var(--overlay); border: 1px solid var(--danger); border-radius: 8px; padding: 6px 8px;
+    overflow-wrap: anywhere; -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); }
+  #err:empty { display: none; }
+  .hint { color: var(--muted); font-size: 12px; margin: 8px 0 0; }
+
+  /* --- AI view */
+  #aiStatus { font-size: 12px; color: var(--muted); max-height: 6.5em; overflow: auto; overflow-wrap: anywhere; margin-top: 6px; }
+  #aiStatus:empty { display: none; }
+  .ai { margin-top: 8px; display: grid; gap: 8px; }
   .ai .summary { font-size: 15px; }
   .ai .facts { display: flex; flex-wrap: wrap; gap: 6px; }
   .ai .action { font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
   .ai .action.go { color: var(--ok); border-color: var(--ok); }
   .ai .action.hold { color: var(--danger); border-color: var(--danger); }
   .ai ul { margin: 0; padding-left: 18px; }
-  .ai .hazard { color: var(--danger); }
+  .ai .hazard { color: var(--danger); font-weight: 600; }
   .ai .meta { color: var(--muted); font-size: 12px; }
+  label.check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; cursor: pointer; }
+
+  /* --- small canvases */
+  canvas { width: 100%; display: block; border-radius: 6px; }
+  #figPanel canvas { max-width: 230px; margin: 0 auto; }
+  #mapPanel canvas { max-width: 300px; }
+  #colL #mapPanel { width: min(100%, 300px); }
+
+  /* --- drawer: sequence + raw state, closed by default */
+  #drawer { position: fixed; top: calc(24px + var(--hdr, 44px)); bottom: 16px; left: 12px; width: min(440px, calc(100vw - 24px)); z-index: 20; border-radius: 14px;
+    display: flex; flex-direction: column; padding: 10px 12px 12px; gap: 10px; pointer-events: auto; overflow: auto; }
+  #drawer .cardhead h2 { font-size: 13px; }
+  #drawer section { display: flex; flex-direction: column; flex: none; }
+  #drawer section.grow { flex: 1 0 auto; min-height: 160px; }
+  #drawer h3 { font-size: 12px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 6px; font-weight: 600; }
+  pre { margin: 0; font-size: 12px; white-space: pre-wrap; word-break: break-word; color: var(--muted); overflow: auto; flex: 1; min-height: 80px;
+    background: var(--chip); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  textarea, select { font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; width: 100%; padding: 8px; border-radius: 8px; border: 1px solid var(--line); background: var(--chip); color: var(--ink); margin-top: 8px; }
+  select { width: auto; max-width: 100%; margin-top: 0; font-family: inherit; }
+  #seqStatus { font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
+
+  @media (min-width: 761px) and (max-height: 600px) {
+    #hud { gap: 8px; padding: 8px 12px 10px; }
+    .col { gap: 8px; }
+    .controls button { min-height: 38px; }
+    button.stop { min-height: 48px; }
+    #driveBody .hint { display: none; }
+  }
+
+  /* --- overlays hidden (H): only the status bar, STOP and its error line stay */
+  body.clean .card, body.clean #drawer { display: none !important; }
+
+  /* --- phone / narrow: status bar and video stick to the top, cards stack below, STOP pinned to the bottom */
+  @media (max-width: 760px) {
+    body { height: auto; overflow: visible; background: var(--bg); display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 10px;
+      padding: 0 12px calc(96px + env(safe-area-inset-bottom)); align-content: start;
+      grid-template-areas: "top top" "cam cam" "dock dock" "ai ai" "fig map"; }
+    #hud, .col { display: contents; }
+    #topbar { grid-area: top; position: sticky; top: 0; z-index: 10; margin: 0 -12px; border-radius: 0; border-width: 0 0 1px; box-shadow: none; padding: 6px 12px;
+      padding-top: max(6px, env(safe-area-inset-top)); }
+    #topbar h1 { font-size: 14px; }
+    #camPanel, #noCam { grid-area: cam; position: sticky; inset: auto; top: var(--hdr, 44px); z-index: 9; margin: 0 -12px; height: min(56.25vw, 42vh); }
+    #aiPanel { grid-area: ai; margin-top: 0; }
+    #figPanel { grid-area: fig; }
+    #mapPanel { grid-area: map; }
+    #colL #mapPanel { width: auto; }
+    body:has(#mapPanel[hidden]) #figPanel { grid-column: 1 / -1; }
+    #dock { grid-area: dock; margin-top: 0; }
+    .card { box-shadow: none; overflow: visible; }
+    #stopWrap { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom)); }
+    .controls button { min-height: 52px; }
+    #drawer { top: auto; left: 0; right: 0; bottom: 0; width: auto; max-height: 78vh; border-radius: 14px 14px 0 0;
+      padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
+    #drawer section.grow { flex: none; min-height: 0; }
+    #drawer pre { flex: none; max-height: 40vh; }
+    #topbar h1, .wide-only { display: none; }
+  }
 </style>
 </head>
 <body>
-<header>
-  <h1>Unitree R1 bridge</h1>
-  <span id="backend" class="pill">…</span>
-  <span id="mode" class="pill">mode …</span>
-  <span id="conn" class="pill">…</span>
-  <span id="armsPill" class="pill">arms: robot</span>
-</header>
-<main>
-  <section class="stack">
-    <div class="panel" id="camPanel">
-      <h2>Head camera</h2>
-      <img id="cam" alt="Live head camera">
-    </div>
-    <div class="panel" id="aiPanel" hidden>
-      <h2>AI view</h2>
-      <div class="row" style="margin-top:0">
-        <button id="analyze">Analyze now</button>
-        <label class="hint" style="margin:0; display:flex; align-items:center; gap:6px">
-          <input type="checkbox" id="autoAi"> Auto every 5 s
-        </label>
-        <span id="aiStatus" class="hint" style="margin:0"></span>
+<div id="camPanel">
+  <div class="camMsg" id="camMsg">Waiting for the head camera…</div>
+  <img id="cam" alt="Live head camera">
+</div>
+<div id="noCam"><div class="camMsg">This bridge was started without a camera.</div></div>
+<div id="hud">
+  <header id="topbar">
+    <h1>Unitree R1 bridge</h1>
+    <span id="backend" class="pill">…</span>
+    <span id="mode" class="pill">mode …</span>
+    <span id="conn" class="pill">…</span>
+    <span id="armsPill" class="pill">arms: robot</span>
+    <span id="seqPill" class="pill" hidden></span>
+    <span class="spacer"></span>
+    <button id="drawerToggle" class="small" aria-expanded="false" aria-controls="drawer">Sequence<span class="wide-only"> &amp; state</span></button>
+    <button id="hideToggle" class="small" aria-pressed="false" title="Hide or show the overlays (H)"><span id="hideLabel">Hide overlays</span><span class="wide-only"> (H)</span></button>
+  </header>
+  <div class="col" id="colL">
+    <section class="card" id="mapPanel" data-fold="map" hidden>
+      <div class="cardhead"><h2>Sim map (top down)</h2><button class="icon fold" aria-expanded="true" aria-controls="mapBody" aria-label="Collapse sim map"></button></div>
+      <div class="cardbody" id="mapBody"><canvas id="map" width="400" height="300" aria-label="Top-down map of the simulator room"></canvas></div>
+    </section>
+    <section class="card" id="aiPanel" data-fold="ai" hidden>
+      <div class="cardhead"><h2>AI view</h2><button class="icon fold" aria-expanded="true" aria-controls="aiBody" aria-label="Collapse AI view"></button></div>
+      <div class="cardbody" id="aiBody">
+        <div class="row" style="margin-top:0">
+          <button id="analyze" class="small">Analyze now</button>
+          <label class="check"><input type="checkbox" id="autoAi"> Auto every 5 s</label>
+        </div>
+        <div id="aiStatus" role="status"></div>
+        <div id="aiResult" class="ai"><p class="hint" style="margin:0">No analysis yet. Press Analyze now.</p></div>
+        <p class="hint">Advice only: nothing here moves the robot.</p>
       </div>
-      <div id="aiResult" class="ai"></div>
+    </section>
+  </div>
+  <div class="col" id="colR">
+    <section class="card" id="figPanel" data-fold="fig">
+      <div class="cardhead"><h2 title="Front view, as if facing the robot">Upper body (front)</h2><button class="icon fold" aria-expanded="true" aria-controls="figBody" aria-label="Collapse upper body view"></button></div>
+      <div class="cardbody" id="figBody"><canvas id="body" width="400" height="320" aria-label="Stick figure of the robot's upper body, front view"></canvas></div>
+    </section>
+    <div id="dock">
+      <section class="card" id="drivePanel" data-fold="drive">
+        <div class="cardhead"><h2>Drive</h2><button class="icon fold" aria-expanded="true" aria-controls="driveBody" aria-label="Collapse drive controls"></button></div>
+        <div class="cardbody" id="driveBody">
+          <div class="controls" id="pad">
+            <button data-k="q" title="Turn left (Q)" aria-label="Turn left (Q)">⟲ Q</button>
+            <button data-k="w" title="Forward (W)" aria-label="Forward (W)">▲ W</button>
+            <button data-k="e" title="Turn right (E)" aria-label="Turn right (E)">⟳ E</button>
+            <button data-k="a" title="Step left (A)" aria-label="Step left (A)">◀ A</button>
+            <button data-k="s" title="Back (S)" aria-label="Back (S)">▼ S</button>
+            <button data-k="d" title="Step right (D)" aria-label="Step right (D)">▶ D</button>
+          </div>
+          <div class="row" id="gestures">
+            <button id="release" class="small">Release arms</button>
+          </div>
+          <p class="hint">Hold W/A/S/D/Q/E to move; the robot stops by itself when you let go.<span class="wide-only"> H hides the overlays.</span></p>
+        </div>
+      </section>
+      <div id="stopWrap">
+        <div id="err" role="status"></div>
+        <button class="stop" id="stop">STOP (space)</button>
+      </div>
     </div>
-    <div class="panel">
-      <h2>Sequence (JSON)</h2>
+  </div>
+  <aside id="drawer" aria-label="Sequence and state" hidden>
+    <div class="cardhead"><h2>Sequence &amp; state</h2><button class="icon" id="drawerClose" aria-label="Close sequence and state panel">✕</button></div>
+    <section>
+      <h3>Sequence (JSON)</h3>
       <div class="row" style="margin-top:0">
         <select id="seqPick" aria-label="Saved sequences"><option value="">Load a saved sequence…</option></select>
-        <button id="seqRun">Run</button>
-        <button id="seqStop">Stop</button>
-        <span id="seqStatus" class="hint" style="margin:0"></span>
+        <button id="seqRun" class="small">Run</button>
+        <button id="seqStop" class="small">Stop</button>
       </div>
+      <div id="seqStatus" role="status" style="margin-top:6px"></div>
       <textarea id="seqText" spellcheck="false" rows="7" aria-label="Sequence JSON">[
   {"gesture": "wave"},
   {"wait": 2},
@@ -88,40 +238,13 @@
   {"move": {"turn_deg": -30}}
 ]</textarea>
       <p class="hint">Steps: <code>{"move": {"forward_m", "left_m", "turn_deg"}}</code>, <code>{"gesture": "wave"}</code>, <code>{"wait": 2}</code>, <code>{"stop": true}</code>. STOP anywhere ends the sequence.</p>
-    </div>
-    <div class="panel">
-      <h2>Drive</h2>
-      <div class="controls">
-        <button data-k="q" title="Turn left (Q)">⟲ Q</button>
-        <button data-k="w" title="Forward (W)">▲ W</button>
-        <button data-k="e" title="Turn right (E)">⟳ E</button>
-        <button data-k="a" title="Step left (A)">◀ A</button>
-        <button data-k="s" title="Back (S)">▼ S</button>
-        <button data-k="d" title="Step right (D)">▶ D</button>
-        <button class="stop" id="stop">STOP (space)</button>
-      </div>
-      <div class="row" id="gestures">
-        <button id="release">Release arms</button>
-      </div>
-      <div id="err"></div>
-      <p class="hint">Hold W/A/S/D/Q/E to move. Each key press sends a short velocity command, so the robot stops by itself when you let go.</p>
-    </div>
-  </section>
-  <section class="stack">
-    <div class="panel" id="mapPanel" hidden>
-      <h2>Sim map (top down)</h2>
-      <canvas id="map" width="400" height="300"></canvas>
-    </div>
-    <div class="panel">
-      <h2>Upper body (front view, as if facing the robot)</h2>
-      <canvas id="body" width="400" height="320"></canvas>
-    </div>
-    <div class="panel">
-      <h2>State</h2>
+    </section>
+    <section class="grow">
+      <h3>State</h3>
       <pre id="state"></pre>
-    </div>
-  </section>
-</main>
+    </section>
+  </aside>
+</div>
 <script>
 const params = new URLSearchParams(location.search);
 const token = params.get("token");
@@ -154,10 +277,13 @@ setInterval(async () => {
 function press(k) { if (VEL[k]) held.add(k); }
 function releaseKey(k) { if (held.delete(k) && !held.size) post("/api/stop"); }
 addEventListener("keydown", (e) => {
-  if (e.target.tagName === "INPUT") return;
+  if (["INPUT", "TEXTAREA", "SELECT"].includes(e.target.tagName)) return;
   if (e.key === " ") { e.preventDefault(); held.clear(); post("/api/stop"); return; }
+  if (e.key === "Escape" && !$("drawer").hidden) { setDrawer(false); return; }
+  if ((e.key === "h" || e.key === "H") && !e.metaKey && !e.ctrlKey && !e.altKey) { if (!e.repeat) setOverlays(!ui.clean); return; }
   press(e.key.toLowerCase());
 });
+// keyup is never guarded: a key released while focus moved into a text field must still stop the walk
 addEventListener("keyup", (e) => releaseKey(e.key.toLowerCase()));
 addEventListener("blur", () => { if (held.size) { held.clear(); post("/api/stop"); } });
 document.querySelectorAll("[data-k]").forEach((b) => {
@@ -165,6 +291,7 @@ document.querySelectorAll("[data-k]").forEach((b) => {
   b.addEventListener("pointerdown", () => press(k));
   ["pointerup", "pointerleave", "pointercancel"].forEach((ev) => b.addEventListener(ev, () => releaseKey(k)));
 });
+$("pad").addEventListener("contextmenu", (e) => e.preventDefault());  // long press on a phone must not open a menu
 $("stop").onclick = () => { held.clear(); post("/api/stop"); };
 $("release").onclick = () => post("/api/arms/release");
 let gesturesShown = false;
@@ -173,14 +300,61 @@ function showGestures(names) {
   gesturesShown = true;
   for (const n of names) {
     const b = document.createElement("button");
+    b.className = "small";
     b.textContent = n.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
     b.onclick = () => post("/api/gesture", { name: n });
     $("gestures").insertBefore(b, $("release"));
   }
 }
 
+// --- overlay layout: hide all (H), fold single cards, drawer; remembered per browser
+const UI_KEY = "r1ai.viewer.ui";
+let ui = { clean: false, drawer: false, folded: {} };
+try { ui = Object.assign(ui, JSON.parse(localStorage.getItem(UI_KEY)) || {}); } catch (e) {}
+if (!ui.folded || typeof ui.folded !== "object") ui.folded = {};
+function saveUi() { try { localStorage.setItem(UI_KEY, JSON.stringify(ui)); } catch (e) {} }
+function setOverlays(clean) {
+  ui.clean = clean; saveUi();
+  document.body.classList.toggle("clean", clean);
+  $("hideToggle").setAttribute("aria-pressed", String(clean));
+  $("hideLabel").textContent = clean ? "Show overlays" : "Hide overlays";
+}
+function setDrawer(open, focus) {
+  ui.drawer = open; saveUi();
+  $("drawer").hidden = !open;
+  $("drawerToggle").setAttribute("aria-expanded", String(open));
+  if (open && ui.clean) setOverlays(false);
+  if (focus) (open ? $("drawerClose") : $("drawerToggle")).focus();
+}
+function setFolded(card, folded) {
+  const name = card.dataset.fold, btn = card.querySelector(".fold"), body = $(btn.getAttribute("aria-controls"));
+  ui.folded[name] = folded; saveUi();
+  card.classList.toggle("folded", folded);
+  body.hidden = folded;
+  btn.setAttribute("aria-expanded", String(!folded));
+  const what = btn.getAttribute("aria-label").replace(/^(Collapse|Expand) /, "");
+  btn.setAttribute("aria-label", (folded ? "Expand " : "Collapse ") + what);
+}
+document.querySelectorAll("[data-fold]").forEach((card) => {
+  card.querySelector(".fold").onclick = () => setFolded(card, !card.classList.contains("folded"));
+  if (ui.folded[card.dataset.fold]) setFolded(card, true);
+});
+$("hideToggle").onclick = () => setOverlays(!ui.clean);
+$("drawerToggle").onclick = () => setDrawer($("drawer").hidden || ui.clean, true);
+$("drawerClose").onclick = () => setDrawer(false, true);
+setOverlays(!!ui.clean);
+setDrawer(!!ui.drawer);
+// on a phone the status bar and the video both stick to the top; the video sits right under the bar
+if ("ResizeObserver" in window) new ResizeObserver(() => document.documentElement.style.setProperty("--hdr", $("topbar").offsetHeight + "px")).observe($("topbar"));
+
 // --- camera
 $("cam").src = q("/api/stream.mjpg?fps=12");
+$("cam").onload = () => { $("camMsg").hidden = true; };
+$("cam").onerror = () => {
+  if ($("camPanel").hidden) return;
+  $("camMsg").hidden = false; $("camMsg").textContent = "No video from the head camera. Retrying…";
+  setTimeout(() => { if (!$("camPanel").hidden) $("cam").src = q("/api/stream.mjpg?fps=12&t=" + Date.now()); }, 3000);
+};
 
 // --- AI view: advice from a vision model about the current frame; it never moves the robot
 let aiBusy = false;
@@ -237,6 +411,9 @@ function seqShow(st) {
   else if (st.error) s.textContent = st.error;
   else if (st.done) s.textContent = `done (${st.total} steps)`;
   else s.textContent = "";
+  // the drawer may be closed while a sequence runs: show it in the status bar too
+  $("seqPill").hidden = !st.running;
+  if (st.running) pill($("seqPill"), `sequence step ${st.step}/${st.total}`, "ok");
 }
 async function seqPoll() {
   try {
@@ -301,10 +478,10 @@ function drawBody(kp) {
     line(side + "_wrist", side + "_hand", 5, acc);
   }
   const [hx, hy] = P(kp.head); g.fillStyle = ink; g.beginPath(); g.arc(hx, hy - 10, 16, 0, 7); g.fill();
-  // depth hint: forward reach of each hand
-  g.fillStyle = css("--muted"); g.font = "12px system-ui";
-  g.fillText(`R hand fwd ${kp.right_hand[0].toFixed(2)} m`, 8, 16);
-  g.textAlign = "right"; g.fillText(`L hand fwd ${kp.left_hand[0].toFixed(2)} m`, c.width - 8, 16); g.textAlign = "left";
+  // depth hint: forward reach of each hand (the canvas is shown at about half size, so the text is drawn large)
+  g.fillStyle = css("--muted"); g.font = "22px system-ui";
+  g.fillText(`R hand fwd ${kp.right_hand[0].toFixed(2)} m`, 8, 24);
+  g.textAlign = "right"; g.fillText(`L hand fwd ${kp.left_hand[0].toFixed(2)} m`, c.width - 8, 24); g.textAlign = "left";
 }
 
 function pill(el, text, cls) { el.textContent = text; el.className = "pill" + (cls ? " " + cls : ""); }

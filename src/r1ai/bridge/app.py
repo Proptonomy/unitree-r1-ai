@@ -39,7 +39,8 @@ from ..sequence import validate as validate_sequence
 STATIC = Path(__file__).parent / "static"
 SEQUENCES = Path(__file__).resolve().parents[3] / "sequences"  # repo-root sequences/*.json
 STALE_WALK_S = 0.5
-# Checked turns: a pure turn is measured with the IMU yaw (one reading before, one taken after the turn has
+# Checked turns (opt in with "check": true; off by default because speed matters more than the angle):
+# a pure turn is measured with the IMU yaw (one reading before, one taken after the turn has
 # settled) and, when it missed by more than TURN_TOLERANCE_DEG, corrected once. Over Wi-Fi a reading arrives
 # about once a second, so a checked turn takes the turn time plus ~1-2.5 s. Turns are open loop otherwise
 # (±30 % measured), which the pilot, Look at and the MCP tools all suffer from.
@@ -84,7 +85,7 @@ class MoveReq(BaseModel):
     forward_m: float = 0.0
     left_m: float = 0.0
     turn_deg: float = 0.0
-    check: bool = True  # pure turns of TURN_CHECK_MIN_DEG or more: measure with the IMU and correct once; blocks until done
+    check: bool = False  # opt in: pure turns of TURN_CHECK_MIN_DEG or more are measured with the IMU and corrected once (slower)
 
 
 class NameReq(BaseModel):
@@ -463,13 +464,7 @@ def create_app(
             raise RuntimeError("no camera, so no pilot")
         return analyzer.pilot_step(goal, history)
 
-    def pilot_move(vals: Dict[str, float]) -> float:
-        if set(vals) == {"turn_deg"} and abs(vals["turn_deg"]) >= TURN_CHECK_MIN_DEG:
-            checked_turn(vals["turn_deg"])
-            return 0.0  # already finished and settled
-        return seq_move(vals)
-
-    pilot = PilotRunner(pilot_look, pilot_move, seq_stop, pilot_ready)
+    pilot = PilotRunner(pilot_look, seq_move, seq_stop, pilot_ready)
     jev = jev_looker if jev_looker is not None else (JevLooker(camera) if camera is not None else None)
 
     @app.post("/api/pilot", dependencies=[Depends(auth)])

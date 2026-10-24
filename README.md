@@ -25,7 +25,7 @@ Tested on our robot on 2026-10-24 (`--backend webrtc`):
 | Head camera, 1280x720 fisheye | Direct arm, waist or head control: the arm SDK is not on the AIR, and it has no waist or head motors. So no webcam mimic and no `look_direction` |
 | Walking forward and turning, by emulating the remote's joystick (sideways is sent the same way but not measured yet) | Unitree's velocity command (`SET_VELOCITY` is refused with code 127) |
 | Built-in arm gestures: `wave`, `face_wave`, `shake_hand`, `high_five`, `clap`, `hug`, `hands_up`, `right_hand_up` | Slow walking: forward has a dead zone, so the bridge never walks slower than about 0.4 m/s and shortens the time instead |
-| Robot state (mode, tilt, joint angles), about once a second | Precise turns: each turn of 10° or more is measured with the IMU and corrected once (sim: worst 4.7° off over 12 turns, was 23.5°); small turns are open loop, expect ±30% |
+| Robot state (mode, tilt, joint angles), about once a second | Precise turns: open loop, expect ±30%. Opt in per move with `"check": true` on `/api/move`: the turn is measured with the IMU and corrected once (sim: worst 4.7° off over 12 turns instead of 23.5°), at the cost of waiting for IMU readings |
 | Claude Code driving it through MCP, end to end | |
 
 ## Start the real robot (Wi-Fi, R1 AIR / PRO)

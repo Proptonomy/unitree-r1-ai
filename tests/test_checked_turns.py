@@ -24,22 +24,22 @@ def test_a_short_turn_is_corrected_to_what_was_asked():
     robot = UnderTurning()
     try:
         h0 = robot.heading
-        r = client(robot).post("/api/move", json={"turn_deg": 40}).json()
+        r = client(robot).post("/api/move", json={"turn_deg": 40, "check": True}).json()
         assert r["done"] and r["check"] == "corrected" and abs(r["corrected_deg"] - 12) < 3
         assert abs(math.degrees(robot.heading - h0) - 40) < 6  # 28 deg open loop
     finally:
         robot.close()
 
 
-def test_an_accurate_turn_is_left_alone_and_check_false_is_open_loop():
+def test_an_accurate_turn_is_left_alone_and_the_default_is_open_loop():
     robot = SimRobot()
     try:
         c = client(robot)
-        r = c.post("/api/move", json={"turn_deg": -30}).json()
+        r = c.post("/api/move", json={"turn_deg": -30, "check": True}).json()
         assert r["check"] == "ok" and "corrected_deg" not in r and abs(r["achieved_deg"] + 30) < 2
-        r = c.post("/api/move", json={"turn_deg": 30, "check": False}).json()
+        r = c.post("/api/move", json={"turn_deg": 30}).json()
         assert "check" not in r and not r.get("done")
-        r = c.post("/api/move", json={"turn_deg": 5}).json()  # below TURN_CHECK_MIN_DEG: open loop
+        r = c.post("/api/move", json={"turn_deg": 5, "check": True}).json()  # below TURN_CHECK_MIN_DEG: open loop
         assert "check" not in r
     finally:
         robot.close()
@@ -52,7 +52,7 @@ def test_a_huge_miss_is_reported_not_chased():
 
     robot = Stuck()
     try:
-        r = client(robot).post("/api/move", json={"turn_deg": 60}).json()
+        r = client(robot).post("/api/move", json={"turn_deg": 60, "check": True}).json()
         assert "not corrected" in r["check"] and "corrected_deg" not in r
     finally:
         robot.close()

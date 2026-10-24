@@ -190,6 +190,14 @@ uv run python scripts/autowalk.py --steps 12 --max-forward 2.0
 
 Every step's frame and decision is saved in `autowalk-runs/`. Run it only with the remote in hand and space around the robot.
 
+## 3D map
+
+`http://127.0.0.1:8765/map3d` shows what the robot has walked through, from a recorded session's keyframes: a rough
+live point cloud from monocular depth on the laptop (`uv sync --extra depth`), a metric one from MapAnything on a
+RunPod GPU (`uv run python scripts/recon_session.py ~/.r1ai/sessions/<session>`, about $0.05 a run), the path,
+landmarks and the keyframe cameras (click one to see its frame). Details, camera constants and measurements:
+[docs/recon3d.md](docs/recon3d.md).
+
 ## Simulator (no robot needed)
 
 ```bash

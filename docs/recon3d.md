@@ -1,0 +1,95 @@
+# 3D map from the robot's keyframes
+
+While the bridge records a session (viewer: Memory → Record, or `POST /api/memory/record {"on": true}`), it saves a
+keyframe about once a second with its dead-reckoned pose (`src/r1ai/memory.py`). Two ways turn those into 3D, both
+shown on **`http://127.0.0.1:8765/map3d`** (add `?token=...` when the bridge has a token, `&session=<name>` to open
+an older session):
+
+| | Live rough 3D (laptop) | Metric 3D (MapAnything on a GPU pod) |
+| --- | --- | --- |
+| Start | page button, `POST /api/recon/live {"on": true}`, or `uv run --extra depth python -m r1ai.recon.live <session> [--follow]` | page button (bridge started with `R1AI_ALLOW_RUNPOD=1`), or `uv run python scripts/recon_session.py <session>` |
+| Model | Depth Anything V2 **Small**, metric indoor (`depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf`) | MapAnything, `facebook/map-anything-apache` |
+| Licence | Apache-2.0 (the upstream `Depth-Anything-V2-Metric-Hypersim-Small` checkpoint is tagged Apache-2.0; the `-hf` copy carries no tag). Base/Large are CC-BY-NC and not used | Apache-2.0 (the default `facebook/map-anything` is CC-BY-NC; not used) |
+| Poses | dead reckoning (drifts 10-30 %) | MapAnything's own, then aligned to dead reckoning (similarity) |
+| Scale | from the floor: camera 1.05 m above it | MapAnything's metric scale, rescaled to the map frame |
+| Speed (measured) | ~85-100 ms per keyframe on an M1 Max (MPS): rectify 20, depth 40-60, points 20; model load 8-25 s | 3.5-7 min pod lifetime per run (pod start 0.5-4 min, install 2 min, model load 30 s, inference 3-5 s for 11-22 views) |
+| Cost | free | $0.035-0.07 per run on an RTX A6000 or A40 ($0.59/h secure; community is cheaper when available) |
+| Quality | rough: walls within ~10-20 % at 2-5 m in the simulator, smeared where dead reckoning and depth disagree | sharp geometry; alignment residual 9 cm / 6.1 deg on the real lobby walk; fails on the simulator's flat-shaded room |
+
+Both write into the session folder (`~/.r1ai/sessions/<session>/`): `live/chunks/*.bin` + `live/status.json`, and
+`recon/points.ply` (map frame, at most 1.5 M points) + `recon/cameras.json` + `recon/meta.json` (+ `recon/raw/` with
+the pod's output, `recon/pod.log`, `recon/status.json`).
+
+## The camera model (estimates, not a calibration)
+
+- **R1 AIR head camera**: equidistant fisheye, r = f·θ, 146° across the full image width, principal point at the
+  image centre: f = (W/2)/radians(73) = 502 px at 1280×720 (314 px at 800×450). Mounted 1.05 m above the floor,
+  pitched 20° down (URDF `camera_joint`). With these constants, door frames and window mullions come out straight
+  after rectification and the floor/wall line sits where 20° of pitch puts it.
+- **Simulator**: the default `r1air` profile renders this same fisheye (1280×720), so its sessions use the fisheye
+  model (live floor fit on an r1air walk: scale 0.43, 97 % inliers, like the real robot's 0.36-0.42). The old `ideal`
+  profile is a level pinhole, 100° wide, principal point shifted up by f·tan(20°) (its shear pitch).
+- Both are rectified to the same virtual camera: a centred pinhole, 518×336 px, 110° wide (f = 181.4 px), pitched
+  20° down. 518×336 is one of MapAnything's own input sizes, so it neither crops nor rescales and the intrinsics we
+  give it are exact. The fisheye rim beyond 110° (and the lens housing on the left edge) is dropped.
+
+`session.json` in the session says which backend and simulator profile recorded it; without it, 16:10 frames are taken to be the pinhole simulator.
+
+## Live layer, step by step (`src/r1ai/recon/live.py`)
+
+1. Rectify (above). 2. Depth Anything V2 Small, metric indoor. Its metres assume a normal field of view, so on our
+110° view it overestimates depth by about 2.6× (the measured floor scale is 0.36-0.42 on every real keyframe,
+inliers 94-100 %). 3. Floor-anchored scale: every floor pixel's true depth follows from the camera height and pitch;
+the median ratio over the lower 40 % of the image (rays that meet the floor within 4 m) rescales the prediction.
+4. Drop flying pixels at depth jumps, points beyond 6 m and above 3 m; back-project; move into the map frame with the
+keyframe's pose; keep only points in 5 cm voxels nobody filled before. 5. Append as a chunk; the page polls
+`/api/recon/live/points?since=<last chunk>`.
+
+It runs as its own process at `nice 10`, never in the bridge: with the worker busy on 220 keyframes the bridge's
+`/api/state` latency stayed at median 2.1 ms, p95 3.1 ms (idle: 2.2 / 2.9 ms).
+
+Measured in the simulator (exact poses there): the coloured pillars land 0.3 m (at ~2 m) to 0.9 m (at ~5 m) short of
+their true position, the side walls at y = -2.87 / +2.95 m (true ±3). On the real lobby walk the window wall moves
+1.1 m closer over a walk that dead reckoning calls 1.8 m and MapAnything 1.6 m, so successive frames smear.
+
+## Metric layer (`scripts/recon_session.py`, `scripts/pod/`, `src/r1ai/recon/metric.py`, `align.py`)
+
+1. Pick at most `--max-views` keyframes (default 200; capped by GPU memory with the team's limits: ~220 on 48 GB) and
+   rectify them. 2. `runpod create` (RTX A6000 → A40 → RTX A5000; community first, secure if none), image
+   `runpod/pytorch:1.1.0-cu1281-torch291-ubuntu2404` (the team's MapAnything setup), our public key in `PUBLIC_KEY`.
+3. Install MapAnything (pinned torch 2.9.1 / numpy < 2) and run `mapanything_views.py` with our intrinsics; it checks
+   that `depth_z` through K and `camera_poses` lands on `pts3d` (OpenCV cam-to-world; 0.6 % on the lobby run).
+4. Download `raw.npz` + `points.ply`, **remove the pod** (always, also on failure or SIGTERM; `--keep-pod` and
+   `--pod <id>` for iterating), then align and write `recon/`.
+
+**Alignment**: Umeyama on the camera centres alone is degenerate for straight walks and turns on the spot (the roll
+about the walking line is free, so the floor tilts). Each camera adds two more points, 0.5 m along its optical axis
+and along its up axis, and the similarity is fitted to all of them (`align.align_cameras`; tests cover the collinear
+case). A walk with no translation keeps MapAnything's metric scale. `--no-scale` keeps it always; `--align-only`
+redoes the alignment from `recon/raw/` without a pod. In `meta.json`, `alignment.scale` > 1 means dead reckoning
+walked further than MapAnything saw.
+
+Runs so far:
+
+| session | views | pod | setup | inference | pod lifetime | cost | alignment |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| autowalk 2026-10-24 17:18 (real lobby, 800×450 frames) | 11 | A6000 secure | 106 s | 2.7 s | 277 s | $0.045 | 10/11 cameras: scale 1.16, 9 cm, 6.1° |
+| same autowalk, started from the bridge (`POST /api/recon/run`); no A6000 free, fell back to an A40 | 11 | A40 secure | 115 s | 51 s incl. model load | 402 s | $0.066 | same result: 10/11, scale 1.16, 9 cm, 6.1° |
+| simulator walk 2026-10-24 18:40 (exact poses) | 22 | A6000 secure | 126 s | 5.2 s | 217 s | $0.035 | 22/22: scale 0.79, 65 cm, 18° — MapAnything fails on the flat-shaded raycast room |
+
+## Endpoints
+
+`GET /map3d`, `GET /api/recon/sessions`, `GET /api/recon/session?name=`, `GET /api/recon/frame?name=&file=`,
+`GET /api/recon/points.ply?name=`, `GET /api/recon/live/points?name=&since=`, `POST /api/recon/live {name?, on, model?}`,
+`POST /api/recon/run {name}` (403 unless `R1AI_ALLOW_RUNPOD=1`: it rents a GPU), `GET /api/recon/run?name=`.
+
+## Test data
+
+`scripts/session_from_autowalk.py autowalk-runs/<stamp> ~/.r1ai/sessions/autowalk-<stamp>` turns an autowalk run into a
+session (each `stepNN.jpg` is taken before step NN's move).
+
+## Not done yet
+
+- SAM 3 labels on the keyframes (the team's vocabulary approach) → landmarks in 3D.
+- The page loads three.js from cdnjs/jsDelivr, so it needs internet on the laptop.
+- The live layer doesn't correct poses (no ICP against the cloud); the fisheye constants are not calibrated.

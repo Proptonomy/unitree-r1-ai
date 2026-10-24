@@ -60,9 +60,10 @@ class Session:
             return {}
 
     def camera(self, first_frame: Optional[Path] = None) -> CameraModel:
-        """The head camera: the simulator's pinhole for sim sessions, the R1 fisheye otherwise.
+        """The head camera: the R1 fisheye, except for the old pinhole simulator (profile "ideal", 640 x 400 frames).
 
-        Without session.json a 16:10 frame (the simulator renders 640 x 400) is taken to be the simulator."""
+        The default simulator profile "r1air" renders the robot's own fisheye, so it gets the fisheye model too.
+        Without session.json a 16:10 frame is taken to be the pinhole simulator."""
         if first_frame is None:
             kfs = self.keyframes()
             first_frame = self.path / kfs[0]["file"] if kfs else None
@@ -70,8 +71,10 @@ class Session:
         if first_frame is not None and first_frame.exists():
             with Image.open(first_frame) as im:
                 w, h = im.size
-        backend = self.info().get("backend")
-        if backend == "sim" or (backend is None and abs(w / h - 1.6) < 0.02):
+        info = self.info()
+        backend, profile = info.get("backend"), info.get("profile")
+        pinhole_sim = backend == "sim" and profile in (None, "ideal")
+        if abs(w / h - 1.6) < 0.02 and (pinhole_sim or backend is None):
             return sim_pinhole(w, h)
         return r1_fisheye(w, h)
 

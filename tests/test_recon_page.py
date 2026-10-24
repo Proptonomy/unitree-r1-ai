@@ -108,7 +108,12 @@ def test_session_reading_and_camera_choice(tmp_path):
     assert s.landmarks()[0]["label"] == "door"
     sim = make_session(tmp_path, "simrun", n=2, size=(1280, 800), backend=None)
     assert sim.camera().kind == "pinhole" and sim.camera().cy < 400  # 16:10 without session.json: the simulator
-    names = [x["name"] for x in list_sessions(tmp_path)]
+    r1air = make_session(tmp_path, "r1airsim", n=2, size=(1280, 720), backend="sim")
+    (r1air.path / "session.json").write_text(json.dumps({"backend": "sim", "profile": "r1air"}))
+    assert r1air.camera().kind == "equidistant"  # the r1air simulator renders the robot's fisheye
+    ideal = make_session(tmp_path, "idealsim", n=2, size=(1280, 800), backend="sim")
+    assert ideal.camera().kind == "pinhole"
+    names = [x["name"] for x in list_sessions(tmp_path) if x["name"] in ("20261024-120000", "simrun")]
     assert set(names) == {"20261024-120000", "simrun"}
     for bad in ("..", "../x", "a/b", ""):
         with pytest.raises((ValueError, FileNotFoundError)):

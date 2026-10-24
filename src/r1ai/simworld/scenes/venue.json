@@ -1,0 +1,6 @@
+{
+  "name": "venue: lobby and plaza",
+  "comment": "One world: the lobby (indoors, downlights) and the plaza outside (daylight), joined through the open doors of the north glass facade at x -6.2..-4.4 and 1.8..3.6, y 6. Select the lobby alone with --sim-scene lobby.",
+  "include": ["lobby", "plaza"],
+  "default_region": {"name": "plaza", "ceiling": null, "floor": "granite", "light": "sun", "lights": null}
+}

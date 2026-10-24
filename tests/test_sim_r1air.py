@@ -194,13 +194,69 @@ def test_bumps_into_people_and_furniture():
 
 def test_people_walk_and_world_has_them():
     s, c = sim()
+    walkers = {p.id for p in s.scene.people if len(p.path) > 1}
     w0 = {p["id"]: p["pos"] for p in s.world()["people"]}
     run(s, c, 5.0)
     w = s.world()
     moved = [p["id"] for p in w["people"] if p["pos"] != w0[p["id"]]]
-    assert set(moved) <= {"w1", "w2", "w3"} and len(moved) >= 2
-    assert {"room", "pillars", "door", "walls", "boxes", "people"} <= set(w)
-    assert w["room"][1] - w["room"][0] >= 20
+    assert set(moved) <= walkers and len(moved) >= 3
+    assert {"room", "pillars", "door", "walls", "boxes", "people", "animals", "regions"} <= set(w)
+    assert w["room"][1] - w["room"][0] >= 40 and w["room"][3] - w["room"][2] >= 30  # lobby + plaza
+    dog = w["animals"][0]
+    assert dog["kind"] == "dog" and dog["holder"] in w0 and dog["radius"] > 0.1
+
+
+def _empty_venue():
+    v = sc.load()
+    v.people, v.animals = [], []
+    return v
+
+
+def test_walk_out_through_the_open_door_and_exposure_adapts():
+    s, c = sim(scene=_empty_venue(), start=(2.7, 4.6, math.radians(90)))  # inside, facing an open door
+    run(s, c, 1.0)
+    gains = []
+    for _ in range(8):
+        move(s, c, forward=0.3, settle=0.3)
+        c.t += 0.07
+        s.video_frame()
+        gains.append(s._sensor.gain)
+    assert not s.bumped and s.y > 6.6  # through the doorway, onto the plaza
+    for _ in range(15):  # stand outside: the camera settles on daylight
+        c.t += 0.07
+        s.video_frame()
+    assert s._sensor.gain < 0.7 * gains[0]
+    s2, c2 = sim(scene=_empty_venue(), start=(5.0, 4.6, math.radians(90)))  # facing the glass beside the door
+    for _ in range(4):
+        move(s2, c2, forward=0.3, settle=0.3)
+    assert s2.bumped and s2.y < 6.0  # glass stops the robot
+
+
+def test_dog_comes_to_the_robot_and_blocks_it():
+    v = sc.load()
+    v.people = [p for p in v.people if p.id == "w_dog"]
+    s, c = sim(scene=v, start=(5.0, 13.0, math.radians(-90)))  # on the plaza, near the dog walker's path
+    dmin = 9.0
+    for _ in range(600):  # 12 s
+        run(s, c, 0.02)
+        d = s.world()["animals"][0]
+        dmin = min(dmin, math.hypot(d["pos"][0] - s.x, d["pos"][1] - s.y))
+    assert 0.5 <= dmin < 1.0  # it came to sniff, and stopped short
+    d = s.world()["animals"][0]
+    head = math.atan2(d["pos"][1] - s.y, d["pos"][0] - s.x)
+    s.heading = head
+    for _ in range(3):
+        move(s, c, forward=0.3, settle=0.3)
+    assert s.bumped  # the robot can't walk through it
+
+
+def test_lobby_alone_is_still_selectable():
+    lob = sc.load("lobby")
+    assert lob.bounds == (-10.0, 22.0, -6.0, 6.0) and not lob.animals
+    assert all(w.mat != "clear_glass" for w in lob.walls)  # closed facade with a painted outside
+    s, c = sim(scene=lob)
+    run(s, c, 0.5)
+    assert s.video_frame().shape == (720, 1280, 3)
 
 
 def test_camera_frame_like_the_robot():
@@ -236,7 +292,7 @@ def test_make_sim_profiles():
 
 
 def test_scene_json_round_trip():
-    sc0 = sc.load()
+    sc0 = sc.load("lobby")
     assert len(sc0.walls) > 20 and any(w.mat == "glass" for w in sc0.walls)
     assert any(s.front.startswith("banner") for s in sc0.solids)
     tiny = sc.load({"bounds": [0, 4, 0, 4], "walls": [{"from": [0, 0], "to": [4, 0]}, {"from": [4, 0], "to": [4, 4]},

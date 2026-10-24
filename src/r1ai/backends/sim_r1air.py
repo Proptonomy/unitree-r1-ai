@@ -109,6 +109,23 @@ class _Walker:
     pause_until: float = 0.0
 
 
+@dataclass
+class _Dog:
+    a: sc.Animal
+    owner: _Walker
+    x: float
+    y: float
+    facing: float
+    engaged_s: float = 0.0  # how long it has been busy with the robot (it loses interest after a while)
+
+
+DOG_RADIUS = 0.22
+DOG_SPEED = 1.0  # m/s
+DOG_STOP_M = 0.6  # centre to centre: how close a curious dog comes to the robot
+DOG_CURIOUS_M = 3.5  # it notices the robot within this distance of its holder
+DOG_INTEREST_S = 12.0
+
+
 class R1AirSim(Backend):
     name = "sim"
     profile_name = "r1air"
@@ -147,6 +164,10 @@ class R1AirSim(Backend):
         self._imu_bias = 0.0
         self._gesture: Optional[Tuple[str, float, float]] = None  # name, t0, duration
         self._walkers = [_Walker(p, p.pos[0], p.pos[1], p.facing) for p in self.scene.people]
+        by_id = {w.p.id: w for w in self._walkers}
+        self._dogs = [_Dog(a, by_id[a.holder], by_id[a.holder].x + 0.9 * math.cos(by_id[a.holder].facing),
+                           by_id[a.holder].y + 0.9 * math.sin(by_id[a.holder].facing), by_id[a.holder].facing)
+                      for a in self.scene.animals if a.holder in by_id]
         self._hist: Deque[Tuple[float, float, float, float, float, float, float]] = collections.deque(maxlen=250)
         self._snap: Dict[str, Any] = {}
         self._snap_t = -1e9
@@ -205,7 +226,8 @@ class R1AirSim(Backend):
             nx = self.x + (c * vx - s * vy) * dt
             ny = self.y + (s * vx + c * vy) * dt
             self.heading = (self.heading + wz_eff * dt + math.pi) % (2 * math.pi) - math.pi
-            if (vx or vy) and sc.collides(self.scene, nx, ny, ROBOT_RADIUS, [(w.x, w.y) for w in self._walkers]):
+            if (vx or vy) and sc.collides(self.scene, nx, ny, ROBOT_RADIUS, [(w.x, w.y) for w in self._walkers],
+                                          animals_xy=[(g.x, g.y, DOG_RADIUS) for g in self._dogs]):
                 self.bumped = True
                 self.v[0] = self.v[1] = 0.0
             else:
@@ -255,6 +277,40 @@ class R1AirSim(Backend):
             if math.hypot(nx - self.x, ny - self.y) < 0.8 and math.hypot(nx - self.x, ny - self.y) < math.hypot(w.x - self.x, w.y - self.y):
                 continue  # people don't walk into the robot: they wait until it moves
             w.x, w.y = nx, ny
+        for g in self._dogs:
+            self._move_dog(g, dt, now)
+
+    def _move_dog(self, g: _Dog, dt: float, now: float) -> None:
+        """A small dog on a leash: trots ahead of its holder; when the robot is near, it goes to sniff it
+        (stopping short of it) and the holder waits, until it loses interest."""
+        o = g.owner
+        to_robot = math.hypot(self.x - o.x, self.y - o.y)
+        if to_robot > DOG_CURIOUS_M + 1.5:
+            g.engaged_s = 0.0
+        curious = to_robot < DOG_CURIOUS_M and g.engaged_s < DOG_INTEREST_S
+        if curious:
+            rx, ry = g.x - self.x, g.y - self.y
+            rn = math.hypot(rx, ry) or 1.0
+            tx, ty = self.x + rx / rn * DOG_STOP_M, self.y + ry / rn * DOG_STOP_M
+            g.engaged_s += dt
+            o.pause_until = max(o.pause_until, now + 0.5)  # the holder stops while the dog is busy
+        else:
+            tx, ty = o.x + 0.9 * math.cos(o.facing), o.y + 0.9 * math.sin(o.facing)
+        lx, ly = tx - o.x, ty - o.y  # the leash is only so long
+        ln = math.hypot(lx, ly)
+        if ln > g.a.leash:
+            tx, ty = o.x + lx / ln * g.a.leash, o.y + ly / ln * g.a.leash
+        dx, dy = tx - g.x, ty - g.y
+        d = math.hypot(dx, dy)
+        if d < 0.05:
+            if curious:
+                g.facing = math.atan2(self.y - g.y, self.x - g.x)
+            return
+        step = min(d, DOG_SPEED * dt)
+        nx, ny = g.x + dx / d * step, g.y + dy / d * step
+        if math.hypot(nx - self.x, ny - self.y) < DOG_STOP_M - 0.05 and math.hypot(nx - self.x, ny - self.y) < math.hypot(g.x - self.x, g.y - self.y):
+            return  # never into the robot by itself; the robot can still walk into the dog
+        g.x, g.y, g.facing = nx, ny, math.atan2(dy, dx)
 
     def _record(self, now: float) -> None:
         pr = self.profile
@@ -399,6 +455,16 @@ class R1AirSim(Backend):
                 return e[1:]
         return h[0][1:]
 
+    def animal_views(self) -> List[rd.AnimalView]:
+        with self._lock:
+            out = []
+            for g in self._dogs:
+                o = g.owner
+                hx, hy = g.x - o.x, g.y - o.y
+                hn = math.hypot(hx, hy) or 1.0
+                out.append(rd.AnimalView(g.a.look, g.x, g.y, g.facing, g.a.height, (o.x + 0.3 * hx / hn, o.y + 0.3 * hy / hn)))
+            return out
+
     def people_views(self) -> List[rd.PersonView]:
         with self._lock:
             return [rd.PersonView(w.p.look, w.x, w.y, w.facing, w.p.height) for w in self._walkers]
@@ -445,9 +511,10 @@ class R1AirSim(Backend):
             with self._lock:
                 x, y, hd, wz, bob, sway = self._pose_at(now - lag)
             persons = self.people_views()
+            animals = self.animal_views()
             r = self._renderer
             t0 = time.monotonic()
-            P, _ = r.panorama(x, y, hd + sway, persons)
+            P, _ = r.panorama(x, y, hd + sway, persons, animals)
             P = rd.motion_blur_columns(P, abs(wz) * (1.0 / 25.0) * r.ppr)  # ~1/25 s exposure indoors
             img = r.to_fisheye(P, d_row=-bob * r.ppr)
             self._frame = self._sensor.develop(img)  # type: ignore[union-attr]
@@ -467,4 +534,6 @@ class R1AirSim(Backend):
         with self._lock:
             w["people"] = [{"id": k.p.id, "pos": [round(k.x, 2), round(k.y, 2)], "facing_deg": round(math.degrees(k.facing)),
                             "walking": len(k.p.path) > 1} for k in self._walkers]
+            w["animals"] = [{"id": g.a.id, "kind": g.a.kind, "pos": [round(g.x, 2), round(g.y, 2)], "facing_deg": round(math.degrees(g.facing)),
+                             "radius": DOG_RADIUS, "holder": g.a.holder, "leash_m": g.a.leash} for g in self._dogs]
         return w

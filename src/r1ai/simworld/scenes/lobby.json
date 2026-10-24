@@ -4,17 +4,22 @@
   "bounds": [-10.0, 22.0, -6.0, 6.0],
   "ceiling_h": 3.6,
   "light_spacing": [2.4, 2.4],
+  "regions": [
+    {"name": "lobby", "rect": [-10.0, 10.0, -6.0, 6.0], "ceiling": 3.6, "floor": "marble", "light": "indoor", "lights": [2.4, 2.4]},
+    {"name": "corridor", "rect": [10.0, 22.0, -1.5, 1.5], "ceiling": 3.6, "floor": "marble", "light": "indoor", "lights": [2.4, 2.4]}
+  ],
+  "default_region": {"name": "indoors", "ceiling": 3.6, "floor": "marble", "light": "indoor", "lights": [2.4, 2.4]},
   "robot_start": {"x": -8.0, "y": 0.0, "heading_deg": 0.0},
   "walls": [
-    {"name": "facade", "from": [-10.0, 6.0], "to": [10.0, 6.0],
+    {"name": "facade", "from": [-10.0, 6.0], "to": [10.0, 6.0], "z": [0.0, 14.0],
      "pattern": [["glass", 1.5], ["glass", 1.5], ["curtain", 0.8], ["glass_door", 1.8], ["curtain", 0.8], ["wood_wall", 1.6]]},
-    {"from": [10.0, 6.0], "to": [10.0, 1.5], "mat": "wood_wall"},
-    {"name": "corridor north", "from": [10.0, 1.5], "to": [22.0, 1.5], "pattern": [["wood_wall", 3.2], ["dark_door", 1.6]]},
-    {"name": "corridor end", "from": [22.0, 1.5], "to": [22.0, -1.5], "pattern": [["glass", 1.5]]},
-    {"name": "corridor south", "from": [22.0, -1.5], "to": [10.0, -1.5], "pattern": [["stone_wall", 2.6], ["dark_door", 1.6]]},
-    {"from": [10.0, -1.5], "to": [10.0, -6.0], "mat": "wood_wall"},
-    {"name": "south wall", "from": [10.0, -6.0], "to": [-10.0, -6.0], "pattern": [["wood_wall", 4.2], ["dark_door", 1.8]]},
-    {"name": "west wall", "from": [-10.0, -6.0], "to": [-10.0, 6.0],
+    {"from": [10.0, 6.0], "to": [10.0, 1.5], "z": [0.0, 14.0], "mat": "wood_wall"},
+    {"name": "corridor north", "from": [10.0, 1.5], "to": [22.0, 1.5], "z": [0.0, 14.0], "pattern": [["wood_wall", 3.2], ["dark_door", 1.6]]},
+    {"name": "corridor end", "from": [22.0, 1.5], "to": [22.0, -1.5], "z": [0.0, 14.0], "pattern": [["glass", 1.5]]},
+    {"name": "corridor south", "from": [22.0, -1.5], "to": [10.0, -1.5], "z": [0.0, 14.0], "pattern": [["stone_wall", 2.6], ["dark_door", 1.6]]},
+    {"from": [10.0, -1.5], "to": [10.0, -6.0], "z": [0.0, 14.0], "mat": "wood_wall"},
+    {"name": "south wall", "from": [10.0, -6.0], "to": [-10.0, -6.0], "z": [0.0, 14.0], "pattern": [["wood_wall", 4.2], ["dark_door", 1.8]]},
+    {"name": "west wall", "from": [-10.0, -6.0], "to": [-10.0, 6.0], "z": [0.0, 14.0],
      "pattern": [["wood_wall", 2.4], ["dark_door", 1.8], ["wood_wall", 2.6], ["glass", 1.4], ["glass", 1.4], ["wood_wall", 2.4]]}
   ],
   "objects": [

@@ -60,6 +60,31 @@ LOOKS: Dict[str, Dict[str, object]] = {
     "p12": {"desc": "woman in her 20s with long red hair, mustard yellow sweater, black skirt, black boots, walking",
             "skin": (0.93, 0.8, 0.72), "hair": (0.55, 0.22, 0.1), "style": "long", "top": (0.8, 0.6, 0.15), "kind": "shirt",
             "shirt": (0.8, 0.6, 0.15), "bottom": (0.07, 0.07, 0.08), "shoes": (0.07, 0.07, 0.07), "h": 1.69, "skirt": True},
+    # outdoors (the plaza): casual, for terraces and passers-by
+    "o01": {"desc": "man in his 30s with short dark hair, light blue denim jacket over a grey t-shirt, black jeans, white sneakers",
+            "skin": (0.8, 0.62, 0.5), "hair": (0.1, 0.08, 0.06), "style": "short", "top": (0.45, 0.58, 0.75), "kind": "blazer",
+            "shirt": (0.6, 0.6, 0.6), "bottom": (0.08, 0.08, 0.09), "shoes": (0.95, 0.95, 0.95), "h": 1.8},
+    "o02": {"desc": "woman in her 40s with brown hair in a ponytail, olive green parka, dark blue jeans, brown ankle boots, crossbody bag",
+            "skin": (0.86, 0.7, 0.58), "hair": (0.3, 0.2, 0.12), "style": "long", "top": (0.33, 0.36, 0.2), "kind": "blazer",
+            "shirt": (0.33, 0.36, 0.2), "bottom": (0.15, 0.2, 0.32), "shoes": (0.35, 0.22, 0.12), "h": 1.67},
+    "o03": {"desc": "young man with short black hair, plain white t-shirt, navy knee-length shorts, white sneakers, holding a phone",
+            "skin": (0.55, 0.38, 0.27), "hair": (0.04, 0.03, 0.03), "style": "short", "top": (0.95, 0.95, 0.95), "kind": "shirt",
+            "shirt": (0.95, 0.95, 0.95), "bottom": (0.12, 0.15, 0.3), "shoes": (0.95, 0.95, 0.95), "h": 1.77},
+    "o04": {"desc": "woman in her 20s with long black hair, black leather jacket, white top, wide beige trousers, white sneakers",
+            "skin": (0.9, 0.74, 0.62), "hair": (0.05, 0.04, 0.04), "style": "long", "top": (0.06, 0.06, 0.07), "kind": "blazer",
+            "shirt": (0.95, 0.95, 0.95), "bottom": (0.78, 0.7, 0.56), "shoes": (0.95, 0.95, 0.95), "h": 1.65},
+    "o05": {"desc": "man in his 50s with grey hair and glasses, beige knit cardigan, white shirt, grey trousers, brown loafers",
+            "skin": (0.84, 0.66, 0.55), "hair": (0.6, 0.6, 0.6), "style": "short", "top": (0.75, 0.66, 0.5), "kind": "blazer",
+            "shirt": (0.95, 0.95, 0.95), "bottom": (0.45, 0.46, 0.48), "shoes": (0.35, 0.22, 0.12), "h": 1.76},
+    "o06": {"desc": "woman in her 60s with short grey hair, long red wool coat, black trousers, black shoes, right hand held a little forward as if holding a leash",
+            "skin": (0.9, 0.75, 0.66), "hair": (0.7, 0.7, 0.7), "style": "bob", "top": (0.6, 0.1, 0.1), "kind": "blazer",
+            "shirt": (0.6, 0.1, 0.1), "bottom": (0.06, 0.06, 0.07), "shoes": (0.05, 0.05, 0.05), "h": 1.63},
+}
+
+# Animals: drawn the same way (billboards); `h` is the height to the top of the head, `l` nose to tail.
+ANIMALS: Dict[str, Dict[str, object]] = {
+    "dog1": {"desc": "small white curly-haired dog, a bichon frise and poodle mix with a fluffy coat and a thin black collar",
+             "coat": (0.93, 0.92, 0.88), "h": 0.42, "l": 0.55},
 }
 
 
@@ -88,6 +113,8 @@ def _to_sprite(im: Image.Image, height_m: float) -> Sprite:
 
 @functools.lru_cache(maxsize=None)
 def sprite(look: str, view: str) -> Sprite:
+    if look in ANIMALS:
+        return animal_sprite(look, view)
     info = LOOKS.get(look, LOOKS["p01"])
     h = float(info["h"])  # type: ignore[arg-type]
     p = CACHE / ("%s_%s.png" % (look, view))
@@ -209,3 +236,45 @@ def draw_person(info: Dict[str, object], view: str = "front", px_per_m: float = 
     a[..., :3] *= shade[None, :, None] * vert[:, None, None]
     out = Image.fromarray(np.clip(a, 0, 255).astype(np.uint8), "RGBA").filter(ImageFilter.GaussianBlur(0.7))
     return out
+
+
+def animal_sprite(look: str, view: str) -> Sprite:
+    info = ANIMALS[look]
+    h = float(info["h"])  # type: ignore[arg-type]
+    p = CACHE / ("%s_%s.png" % (look, view))
+    if p.exists():
+        return _to_sprite(Image.open(p), h)
+    return _to_sprite(draw_dog(info, view), h)
+
+
+def draw_dog(info: Dict[str, object], view: str = "side", px_per_m: float = 600.0) -> Image.Image:
+    """A small fluffy dog: body, head, ears, legs and tail made of soft lumps, white coat, dark eyes and nose."""
+    hm, lm = float(info["h"]), float(info["l"])  # type: ignore[arg-type]
+    H = int(hm * px_per_m)
+    W = int((lm if view == "side" else 0.3) * px_per_m) + 10
+    im = Image.new("RGBA", (W, H), (0, 0, 0, 0))
+    d = ImageDraw.Draw(im)
+    coat = _c(info["coat"])
+    shade = _c(info["coat"], 0.85)
+    if view == "side":  # facing image-left
+        d.ellipse([W * 0.22, H * 0.32, W * 0.92, H * 0.72], fill=coat)  # body
+        for lx in (0.3, 0.42, 0.7, 0.82):
+            d.rounded_rectangle([W * lx - 9, H * 0.6, W * lx + 9, H - 2], radius=8, fill=shade)
+        d.ellipse([W * 0.82, H * 0.22, W * 0.99, H * 0.45], fill=coat)  # tail
+        d.ellipse([W * 0.02, H * 0.02, W * 0.36, H * 0.44], fill=coat)  # head
+        d.ellipse([W * 0.18, H * 0.1, W * 0.34, H * 0.5], fill=shade)  # ear
+        d.ellipse([W * 0.06, H * 0.18, W * 0.1, H * 0.23], fill=(20, 15, 12, 255))
+        d.ellipse([W * 0.0, H * 0.27, W * 0.05, H * 0.32], fill=(20, 15, 12, 255))
+    else:
+        cx = W / 2
+        d.ellipse([cx - W * 0.42, H * 0.35, cx + W * 0.42, H * 0.8], fill=coat)
+        for lx in (-0.22, 0.22):
+            d.rounded_rectangle([cx + W * lx - 10, H * 0.62, cx + W * lx + 10, H - 2], radius=8, fill=shade)
+        d.ellipse([cx - W * 0.36, H * 0.0, cx + W * 0.36, H * 0.48], fill=coat)
+        for ex in (-1, 1):
+            d.ellipse([cx + ex * W * 0.32 - 14, H * 0.12, cx + ex * W * 0.32 + 14, H * 0.5], fill=shade)
+        if view == "front":
+            for ex in (-1, 1):
+                d.ellipse([cx + ex * W * 0.12 - 5, H * 0.2, cx + ex * W * 0.12 + 5, H * 0.26], fill=(20, 15, 12, 255))
+            d.ellipse([cx - 7, H * 0.3, cx + 7, H * 0.36], fill=(20, 15, 12, 255))
+    return im.filter(ImageFilter.GaussianBlur(1.2))

@@ -5,7 +5,7 @@
     uv run python scripts/sim_people.py --looks p01 p02 --views front
     uv run python scripts/sim_people.py --key-only      # re-key the raw images already downloaded
 
-Each look in r1ai/simworld/people.py LOOKS is generated per view (front, back, side) on a plain green
+Each look in r1ai/simworld/people.py LOOKS (and each animal in ANIMALS) is generated per view (front, back, side) on a plain green
 backdrop, then keyed to RGBA, cropped from head to soles and saved as
 ~/.cache/r1ai/sim-assets/people/<look>_<view>.png (R1AI_SIM_ASSETS overrides the root). The raw image
 and its prompt stay next to it under raw/. Nothing here goes into git.
@@ -29,7 +29,7 @@ import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from r1ai.simworld.people import CACHE, LOOKS, VIEWS  # noqa: E402
+from r1ai.simworld.people import ANIMALS, CACHE, LOOKS, VIEWS  # noqa: E402
 
 MODEL = os.environ.get("R1AI_IMAGE_MODEL", "gemini-2.5-flash-image")
 COST_PER_IMAGE = 0.039  # USD, 1290 output tokens at $30 per million (Vertex list price, 2026-10)
@@ -41,7 +41,20 @@ VIEW_TEXT = {
 SPRITE_H = 720  # px, head to sole
 
 
+ANIMAL_VIEW = {
+    "front": "standing on all four legs facing the camera",
+    "back": "standing on all four legs seen from directly behind, facing away from the camera",
+    "side": "standing on all four legs seen exactly from the side, facing to the left of the frame",
+}
+
+
 def prompt(look: str, view: str) -> str:
+    if look in ANIMALS:
+        return (
+            "Generate a photograph of a %s, %s. The whole dog from ears to paws and tail is visible with space around it. "
+            "Studio shot on a plain, evenly lit, uniform pure green chroma-key background, no floor visible, no shadow on the "
+            "background, sharp focus, photorealistic, 50mm lens." % (ANIMALS[look]["desc"], ANIMAL_VIEW[view])
+        )
     return (
         "Generate a photograph of a full-body %s, %s, at a business conference. The whole body from the top of the head "
         "to the shoes is visible with space around it, arms relaxed, natural pose. Studio shot on a plain, evenly lit, "
@@ -67,7 +80,7 @@ def generate(c, look: str, view: str, raw_dir: Path) -> Path:
     p = prompt(look, view)
     r = c.models.generate_content(
         model=MODEL, contents=p,
-        config=types.GenerateContentConfig(response_modalities=["IMAGE"], image_config=types.ImageConfig(aspect_ratio="9:16")),
+        config=types.GenerateContentConfig(response_modalities=["IMAGE"], image_config=types.ImageConfig(aspect_ratio="4:3" if look in ANIMALS else "9:16")),
     )
     for part in r.candidates[0].content.parts:
         if part.inline_data:
@@ -107,7 +120,7 @@ def key(raw: Path, dst: Path) -> None:
 
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--looks", nargs="*", default=sorted(LOOKS))
+    ap.add_argument("--looks", nargs="*", default=sorted(LOOKS) + sorted(ANIMALS))
     ap.add_argument("--views", nargs="*", default=list(VIEWS))
     ap.add_argument("--key-only", action="store_true")
     ap.add_argument("--jobs", type=int, default=4)

@@ -7,7 +7,10 @@ RGB floats in 0..1 (emissive surfaces like the outside go above 1 and are tone-m
 from __future__ import annotations
 
 import functools
-from typing import List
+import json
+import os
+from pathlib import Path
+from typing import Dict, List, Tuple
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter
@@ -202,3 +205,179 @@ def banner(seed: int, w_px: int = 170, h_px: int = 384) -> np.ndarray:
     d.rectangle([0, h_px - 46, w_px, h_px], fill=ac)
     im = im.filter(ImageFilter.GaussianBlur(0.6))
     return (np.asarray(im, np.float32) / 255.0) ** 2.2 * 1.1  # printed banners are lit: a little bright
+
+
+# -- outdoors (the plaza) ---------------------------------------------------------------------
+OUTDOOR_CACHE = Path(os.environ.get("R1AI_SIM_ASSETS", Path.home() / ".cache" / "r1ai" / "sim-assets")) / "outdoor"
+
+# Our own defaults; scripts/sim_outdoor_palette.py can replace them with colours sampled from empty
+# surfaces of a reference photo (kept in the cache, out of git).
+OUTDOOR_DEFAULTS: Dict[str, Tuple[float, float, float]] = {
+    "paving": (0.56, 0.57, 0.58),  # grey granite setts
+    "stone": (0.86, 0.79, 0.68),  # beige stone cladding on pillars and walls
+    "plinth": (0.55, 0.53, 0.5),  # darker granite base
+    "hedge": (0.22, 0.32, 0.14),
+    "planter": (0.3, 0.25, 0.2),
+    "bollard": (0.24, 0.25, 0.26),
+    "chair_white": (0.9, 0.9, 0.88),
+    "shop_glass": (0.12, 0.14, 0.15),
+    "bar_interior": (0.55, 0.38, 0.22),
+}
+
+
+@functools.lru_cache(maxsize=None)
+def outdoor_palette() -> Dict[str, Tuple[float, float, float]]:
+    pal = dict(OUTDOOR_DEFAULTS)
+    p = OUTDOOR_CACHE / "palette.json"
+    if p.exists():
+        try:
+            for k, v in json.loads(p.read_text()).items():
+                if k in pal:
+                    pal[k] = tuple(float(c) for c in v["mean"])  # type: ignore[assignment]
+        except (OSError, ValueError, KeyError):
+            pass
+    return pal
+
+
+GRANITE_M = 1.0  # one repeat of the speckle texture
+SETT = (0.32, 0.16)  # m, granite setts (long side along x), laid in running rows with joints
+
+
+@functools.lru_cache(maxsize=None)
+def granite() -> List[np.ndarray]:
+    """Speckled grey granite (black, white and grey grains) as a mip pyramid, 512 px per metre."""
+    rng = np.random.default_rng(23)
+    n = 512
+    base = np.array(outdoor_palette()["paving"], np.float32)
+    grain = rng.random((n, n)).astype(np.float32)
+    dark = (grain < 0.12).astype(np.float32)
+    light = (grain > 0.9).astype(np.float32)
+    dark = _blur_wrap(dark, 1)
+    light = _blur_wrap(light, 1)
+    cloud = _noise(rng, n, 5, base=4)
+    rgb = base[None, None, :] * (0.94 + 0.1 * cloud[..., None])
+    rgb = rgb * (1 - 0.55 * dark[..., None]) + 0.25 * light[..., None]
+    return _mips(np.clip(rgb, 0, 1.2).astype(np.float32), 6)
+
+
+@functools.lru_cache(maxsize=None)
+def stone_clad() -> np.ndarray:
+    """Beige limestone cladding: 1.2 x 0.6 m panels with thin joints, 200 px/m, 2.4 x 1.2 m repeat."""
+    rng = np.random.default_rng(29)
+    w, h = 480, 240
+    base = np.array(outdoor_palette()["stone"], np.float32)
+    n = np.asarray(Image.fromarray(_noise(rng, 256, 6, base=4)).resize((w, h), Image.BICUBIC))
+    rgb = base[None, None, :] * (0.95 + 0.07 * n[..., None])
+    xx = np.arange(w)[None, :] / 200.0
+    yy = np.arange(h)[:, None] / 200.0
+    panel = (np.floor(xx / 1.2) + 2 * np.floor(yy / 0.6)) % 3
+    rgb *= (0.97 + 0.02 * panel)[..., None]
+    seam = (np.abs(((xx + 0.6) % 1.2) - 0.6) > 0.594) | (np.abs(((yy + 0.3) % 0.6) - 0.3) > 0.295)
+    rgb = np.where(np.broadcast_to(seam[..., None], rgb.shape), rgb * 0.78, rgb)
+    return rgb.astype(np.float32)
+
+
+STONE_CLAD_M = (2.4, 1.2)
+
+
+@functools.lru_cache(maxsize=None)
+def hedge() -> np.ndarray:
+    """Clipped hedge: small leaves, light tips and dark holes, 300 px/m, 1 m repeat."""
+    rng = np.random.default_rng(31)
+    n = 300
+    base = np.array(outdoor_palette()["hedge"], np.float32)
+    a = _noise(rng, n, 6, base=12)
+    b = _noise(rng, n, 4, base=40)
+    leaf = np.clip(a * 0.6 + b * 0.6 - 0.1, 0, 1)
+    rgb = base[None, None, :] * (0.45 + 1.0 * leaf[..., None])
+    rgb += np.array([0.05, 0.08, 0.02], np.float32) * (b > 0.75)[..., None]
+    return rgb.astype(np.float32)
+
+
+@functools.lru_cache(maxsize=None)
+def office_facade() -> np.ndarray:
+    """Upper floors of the office blocks: beige spandrels, window bands reflecting the sky, slim railings.
+
+    3.5 m per floor, mullions every 1.5 m; 40 px/m, a 6 x 7 m repeat (two floors).
+    """
+    w, h = 240, 280
+    pal = outdoor_palette()
+    stone = np.array(pal["stone"], np.float32)
+    glass_top = np.array([0.58, 0.68, 0.76], np.float32)
+    glass_bot = np.array([0.32, 0.4, 0.44], np.float32)
+    zz = 7.0 - (np.arange(h) + 0.5) / 40.0  # metres within the repeat, top = 7
+    xx = (np.arange(w) + 0.5) / 40.0
+    fz = zz % 3.5
+    win = (fz > 1.0) & (fz < 3.25)
+    t = np.clip((fz - 1.0) / 2.25, 0, 1)[:, None, None]
+    glass = glass_bot * (1 - t) + glass_top * t
+    img = np.where(win[:, None, None], glass * np.ones((1, w, 1), np.float32), stone * np.ones((h, w, 1), np.float32))
+    mull = ((xx % 1.5) < 0.06)[None, :] & win[:, None]
+    img = np.where(mull[..., None], np.array([0.28, 0.3, 0.3], np.float32), img)
+    rail = (np.abs(fz - 1.05) < 0.04)[:, None] & np.ones((1, w), bool)
+    img = np.where(rail[..., None], np.array([0.75, 0.78, 0.8], np.float32), img)
+    return img.astype(np.float32)
+
+
+OFFICE_M = (6.0, 7.0)
+
+
+@functools.lru_cache(maxsize=None)
+def interior(kind: str) -> np.ndarray:
+    """What is seen through a shop window, as a backdrop 3 m behind the glass (8 x 4 m, 50 px/m).
+
+    "bar": warm, lit: vertical wood slats, shelves of bottles, pendant lights, dark tables.
+    "shop": a dimmer interior with grey shelving.
+    """
+    w, h = 400, 200
+    rng = np.random.default_rng(37 if kind == "bar" else 41)
+    zz = 4.0 - (np.arange(h) + 0.5) / 50.0
+    xx = (np.arange(w) + 0.5) / 50.0
+    if kind == "bar":
+        base = np.array(outdoor_palette()["bar_interior"], np.float32) * 1.15
+        slat = 0.75 + 0.25 * (np.sin(xx * 2 * np.pi / 0.12) > 0)[None, :]
+        img = base[None, None, :] * slat[..., None] * np.ones((h, 1, 1), np.float32)
+        shelf = ((zz > 1.2) & (zz < 2.2))[:, None] & (((xx % 2.6) < 1.6))[None, :]
+        bottles = rng.random((h, w)) > 0.55
+        img = np.where((shelf & bottles)[..., None], np.array([0.9, 0.62, 0.3], np.float32), img)
+        lamps = ((zz > 2.7) & (zz < 2.85))[:, None] & ((xx % 1.6) < 0.18)[None, :]
+        img = np.where(lamps[..., None], np.array([2.6, 2.0, 1.2], np.float32), img)
+        tables = (zz < 1.0)[:, None] & ((xx % 1.8) < 0.9)[None, :]
+        img = np.where(tables[..., None], img * 0.35, img)
+    else:
+        base = np.array([0.36, 0.38, 0.4], np.float32)
+        img = base[None, None, :] * np.ones((h, w, 1), np.float32)
+        shelf = ((zz % 0.5) < 0.05)[:, None] & ((xx % 3.0) < 2.2)[None, :] & (zz < 2.2)[:, None]
+        img = np.where(shelf[..., None], img * 0.5, img)
+        lights = ((zz > 3.3) & (zz < 3.4))[:, None] & ((xx % 2.0) < 0.8)[None, :]
+        img = np.where(lights[..., None], np.array([1.6, 1.6, 1.55], np.float32), img)
+    return img.astype(np.float32)
+
+
+INTERIOR_M = (8.0, 4.0)
+
+
+@functools.lru_cache(maxsize=None)
+def sign_blue() -> np.ndarray:
+    """A dark-blue wayfinding panel on a pillar (made-up pictograms, no real logos)."""
+    w, h = 120, 360
+    im = Image.new("RGB", (w, h), (20, 32, 78))
+    d = ImageDraw.Draw(im)
+    for i in range(3):  # pictogram circles near the top
+        cx = 22 + i * 38
+        d.ellipse([cx - 13, 18, cx + 13, 44], outline=(235, 235, 240), width=3)
+        d.line([cx - 8, 38, cx + 8, 24], fill=(235, 235, 240), width=3)
+    d.rectangle([14, 70, w - 14, 74], fill=(235, 235, 240))
+    for k in range(4):
+        y = 100 + k * 26
+        d.rectangle([16, y, 16 + 50 + 20 * (k % 2), y + 7], fill=(220, 224, 232))
+        d.polygon([(w - 30, y - 2), (w - 16, y + 4), (w - 30, y + 10)], fill=(220, 224, 232))
+    return np.asarray(im, np.float32) / 255.0
+
+
+def sky(el: np.ndarray) -> np.ndarray:
+    """Daylight sky by elevation (radians): pale and bright at the horizon, deeper blue higher up."""
+    t = np.clip(el / 0.9, 0, 1)[..., None]
+    horizon = np.array([0.86, 0.9, 0.97], np.float32)
+    zenith = np.array([0.42, 0.58, 0.86], np.float32)
+    return (horizon * (1 - t) + zenith * t).astype(np.float32)

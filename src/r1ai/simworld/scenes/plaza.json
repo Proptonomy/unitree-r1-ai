@@ -1,0 +1,89 @@
+{
+  "name": "venue plaza",
+  "comment": "The paved plaza outside the venue's north glass facade, after the reference video of 2026-10-24: grey granite setts, beige stone-clad arcade pillars with dark-blue signs, shop fronts and a bar under the arcades, hedges in planters, a cafe terrace, bollards, office blocks around. Daylight. Metres; x east, y north. The facade entry replaces the lobby's own when both are loaded (scene 'venue').",
+  "bounds": [-16.0, 26.0, 6.0, 30.0],
+  "robot_start": {"x": 2.7, "y": 9.0, "heading_deg": 90.0},
+  "sun": {"azimuth_deg": 300.0, "elevation_deg": 32.0},
+  "default_region": {"name": "plaza", "ceiling": null, "floor": "granite", "light": "sun", "lights": null},
+  "regions": [
+    {"name": "west arcade", "rect": [-16.0, -12.0, 6.0, 30.0], "ceiling": 5.0, "floor": "granite", "light": "shade", "lights": [4.0, 4.0]},
+    {"name": "east arcade", "rect": [22.0, 26.0, 6.0, 30.0], "ceiling": 5.0, "floor": "granite", "light": "shade", "lights": [4.0, 4.0]}
+  ],
+  "walls": [
+    {"name": "facade", "replace": "facade", "from": [-10.0, 6.0], "to": [10.0, 6.0], "z": [0.0, 3.6],
+     "pattern": [["clear_glass", 1.5], ["clear_glass", 1.5], ["curtain", 0.8], ["door_open", 1.8], ["curtain", 0.8], ["stone_clad", 1.6]]},
+    {"name": "venue upper floors", "from": [-10.0, 6.0], "to": [10.0, 6.0], "z": [3.6, 14.0], "mat": "office_facade"},
+    {"name": "venue west wing", "from": [-16.0, 6.0], "to": [-10.0, 6.0], "z": [0.0, 14.0], "mat": "stone_clad"},
+    {"name": "venue east wing", "from": [10.0, 6.0], "to": [26.0, 6.0], "z": [0.0, 14.0], "mat": "stone_clad"},
+
+    {"name": "west shop fronts", "from": [-16.0, 6.0], "to": [-16.0, 30.0], "z": [0.0, 5.0],
+     "pattern": [["stone_clad", 1.0], ["bar_front", 5.0], ["stone_clad", 1.0], ["shopfront", 4.0]]},
+    {"name": "west upper floors", "from": [-12.0, 6.0], "to": [-12.0, 30.0], "z": [5.0, 14.0], "mat": "office_facade"},
+
+    {"name": "east shop fronts", "from": [26.0, 30.0], "to": [26.0, 6.0], "z": [0.0, 5.0],
+     "pattern": [["shopfront", 4.0], ["stone_clad", 1.0], ["bar_front", 4.0], ["stone_clad", 1.0]]},
+    {"name": "east upper floors", "from": [22.0, 30.0], "to": [22.0, 6.0], "z": [5.0, 14.0], "mat": "office_facade"},
+
+    {"name": "office block shops", "from": [26.0, 30.0], "to": [-16.0, 30.0], "z": [0.0, 4.5],
+     "pattern": [["shopfront", 5.0], ["stone_clad", 1.2]]},
+    {"name": "office block", "from": [26.0, 30.0], "to": [-16.0, 30.0], "z": [4.5, 22.0], "mat": "office_facade"}
+  ],
+  "objects": [
+    {"type": "stone_pillar", "pos": [-12.5, 9.0], "yaw_deg": -90, "name": "pillar"},
+    {"type": "stone_pillar", "pos": [-12.5, 14.0], "yaw_deg": -90, "sign": true, "name": "pillar"},
+    {"type": "stone_pillar", "pos": [-12.5, 19.0], "yaw_deg": -90, "name": "pillar"},
+    {"type": "stone_pillar", "pos": [-12.5, 24.0], "yaw_deg": -90, "sign": true, "name": "pillar"},
+    {"type": "stone_pillar", "pos": [-12.5, 29.0], "yaw_deg": -90, "name": "pillar"},
+    {"type": "stone_pillar", "pos": [22.5, 9.0], "yaw_deg": 90, "sign": true, "name": "pillar"},
+    {"type": "stone_pillar", "pos": [22.5, 14.0], "yaw_deg": 90, "name": "pillar"},
+    {"type": "stone_pillar", "pos": [22.5, 19.0], "yaw_deg": 90, "sign": true, "name": "pillar"},
+    {"type": "stone_pillar", "pos": [22.5, 24.0], "yaw_deg": 90, "name": "pillar"},
+    {"type": "stone_pillar", "pos": [22.5, 29.0], "yaw_deg": 90, "name": "pillar"},
+
+    {"type": "cafe_table", "pos": [-14.0, 11.5], "name": "cafe table"},
+    {"type": "cafe_chair", "pos": [-14.6, 11.5], "yaw_deg": 0, "name": "cafe chair"},
+    {"type": "cafe_chair", "pos": [-13.4, 11.5], "yaw_deg": 180, "name": "cafe chair"},
+    {"type": "cafe_chair", "pos": [-14.0, 12.1], "yaw_deg": -90, "name": "cafe chair"},
+    {"type": "cafe_table", "pos": [-14.0, 15.5], "name": "cafe table"},
+    {"type": "cafe_chair", "pos": [-14.6, 15.5], "yaw_deg": 0, "name": "cafe chair"},
+    {"type": "cafe_chair", "pos": [-13.4, 15.5], "yaw_deg": 180, "name": "cafe chair"},
+    {"type": "cafe_chair", "pos": [-14.0, 14.9], "yaw_deg": 90, "name": "cafe chair"},
+    {"type": "cafe_table", "pos": [-10.2, 12.5], "name": "cafe table"},
+    {"type": "cafe_chair", "pos": [-10.8, 12.5], "yaw_deg": 0, "name": "cafe chair"},
+    {"type": "cafe_chair", "pos": [-9.6, 12.5], "yaw_deg": 180, "name": "cafe chair"},
+    {"type": "cafe_table", "pos": [-10.2, 16.8], "name": "cafe table"},
+    {"type": "cafe_chair", "pos": [-10.8, 16.8], "yaw_deg": 0, "name": "cafe chair"},
+    {"type": "cafe_chair", "pos": [-10.2, 17.4], "yaw_deg": -90, "name": "cafe chair"},
+    {"type": "cafe_chair", "pos": [-9.6, 16.8], "yaw_deg": 180, "name": "cafe chair"},
+
+    {"type": "planter", "pos": [-3.0, 27.6], "length": 10.0, "name": "planter"},
+    {"type": "planter", "pos": [11.0, 27.6], "length": 10.0, "name": "planter"},
+    {"type": "planter", "pos": [-11.3, 22.5], "yaw_deg": 90, "length": 5.0, "name": "planter"},
+
+    {"type": "bollard", "pos": [-9.0, 8.6], "name": "bollard"},
+    {"type": "bollard", "pos": [-2.5, 8.6], "name": "bollard"},
+    {"type": "bollard", "pos": [0.0, 8.6], "name": "bollard"},
+    {"type": "bollard", "pos": [6.5, 8.6], "name": "bollard"},
+    {"type": "bollard", "pos": [9.0, 8.6], "name": "bollard"},
+    {"type": "bollard", "pos": [12.0, 12.0], "name": "bollard"},
+    {"type": "bollard", "pos": [15.0, 12.0], "name": "bollard"},
+    {"type": "bollard", "pos": [12.0, 18.0], "name": "bollard"},
+    {"type": "bin", "pos": [20.8, 8.0], "name": "waste bin"},
+    {"type": "bin", "pos": [-11.0, 9.2], "name": "waste bin"}
+  ],
+  "people": [
+    {"id": "t1", "look": "o04", "pos": [-9.4, 13.9], "facing_deg": 10},
+    {"id": "t2", "look": "o02", "pos": [-8.7, 14.7], "facing_deg": -120},
+    {"id": "t3", "look": "o05", "pos": [-8.6, 13.4], "facing_deg": 150},
+    {"id": "m1", "look": "o01", "pos": [8.0, 16.5], "facing_deg": 0},
+    {"id": "m2", "look": "p07", "pos": [8.9, 16.7], "facing_deg": 190},
+    {"id": "s1", "look": "p03", "pos": [20.6, 13.5], "facing_deg": 180},
+    {"id": "s2", "look": "p10", "pos": [-1.0, 26.5], "facing_deg": -90},
+    {"id": "w4", "look": "o03", "path": [[-6.0, 21.0], [18.0, 21.0], [18.0, 23.0], [-6.0, 23.0]], "speed": 0.6, "pause_s": 3.0},
+    {"id": "w5", "look": "p11", "path": [[8.0, 8.0], [16.0, 25.0], [19.0, 25.0], [7.0, 9.0]], "speed": 0.55, "pause_s": 4.0},
+    {"id": "w_dog", "look": "o06", "path": [[5.0, 10.5], [5.0, 19.0], [-3.0, 19.0], [-3.0, 10.5]], "speed": 0.45, "pause_s": 4.0}
+  ],
+  "animals": [
+    {"id": "dog", "kind": "dog", "look": "dog1", "holder": "w_dog", "leash": 1.6, "length": 0.55, "height": 0.42}
+  ]
+}

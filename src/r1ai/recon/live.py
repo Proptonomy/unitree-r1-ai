@@ -1,0 +1,248 @@
+"""Rough live 3D on the laptop: monocular depth per keyframe, placed with the keyframe's dead-reckoned pose.
+
+    uv run --extra depth python -m r1ai.recon.live ~/.r1ai/sessions/<session> [--follow] [--voxel 0.05]
+
+For every keyframe in poses.jsonl (and, with --follow, every new one as it is written):
+1. rectify the fisheye frame to a 518 x 336 pinhole, 110 degrees wide (geometry.Rectifier; same view as the
+   MapAnything step);
+2. depth with Depth Anything V2 Small, metric indoor variant (depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf;
+   the upstream checkpoint Depth-Anything-V2-Metric-Hypersim-Small is Apache-2.0 like every V2 *Small*; the Base and
+   Large weights are CC-BY-NC and are not used). --model relative uses depth-anything/Depth-Anything-V2-Small-hf
+   (Apache-2.0, affine-invariant disparity) instead;
+3. floor-anchored scale: the camera is 1.05 m above a flat floor and pitched 20 degrees down, so every floor pixel's
+   true depth is known; the median ratio over the lower image (rays that meet the floor within 4 m) rescales the
+   prediction (metric model) or fits disparity = a / depth + b (relative model);
+4. drop flying pixels at depth edges and anything beyond --max-range, back-project, move into the map frame with the
+   keyframe pose, and keep only points that land in a voxel nobody has filled yet (global voxel downsampling);
+5. append those points as live/chunks/<i>.bin (geometry.pack_points) and update live/status.json.
+
+It is rough: one view per point, dead-reckoned poses that drift 10-30 %, a network that guesses scale from
+appearance (glass and mirrors come out as surfaces or holes). It runs as its own process at low priority
+(os.nice), so it never competes with the bridge's control loop for the GIL; on Apple Silicon it uses MPS.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import sys
+import time
+from pathlib import Path
+from typing import Any, Dict, Optional, Tuple
+
+import numpy as np
+from PIL import Image
+
+from .geometry import Pinhole, Rectifier, backproject, camera_to_map, floor_depth, pack_points, transform, unpack_points, voxel_keys
+from .session import Session
+
+MODELS = {
+    "metric": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
+    "relative": "depth-anything/Depth-Anything-V2-Small-hf",
+}
+W, H = 518, 336
+FLOOR_MAX_M = 4.0
+
+
+def floor_scale(pred: np.ndarray, valid: np.ndarray, pin: Pinhole, kind: str) -> Tuple[Optional[np.ndarray], Dict[str, Any]]:
+    """Metric depth from the prediction using the floor in the lower part of the image.
+
+    Returns (depth or None when the floor isn't visible enough, info). For the metric model: depth = s * pred with
+    s = median(true / pred) over floor pixels, then the inlier share (within 15 %) says whether that was really floor.
+    For the relative model: least squares of disparity = a / depth + b on the floor pixels, trimmed once."""
+    fd = floor_depth(pin)
+    rows = np.arange(pin.height)[:, None] >= pin.height * 0.6
+    region = valid & rows & np.isfinite(fd) & (fd < FLOOR_MAX_M) & np.isfinite(pred) & (pred > 0)
+    n = int(region.sum())
+    if n < 200:
+        return None, {"floor_px": n}
+    truth, p = fd[region], pred[region]
+    if kind == "metric":
+        s = float(np.median(truth / p))
+        inl = float(np.mean(np.abs(p * s / truth - 1) < 0.15))
+        return pred * s, {"scale": round(s, 3), "floor_inliers": round(inl, 2), "floor_px": n}
+    x, y = 1.0 / truth, p
+    A = np.stack([x, np.ones_like(x)], 1)
+    a, b = np.linalg.lstsq(A, y, rcond=None)[0]
+    res = np.abs(A @ [a, b] - y)
+    keep = res <= np.percentile(res, 70)
+    a, b = np.linalg.lstsq(A[keep], y[keep], rcond=None)[0]
+    if a <= 0:
+        return None, {"floor_px": n, "fit": "failed"}
+    with np.errstate(divide="ignore", invalid="ignore"):
+        depth = np.where(pred - b > 1e-6, a / (pred - b), np.inf)
+    inl = float(np.mean(np.abs(depth[region] / truth - 1) < 0.15))
+    return depth, {"a": round(float(a), 4), "b": round(float(b), 4), "floor_inliers": round(inl, 2), "floor_px": n}
+
+
+def edge_mask(depth: np.ndarray, rel: float = 0.08) -> np.ndarray:
+    """True where depth is smooth; flying pixels sit on jumps between neighbours."""
+    d = np.where(np.isfinite(depth), depth, 1e6)
+    jump = np.zeros_like(d, dtype=bool)
+    for axis in (0, 1):
+        g = np.abs(np.diff(d, axis=axis)) / np.maximum(d.take(range(d.shape[axis] - 1), axis=axis), 1e-3)
+        pad = [(0, 0), (0, 0)]
+        pad[axis] = (0, 1)
+        g1 = np.pad(g, pad)
+        pad[axis] = (1, 0)
+        g2 = np.pad(g, pad)
+        jump |= (g1 > rel) | (g2 > rel)
+    return ~jump
+
+
+def frame_points(rgb: np.ndarray, valid: np.ndarray, pred: np.ndarray, pin: Pinhole, kind: str, pose: Dict[str, float],
+                 max_range: float = 6.0, stride: int = 2) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
+    depth, info = floor_scale(pred, valid, pin, kind)
+    if depth is None:
+        if kind != "metric":
+            return np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint8), info
+        depth, info["scale"] = pred, 1.0  # metric model as-is when the floor isn't in view
+    keep = valid & np.isfinite(depth) & (depth > 0.2) & (depth < max_range) & edge_mask(depth)
+    sub = np.zeros_like(keep)
+    sub[::stride, ::stride] = True
+    keep &= sub
+    pts_c = backproject(np.where(keep, depth, 0), pin)[keep]
+    T = camera_to_map(pose["x"], pose["y"], pose["yaw"], pin.pitch_deg, pin.height_m)
+    pts = transform(T, pts_c).astype(np.float32)
+    cols = rgb[keep]
+    above = pts[:, 2] < 3.0  # nothing above 3 m: ceilings and the sky through glass are mostly wrong
+    return pts[above], cols[above], info
+
+
+class Depth:
+    """Depth Anything V2 Small through transformers, our own preprocessing at a fixed 518 x 336."""
+
+    def __init__(self, kind: str = "metric", device: Optional[str] = None) -> None:
+        import torch
+        from transformers import AutoModelForDepthEstimation
+
+        self.torch = torch
+        self.kind = kind
+        self.model_id = MODELS[kind]
+        if device is None:
+            device = "mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu")
+        self.device = device
+        if device == "cpu":
+            torch.set_num_threads(max(1, (os.cpu_count() or 4) // 4))
+        self.model = AutoModelForDepthEstimation.from_pretrained(self.model_id).to(device).eval()
+        self.mean = torch.tensor([0.485, 0.456, 0.406], device=device).view(1, 3, 1, 1)
+        self.std = torch.tensor([0.229, 0.224, 0.225], device=device).view(1, 3, 1, 1)
+
+    def __call__(self, rgb: np.ndarray) -> np.ndarray:
+        torch = self.torch
+        x = torch.from_numpy(rgb).to(self.device).permute(2, 0, 1)[None].float() / 255.0
+        x = (x - self.mean) / self.std
+        with torch.no_grad():
+            out = self.model(pixel_values=x).predicted_depth
+        if out.shape[-2:] != (rgb.shape[0], rgb.shape[1]):
+            out = torch.nn.functional.interpolate(out[:, None], size=rgb.shape[:2], mode="bilinear", align_corners=False)[:, 0]
+        return out[0].float().cpu().numpy()
+
+
+class LiveCloud:
+    """The session's live/ folder: per-keyframe chunks of points in voxels nobody filled before."""
+
+    def __init__(self, session: Session, voxel: float, fresh: bool = False) -> None:
+        self.dir = session.path / "live"
+        if fresh and self.dir.exists():
+            shutil.rmtree(self.dir)
+        (self.dir / "chunks").mkdir(parents=True, exist_ok=True)
+        self.voxel = voxel
+        self.keys: set = set()
+        self.done: set = set()
+        self.points = 0
+        for f in sorted((self.dir / "chunks").glob("*.bin")):
+            pts, _ = unpack_points(f.read_bytes())
+            self.keys.update(voxel_keys(pts, voxel).tolist())
+            self.done.add(int(f.stem))
+            self.points += len(pts)
+
+    def add(self, i: int, pts: np.ndarray, cols: np.ndarray) -> int:
+        if len(pts):
+            k = voxel_keys(pts, self.voxel)
+            _, first = np.unique(k, return_index=True)
+            new = np.array([j for j in first if int(k[j]) not in self.keys], dtype=np.int64)
+            self.keys.update(int(k[j]) for j in new)
+            pts, cols = pts[new], cols[new]
+        tmp = self.dir / "chunks" / ("%06d.tmp" % i)
+        tmp.write_bytes(pack_points(pts, cols))
+        tmp.replace(self.dir / "chunks" / ("%06d.bin" % i))
+        self.done.add(i)
+        self.points += len(pts)
+        return len(pts)
+
+    def status(self, **extra) -> None:
+        tmp = self.dir / "status.tmp"
+        tmp.write_text(json.dumps(dict(extra, points=self.points, frames_done=len(self.done), voxel_m=self.voxel, updated=time.time())))
+        tmp.replace(self.dir / "status.json")
+
+
+def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: float = 0.05, max_range: float = 6.0,
+        device: Optional[str] = None, fresh: bool = False, idle_exit_s: float = 0.0) -> Dict[str, Any]:
+    session = Session(session_dir)
+    cloud = LiveCloud(session, voxel, fresh)
+    base = {"model": MODELS[kind], "licence": "Apache-2.0", "kind": kind, "pid": os.getpid(), "running": True,
+            "note": "rough: monocular depth, floor-anchored scale, dead-reckoned poses"}
+    cloud.status(**base, state="loading model")
+    t0 = time.time()
+    depth = Depth(kind, device)
+    base.update(device=depth.device, seconds_model_load=round(time.time() - t0, 1))
+    rect = None
+    times = []
+    last_new = time.time()
+    infos: Dict[str, Any] = {}
+    while True:
+        todo = [k for k in session.keyframes() if k["i"] not in cloud.done]
+        for k in todo:
+            t1 = time.time()
+            img = np.asarray(Image.open(session.path / k["file"]).convert("RGB"))
+            if rect is None:
+                rect = Rectifier(session.camera(session.path / k["file"]), W, H)
+            rgb, valid = rect(img)
+            t2 = time.time()
+            pred = depth(rgb)
+            t3 = time.time()
+            pts, cols, info = frame_points(rgb, valid, pred, rect.pinhole, kind, k, max_range)
+            n = cloud.add(k["i"], pts, cols)
+            t4 = time.time()
+            times.append({"rectify_ms": (t2 - t1) * 1e3, "depth_ms": (t3 - t2) * 1e3, "points_ms": (t4 - t3) * 1e3, "total_ms": (t4 - t1) * 1e3})
+            infos = dict(info, i=k["i"], new_points=n)
+            last_new = time.time()
+            avg = {key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]}
+            cloud.status(**base, state="running", last=infos, ms_per_frame=avg, frames_total=len(session.keyframes()))
+        if not follow or (idle_exit_s and time.time() - last_new > idle_exit_s):
+            break
+        cloud.status(**base, state="waiting for keyframes", last=infos,
+                     ms_per_frame={key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]} if times else None)
+        time.sleep(0.5)
+    summary = dict(base, running=False, state="done", last=infos,
+                   ms_per_frame={key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]} if times else None)
+    cloud.status(**summary)
+    return dict(summary, points=cloud.points, frames_done=len(cloud.done))
+
+
+def main(argv=None) -> int:
+    ap = argparse.ArgumentParser(description="rough live 3D from a session's keyframes (Depth Anything V2 Small)")
+    ap.add_argument("session", type=Path)
+    ap.add_argument("--follow", action="store_true", help="keep going as new keyframes arrive")
+    ap.add_argument("--model", choices=sorted(MODELS), default="metric")
+    ap.add_argument("--voxel", type=float, default=0.05)
+    ap.add_argument("--max-range", type=float, default=6.0)
+    ap.add_argument("--device", default=None)
+    ap.add_argument("--fresh", action="store_true", help="drop live/ and start over")
+    ap.add_argument("--idle-exit", type=float, default=0.0, help="with --follow: stop after this many seconds without new keyframes")
+    ap.add_argument("--nice", type=int, default=10)
+    args = ap.parse_args(argv)
+    try:
+        os.nice(args.nice)
+    except OSError:
+        pass
+    out = run(args.session.expanduser(), args.follow, args.model, args.voxel, args.max_range, args.device, args.fresh, args.idle_exit)
+    print(json.dumps(out, indent=1))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -23,6 +23,8 @@ mcp = ["mcp>=1.10"]
 mimic = ["mediapipe>=0.10.14", "opencv-python>=4.8"]
 webrtc = ["unitree_webrtc_connect>=2.2"]
 ai = ["google-genai>=1.0"]
+# rough live 3D from keyframes: Depth Anything V2 Small (Apache-2.0) on the laptop (MPS/CUDA/CPU)
+depth = ["torch>=2.2", "transformers>=4.45"]
 dev = ["pytest>=9.0.3"]
 
 [project.scripts]

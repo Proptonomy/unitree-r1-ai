@@ -933,7 +933,12 @@ fetch(q("/api/sim/world")).then((r) => r.ok ? r.json() : null).then((w) => {
 const WALL_STYLE = {
   wood_wall: ["rgb(139,107,74)", 3], stone_wall: ["rgb(150,150,150)", 3], glass: ["rgba(120,200,255,.85)", 2],
   glass_door: ["rgba(120,200,255,.85)", 2, [4, 3]], dark_door: ["rgb(120,75,45)", 4], curtain: ["rgb(170,80,110)", 2, [2, 3]],
+  clear_glass: ["rgba(170,225,255,.9)", 2], stone_clad: ["rgb(205,190,160)", 3], shopfront: ["rgb(95,150,180)", 2],
+  bar_front: ["rgb(170,120,75)", 2],
+  door_frame: ["rgba(255,255,255,.35)", 1, [2, 4]],  // an open doorway: frame only, the robot walks through
 };
+const OVERHEAD = ["rgba(255,255,255,.22)", 1, [6, 4]];  // walls that start above head height (facades over arcades): not obstacles
+const REGION_FILL = { indoor: "rgba(255,255,255,.055)", shade: "rgba(140,170,255,.07)" };
 function drawMap(pose) {
   const c = $("map");
   if (c.hidden || !c.clientWidth) return;  // not on screen: skip the work (tick calls this ~7 times a second)
@@ -949,6 +954,16 @@ function drawMap(pose) {
   const P = (x, y) => [ox + (x - x0) * s, Hd - oy - (y - y0) * s];
   g.clearRect(0, 0, Wd, Hd);
   g.fillStyle = css("--bg"); g.fillRect(0, 0, Wd, Hd);
+  // light regions: outside every region is open sky (a faint warm tint), indoor and shade are lifted a little
+  if (world.regions && world.regions.length) {
+    const [ax, ay] = P(x0, y1), [bx, by] = P(x1, y0);
+    g.fillStyle = "rgba(255,200,90,.05)"; g.fillRect(ax, ay, bx - ax, by - ay);
+    for (const r of world.regions) {
+      const [rx0, ry0] = P(r.rect[0], r.rect[3]), [rx1, ry1] = P(r.rect[1], r.rect[2]);
+      g.fillStyle = css("--bg"); g.fillRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
+      g.fillStyle = REGION_FILL[r.light] || "transparent"; g.fillRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
+    }
+  }
   // grid at a round step, ~28 px apart
   const step = niceStep(28 / s);
   g.strokeStyle = css("--line"); g.lineWidth = 1; g.setLineDash([]); g.beginPath();
@@ -958,7 +973,8 @@ function drawMap(pose) {
   // walls by material
   g.lineCap = "round";
   for (const w of world.walls || []) {
-    const [col, width, dash] = WALL_STYLE[w.mat] || [css("--muted"), 2];
+    const overhead = w.z && w.z[0] >= 2.0;
+    const [col, width, dash] = overhead ? OVERHEAD : (WALL_STYLE[w.mat] || [css("--muted"), 2]);
     const [ax, ay] = P(w.a[0], w.a[1]), [bx, by] = P(w.b[0], w.b[1]);
     g.strokeStyle = col; g.lineWidth = width; g.setLineDash(dash || []); g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
   }
@@ -989,6 +1005,17 @@ function drawMap(pose) {
     g.strokeStyle = "#ff9f0a"; g.lineWidth = 2; g.beginPath(); g.moveTo(a, b); g.lineTo(a + Math.cos(f) * (r + 4), b - Math.sin(f) * (r + 4)); g.stroke();
     if (p.walking) { g.strokeStyle = "rgba(255,255,255,.85)"; g.lineWidth = 1.5; g.beginPath(); g.arc(a, b, r + 2, 0, 7); g.stroke(); }
   }
+  // animals (a dog on a leash): tan dot sized by its radius, the leash dashed to whoever holds it
+  for (const a of world.animals || []) {
+    const [ax, ay] = P(a.pos[0], a.pos[1]), r = Math.max((a.radius || 0.22) * s, 2.5);
+    const holder = (world.people || []).find((p) => p.id === a.holder);
+    if (holder) {
+      const [hx, hy] = P(holder.pos[0], holder.pos[1]);
+      g.strokeStyle = "rgba(214,167,106,.8)"; g.lineWidth = 1; g.setLineDash([2, 2]); g.beginPath(); g.moveTo(ax, ay); g.lineTo(hx, hy); g.stroke(); g.setLineDash([]);
+    }
+    g.fillStyle = "#d6a76a"; g.beginPath(); g.arc(ax, ay, r, 0, 7); g.fill();
+    g.strokeStyle = "rgba(0,0,0,.6)"; g.lineWidth = 1; g.stroke();
+  }
   const [rx, ry] = P(pose.x, pose.y), h = pose.heading_deg * Math.PI / 180, rr = Math.max(0.25 * s, 4);
   // camera field of view wedge, then the robot as a disc (the scene owns the bright colours)
   g.fillStyle = "rgba(255,255,255,0.14)"; g.beginPath(); g.moveTo(rx, ry);
@@ -997,10 +1024,10 @@ function drawMap(pose) {
   g.strokeStyle = css("--bg"); g.lineWidth = 2; g.beginPath(); g.moveTo(rx, ry); g.lineTo(rx + Math.cos(h) * rr * 0.9, ry - Math.sin(h) * rr * 0.9); g.stroke();
   g.lineWidth = 1;
 }
-// people walk: refresh the world while the sim view is open (once is enough for a static room)
+// people and animals move: refresh the world while the sim view is open (once is enough for a static room)
 let worldBusy = false;
 setInterval(async () => {
-  if (!world || !world.people || worldBusy || document.hidden || $("map").hidden || !$("map").clientWidth) return;
+  if (!world || !(world.people || world.animals) || worldBusy || document.hidden || $("map").hidden || !$("map").clientWidth) return;
   worldBusy = true;
   try { const r = await fetch(q("/api/sim/world"), { signal: AbortSignal.timeout(1500) }); if (r.ok) world = await r.json(); } catch (e) {}
   finally { worldBusy = false; }

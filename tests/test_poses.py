@@ -116,6 +116,15 @@ def test_wave(side, freq):
     assert set(labels) <= {"wave", None}
 
 
+def test_arm_held_out_and_swaying_is_not_a_wave():
+    """Seen on a real webcam: an arm reaching forward-out at shoulder height, moving side to side."""
+    def reach(t):
+        a = 0.6 * math.sin(2 * math.pi * 2.0 * t)
+        return {"right": ((0.6, -0.8, -0.2), (math.cos(a), -math.sin(a) - 0.3, 0.5))}
+
+    assert "wave" not in run(PoseClassifier(), reach, 2.5)
+
+
 def test_raising_a_hand_then_waving_is_a_wave_not_right_hand_up():
     """Hand goes up (still for 0.4 s), then waves: must never look like a still right_hand_up for long."""
     clf, trig = PoseClassifier(), GestureTrigger()

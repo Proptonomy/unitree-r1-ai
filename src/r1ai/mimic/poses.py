@@ -11,8 +11,8 @@ shoulders, lengths in shoulder widths), so they work at any distance and with th
   hands_up       both wrists above the top of the head, held still
   right_hand_up  the robot's right hand: your right wrist above your head (your left with --mirror),
                  the other hand down, held still. A raised other hand alone does nothing
-  wave           a wrist above the shoulders swinging side to side (two reversals of about 10 cm
-                 or more within 1.5 s)
+  wave           a hand above the shoulders, forearm pointing up, swinging side to side (two
+                 reversals of about 10 cm or more within 1.5 s)
   shake_hand     one arm reaching forward at chest height, fairly straight, the other hand down
   clap           both hands in front of the chest, coming together (or held together)
   hug            both arms spread wide at shoulder height
@@ -103,6 +103,12 @@ def _frame(lm: np.ndarray, vis: np.ndarray, opts: PoseOptions) -> Optional[Tuple
     return arms, head
 
 
+def _upright(a: _Arm) -> bool:
+    """Forearm pointing up (within ~50 degrees), as in a wave; an arm held out forward is not."""
+    fore = a.wrist - a.elbow
+    return bool(fore[2] > 0.65 * np.linalg.norm(fore))
+
+
 def _reversals(ys: Iterable[float], amplitude: float) -> int:
     """Direction changes of a 1-D signal, ignoring wiggles smaller than `amplitude` (hysteresis)."""
     it = iter(ys)
@@ -167,7 +173,7 @@ class PoseClassifier:
         frames = self._window(now, self.opts.wave_window_s)
         if len(frames) < 6:
             return False
-        raised = [f[side].visible and f[side].wrist[2] > 0.0 for f in frames]
+        raised = [f[side].visible and f[side].wrist[2] > 0.0 and _upright(f[side]) for f in frames]
         if sum(raised) < 0.7 * len(frames):
             return False
         # the hand relative to the elbow, so body sway and shoulder jitter mostly cancel; then a

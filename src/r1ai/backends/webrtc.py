@@ -136,6 +136,7 @@ class UnitreeR1WebRTC(Backend):
         self._frame: Optional[np.ndarray] = None
         self._frame_t = 0.0
         self._stick_task: Optional[asyncio.Task] = None
+        self._stick: Dict[str, Any] = {"lx": 0.0, "ly": 0.0, "rx": 0.0, "until": 0.0, "centred": True}
         self._sport: Dict[str, Any] = {}
 
         # The H.264 decoder warns about every packet until the first keyframe arrives; that's normal.
@@ -215,31 +216,41 @@ class UnitreeR1WebRTC(Backend):
             self._topic["WIRELESS_CONTROLLER"], {"lx": lx, "ly": ly, "rx": rx, "ry": 0.0, "keys": 0}
         )
 
-    async def _stream_sticks(self, lx: float, ly: float, rx: float, duration: float) -> None:
-        period = 1.0 / STICK_HZ
-        end = self._loop.time() + duration
-        try:
-            while self._loop.time() < end:
-                self._sticks(lx, ly, rx)
-                await asyncio.sleep(period)
-        finally:
-            for _ in range(5):  # centre the sticks, a few times in case one message is lost
-                self._sticks()
-                await asyncio.sleep(period)
+    async def _stick_loop(self) -> None:
+        """One long-running 20 Hz stream, like a real remote.
 
-    async def _start_sticks(self, lx: float, ly: float, rx: float, duration: float) -> None:
-        if self._stick_task is not None and not self._stick_task.done():
-            self._stick_task.cancel()
+        walk() only updates the target and how long to hold it, so back-to-back commands (holding a key
+        in the viewer) flow into each other without the sticks ever snapping to centre in between.
+        When the hold time runs out the sticks are centred (a few times, in case one message is lost).
+        """
+        period = 1.0 / STICK_HZ
+        st = self._stick
+        while True:
             try:
-                await self._stick_task
-            except asyncio.CancelledError:
-                pass
-        if duration > 0:
-            self._stick_task = asyncio.ensure_future(self._stream_sticks(lx, ly, rx, duration))
-        else:
+                if self._loop.time() < st["until"]:
+                    self._sticks(st["lx"], st["ly"], st["rx"])
+                    st["centred"] = False
+                elif not st["centred"]:
+                    st["centred"] = True
+                    for _ in range(5):
+                        self._sticks()
+                        await asyncio.sleep(period)
+                    continue
+            except Exception:
+                pass  # channel hiccup: keep the loop alive; the robot stops on its own when messages stop
+            await asyncio.sleep(period)
+
+    async def _set_sticks(self, lx: float, ly: float, rx: float, hold: float) -> None:
+        st = self._stick
+        if hold > 0:
+            st.update(lx=lx, ly=ly, rx=rx, until=self._loop.time() + hold)
+        else:  # stop: centre right now, not at the next tick
+            st.update(lx=0.0, ly=0.0, rx=0.0, until=0.0, centred=True)
             for _ in range(5):
                 self._sticks()
                 await asyncio.sleep(1.0 / STICK_HZ)
+        if self._stick_task is None or self._stick_task.done():
+            self._stick_task = asyncio.ensure_future(self._stick_loop())
 
     @staticmethod
     def _axis(v: float, full: float) -> float:
@@ -266,14 +277,14 @@ class UnitreeR1WebRTC(Backend):
     def walk(self, vx: float, vy: float, wz: float, duration: float) -> int:
         lx, ly, rx, hold = self.sticks_for(vx, vy, wz, duration)
         try:
-            self._run(self._start_sticks(lx, ly, rx, hold))
+            self._run(self._set_sticks(lx, ly, rx, hold))
             return 0
         except Exception:
             return -1
 
     def stop(self) -> int:
         try:
-            self._run(self._start_sticks(0.0, 0.0, 0.0, 0.0))
+            self._run(self._set_sticks(0.0, 0.0, 0.0, 0.0))
             return 0
         except Exception:
             return -1

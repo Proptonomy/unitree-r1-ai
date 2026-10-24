@@ -210,3 +210,18 @@ def test_stick_calibration():
     assert W.sticks_for(-0.3, 0.0, 0.0, 1.0)[1] == pytest.approx(-0.5)
     # nothing to do -> no hold
     assert W.sticks_for(0.0, 0.0, 0.0, 0.0)[3] == 0.0
+
+
+def test_holding_a_key_streams_without_gaps(be):
+    """Back-to-back short commands (the viewer resends every 200 ms) must not centre the sticks in between."""
+    b, conn = be
+    pub = conn.datachannel.pub_sub.published
+    pub.clear()
+    for _ in range(6):
+        b.walk(0.3, 0.0, 0.0, 0.4)
+        time.sleep(0.2)
+    time.sleep(1.0)
+    seq = [d["ly"] for t, d in pub if t == "rt/wirelesscontroller"]
+    first_zero = seq.index(0.0)
+    assert first_zero > 15  # ~1.2 s+ of continuous forward stick before the first centred message
+    assert all(v == 0.0 for v in seq[first_zero:])  # and once released it stays centred

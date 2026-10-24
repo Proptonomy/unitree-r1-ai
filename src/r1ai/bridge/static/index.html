@@ -154,7 +154,8 @@ setInterval(async () => {
 function press(k) { if (VEL[k]) held.add(k); }
 function releaseKey(k) { if (held.delete(k) && !held.size) post("/api/stop"); }
 addEventListener("keydown", (e) => {
-  if (e.target.tagName === "INPUT") return;
+  // never drive while typing: the sequence editor and any other field get their own keys
+  if (e.target.closest && e.target.closest("input, textarea, select, [contenteditable]")) return;
   if (e.key === " ") { e.preventDefault(); held.clear(); post("/api/stop"); return; }
   press(e.key.toLowerCase());
 });

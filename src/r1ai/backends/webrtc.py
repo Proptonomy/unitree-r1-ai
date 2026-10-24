@@ -125,6 +125,7 @@ class UnitreeR1WebRTC(Backend):
         self._frame: Optional[np.ndarray] = None
         self._frame_t = 0.0
         self._stick_task: Optional[asyncio.Task] = None
+        self._sport: Dict[str, Any] = {}
 
         # The H.264 decoder warns about every packet until the first keyframe arrives; that's normal.
         logging.getLogger("aiortc.codecs.h264").setLevel(logging.ERROR)
@@ -163,9 +164,12 @@ class UnitreeR1WebRTC(Backend):
             self._low_t = time.monotonic()
 
     def _on_sport(self, msg: Dict[str, Any]) -> None:
-        fsm = (msg.get("data") or {}).get("fsm_id")
+        data = msg.get("data") or {}
+        fsm = data.get("fsm_id")
         if fsm is not None:
             self._fsm_id = int(fsm)
+        with self._lock:
+            self._sport = data
 
     async def _on_track(self, track) -> None:
         try:
@@ -272,6 +276,11 @@ class UnitreeR1WebRTC(Backend):
             "connected": low is not None and age < 1.0 and bool(self._conn.isConnected),
             "gestures": self.gestures,
         }
+        with self._lock:
+            sport = dict(self._sport)
+        if sport:
+            # the robot's own motion estimate; kept raw except for the bulky arrays we don't need
+            out["sport"] = {k: v for k, v in sport.items() if k not in ("foot_force", "foot_position_body", "foot_speed_body", "range_obstacle")}
         if low:
             imu = low.get("imu_state") or {}
             if imu.get("rpy"):

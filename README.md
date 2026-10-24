@@ -260,7 +260,7 @@ Python 3.11+ with uv.
 
 ```bash
 uv sync --all-extras
-uv run pytest -q              # 70 tests (2026-10-24): simulator, stubbed robot libraries, and a real MCP client
+uv run pytest -q              # 139 tests (2026-10-24): simulator, stubbed robot libraries, and a real MCP client
 ```
 
 CI runs the tests on Python 3.11 and 3.12 with the exact versions in `uv.lock`. After changing dependencies, run `uv lock` and commit `uv.lock`. Notes for coding agents: [AGENTS.md](AGENTS.md).

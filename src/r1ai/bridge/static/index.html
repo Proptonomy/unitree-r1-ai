@@ -189,6 +189,18 @@
   .pilotlog:empty { display: none; }
   .pilotlog .d { color: var(--ink); font-weight: 600; }
   .pilotlog .hazard { color: #ff8a82; font-weight: 600; }
+  .pilotmode { margin-top: 10px; }
+  .pilotmode .seg button { height: 26px; padding: 0 12px; font-size: 12px; }
+  #pilotStopWhen { flex: 1 1 auto; min-width: 0; height: 30px; padding: 0 10px; font: inherit; font-size: 12px; color: var(--ink);
+    background: rgba(0,0,0,.25); border: 0; border-radius: 8px; box-shadow: 0 0 0 1px var(--hair); }
+  #pilotStopWhen::placeholder { color: var(--faint); }
+  #pilotStopWhen:disabled { opacity: .5; cursor: not-allowed; }
+  /* a finished run: the outcome as a coloured line, so "found" and "not found" never look alike */
+  #pilotStatus[data-result] { padding: 7px 10px; border-radius: 8px; font-weight: 600; }
+  #pilotStatus[data-result="ok"] { background: rgba(52, 199, 89, .16); color: #7ee2a0; box-shadow: 0 0 0 1px rgba(52, 199, 89, .4); }
+  #pilotStatus[data-result="warn"] { background: rgba(255, 179, 64, .14); color: var(--warn); box-shadow: 0 0 0 1px rgba(255, 179, 64, .4); }
+  #pilotStatus[data-result="bad"] { background: rgba(255, 69, 58, .14); color: #ff8a82; box-shadow: 0 0 0 1px rgba(255, 69, 58, .45); }
+  #pilotStatus[data-result="muted"] { background: var(--raise); color: var(--muted); }
   .engine { display: inline-flex; padding: 2px; gap: 2px; border-radius: 8px; background: rgba(0,0,0,.35); box-shadow: 0 0 0 1px var(--hair); margin-left: auto; }
   .engine button { height: 24px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 600; }
   .engine button[aria-pressed="true"] { background: var(--ink); color: #111; }
@@ -362,7 +374,7 @@
     #drivePanel .cardhead, .keyhint { display: none; }
     #drivePanel .cardbody { margin: 0; display: block !important; }
     .controls { grid-template-columns: repeat(3, minmax(0, 64px)); }
-    #pilotGoal { font-size: 16px; height: 40px; }
+    #pilotGoal, #pilotStopWhen { font-size: 16px; height: 40px; }
     .pilot .btn { height: 40px; }
     .key { height: 52px; }
     #cmd { grid-area: cmd; margin: 0; justify-self: stretch; justify-content: center; }
@@ -440,14 +452,23 @@
               <button data-engine="jev" aria-pressed="false" title="Jev: about 0.5-1 s per look">Fast</button>
               <button data-engine="gemini" aria-pressed="false" title="Gemini: slower, richer reasoning">Thinking</button>
             </div></div>
+          <div class="pilotmode">
+            <div class="seg" role="group" aria-label="Pilot mode">
+              <button data-pmode="walk" aria-pressed="true" title="Walk toward the target, a small step at a time">Walk to</button>
+              <button data-pmode="find" aria-pressed="false" title="Only turn on the spot until the target is straight ahead">Find</button>
+            </div>
+          </div>
           <div class="pilotrow">
             <input id="pilotGoal" type="text" maxlength="200" placeholder="Walk to… e.g. the glass door" aria-label="Pilot goal" enterkeyhint="go">
             <button id="pilotGo" class="btn primary">Go</button>
             <button id="pilotStop" class="btn">Stop</button>
           </div>
+          <div class="pilotrow">
+            <input id="pilotStopWhen" type="text" maxlength="200" placeholder="Stop when… (optional) e.g. the person waves" aria-label="Stop when (optional yes/no condition)" enterkeyhint="go">
+          </div>
           <div id="pilotStatus" role="status"></div>
           <ol id="pilotLog" class="pilotlog" reversed></ol>
-          <p class="hint">This one moves the robot: one look and a small step at a time, never closer than 1.5 m to people. STOP ends it.</p>
+          <p class="hint" id="pilotHint">This one moves the robot: one look and a small step at a time, never closer than 1.5 m to people. STOP ends it.</p>
         </div>
       </div>
     </section>
@@ -790,16 +811,26 @@ function renderPilotLine() {
     else if (ph === "moving") what = "moving";
     else if (ph === "waiting") { const last = (st.log || []).filter((e) => e.decision).pop(); what = "waiting" + (last ? ` (${String(last.decision).replace(/_/g, " ")})` : ""); }
     else if (ph === "starting") what = "starting…";
-    s.textContent = `"${st.goal}" · step ${st.step}` + (what ? ` · ${what}` : "") + (eng ? ` · ${eng}` : "");
+    const until = st.stop_when ? ` · until "${st.stop_when.length > 32 ? st.stop_when.slice(0, 31) + "…" : st.stop_when}"` : "";
+    s.textContent = `${modeLabel(st)} "${st.goal}" · step ${st.step}` + (what ? ` · ${what}` : "") + until + (eng ? ` · ${eng}` : "");
+    delete s.dataset.result;
     if (ph) s.dataset.phase = ph; else delete s.dataset.phase;
     s.classList.toggle("slow", ph === "looking" && t >= 5);
-    pill($("pilotPill"), `AI pilot · step ${st.step}` + (ph ? ` · ${ph}` : "") + (eng ? ` · ${eng}` : ""));
+    pill($("pilotPill"), `AI pilot · ${st.mode === "find" ? "find · " : ""}step ${st.step}` + (ph ? ` · ${ph}` : "") + (eng ? ` · ${eng}` : ""));
   } else {
     delete s.dataset.phase;
-    if (st.result) { s.textContent = `"${st.goal}": ${st.result}`; if (st.result !== "goal reached") s.style.color = css("--danger"); }
-    else s.textContent = "";
+    if (st.result) { s.textContent = `${modeLabel(st)} "${st.goal}" · ${st.result}`; s.dataset.result = resultKind(st.result); }
+    else { s.textContent = ""; delete s.dataset.result; }
   }
   $("pilotPill").hidden = !st.running;
+}
+function modeLabel(st) { return st.mode === "find" ? "Find" : "Walk to"; }
+// how a finished run went: reached/found/condition met, gave up, stopped by hand, or failed
+function resultKind(r) {
+  if (/^(goal reached|found|stop condition met|too close to step further)/.test(r)) return "ok";
+  if (/^stopped$/.test(r)) return "muted";
+  if (/^(not found|step budget|forward budget)/.test(r)) return "warn";
+  return "bad";
 }
 function showPilot(st) {
   lastPilot = st;
@@ -818,6 +849,7 @@ function showPilot(st) {
         const probs = el("span", null, "probs");
         if (p.person_close != null) probs.append(prob("person", p.person_close, p.person_close >= 0.5 ? "bad" : ""));
         if (p.path_clear != null) probs.append(prob("path", p.path_clear, p.path_clear >= 0.5 ? "good" : ""));
+        if (p.stop_when != null) probs.append(prob("stop", p.stop_when, p.stop_when >= 0.6 ? "good" : ""));
         li.append(probs);
       }
     }
@@ -844,18 +876,40 @@ async function pilotPoll() {
 }
 $("pilotGo").onclick = async () => {
   const goal = $("pilotGoal").value.trim();
-  if (!goal) { $("pilotStatus").textContent = "type a goal first"; return; }
+  const s = $("pilotStatus");
+  if (!goal) { s.textContent = "type a goal first"; delete s.dataset.result; return; }
   const body = { goal };
   if (ui.engine) body.engine = ui.engine;  // empty: the bridge picks
+  if (ui.pilotMode === "find") body.mode = "find";  // walk is the default, so old bridges get the old request
+  const until = $("pilotStopWhen").value.trim();
+  if (until && ui.engine !== "gemini") body.stop_when = until;
   const d = await post("/api/pilot", body);
   if (d && d.running) pilotPoll();
-  else if (d && d.detail) { $("pilotStatus").textContent = d.detail; $("pilotStatus").style.color = css("--danger"); }
+  else if (d && d.detail) { s.textContent = d.detail; s.dataset.result = "bad"; }
 };
 $("pilotGoal").addEventListener("keydown", (e) => { if (e.key === "Enter") $("pilotGo").click(); });
+$("pilotStopWhen").addEventListener("keydown", (e) => { if (e.key === "Enter") $("pilotGo").click(); });
+const PILOT_HINT = {
+  walk: $("pilotHint").textContent,
+  find: "This one turns the robot on the spot until the target is straight ahead, and gives up after one full turn. It never steps forward. STOP ends it.",
+};
+function setPilotMode(mode) {
+  ui.pilotMode = mode; saveUi();
+  document.querySelectorAll("[data-pmode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.pmode === mode)));
+  $("pilotGoal").placeholder = mode === "find" ? "Find… e.g. a person" : "Walk to… e.g. the glass door";
+  $("pilotHint").textContent = PILOT_HINT[mode];
+}
+document.querySelectorAll("[data-pmode]").forEach((b) => { b.onclick = () => setPilotMode(b.dataset.pmode); });
+setPilotMode(ui.pilotMode === "find" ? "find" : "walk");
 $("pilotStop").onclick = () => { stopAll(); setTimeout(pilotPoll, 300); };
 function setEngine(engine) {
   ui.engine = engine; saveUi();
   document.querySelectorAll("[data-engine]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.engine === engine)));
+  // the stop condition is a yes/no question only Jev answers
+  const w = $("pilotStopWhen"), gem = engine === "gemini";
+  w.disabled = gem;
+  w.placeholder = gem ? "Stop when… needs Fast or Auto (Jev)" : "Stop when… (optional) e.g. the person waves";
+  w.title = gem ? "Only the Fast engine (Jev) answers stop conditions" : "A yes/no condition Jev checks on every look; the run ends when it is true";
 }
 document.querySelectorAll("[data-engine]").forEach((b) => { b.onclick = () => setEngine(b.dataset.engine); });
 setEngine(["jev", "gemini"].includes(ui.engine) ? ui.engine : "");

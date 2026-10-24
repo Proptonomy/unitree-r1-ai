@@ -1,9 +1,9 @@
 // Module worker for the viewer's object detection and click-to-segment (MediaPipe Tasks Vision, Apache-2.0).
 // Runs off the page's main thread, so a slow detection never delays keyboard driving or STOP.
 // Messages in:  {type: "init", sources}        -> {type: "ready", delegate, model, from} | {type: "error", error}
-//               {type: "detect", bitmap, t}    -> {type: "det", t, dets, sig, ms}
+//               {type: "detect", bitmap, t}    -> {type: "det", t, dets, sig, ms}  (two passes, see detectAll)
 //               {type: "segment", bitmap, x, y, id} -> {type: "seg", id, w, h, mask, ms}  (mask: Uint8Array, 1 = object)
-let vision = null, detector = null, segmenter = null, fileset = null, segmenterInit = null;
+let vision = null, detector = null, segmenter = null, fileset = null, segmenterInit = null, src = null;
 const sigCanvas = new OffscreenCanvas(24, 14), sigCtx = sigCanvas.getContext("2d", { willReadFrequently: true });
 
 // [local, remote]: the bridge's cached copy when it has one, else the internet. Only the local copy is probed:
@@ -13,7 +13,9 @@ async function pick([local, remote]) {
   return remote;
 }
 
-async function init(src) {
+async function init(sources) {
+  src = sources;
+  await import("/static/vision-follow.js");  // pure helpers, incl. mergePasses (unit-tested in tests/js)
   // the library: the bridge's local copy first (events with bad internet), then the CDN
   let from = null;
   for (const [name, base] of src.libs) {
@@ -31,7 +33,7 @@ async function init(src) {
     try {
       detector = await vision.ObjectDetector.createFromOptions(fileset, {
         baseOptions: { modelAssetPath: detUrls[model], delegate },
-        runningMode: "VIDEO", scoreThreshold: src.scoreThreshold, maxResults: 25,
+        runningMode: "IMAGE", scoreThreshold: src.scoreThreshold, maxResults: 25,
       });
       postMessage({ type: "ready", delegate, model, from: from.name, skipped });
       segmenterInit = (async () => {
@@ -60,23 +62,38 @@ function signature(bitmap) {
   return h;
 }
 
-let lastTs = 0;
+// Two passes per frame: the whole picture, and the centre (src.crop, where the robot is heading) at twice the
+// resolution. The fisheye makes things small: at the detector's 448 px a person 2.5 m away is ~70 px tall and
+// scores 0.1-0.25; in the zoomed centre the same person scores 0.5-0.7, and a small dog at 2-4 m 0.8 instead of
+// nothing (venue sim, 2026-10-24). Boxes from the centre pass are mapped back to whole-frame coordinates.
+function toDets(r, W, H, c) {
+  return r.detections.map((d) => ({
+    label: d.categories[0].categoryName, score: d.categories[0].score,
+    box: { x: c.x + c.w * d.boundingBox.originX / W, y: c.y + c.h * d.boundingBox.originY / H, w: c.w * d.boundingBox.width / W, h: c.h * d.boundingBox.height / H },
+  }));
+}
+async function detectAll(bitmap) {
+  const W = src.detectWidth, H = Math.round(W * bitmap.height / bitmap.width), c = src.crop;
+  const whole = await createImageBitmap(bitmap, { resizeWidth: W, resizeHeight: H, resizeQuality: "medium" });
+  const full = toDets(detector.detect(whole), W, H, { x: 0, y: 0, w: 1, h: 1 });
+  whole.close();
+  if (!c) return full;
+  const sx = c.x * bitmap.width, sy = c.y * bitmap.height, sw = c.w * bitmap.width, sh = c.h * bitmap.height;
+  const ch = Math.round(W * sh / sw);
+  const zoom = await createImageBitmap(bitmap, sx, sy, sw, sh, { resizeWidth: W, resizeHeight: ch, resizeQuality: "medium" });
+  const centre = toDets(detector.detect(zoom), W, ch, c);
+  zoom.close();
+  return self.R1Follow.mergePasses(full, centre, c);
+}
 onmessage = async (ev) => {
   const m = ev.data;
   try {
     if (m.type === "init") { await init(m.sources); return; }
     if (m.type === "detect") {
       const t0 = performance.now();
-      const ts = Math.max(lastTs + 1, Math.round(m.t));  // VIDEO mode needs increasing timestamps
-      lastTs = ts;
-      const W = m.bitmap.width, H = m.bitmap.height;
-      const r = detector.detectForVideo(m.bitmap, ts);
+      const dets = await detectAll(m.bitmap);
       const sig = signature(m.bitmap);
       m.bitmap.close();
-      const dets = r.detections.map((d) => ({
-        label: d.categories[0].categoryName, score: d.categories[0].score,
-        box: { x: d.boundingBox.originX / W, y: d.boundingBox.originY / H, w: d.boundingBox.width / W, h: d.boundingBox.height / H },
-      }));
       postMessage({ type: "det", t: m.t, dets, sig, ms: performance.now() - t0 });
       return;
     }

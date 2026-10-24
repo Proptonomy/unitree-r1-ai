@@ -71,10 +71,13 @@ uv run r1ai bridge --backend webrtc --robot-ip <robot IP>    # or --serial <seri
 
 ### Objects
 
-The viewer draws boxes around what it sees (COCO classes: people, chairs, bags, screens…), detected in the browser
-with MediaPipe Tasks Vision (EfficientDet-Lite2 on the GPU, Lite0 on the CPU; Apache-2.0) in a background worker, so
-detection never delays driving or STOP. **O** or the **Objects** button switches it off. A person whose box is at
-least 45% of the frame tall (about 3 m away on the fisheye) is drawn red as "close".
+The viewer draws boxes around what it sees (COCO classes: people, dogs, chairs, bags, screens…), detected in the
+browser with MediaPipe Tasks Vision (EfficientDet-Lite2 on the GPU, Lite0 on the CPU; Apache-2.0) in a background
+worker, so detection never delays driving or STOP. Each frame is looked at twice, whole and with the centre (where the
+robot is heading) at twice the resolution, because the fisheye makes people a few metres away too small for the
+detector; that runs at about 10 frames a second. People and animals count from a low score (0.15 and 0.2). **O** or the
+**Objects** button switches it off; its number is how many objects are in view. A person whose box is at least 45% of
+the frame tall (about 3 m away on the fisheye), or a dog or cat about 1.5 m away, is drawn red as "close".
 
 Click an object (or anything: the click outlines it with MediaPipe's interactive segmenter) for:
 
@@ -84,7 +87,7 @@ Click an object (or anything: the click outlines it with MediaPipe's interactive
 - **Remember**: puts it on the memory map at its bearing and a rough distance (people from box height, else 2 m).
 - **Follow** (boxes only): every 0.35 s it re-finds the object, turns toward it and walks while it is far and centred.
   When the object is close it stops and holds (turning only) until it moves away again. It ends, with a stop, when the
-  object is lost for a second, someone else is close, detection stalls or the video freezes, after 60 s, and on STOP,
+  object is lost for a second, someone else or an animal is close, detection stalls or the video freezes, after 60 s, and on STOP,
   space, Escape, any drive key, the pilot or a sequence starting, a hidden tab or the window losing focus.
   Thresholds: `bridge/static/vision-follow.js`.
 

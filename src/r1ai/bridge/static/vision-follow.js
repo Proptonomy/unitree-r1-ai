@@ -1,4 +1,5 @@
-// Pure logic for the viewer's object actions: bearing, re-finding a clicked object, and the Follow decision.
+// Pure logic for the viewer's object overlay: merging the two detection passes, bearing, re-finding a clicked object,
+// and the Follow decision.
 // No DOM and no network, so node can test it (tests/js/vision-follow.test.js). Boxes are {x, y, w, h} in 0..1 of the frame.
 (function (root) {
   "use strict";
@@ -14,10 +15,16 @@
     STOP_PERSON_H: 0.45,    // target person this tall: stop and hold (~3 m, well before the 1.5 m rule)
     RESUME_PERSON_H: 0.36,  // walk again only once they are this small again (moved away)...
     RESUME_TICKS: 2,        // ...for this many ticks in a row, so a flickering box never restarts the walk
-    STOP_OBJECT: 0.5,       // other targets: stop when the larger side of the box reaches this
-    RESUME_OBJECT: 0.4,
+    // Dogs and cats are small, so their distance comes from where the box meets the floor (its bottom edge). Venue
+    // sim, a 0.42 m dog: bottom 0.86 at ~1 m, 0.71 at 1.4 m, 0.61 at 1.9 m, 0.55 at 2.4 m; under ~0.6 m away it is
+    // below the picture altogether.
+    STOP_ANIMAL_BOTTOM: 0.68,   // ~1.5 m: stop for a followed animal, and end a follow when any other one is this close
+    RESUME_ANIMAL_BOTTOM: 0.6,  // ~2 m
+    STOP_OBJECT: 0.5,       // other targets: stop when the larger side of the box reaches this...
+    STOP_OBJECT_BOTTOM: 0.75,  // ...or its bottom edge (on the floor ~1.2 m away) does
+    RESUME_OBJECT: 0.4, RESUME_OBJECT_BOTTOM: 0.68,
     OTHER_PERSON_H: 0.45,   // any OTHER person this tall ends the follow
-    MIN_PERSON_SCORE: 0.3,  // people counted for "someone close" (low on purpose: missing one is worse)
+    MIN_PERSON_SCORE: 0.15, // people counted for "someone close": low on purpose (fisheye people often score 0.15-0.4)
     LOST_MS: 1000,          // target not seen this long: stop and end
     STALE_MS: 700,          // detections older than this are not trusted (detector or video stalled)
     FROZEN_MS: 1500,        // we kept sending moves but the picture has not changed this long: stop and end
@@ -96,9 +103,18 @@
     const inside = Math.max(0, x1 - x0) * Math.max(0, y1 - y0) / (b.w * b.h || 1);
     return (iou(b, t) > 0.5 || inside > 0.7) && b.h <= t.h * 1.1;  // 10%: box jitter between two detections
   }
-  const closeness = (label, box) => (isPerson(label) ? box.h : Math.max(box.w, box.h));
+  const isAnimal = (label) => label === "dog" || label === "cat";
+  /** [close now, far enough to walk again] for the followed object. */
+  function nearFar(label, box) {
+    const F = FOLLOW, bottom = box.y + box.h, big = Math.max(box.w, box.h);
+    if (isPerson(label)) return [box.h >= F.STOP_PERSON_H, box.h < F.RESUME_PERSON_H];
+    if (isAnimal(label)) return [bottom >= F.STOP_ANIMAL_BOTTOM, bottom < F.RESUME_ANIMAL_BOTTOM];
+    return [big >= F.STOP_OBJECT || bottom >= F.STOP_OBJECT_BOTTOM, big < F.RESUME_OBJECT && bottom < F.RESUME_OBJECT_BOTTOM];
+  }
   /** A person close enough that nothing should walk toward them. */
   function personClose(d) { return isPerson(d.label) && d.score >= FOLLOW.MIN_PERSON_SCORE && d.box.h >= FOLLOW.OTHER_PERSON_H; }
+  /** A dog or cat about 1.5 m away or closer (the robot must not walk on). */
+  function animalClose(d) { return isAnimal(d.label) && d.score >= 0.2 && d.box.y + d.box.h >= FOLLOW.STOP_ANIMAL_BOTTOM; }
 
   function startFollow(label, box, now) {
     // unseenMoveAt: the first move we sent that the picture has not changed since (null: none pending)
@@ -127,13 +143,14 @@
     }
     for (const d of dets) {
       if (d !== t && personClose(d) && !partOfTarget(d.box, t.box)) return finish("someone else is close");
+      if (d !== t && animalClose(d) && !partOfTarget(d.box, t.box)) return finish("an animal is close");
     }
     const next = Object.assign({}, st, { box: t.box, lastSeenAt: now });
-    const size = closeness(st.label, t.box);
     let stop = false;
-    if (!next.holding && size >= (isPerson(st.label) ? F.STOP_PERSON_H : F.STOP_OBJECT)) { next.holding = true; next.farTicks = 0; stop = true; }
+    const [near, far] = nearFar(st.label, t.box);
+    if (!next.holding && near) { next.holding = true; next.farTicks = 0; stop = true; }
     else if (next.holding) {
-      next.farTicks = size < (isPerson(st.label) ? F.RESUME_PERSON_H : F.RESUME_OBJECT) ? (st.farTicks || 0) + 1 : 0;
+      next.farTicks = far ? (st.farTicks || 0) + 1 : 0;
       if (next.farTicks >= F.RESUME_TICKS) { next.holding = false; next.farTicks = 0; }
     }
     const b = bearingDeg(t.box.x + t.box.w / 2), ab = Math.abs(b);
@@ -145,7 +162,31 @@
     return { st: next, cmd: { vx, wz: Math.round(wz * 100) / 100 }, stop: false, end: null, why };
   }
 
-  const api = { FOLLOW, bearingDeg, lookTurnDeg, whereWords, roughDistance, iou, partOfTarget, match, personClose, startFollow, followStep };
+
+  function overlap(a, b) {  // [IoU, share of a inside b]
+    const w = Math.min(a.x + a.w, b.x + b.w) - Math.max(a.x, b.x), h = Math.min(a.y + a.h, b.y + b.h) - Math.max(a.y, b.y);
+    const i = w > 0 && h > 0 ? w * h : 0;
+    return [i / (a.w * a.h + b.w * b.h - i || 1), i / (a.w * a.h || 1)];
+  }
+
+  /**
+   * Detections from the whole frame and from the 2x centre crop (already in whole-frame coordinates) as one list:
+   * the same thing found twice keeps the higher score; a centre box cut by the crop's edge keeps the whole-frame
+   * box's shape; a new cut box counts only from 0.3.
+   */
+  function mergePasses(full, centre, c) {
+    const out = full.slice(), e = 0.005;
+    for (const d of centre) {
+      // a box cut by the edge of the centre crop is only part of the thing: keep the whole-frame box's shape
+      const cut = d.box.x <= c.x + e || d.box.y <= c.y + e || d.box.x + d.box.w >= c.x + c.w - e || d.box.y + d.box.h >= c.y + c.h - e;
+      const i = out.findIndex((f) => { const [iou, inside] = overlap(d.box, f.box); return f.label === d.label && (iou > 0.4 || inside > 0.7); });
+      if (i >= 0) { if (d.score > out[i].score) out[i] = cut ? Object.assign({}, out[i], { score: d.score }) : d; }
+      else if (!cut || d.score >= 0.3) out.push(d);
+    }
+    return out;
+  }
+
+  const api = { FOLLOW, overlap, mergePasses, bearingDeg, lookTurnDeg, whereWords, roughDistance, iou, partOfTarget, match, personClose, animalClose, startFollow, followStep };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.R1Follow = api;
 })(typeof self !== "undefined" ? self : this);

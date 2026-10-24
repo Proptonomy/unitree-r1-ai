@@ -15,14 +15,27 @@ const SOURCES = {
     lite0: [location.origin + "/vendor/models/efficientdet_lite0.tflite", GCS + "/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite"],
     seg: [location.origin + "/vendor/models/magic_touch.tflite", GCS + "/interactive_segmenter/magic_touch/float32/1/magic_touch.tflite"],
   },
-  scoreThreshold: 0.3,  // people on the fisheye often score 0.3-0.5; "someone close" must not miss them
+  detectWidth: 480,       // each pass goes to the detector at this width (the model resamples to 448 anyway)
+  crop: { x: 0.25, y: 0.1, w: 0.5, h: 0.75 },  // the centre pass: ±36° around straight ahead, from above head height to ~1 m ahead on the floor
+  scoreThreshold: 0.12,  // the worker returns everything from here; MIN_SCORE below decides what counts
 };
-const SHOW_MIN = 0.35;      // boxes drawn from this score (people from 0.3)
-const DETECT_W = 480;       // frames go to the detector at this width (the model resamples to 320-448 anyway)
+// What counts, per class. People and animals count from a low score: a person close and unboxed is the case the
+// "close" warning and Follow rely on, and on the fisheye people often score 0.15-0.4 even close up. On the robot's
+// photos every person box from 0.15 up was on a real person (or a second box on one); the background noise (books,
+// plants) stays under 0.12. Everything else from 0.35, to keep the clutter down. Together with the worker's 2x centre
+// pass (venue sim 2026-10-24, one person 1-5 m away, 112 poses x 12 frames): people 2-3 m ahead outdoors boxed in
+// 100% of frames (was 42% at 0.3 without the centre pass), 4-5 m 100% (was 19%); a small dog 1-3.4 m away 100%
+// (was 0% outdoors).
+const MIN_SCORE = { person: 0.15, dog: 0.2, cat: 0.2 };
+const SHOW_MIN = 0.35;
+const HOLD_MS = 300;  // a person box missing for a frame or two stays (dashed) this long, so it doesn't flicker out
+const DETECT_W = 480;       // click-to-segment frames
+const GRAB_W = 960;         // detection frames: the worker makes a whole picture and a 2x centre crop from these
 const MIN_PERIOD_MS = 66;   // at most ~15 detections a second
 const OBJ_KEY = "r1ai.viewer.objects";
 // A person this tall in the frame (fraction of its height) is about 3 m away on the robot's fisheye (photos from
-// 2026-10-24: 0.40 ~ 3.5 m, 0.50 ~ 2.5-3 m, 0.63 ~ 2 m, 0.8-1.0 within 1.5 m). Drawn red as "close".
+// 2026-10-24: 0.40 ~ 3.5 m, 0.50 ~ 2.5-3 m, 0.63 ~ 2 m, 0.8-1.0 within 1.5 m). A dog or cat counts as close from
+// about 1.5 m (by where its box meets the floor; vision-follow.js). Both are drawn red as "close".
 const CLOSE_PERSON_H = 0.45;
 
 const link = document.createElement("link");
@@ -51,10 +64,30 @@ let dets = [], detAt = -1e9, frameAt = -1e9, lastSig = null;
 window.r1vision = { stats, get dets() { return dets; }, get detAt() { return detAt; }, get frameAt() { return frameAt; }, get following() { return follow ? follow.st : null; } };
 
 const pct = (v) => Math.round(v * 100) + "%";
-const shown = (d) => d.score >= (d.label === "person" ? 0.3 : SHOW_MIN);
-const personClose = (d) => d.label === "person" && d.score >= 0.3 && d.box.h >= CLOSE_PERSON_H;
+const shown = (d) => d.score >= (MIN_SCORE[d.label] ?? SHOW_MIN);
+const personClose = (d) => d.label === "person" && d.score >= MIN_SCORE.person && d.box.h >= CLOSE_PERSON_H;
 let sel = null;  // the clicked object: {id, label, score, box, clickBox, name, maskCanvas}
 let follow = null;  // {st, timer}: a running Follow (see below)
+
+// A weak box mostly inside a stronger one of the same class is a second box on the same thing: drop it.
+function dedupe(ds) {
+  return ds.filter((d) => d.score >= 0.3 || !ds.some((o) => o !== d && o.label === d.label && o.score > d.score && inside(d.box, o.box) > 0.7));
+}
+function inside(b, o) {
+  const w = Math.min(b.x + b.w, o.x + o.w) - Math.max(b.x, o.x), h = Math.min(b.y + b.h, o.y + o.h) - Math.max(b.y, o.y);
+  return w > 0 && h > 0 ? (w * h) / (b.w * b.h || 1) : 0;
+}
+
+// People who drop out of one frame (scores flicker around the threshold) are kept for HOLD_MS where they were,
+// marked held, unless a current person box overlaps them.
+let recentPeople = [];  // [{d, t}]
+function withHeld(cur, t) {
+  const people = cur.filter((d) => d.label === "person");
+  const held = recentPeople.filter((r) => t - r.t <= HOLD_MS && !people.some((p) => F.iou(p.box, r.d.box) > 0.3))
+    .map((r) => Object.assign({}, r.d, { held: true }));
+  recentPeople = people.map((d) => ({ d, t })).concat(recentPeople.filter((r) => t - r.t <= HOLD_MS && !people.some((p) => F.iou(p.box, r.d.box) > 0.3)));
+  return cur.concat(held);
+}
 
 // --- drawing: the canvas fills #videoOverlay, which index.html keeps exactly over the letterboxed picture
 function picture() {
@@ -93,10 +126,11 @@ function draw() {
   const target = follow ? follow.st.box : null, ok = css("--ok") || "#34c759";
   for (const d of dets) {
     if (!shown(d)) continue;
-    const x = d.box.x * r.w, y = d.box.y * r.h, w = d.box.w * r.w, h = d.box.h * r.h, close = personClose(d);
+    const x = d.box.x * r.w, y = d.box.y * r.h, w = d.box.w * r.w, h = d.box.h * r.h, close = personClose(d) || F.animalClose(d);
     const isTarget = target && F.iou(d.box, target) > 0.6, col = close ? danger : isTarget ? ok : acc;
     g.lineWidth = isTarget ? 5 : 4; g.strokeStyle = "rgba(0,0,0,0.5)"; g.strokeRect(x, y, w, h);  // halo: readable on bright video
-    g.lineWidth = isTarget ? 3 : 2; g.strokeStyle = col; g.strokeRect(x, y, w, h);
+    if (d.held) g.setLineDash([5, 4]);  // missed in this frame, kept for a moment
+    g.lineWidth = isTarget ? 3 : 2; g.strokeStyle = col; g.strokeRect(x, y, w, h); g.setLineDash([]);
     boxLabel(g, x, y, `${d.label} ${pct(d.score)}${close ? " · close" : ""}${isTarget ? " · following" : ""}`, close ? "#fff" : "#111", col, minY);
   }
   if (sel && !sel.label && sel.box) {  // a clicked thing the detector has no name for: its outline's box
@@ -134,7 +168,7 @@ function onWorker(ev) {
   if (m.type === "det") {
     busy = false;
     if (!objectsOn) return;
-    dets = m.dets; detAt = m.t; stats.frames++;
+    dets = withHeld(dedupe(m.dets.filter(shown)), m.t); detAt = m.t; stats.frames++;
     if (m.sig !== lastSig) { lastSig = m.sig; frameAt = m.t; }
     msHist.push(m.ms); if (msHist.length > 30) msHist.shift();
     fpsCount++;
@@ -174,7 +208,7 @@ async function pump() {
   if (now - lastSent < MIN_PERIOD_MS) { setTimeout(pump, MIN_PERIOD_MS - (now - lastSent) + 1); return; }  // timers can fire a bit early
   busy = true; busySince = lastSent = now;
   try {
-    const bitmap = await grab(DETECT_W);
+    const bitmap = await grab(GRAB_W);
     worker.postMessage({ type: "detect", bitmap, t: now }, [bitmap]);
   } catch (e) { busy = false; }
 }

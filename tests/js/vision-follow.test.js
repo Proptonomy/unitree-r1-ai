@@ -130,3 +130,45 @@ test("a box inside the target and no taller is the target; a taller one in front
   const r2 = F.followStep(F.startFollow("person", t.box, 0), { now: 350, dets: [t, front], detAt: 300, frameAt: 300 });
   assert.ok(r2.end && /someone else/.test(r2.end));
 });
+
+test("someone else close counts from a low score (fisheye people often score 0.2-0.4)", () => {
+  const t = person(0.45, 0.3, 0.1, 0.3);
+  const faint = person(0.75, 0.0, 0.2, 0.6, 0.16);
+  const r = F.followStep(F.startFollow("person", t.box, 0), { now: 350, dets: [t, faint], detAt: 300, frameAt: 300 });
+  assert.ok(r.end && r.stop && /someone else/.test(r.end));
+});
+
+test("the two detection passes merge: one box per thing, the crop's edge never shrinks a whole-frame box", () => {
+  const c = { x: 0.25, y: 0.1, w: 0.5, h: 0.75 };
+  const fullPerson = person(0.45, 0.2, 0.1, 0.5, 0.18);
+  const zoomPerson = person(0.451, 0.205, 0.098, 0.49, 0.62);       // same person, sharper in the centre pass
+  const cutPerson = person(0.7, 0.3, 0.05, 0.4, 0.5);               // runs into the crop's right edge (0.75)
+  const fullCut = person(0.7, 0.25, 0.12, 0.6, 0.25);
+  const dog = { label: "dog", score: 0.81, box: { x: 0.4, y: 0.6, w: 0.05, h: 0.1 } };
+  const out = F.mergePasses([fullPerson, fullCut], [zoomPerson, cutPerson, dog], c);
+  assert.strictEqual(out.length, 3);
+  assert.strictEqual(out[0], zoomPerson);                            // higher score, not cut: its box
+  assert.deepStrictEqual(out[1].box, fullCut.box);                  // cut by the crop: whole-frame shape...
+  assert.strictEqual(out[1].score, 0.5);                            // ...with the better score
+  assert.strictEqual(out[2], dog);                                   // only the centre pass saw it
+  const weakCut = person(0.72, 0.5, 0.03, 0.2, 0.2);                // new, cut and weak: dropped
+  assert.strictEqual(F.mergePasses([], [weakCut], c).length, 0);
+});
+
+test("animals: a followed dog is held at ~1.5 m by its feet; any other dog that close ends the follow", () => {
+  const dog = (y, h, score = 0.8) => ({ label: "dog", score, box: { x: 0.45, y, w: 0.05, h } });
+  const rs = run(F.startFollow("dog", dog(0.38, 0.09).box, 0), [[dog(0.38, 0.09)], [dog(0.5, 0.19)], [dog(0.5, 0.19)]]);
+  assert.ok(rs[0].cmd && rs[0].cmd.vx > 0);                     // bottom 0.47: ~3 m, walk
+  assert.ok(rs[1].stop && rs[1].st.holding && /holding: dog close/.test(rs[1].why));  // bottom 0.69: ~1.5 m
+  const t = person(0.45, 0.3, 0.1, 0.3);
+  const r = F.followStep(F.startFollow("person", t.box, 0), { now: 350, dets: [t, { label: "dog", score: 0.3, box: { x: 0.2, y: 0.6, w: 0.06, h: 0.15 } }], detAt: 300, frameAt: 300 });
+  assert.ok(r.end && r.stop && /animal/.test(r.end));
+  const r2 = F.followStep(F.startFollow("person", t.box, 0), { now: 350, dets: [t, { label: "dog", score: 0.8, box: { x: 0.2, y: 0.4, w: 0.04, h: 0.12 } }], detAt: 300, frameAt: 300 });
+  assert.ok(!r2.end);                                            // bottom 0.52: ~2.5 m, fine
+});
+
+test("a followed object is held when its foot on the floor gets near, even if its box is small", () => {
+  const bag = (y, h) => ({ label: "suitcase", score: 0.6, box: { x: 0.46, y, w: 0.08, h } });
+  const rs = run(F.startFollow("suitcase", bag(0.45, 0.12).box, 0), [[bag(0.45, 0.12)], [bag(0.62, 0.16)]]);
+  assert.ok(rs[0].cmd && rs[0].cmd.vx > 0 && rs[1].stop && rs[1].st.holding);
+});

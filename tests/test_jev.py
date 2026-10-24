@@ -67,3 +67,21 @@ def test_stop_when_is_one_more_yes_no_question():
     a["stop_when"] = {"type": "noul", "noul": 0.83}
     assert jev.to_goal_step("a person", a)["probabilities"]["stop_when"] == pytest.approx(0.83)
     assert "stop_when" not in jev.to_goal_step("a person", answers())["probabilities"]
+
+
+def test_box_on_the_wrong_side_is_overruled_by_the_side_answer():
+    assert jev.questions("the door")["goal_right"]["type"] == "noul"
+    a = answers(box=(0.18, 0.30))  # box says left (+38 deg) ...
+    a["goal_right"] = {"type": "noul", "noul": 0.99}  # ... but Jev's yes/no says it's in the right half
+    step = jev.to_goal_step("the green pillar", a)
+    assert step["action"] == "turn_right" and step["turn_deg"] == jev.SIDE_TURN_DEG
+    assert step["box"] is None and step["box_rejected"]["left"] == 0.18
+    assert "something else" in step["summary"]
+    a["goal_right"]["noul"] = 0.02
+    assert jev.to_goal_step("the green pillar", a)["action"] == "turn_left"  # agreeing answers keep the box
+    a = answers(box=(0.7, 0.8))
+    a["goal_right"] = {"type": "noul", "noul": 0.03}
+    assert jev.to_goal_step("x", a)["action"] == "turn_left"
+    a = answers()  # centred box: the side answer is a coin toss there, so it never overrules
+    a["goal_right"] = {"type": "noul", "noul": 0.95}
+    assert jev.to_goal_step("x", a)["action"] == "forward"

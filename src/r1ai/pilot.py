@@ -33,6 +33,9 @@ WAIT_S = 2.0
 FIND_SCAN_DEG = 60.0  # the head camera sees ~146 deg, so 60 deg steps still overlap
 FIND_SLIGHT_DEG = 15.0  # "slightly left/right" without a measured bearing
 P_STOP_WHEN = 0.6
+# a turn that reverses the previous turn is halved (and halved again on each further reversal), so a
+# model whose left/right answers contradict each other makes the robot settle instead of swinging
+REVERSE_DAMPING = 0.5
 
 
 def decide(a: Dict[str, Any], forward_left: float, scan_sign: float) -> Tuple[Optional[Dict[str, float]], str, bool]:
@@ -151,6 +154,7 @@ class PilotRunner:
         failed = 0
         scan_sign = self._first_scan
         scanned = 0.0  # find mode: degrees turned while the goal was out of view
+        last_turn, reversals = 0.0, 0
         result = "step budget used"
         try:
             for step in range(1, max_steps + 1):
@@ -195,6 +199,18 @@ class PilotRunner:
                             move, why, finished = None, "not found after a full turn", True
                 else:
                     move, why, finished = decide(a, forward_left, scan_sign)
+                turn = (move or {}).get("turn_deg", 0.0)
+                if turn and last_turn and turn * last_turn < 0:
+                    reversals += 1
+                    damped = max(TURN_MIN, abs(turn) * REVERSE_DAMPING ** reversals)
+                    if damped < abs(turn):
+                        move = dict(move, turn_deg=damped if turn > 0 else -damped)
+                        why += " (direction reversed: damped to %.0f deg)" % damped
+                elif (move or {}).get("forward_m"):
+                    reversals = 0
+                # only turns toward a goal in view count: a scan followed by the first turn back is not a contradiction
+                seen_now = bool(a.get("goal_visible")) and (a.get("goal_bearing") or "not_visible") != "not_visible"
+                last_turn = turn if (turn and seen_now) else 0.0
                 self._log({"step": step, "at": look.get("at"), "seconds": look.get("seconds"), "summary": a.get("summary"),
                            "model": look.get("model"), "fallback": look.get("fallback"),
                            "probabilities": a.get("probabilities"),

@@ -227,3 +227,17 @@ def test_pilot_rejects_bad_mode_and_stop_when_without_jev(sim):
     assert c.post("/api/pilot", json={"goal": "x", "engine": "gemini", "mode": "dance"}).status_code == 400
     r = c.post("/api/pilot", json={"goal": "x", "engine": "gemini", "stop_when": "a person waves"})
     assert r.status_code == 400 and "Jev" in r.json()["detail"]
+
+
+def test_contradicting_sides_damp_the_turns():
+    # a model that flips between left and right (Jev boxing a look-alike object) must not swing the robot
+    looks = [seen("left", 40.0), seen("right", -40.0), seen("left", 40.0), seen("right", -40.0), seen("ahead", 0.0)]
+    st, moves, _ = run_direct(looks, mode="find", max_steps=10)
+    assert [m["turn_deg"] for m in moves] == [40.0, -20.0, 10.0, -10.0]
+    assert "damped" in st["log"][1]["decision"] and st["result"].startswith("found")
+
+
+def test_a_scan_then_turning_back_is_not_damped():
+    looks = [seen("not_visible"), seen("right", -25.0), seen("ahead", 0.0)]
+    st, moves, _ = run_direct(looks, mode="find", max_steps=10)
+    assert [m["turn_deg"] for m in moves] == [60.0, -25.0]

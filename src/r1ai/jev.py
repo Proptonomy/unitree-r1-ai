@@ -27,6 +27,11 @@ P_REACHED = 0.7
 P_PERSON_CLOSE = 0.5
 P_PATH_CLEAR = 0.6
 TURN_DEADBAND_DEG = 12.0
+# Jev's box sometimes lands on a similar object (asked for the green pillar, it boxed the red one in 3
+# of 5 tries on one sim frame) while its yes/no "is it in the right half?" stayed right (0.99). When the
+# two disagree the box is dropped and the pilot turns SIDE_TURN_DEG toward the side the yes/no answer gives.
+P_SIDE = 0.8
+SIDE_TURN_DEG = 30.0
 
 
 def questions(goal: str, stop_when: str = "") -> Dict[str, Dict[str, Any]]:
@@ -38,6 +43,11 @@ def questions(goal: str, stop_when: str = "") -> Dict[str, Dict[str, Any]]:
             "criteria": {"true": "%s is visible" % goal, "false": "%s is not visible" % goal},
         },
         "goal_box": {"type": "box", "instructions": "%s in the robot camera image" % goal},
+        "goal_right": {
+            "type": "noul",
+            "instructions": "Is %s in the right half of the image (right of the vertical centre line)?" % goal,
+            "criteria": {"true": "its centre is right of the image centre", "false": "its centre is left of the image centre, or it is not visible"},
+        },
         "goal_reached": {
             "type": "noul",
             "instructions": "Is the robot right at %s: within about 0.7 metres and facing it, so that it fills a large part of the image?" % goal,
@@ -72,9 +82,16 @@ def to_goal_step(goal: str, answers: Dict[str, Any]) -> Dict[str, Any]:
         probs["stop_when"] = p("stop_when")
     box = (answers.get("goal_box") or {}).get("box") or {}
     bearing = None
+    box_rejected = None
     if visible >= P_GOAL_VISIBLE and box:
         cx = (float(box.get("left", 0.5)) + float(box.get("right", 0.5))) / 2.0
         bearing = (0.5 - cx) * HFOV_DEG  # left of centre = positive (turn left)
+        if "goal_right" in answers:
+            right = p("goal_right")
+            probs["goal_right"] = right
+            if (right >= P_SIDE and cx < 0.45) or (right <= 1.0 - P_SIDE and cx > 0.55):
+                box_rejected, box = box, {}
+                bearing = -SIDE_TURN_DEG if right >= P_SIDE else SIDE_TURN_DEG
     if reached >= P_REACHED and visible >= P_GOAL_VISIBLE:
         action, turn = "done", 0.0
     elif bearing is None:
@@ -86,7 +103,9 @@ def to_goal_step(goal: str, answers: Dict[str, Any]) -> Dict[str, Any]:
     side = "not_visible" if bearing is None else ("ahead" if abs(bearing) <= TURN_DEADBAND_DEG else ("left" if bearing > 0 else "right"))
     summary = "%s %s (p=%.2f%s); person within 1.5 m p=%.2f; way ahead clear p=%.2f" % (
         goal, "visible" if bearing is not None else "not seen", visible,
-        "" if bearing is None else ", %+.0f deg" % bearing, close, clear)
+        "" if bearing is None else (", %+.0f deg" % bearing if box_rejected is None else
+                                    ", box was on something else: turning toward the %s" % ("right" if bearing < 0 else "left")),
+        close, clear)
     return {
         "summary": summary,
         "goal_visible": bearing is not None,
@@ -103,6 +122,7 @@ def to_goal_step(goal: str, answers: Dict[str, Any]) -> Dict[str, Any]:
         "reason": "rules on Jev probabilities",
         "probabilities": probs,
         "box": box or None,
+        "box_rejected": box_rejected,
     }
 
 

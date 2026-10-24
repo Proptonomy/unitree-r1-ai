@@ -40,6 +40,8 @@ Open <http://127.0.0.1:8765>: camera, top-down map, the robot's upper body, and 
 
 ## Connecting to the real robot: two ways, both from the laptop
 
+Our robot (serial, variant, key status, remote buttons): [docs/robot.md](docs/robot.md).
+
 | | **Wi-Fi (like the Unitree app)** — `--backend webrtc` | **Ethernet cable (Unitree SDK)** — `--backend unitree` |
 |---|---|---|
 | Installed on the robot | nothing | nothing (the SDK runs on the laptop) |

@@ -11,14 +11,19 @@ webcam mimic and head look need the SDK over the Ethernet cable (backends/unitre
 Only one WebRTC client can be connected at a time: close the Unitree app on your phone first.
 The physical remote is a separate radio and keeps working, including the L2+B damping stop.
 
-Walking uses the same SET_VELOCITY request (with a duration) as the SDK, so the robot still
-stops by itself when a command runs out. Not tested on a real robot yet.
+Walking: the R1 refuses SET_VELOCITY over WebRTC (code 127, seen 2026-10-24), so this backend
+does what the app and the library's examples do: it streams joystick messages on
+`rt/wirelesscontroller` (the same messages the physical remote sends) at 20 Hz for the command's
+duration, then centres the sticks. A new command or stop() replaces the stream at once. The
+full-scale speeds below are deliberately conservative guesses (the robot moves slower than asked,
+never faster) until they are calibrated against the IMU.
 """
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import os
 import threading
 import time
 from typing import Any, Dict, List, Optional
@@ -30,6 +35,14 @@ from ..joints import IDL_INDEX
 from .base import Backend
 
 REQUEST_TIMEOUT = 2.0  # s for any request/response over the data channel
+
+# Joystick full scale: the speed the robot uses for a stick at 1.0. Overestimates on purpose, so a
+# command maps to a smaller stick deflection than strictly needed. Forward is 1.0 m/s per the
+# library's notes; sideways and turning are unknown until calibrated (env overrides for that).
+VX_FULL = float(os.environ.get("R1AI_VX_FULL", "1.0"))  # m/s
+VY_FULL = float(os.environ.get("R1AI_VY_FULL", "1.0"))  # m/s
+WZ_FULL = float(os.environ.get("R1AI_WZ_FULL", "2.0"))  # rad/s
+STICK_HZ = 20.0
 
 # Our gesture names -> the app's arm actions (ARM_ACTION ids in unitree_webrtc_connect.constants)
 GESTURE_ACTIONS: Dict[str, str] = {
@@ -45,6 +58,19 @@ GESTURE_ACTIONS: Dict[str, str] = {
 HOLD_GESTURES = {"shake_hand", "high_five", "hug"}  # poses that stay until released
 HOLD_S = 3.0
 
+# FSM names -> our mode names. The R1 AIR (20 DOF) walks in Loco20Dof (830), not Run (811).
+_MODE_LABELS: Dict[str, str] = {
+    "Damping": "damp",
+    "Lock": "stance",
+    "Run": "locomotion",
+    "Loco20Dof": "locomotion",
+    "Walk": "locomotion",
+    "AmpLocomotion": "locomotion",
+    "LocoArmSdk": "locomotion",
+    "ArmSdkLoco": "locomotion",
+    "ZeroTorque": "zero_torque",
+}
+
 MODE_FSM_NAMES: Dict[str, str] = {
     "damp": "Damping",
     "stance": "Lock",
@@ -58,6 +84,8 @@ def _explain(e: BaseException) -> str:
     kind = type(e).__name__
     if kind == "AesKeyRejectedError":
         return "the robot rejected the AES key (wrong key, or the key of another robot)"
+    if kind == "DataChannelTimeoutError":
+        return "the robot didn't finish the Wi-Fi handshake; it may still hold a previous connection (wait 20 s) or the network is flaky"
     if kind == "RobotBusyError":
         return "another client is connected; close the Unitree app on every phone and try again"
     if isinstance(e, (TimeoutError, asyncio.TimeoutError)) or kind in ("TimeoutError", "ConnectTimeout", "ConnectionError"):
@@ -79,12 +107,16 @@ class UnitreeR1WebRTC(Backend):
         self._topic, self._api, self._fsm, self._actions = RTC_TOPIC, LOCO_API, R1_FSM, ARM_ACTION
         self.gestures: List[str] = [g for g, a in GESTURE_ACTIONS.items() if a in ARM_ACTION]
 
-        if ip:
-            self._conn = UnitreeWebRTCConnection(WebRTCConnectionMethod.LocalSTA, ip=ip, aes_128_key=aes_key, device_type="R1")
-        elif serial:
-            self._conn = UnitreeWebRTCConnection(WebRTCConnectionMethod.LocalSTA, serialNumber=serial, aes_128_key=aes_key, device_type="R1")
-        else:  # laptop joined the robot's own Wi-Fi hotspot
-            self._conn = UnitreeWebRTCConnection(WebRTCConnectionMethod.LocalAP, aes_128_key=aes_key, device_type="R1")
+        def new_conn():
+            if ip:
+                return UnitreeWebRTCConnection(WebRTCConnectionMethod.LocalSTA, ip=ip, aes_128_key=aes_key, device_type="R1")
+            if serial:
+                return UnitreeWebRTCConnection(WebRTCConnectionMethod.LocalSTA, serialNumber=serial, aes_128_key=aes_key, device_type="R1")
+            # laptop joined the robot's own Wi-Fi hotspot
+            return UnitreeWebRTCConnection(WebRTCConnectionMethod.LocalAP, aes_128_key=aes_key, device_type="R1")
+
+        self._new_conn = new_conn
+        self._conn = new_conn()
 
         self._lock = threading.Lock()
         self._low: Optional[Dict[str, Any]] = None
@@ -92,16 +124,25 @@ class UnitreeR1WebRTC(Backend):
         self._fsm_id: Optional[int] = None
         self._frame: Optional[np.ndarray] = None
         self._frame_t = 0.0
+        self._stick_task: Optional[asyncio.Task] = None
 
         # The H.264 decoder warns about every packet until the first keyframe arrives; that's normal.
         logging.getLogger("aiortc.codecs.h264").setLevel(logging.ERROR)
         self._loop = asyncio.new_event_loop()
         threading.Thread(target=self._loop.run_forever, name="webrtc", daemon=True).start()
-        try:
-            self._run(self._connect(video), timeout=30.0)
-        except Exception as e:
-            self._loop.call_soon_threadsafe(self._loop.stop)
-            raise SystemExit("could not connect to the robot%s: %s" % (" at " + ip if ip else "", _explain(e)))
+        for attempt in range(4):
+            try:
+                self._run(self._connect(video), timeout=30.0)
+                break
+            except Exception as e:
+                # After a restart the robot keeps the old Wi-Fi peer for 10-20 s; wait it out.
+                if type(e).__name__ in ("DataChannelTimeoutError", "RobotBusyError") and attempt < 3:
+                    print("robot still holds the previous connection; retrying in 15 s (%d/3)" % (attempt + 1), flush=True)
+                    time.sleep(15)
+                    self._conn = self._new_conn()
+                    continue
+                self._loop.call_soon_threadsafe(self._loop.stop)
+                raise SystemExit("could not connect to the robot%s: %s" % (" at " + ip if ip else "", _explain(e)))
 
     # -- asyncio plumbing ------------------------------------------------------
     def _run(self, coro, timeout: float = REQUEST_TIMEOUT):
@@ -150,11 +191,57 @@ class UnitreeR1WebRTC(Backend):
             return -1  # timeout or closed channel: reported as a failure, never as success
 
     # -- Backend ---------------------------------------------------------------
+    # -- walking: emulate the remote's sticks -----------------------------------
+    def _sticks(self, lx: float = 0.0, ly: float = 0.0, rx: float = 0.0) -> None:
+        self._conn.datachannel.pub_sub.publish_without_callback(
+            self._topic["WIRELESS_CONTROLLER"], {"lx": lx, "ly": ly, "rx": rx, "ry": 0.0, "keys": 0}
+        )
+
+    async def _stream_sticks(self, lx: float, ly: float, rx: float, duration: float) -> None:
+        period = 1.0 / STICK_HZ
+        end = self._loop.time() + duration
+        try:
+            while self._loop.time() < end:
+                self._sticks(lx, ly, rx)
+                await asyncio.sleep(period)
+        finally:
+            for _ in range(5):  # centre the sticks, a few times in case one message is lost
+                self._sticks()
+                await asyncio.sleep(period)
+
+    async def _start_sticks(self, lx: float, ly: float, rx: float, duration: float) -> None:
+        if self._stick_task is not None and not self._stick_task.done():
+            self._stick_task.cancel()
+            try:
+                await self._stick_task
+            except asyncio.CancelledError:
+                pass
+        if duration > 0:
+            self._stick_task = asyncio.ensure_future(self._stream_sticks(lx, ly, rx, duration))
+        else:
+            for _ in range(5):
+                self._sticks()
+                await asyncio.sleep(1.0 / STICK_HZ)
+
+    @staticmethod
+    def _axis(v: float, full: float) -> float:
+        return max(-1.0, min(1.0, v / full))
+
     def walk(self, vx: float, vy: float, wz: float, duration: float) -> int:
-        return self._call("SPORT_MOD", "SET_VELOCITY", {"velocity": [vx, vy, wz], "duration": duration})
+        # remote axes: ly + forward, lx + strafe right, rx + turn clockwise (right)
+        lx, ly, rx = -self._axis(vy, VY_FULL), self._axis(vx, VX_FULL), -self._axis(wz, WZ_FULL)
+        try:
+            self._run(self._start_sticks(lx, ly, rx, duration))
+            return 0
+        except Exception:
+            return -1
 
     def stop(self) -> int:
-        return self._call("SPORT_MOD", "SET_VELOCITY", {"velocity": [0.0, 0.0, 0.0], "duration": 0.5})
+        try:
+            self._run(self._start_sticks(0.0, 0.0, 0.0, 0.0))
+            return 0
+        except Exception:
+            return -1
 
     def gesture(self, name: str) -> int:
         if name not in GESTURE_ACTIONS or GESTURE_ACTIONS[name] not in self._actions:
@@ -177,7 +264,7 @@ class UnitreeR1WebRTC(Backend):
             low, age = self._low, time.monotonic() - self._low_t
         fsm = self._fsm_id
         names = {v: k for k, v in self._fsm.items()}
-        mode = {"Damping": "damp", "Lock": "stance", "Run": "locomotion"}.get(names.get(fsm, ""), names.get(fsm)) if fsm is not None else None
+        mode = _MODE_LABELS.get(names.get(fsm, ""), names.get(fsm)) if fsm is not None else None
         out: Dict[str, object] = {
             "backend": self.name,
             "fsm_id": fsm,

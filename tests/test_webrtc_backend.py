@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 RTC_TOPIC = {
+    "WIRELESS_CONTROLLER": "rt/wirelesscontroller",
     "LOW_STATE": "rt/lf/lowstate",
     "LF_SPORT_MOD_STATE": "rt/lf/sportmodestate",
     "SPORT_MOD": "rt/api/sport/request",
@@ -23,8 +24,12 @@ ARM_ACTION = {"Release": 99, "Handshake": 27, "HighWave": 26, "Clap": 17}
 class FakePubSub:
     def __init__(self):
         self.requests = []
+        self.published = []
         self.subs = {}
         self.hang = False
+
+    def publish_without_callback(self, topic, data=None, msg_type=None):
+        self.published.append((topic, data))
 
     async def publish_request_new(self, topic, options):
         self.requests.append((topic, options["api_id"], options["parameter"]))
@@ -95,12 +100,25 @@ def test_connects_like_the_app(be):
     assert conn.kw["aes_128_key"] == "00" * 16
 
 
-def test_walk_and_stop_use_set_velocity_with_a_duration(be):
+def test_walk_streams_joystick_then_centres_and_stop_cuts_it(be):
     b, conn = be
-    assert b.walk(0.2, 0.0, 0.1, 1.5) == 0
-    assert conn.datachannel.pub_sub.requests[-1] == ("rt/api/sport/request", 7105, {"velocity": [0.2, 0.0, 0.1], "duration": 1.5})
+    pub = conn.datachannel.pub_sub.published
+    assert b.walk(0.2, 0.0, 0.4, 0.3) == 0
+    time.sleep(0.6)
+    msgs = [d for t, d in pub if t == "rt/wirelesscontroller"]
+    moving = [m for m in msgs if m["ly"] or m["rx"]]
+    assert 4 <= len(moving) <= 8  # ~20 Hz for 0.3 s
+    assert moving[0]["ly"] == pytest.approx(0.2) and moving[0]["rx"] == pytest.approx(-0.2)  # left turn = negative rx
+    assert msgs[-1] == {"lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0, "keys": 0}  # ends centred
+    # a long command is cut short by stop()
+    pub.clear()
+    b.walk(0.3, 0.0, 0.0, 2.0)
+    time.sleep(0.2)
     b.stop()
-    assert conn.datachannel.pub_sub.requests[-1][2]["velocity"] == [0.0, 0.0, 0.0]
+    n = len(pub)
+    time.sleep(0.3)
+    assert len(pub) == n  # nothing more after the stop
+    assert pub[-1][1]["ly"] == 0.0
 
 
 def test_gestures_modes_and_handshake_release(be, monkeypatch):
@@ -140,7 +158,7 @@ def test_a_hanging_request_is_a_failure_not_a_hang(be, monkeypatch):
     monkeypatch.setattr(w, "REQUEST_TIMEOUT", 0.2)
     conn.datachannel.pub_sub.hang = True
     t = time.monotonic()
-    assert b.stop() != 0
+    assert b.gesture("wave") != 0
     assert time.monotonic() - t < 1.5
 
 
@@ -155,6 +173,7 @@ def test_bridge_over_webrtc(be):
     # keep the fake robot's state fresh, then walk through the bridge
     conn.datachannel.pub_sub.subs[RTC_TOPIC["LOW_STATE"]]({"data": {"motor_state": [{"q": 0.0}] * 35, "imu_state": {"rpy": [0, 0, 0]}}})
     assert c.post("/api/move", json={"forward_m": 0.3}).status_code == 200
+    b.stop()
     # arm streaming needs the cable: a clear 503, not a crash
     r = c.post("/api/head", json={"yaw_deg": 20})
     assert r.status_code == 503 and "Ethernet" in r.json()["detail"]

@@ -30,5 +30,7 @@ def test_inline_viewer_script_syntax(tmp_path):
 
 @pytest.mark.skipif(not (ROOT / "tests" / "js").is_dir(), reason="no JS unit tests")
 def test_js_unit_tests():
-    r = subprocess.run([node, "--test", str(ROOT / "tests" / "js")], capture_output=True, text=True, timeout=60)
+    # explicit files: node < 22 (CI's default) can't take a directory for --test
+    files = [str(p) for p in sorted((ROOT / "tests" / "js").glob("*.test.js"))]
+    r = subprocess.run([node, "--test", *files], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]

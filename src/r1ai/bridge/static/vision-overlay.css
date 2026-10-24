@@ -19,10 +19,6 @@ body.objects-on #objects { pointer-events: auto; cursor: crosshair; touch-action
 .objinfo:empty { display: none; }
 .objinfo.bad { color: var(--danger); font-weight: 600; }
 .objinfo.ok { color: var(--ok); }
-/* index.html means #deck to let clicks through between the pad and STOP (#deck { pointer-events: none }), but
-   "#hud > :not(.col):not(#popupLayer)" outranks it, so the bottom of the video could not be clicked. Same
-   specificity, loaded later: */
-#hud > #deck:not(.x) { pointer-events: none; }
 
 /* the follow banner: what it is doing, and its own Stop (the big STOP always works too) */
 #followBar { position: absolute; top: calc(var(--hdr, 44px) + 16px); left: 50%; transform: translateX(-50%); pointer-events: auto;
@@ -34,3 +30,7 @@ body.objects-on #objects { pointer-events: auto; cursor: crosshair; touch-action
 #followStop { background: var(--stop, #e0261f); color: #fff; box-shadow: none; }
 #followBar.ended #followStop { display: none; }
 .objactions #objFollow { grid-column: 1 / -1; }
+/* how many objects are in view, on the Objects button */
+.objcount { min-width: 18px; padding: 2px 5px; border-radius: 5px; background: rgba(255,255,255,.12); font: 600 10px/1.2 -apple-system, system-ui, sans-serif; text-align: center; }
+.objcount:empty { display: none; }
+.tool[aria-pressed="true"] .objcount { background: rgba(0,0,0,.1); color: #222; }

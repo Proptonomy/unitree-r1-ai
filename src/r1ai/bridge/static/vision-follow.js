@@ -12,7 +12,8 @@
     // Closeness by box height (fraction of the frame). On the robot's photos (2026-10-24, fisheye, camera ~1.2 m up)
     // a standing person ~3.5 m away is ~0.40 tall, ~2.5-3 m ~0.50, ~2 m ~0.63, within ~1.5 m 0.8-1.0.
     STOP_PERSON_H: 0.45,    // target person this tall: stop and hold (~3 m, well before the 1.5 m rule)
-    RESUME_PERSON_H: 0.36,  // walk again only once they are this small again (moved away)
+    RESUME_PERSON_H: 0.36,  // walk again only once they are this small again (moved away)...
+    RESUME_TICKS: 2,        // ...for this many ticks in a row, so a flickering box never restarts the walk
     STOP_OBJECT: 0.5,       // other targets: stop when the larger side of the box reaches this
     RESUME_OBJECT: 0.4,
     OTHER_PERSON_H: 0.45,   // any OTHER person this tall ends the follow
@@ -21,7 +22,11 @@
     STALE_MS: 700,          // detections older than this are not trusted (detector or video stalled)
     FROZEN_MS: 1500,        // we kept sending moves but the picture has not changed this long: stop and end
     MAX_MS: 60000,          // a follow never runs longer than this
-    VX: 0.3,                // forward speed asked for (the bridge caps it; the robot's real minimum is ~0.4 m/s)
+    // Forward: the AIR has a dead zone, so the bridge raises any forward command to half stick (~0.4 m/s) and
+    // shortens it. 0.5 s commands every 350 ms tick keep the stick stream going without gaps (each new command
+    // replaces the stream before it ends); 0.4 is above the bridge's 0.3 cap, which clips it.
+    VX: 0.4,
+    WALK_S: 0.5,
     WZ_MIN: 0.25, WZ_MAX: 0.5, WZ_PER_DEG: 0.5 / 30,  // rad/s; below WZ_MIN the robot barely turns
   };
 
@@ -97,7 +102,7 @@
 
   function startFollow(label, box, now) {
     // unseenMoveAt: the first move we sent that the picture has not changed since (null: none pending)
-    return { label, box, startedAt: now, lastSeenAt: now, holding: false, unseenMoveAt: null };
+    return { label, box, startedAt: now, lastSeenAt: now, holding: false, farTicks: 0, unseenMoveAt: null };
   }
 
   /**
@@ -126,12 +131,15 @@
     const next = Object.assign({}, st, { box: t.box, lastSeenAt: now });
     const size = closeness(st.label, t.box);
     let stop = false;
-    if (!next.holding && size >= (isPerson(st.label) ? F.STOP_PERSON_H : F.STOP_OBJECT)) { next.holding = true; stop = true; }
-    else if (next.holding && size < (isPerson(st.label) ? F.RESUME_PERSON_H : F.RESUME_OBJECT)) next.holding = false;
+    if (!next.holding && size >= (isPerson(st.label) ? F.STOP_PERSON_H : F.STOP_OBJECT)) { next.holding = true; next.farTicks = 0; stop = true; }
+    else if (next.holding) {
+      next.farTicks = size < (isPerson(st.label) ? F.RESUME_PERSON_H : F.RESUME_OBJECT) ? (st.farTicks || 0) + 1 : 0;
+      if (next.farTicks >= F.RESUME_TICKS) { next.holding = false; next.farTicks = 0; }
+    }
     const b = bearingDeg(t.box.x + t.box.w / 2), ab = Math.abs(b);
     const wz = ab > F.TURN_DEADBAND_DEG ? Math.sign(b) * clamp(ab * F.WZ_PER_DEG, F.WZ_MIN, F.WZ_MAX) : 0;
     const vx = !next.holding && ab <= F.WALK_CONE_DEG ? F.VX : 0;
-    const why = (next.holding ? "close: holding" : vx ? "walking" : "") + (wz ? (vx || next.holding ? ", " : "") + "turning " + (b > 0 ? "left" : "right") : "") || "centred";
+    const why = (next.holding ? "holding: " + st.label + " close" : vx ? "walking" : "") + (wz ? (vx || next.holding ? ", " : "") + "turning " + (b > 0 ? "left" : "right") : "") || "centred";
     if (stop || (!vx && !wz)) return { st: next, cmd: null, stop, end: null, why };
     if (next.unseenMoveAt == null) next.unseenMoveAt = now;
     return { st: next, cmd: { vx, wz: Math.round(wz * 100) / 100 }, stop: false, end: null, why };

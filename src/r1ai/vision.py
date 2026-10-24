@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -70,8 +71,20 @@ class ObjectDescription(BaseModel):
     description: str = Field(description="One or two sentences: what it looks like and anything useful about it (text on it, its state, what it is for).")
 
 
-DESCRIBE_PROMPT = """This is a crop around one thing the person driving clicked on{label}.
+# Describe gets its own system prompt: the scene prompt asks for distances, and a crop from a fisheye can't give one
+# (a man ~5 m away came back as "approximately 1.5 metres away"). The viewer shows its own rough, labelled distance.
+DESCRIBE_SYSTEM = """You look at a crop from the wide fisheye head camera of a small robot, around one thing the person driving clicked on.
+Say what it is and describe it briefly and concretely.
+Never estimate distance, size, height or position in metres, feet or steps: a crop like this can't tell you, and a wrong number is dangerous."""
+DESCRIBE_PROMPT = """The on-screen detector's label: {label}.
 Name it and describe it briefly. If it is a person: describe only clothing, what they hold and what they are doing; never guess who they are."""
+_DISTANCE = re.compile(r"\b\d+(?:[.,]\d+)?\s*(?:-\s*\d+(?:[.,]\d+)?\s*)?(?:m|cm|metres?|meters?|ft|feet|foot|steps?|paces?)\b|\b(?:metres?|meters?|feet) (?:away|from)\b", re.I)
+
+
+def drop_distances(text: str) -> str:
+    """Remove sentences that state a distance or size anyway (the model sometimes does despite being told not to)."""
+    kept = [x for x in re.split(r"(?<=[.!?])\s+", text.strip()) if x and not _DISTANCE.search(x)]
+    return " ".join(kept)
 
 
 PILOT_PROMPT = """Goal: {goal}
@@ -174,7 +187,8 @@ class SceneAnalyzer:
                 self._busy = False
         return self.latest()
 
-    def _generate(self, model: str, width: int, prompt: str, schema, minimal_thinking: bool = False, jpeg: Optional[bytes] = None):
+    def _generate(self, model: str, width: int, prompt: str, schema, minimal_thinking: bool = False, jpeg: Optional[bytes] = None,
+                  system: str = SYSTEM):
         if jpeg is None:
             if self.camera is None:
                 raise RuntimeError("the bridge has no camera")
@@ -184,7 +198,7 @@ class SceneAnalyzer:
         from google.genai import types
 
         cfg = dict(
-            system_instruction=SYSTEM,
+            system_instruction=system,
             response_mime_type="application/json",
             response_schema=schema,
             temperature=0.2,
@@ -243,8 +257,12 @@ class SceneAnalyzer:
             raise RuntimeError("busy: a description is already running")
         try:
             model = MODELS["auto"]
-            prompt = DESCRIBE_PROMPT.format(label=" (the on-screen detector thinks it is: %s)" % label if label else "")
-            parsed, meta = self._generate(model, 0, prompt, ObjectDescription, minimal_thinking="lite" in model, jpeg=jpeg)
-            return dict(meta, description=parsed.model_dump())
+            prompt = DESCRIBE_PROMPT.format(label=label or "none")
+            parsed, meta = self._generate(model, 0, prompt, ObjectDescription, minimal_thinking="lite" in model, jpeg=jpeg,
+                                          system=DESCRIBE_SYSTEM)
+            out = parsed.model_dump()
+            out["description"] = drop_distances(out["description"]) or "(no description without a distance)"
+            out["name"] = drop_distances(out["name"]) or (label or "object")
+            return dict(meta, description=out)
         finally:
             self._describing.release()

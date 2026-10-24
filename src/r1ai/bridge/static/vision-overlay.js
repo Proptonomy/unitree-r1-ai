@@ -3,7 +3,7 @@
 // Hooks from index.html: #cam (the MJPEG <img>), #videoOverlay (exactly over the visible picture), #popupLayer,
 // #overlayTools (status bar), window.r1 = { post, q, headers, css, $, held, stopAll }.
 // Nothing here moves the robot unless the person presses an action in the popup (Look at, Walk to, Follow).
-const { css, $, post, q, headers, held } = window.r1;
+const { css, $, post, q, headers, held, stopAll } = window.r1;
 await import("/static/vision-follow.js");  // pure helpers (bearing, matching, Follow decision): window.R1Follow
 const F = window.R1Follow;
 const TASKS_VISION = "0.10.35";  // keep in step with scripts/fetch_web_models.sh
@@ -35,8 +35,9 @@ canvas.id = "objects";
 canvas.setAttribute("aria-label", "Objects detected on the camera view");
 overlay.append(canvas);
 const toggle = document.createElement("button");
-toggle.id = "objToggle"; toggle.className = "tool"; toggle.title = "Show or hide detected objects (O)";
-toggle.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="11" height="9" rx="1.5"/><rect x="10" y="10" width="11" height="9" rx="1.5"/></svg><span class="lbl">Objects</span><kbd>O</kbd>';
+toggle.id = "objToggle"; toggle.className = "tool"; toggle.title = "Show or hide detected objects (O). The number is how many are in view.";
+toggle.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="11" height="9" rx="1.5"/><rect x="10" y="10" width="11" height="9" rx="1.5"/></svg><span class="lbl">Objects</span><span class="objcount" id="objCount" aria-label="objects in view"></span>';
+// the shortcut lives in the title: a <kbd>O</kbd> badge read as a zero object count
 const statPill = document.createElement("span");
 statPill.id = "objStat"; statPill.className = "pill"; statPill.hidden = true;
 $("overlayTools").append(statPill, toggle);
@@ -143,8 +144,13 @@ function onWorker(ev) {
       stats.ms = Math.round([...msHist].sort((a, b) => a - b)[msHist.length >> 1]);
       setStat(`objects ${Math.round(stats.fps)} fps`);
     }
-    if (sel && sel.label) { const t = F.match(dets, sel.label, sel.box); if (t) sel.box = t.box; }  // keep tracking it
+    if (sel && sel.label) {  // keep tracking it, but only by overlap: jumping to a neighbour would change its numbers
+      const t = F.match(dets, sel.label, sel.box);
+      if (t && F.iou(t.box, sel.box) > 0.3) sel.box = t.box;
+    }
     draw();
+    const n = dets.filter(shown).length;
+    $("objCount").textContent = n ? String(n) : "";
     dispatchEvent(new CustomEvent("r1:detections", { detail: { dets, t: m.t } }));
     setTimeout(pump, Math.max(0, MIN_PERIOD_MS - (performance.now() - m.t)));
     return;
@@ -180,6 +186,15 @@ bar.id = "followBar"; bar.className = "glass"; bar.hidden = true; bar.setAttribu
 bar.innerHTML = '<span id="followText"></span><span id="followWhy"></span><button class="btn" id="followStop">Stop</button>';
 $("popupLayer").append(bar);
 const B = (id) => bar.querySelector("#" + id);
+function placeBar() {  // phone: along the bottom of the video, clear of the battery chip at its top; wide: CSS (under the status bar)
+  if (bar.hidden) return;
+  if (innerWidth > 760) { bar.style.top = ""; return; }
+  const o = overlay.getBoundingClientRect();
+  bar.style.top = Math.round(Math.max(8, o.bottom - bar.offsetHeight - 10)) + "px";
+}
+addEventListener("r1:videorect", placeBar);
+addEventListener("resize", placeBar);
+addEventListener("scroll", placeBar, { passive: true });
 
 // --- Objects toggle (O): off stops detection and clears the boxes
 function setObjects(on) {
@@ -187,7 +202,7 @@ function setObjects(on) {
   try { localStorage.setItem(OBJ_KEY, on ? "on" : "off"); } catch (e) {}
   toggle.setAttribute("aria-pressed", String(on));
   document.body.classList.toggle("objects-on", on);
-  if (!on) { dets = []; endFollow("objects switched off"); closePop(); setStat("objects off"); dispatchEvent(new CustomEvent("r1:objectsoff")); }
+  if (!on) { dets = []; $("objCount").textContent = ""; endFollow("objects switched off"); closePop(); setStat("objects off"); dispatchEvent(new CustomEvent("r1:objectsoff")); }
   else { startWorker(); if (ready) setStat(`objects ${stats.delegate}`); pump(); }
   draw();
 }
@@ -278,7 +293,10 @@ function updatePop() {
   if (!sel) return;
   P("objTitle").textContent = sel.label ? `${sel.name || sel.label} ${pct(sel.score)}` : (sel.name || "Object");
   const b = sel.box, deg = b ? Math.round(F.bearingDeg(b.x + b.w / 2)) : 0;
-  P("objWhere").textContent = b ? `${F.whereWords(b)} · ${Math.abs(deg)}° ${deg >= 0 ? "left" : "right"} (approx.)` : "";
+  // people only: a rough distance from box height (fitted to the robot's photos, ±30%), labelled as such
+  // (small boxes are far and their height jitters, so only "far" there)
+  const dist = b && sel.label === "person" ? (b.h >= 0.2 ? ` · ~${F.roughDistance("person", b).m} m (rough, from box height)` : " · far (over ~7 m)") : "";
+  P("objWhere").textContent = b ? `${F.whereWords(b)} · ${Math.abs(deg)}° ${deg >= 0 ? "left" : "right"} (approx.)${dist}` : "";
   for (const id of ["objLook", "objWalk", "objDescribe", "objRemember"]) P(id).disabled = !b;
   P("objFollow").disabled = !sel.label;
   P("objFollow").title = sel.label ? "Turn toward it and walk while it is far; stops when it is close or lost, or someone else is close"
@@ -294,11 +312,24 @@ function placePop() {
     pop.style.top = Math.round(Math.min(o.bottom + 8, innerHeight - ph - m)) + "px";
     return;
   }
-  let x = ax + bw + 10;
-  if (x + pw > innerWidth - m) x = ax - pw - 10;  // no room on the right: left of the object
-  if (x < m) x = Math.min(Math.max(m, ax + bw / 2 - pw / 2), innerWidth - pw - m);
-  const y = Math.min(Math.max(ay, m), innerHeight - ph - m);
-  pop.style.left = Math.round(x) + "px"; pop.style.top = Math.round(Math.max(m, y)) + "px";
+  // right of the object, left of it, then below or above it; the first spot that covers none of the status bar,
+  // the memory map, STOP or the drive pad wins (else the one that covers least)
+  const keep = keepClear(), clampX = (x) => Math.min(Math.max(m, x), innerWidth - pw - m);
+  const top = Math.max(m, $("topbar").getBoundingClientRect().bottom + 8), clampY = (y) => Math.min(Math.max(top, y), innerHeight - ph - m);
+  const cx = clampX(ax + bw / 2 - pw / 2), bh = b.h * o.height;
+  const spots = [[ax + bw + 10, ay], [ax - pw - 10, ay], [cx, ay + bh + 10], [cx, ay - ph - 10]]
+    .map(([x, y]) => [clampX(x), clampY(y)]);
+  let best = spots[0], bestCover = Infinity;
+  for (const [x, y] of spots) {
+    const cover = keep.reduce((a, k) => a + Math.max(0, Math.min(x + pw, k.right) - Math.max(x, k.left)) * Math.max(0, Math.min(y + ph, k.bottom) - Math.max(y, k.top)), 0);
+    if (cover < bestCover) { best = [x, y]; bestCover = cover; }
+    if (!cover) break;
+  }
+  pop.style.left = Math.round(best[0]) + "px"; pop.style.top = Math.round(best[1]) + "px";
+}
+function keepClear() {  // what the popup must not cover: status chips, the memory map, STOP, the drive pad
+  return ["topbar", "mapPanel", "stopWrap", "pad"].map((id) => $(id)).filter((e) => e && !e.hidden && e.offsetParent !== null)
+    .map((e) => e.getBoundingClientRect());
 }
 function closePop() { pop.hidden = true; sel = null; draw(); }
 P("objClose").onclick = closePop;
@@ -388,7 +419,7 @@ P("objFollow").onclick = async () => {
   follow = { st: F.startFollow(sel.label, sel.box, performance.now()) };
   follow.timer = setInterval(followTick, FOLLOW_TICK_MS);
   B("followText").textContent = `Following ${sel.label}`;
-  bar.classList.remove("ended"); bar.hidden = false;
+  bar.classList.remove("ended"); bar.hidden = false; placeBar();
   closePop();
   followTick();
 };
@@ -400,12 +431,20 @@ async function followTick() {
   f.st = r.st;
   B("followWhy").textContent = r.why;
   if (r.end) { endFollow(r.end); return; }
-  if (r.stop) post("/api/stop");
+  if (r.stop) stopAll();
   if (!r.cmd || followBusy) return;
   followBusy = true;
   let d;
-  try { d = await post("/api/walk", { vx: r.cmd.vx, vy: 0, wz: r.cmd.wz, duration: 0.4 }); } finally { followBusy = false; }
-  if (follow !== f) { post("/api/stop"); return; }  // ended while this walk was on its way: make sure it doesn't run on
+  try { d = await post("/api/walk", { vx: r.cmd.vx, vy: 0, wz: r.cmd.wz, duration: F.FOLLOW.WALK_S }); } finally { followBusy = false; }
+  if (follow !== f) { stopAll(); return; }  // ended while this walk was on its way: make sure it doesn't run on
+  // Robot state arrives about once a second over Wi-Fi, so the bridge sometimes refuses one walk for "no fresh robot
+  // state": the robot just doesn't move on that tick. Ride that out for 2 s; any other refusal ends the follow.
+  if (d && d.detail && /no fresh robot state/.test(d.detail)) {
+    if (f.staleSince == null) f.staleSince = performance.now();
+    if (performance.now() - f.staleSince > 2000) endFollow("no fresh robot state for 2 s");
+    return;
+  }
+  f.staleSince = null;
   if (!d || d.detail) endFollow("the bridge refused the walk" + (d && d.detail ? ": " + d.detail : ""));
 }
 let endedTimer = 0;
@@ -413,7 +452,7 @@ function endFollow(why) {
   if (!follow) return;
   clearInterval(follow.timer);
   follow = null;
-  post("/api/stop");
+  stopAll();  // the page's STOP: clears held keys too
   draw();
   if (!why) { bar.hidden = true; return; }
   B("followText").textContent = "Follow ended";

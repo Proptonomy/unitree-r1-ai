@@ -31,7 +31,8 @@ test("bearing: left positive, about +-73 deg at the edges", () => {
 
 test("walks toward a far, centred target", () => {
   const rs = run(F.startFollow("person", far.box, 0), [[far], [far], [far]]);
-  assert.ok(rs.every((r) => r.cmd && r.cmd.vx === F.FOLLOW.VX && r.cmd.wz === 0 && !r.stop && !r.end));
+  assert.ok(rs.every((r) => r.cmd && r.cmd.vx === 0.4 && r.cmd.wz === 0 && !r.stop && !r.end));
+  assert.strictEqual(F.FOLLOW.WALK_S, 0.5);
 });
 
 test("turns only (no forward) when the target is off to one side", () => {
@@ -46,12 +47,20 @@ test("turns only (no forward) when the target is off to one side", () => {
 test("stops once when the target gets close, holds, and resumes only when it is far again", () => {
   const near = person(0.42, 0.1, 0.16, 0.5);
   const mid = person(0.43, 0.15, 0.14, 0.4);
-  const rs = run(F.startFollow("person", far.box, 0), [[far], [near], [near], [mid], [far]]);
+  const rs = run(F.startFollow("person", far.box, 0), [[far], [near], [near], [mid], [far], [far]]);
   assert.ok(rs[0].cmd.vx > 0);
   assert.ok(rs[1].stop && !rs[1].cmd && !rs[1].end);         // the stop, sent once
+  assert.strictEqual(rs[1].why, "holding: person close");
   assert.ok(!rs[2].stop && !rs[2].cmd && rs[2].st.holding);    // still close: nothing, no stop spam
   assert.ok(!rs[3].cmd && rs[3].st.holding);                   // 0.40: hysteresis keeps holding
-  assert.ok(rs[4].cmd && rs[4].cmd.vx > 0 && !rs[4].st.holding);
+  assert.ok(!rs[4].cmd && rs[4].st.holding);                   // small for one tick: not yet
+  assert.ok(rs[5].cmd && rs[5].cmd.vx > 0 && !rs[5].st.holding);  // two ticks in a row: walk again
+});
+
+test("a flickering box never restarts the walk while holding", () => {
+  const near = person(0.42, 0.1, 0.16, 0.5), small = person(0.45, 0.3, 0.1, 0.3);
+  const rs = run(F.startFollow("person", near.box, 0), [[near], [small], [near], [small], [near], [small]]);
+  assert.ok(rs.slice(1).every((r) => r.st.holding && !(r.cmd && r.cmd.vx > 0)));
 });
 
 test("ends when the target is lost for more than a second", () => {

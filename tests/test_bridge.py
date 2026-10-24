@@ -313,3 +313,14 @@ def test_describe_crops_the_box(sim):
         "/api/describe", json={"x": 0, "y": 0, "w": 0.1, "h": 0.1}).status_code == 404
     # describing never moves the robot
     assert not sim.state()["moving"]
+
+
+def test_describe_never_passes_on_a_distance():
+    from r1ai.vision import drop_distances
+
+    text = "A man in a grey suit. He is standing approximately 1.5 metres away. He holds a phone."
+    assert drop_distances(text) == "A man in a grey suit. He holds a phone."
+    assert drop_distances("A chair, about 2-3 m from the robot.") == ""
+    assert drop_distances("Around 5 feet away, a bin.") == ""
+    assert drop_distances("A poster for Scale 2026 with 3 logos.") == "A poster for Scale 2026 with 3 logos."
+    assert drop_distances("The person is a few metres away.") == ""

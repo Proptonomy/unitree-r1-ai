@@ -63,6 +63,10 @@ def _mimic(args: argparse.Namespace) -> None:
 
 
 def _poses(args: argparse.Namespace) -> None:
+    import math
+
+    if not (math.isfinite(args.hold) and args.hold >= 0 and math.isfinite(args.cooldown) and args.cooldown >= 0):
+        sys.exit("--hold and --cooldown must be finite and not negative")
     from .mimic.poses_run import main
 
     main(args)

@@ -113,7 +113,7 @@ The viewer can send the current camera frame to Gemini and show a short read of 
   gcloud auth application-default login
   ```
   The Google Cloud project is `R1AI_VERTEX_PROJECT`, else `GOOGLE_CLOUD_PROJECT`, else the quota project of your ADC login (ours is `proptonomy-agy`). Vertex bills that project.
-- Frames, including any people in them, are sent to Vertex AI's `global` endpoint.
+- Frames, including any people in them, are sent to Vertex AI's `global` endpoint (and to OpenRouter when the AI pilot uses Jev).
 - Distances are rough estimates through a fisheye lens.
 
 ## AI pilot (walk to a goal in words)
@@ -249,11 +249,11 @@ Python 3.11+ with uv.
 
 ```bash
 uv sync --all-extras
-uv run pytest -q              # 65 tests (2026-10-24): simulator, stubbed robot libraries, and a real MCP client
+uv run pytest -q              # 70 tests (2026-10-24): simulator, stubbed robot libraries, and a real MCP client
 ```
 
 CI runs the tests on Python 3.11 and 3.12 with the exact versions in `uv.lock`. After changing dependencies, run `uv lock` and commit `uv.lock`. Notes for coding agents: [AGENTS.md](AGENTS.md).
 
-Layout: `src/r1ai/backends/{webrtc,unitree,sim}.py` (robot connections), `bridge/` (FastAPI and viewer), `safety.py`, `mcp_server.py`, `vision.py` (AI view), `pilot.py` (AI pilot rules), `sequence.py`, `joints.py` / `kinematics.py` / `arm_control.py` (R1 joint map, FK/IK, arm streaming), `mimic/`.
+Layout: `src/r1ai/backends/{webrtc,unitree,sim}.py` (robot connections), `bridge/` (FastAPI and viewer), `safety.py`, `mcp_server.py`, `vision.py` (AI view), `pilot.py` / `jev.py` (AI pilot), `sequence.py`, `joints.py` / `kinematics.py` / `arm_control.py` (R1 joint map, FK/IK, arm streaming), `mimic/`.
 
 Joint indices, gains and geometry come from Unitree's BSD-3-Clause repositories; Wi-Fi uses [unitree_webrtc_connect](https://github.com/legion1581/unitree_webrtc_connect) (MIT). See [NOTICE](NOTICE).

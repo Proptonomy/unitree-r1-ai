@@ -239,7 +239,25 @@
   .tile { width: 200px; padding: 8px; overflow: hidden; flex: 0 1 auto; min-height: 44px; }
   /* memory map: where the robot has been (dead-reckoned), what it noticed; x forward is up */
   #mapPanel { width: 280px; }
-  #memMap { height: 190px; background: var(--bg); }
+  #memMap, #map { height: 190px; background: var(--bg); }
+  .mapwrap { position: relative; }
+  .mapctl { position: absolute; top: 6px; right: 6px; display: flex; gap: 4px; }
+  .mapbtn { width: 26px; height: 26px; background: rgba(0, 0, 0, .58); color: var(--ink); box-shadow: 0 0 0 1px var(--hair); }
+  .mapbtn[aria-pressed="true"] { background: var(--ink); color: #111; }
+  @media (hover: hover) and (pointer: fine) { .mapbtn:hover { background: rgba(0, 0, 0, .8); } .mapbtn[aria-pressed="true"]:hover { background: #fff; } }
+  /* the large map: over the video between the status bar and the deck, so the pad and STOP stay usable */
+  #mapBig { position: fixed; z-index: var(--z-drawer); top: calc(24px + var(--hdr, 32px)); bottom: calc(var(--deck, 180px) + 26px);
+    left: max(16px, env(safe-area-inset-left)); right: max(16px, env(safe-area-inset-right)); display: flex; flex-direction: column; gap: 8px;
+    padding: 10px 12px 12px; background: var(--hud-strong); pointer-events: auto; }
+  @media (prefers-reduced-motion: no-preference) { #mapBig { animation: mapIn 200ms var(--ease-out); } }
+  @keyframes mapIn { from { opacity: 0; transform: scale(.985); } }
+  #mapBig .cardhead { flex-wrap: wrap; gap: 6px; }
+  #mapBig .cardhead .grow { flex: 1; }
+  #mapBig .seg button { height: 26px; padding: 0 10px; font-size: 12px; }
+  #mapBig .icon { font-size: 18px; color: var(--ink); }
+  #mapBigCanvas { flex: 1; min-height: 0; width: 100%; border-radius: 10px; background: var(--bg); touch-action: none; cursor: grab; }
+  #mapBigCanvas.dragging { cursor: grabbing; }
+  #mapBig .hint { margin: 0; }
   .seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 7px; background: rgba(0,0,0,.35); box-shadow: 0 0 0 1px var(--hair); }
   .seg button { height: 20px; padding: 0 7px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font-size: 10px; font-weight: 600; }
   .seg button[aria-pressed="true"] { background: var(--ink); color: #111; }
@@ -328,7 +346,7 @@
   body:has(#drawer:not([hidden])) #aiPanel { visibility: hidden; }  /* the drawer covers it; don't let it bleed through the glass */
 
   /* --- HUD hidden (H): telemetry, command readout and STOP stay */
-  body.clean .card, body.clean #drawer { display: none !important; }
+  body.clean .card, body.clean #drawer, body.clean #mapBig { display: none !important; }
 
   /* --- short screens (landscape phone, small laptop) */
   @media (min-width: 761px) and (max-height: 620px) {
@@ -365,7 +383,10 @@
     body:has(#mapPanel[hidden]) #colR { grid-template-columns: 1fr; }
     #colR { grid-template-columns: 1fr; }
     #mapPanel { width: auto; }
-    #memMap { height: 240px; }
+    #memMap, #map { height: 240px; }
+    #mapBig { left: 0; right: 0; top: var(--hdr, 44px); bottom: var(--deck, 180px); border-radius: 0; background: #15161a; }
+    #mapBigTitle, #mapZoomOut, #mapZoomIn { display: none; }  /* one header row: the switch names the view, pinch zooms */
+    #mapBig .cardhead { flex-wrap: nowrap; }
     .tile { width: auto; }
     .glass { -webkit-backdrop-filter: none; backdrop-filter: none; background: #15161a; }
     .pill { -webkit-backdrop-filter: none; backdrop-filter: none; }
@@ -400,6 +421,8 @@
   <symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
   <symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
   <symbol id="i-code" viewBox="0 0 24 24"><path d="m16 18 6-6-6-6M8 6l-6 6 6 6"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 24 24"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></symbol>
+  <symbol id="i-fit" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/></symbol>
   <symbol id="i-eye" viewBox="0 0 24 24"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/></symbol>
 </svg>
 <div id="camPanel">
@@ -490,8 +513,14 @@
         </div>
         <button class="icon fold" aria-expanded="true" aria-controls="mapBody" aria-label="Collapse map"><svg class="ico"><use href="#i-chev"/></svg></button></div>
       <div class="cardbody" id="mapBody">
-        <canvas id="memMap" aria-label="Map of where the robot has walked and what it noticed" hidden></canvas>
-        <canvas id="map" width="400" height="300" aria-label="Top-down map of the simulator room" hidden></canvas>
+        <div class="mapwrap">
+          <canvas id="memMap" aria-label="Map of where the robot has walked and what it noticed" hidden></canvas>
+          <canvas id="map" aria-label="Top-down map of the simulator room" hidden></canvas>
+          <div class="mapctl">
+            <button class="icon mapbtn" id="mapModeBtn" aria-pressed="false" aria-label="Show the whole map" title="Whole map, or follow the robot"><svg class="ico"><use href="#i-fit"/></svg></button>
+            <button class="icon mapbtn" id="mapEnlarge" aria-expanded="false" aria-controls="mapBig" aria-label="Enlarge map (M)" title="Enlarge map (M)"><svg class="ico"><use href="#i-expand"/></svg></button>
+          </div>
+        </div>
         <div id="memMeta"></div>
         <div class="maprow" id="memTools" hidden>
           <button id="memRec" class="btn" aria-pressed="false"><span class="dot"></span><span class="lbl">Record</span></button>
@@ -559,6 +588,23 @@
       <pre id="state"></pre>
     </section>
   </aside>
+  <section id="mapBig" class="glass" aria-label="Large map" hidden>
+    <div class="cardhead">
+      <h2 id="mapBigTitle">Map</h2>
+      <div class="seg" id="mapBigViews" role="group" aria-label="Map view" hidden>
+        <button data-view="memory" aria-pressed="true">Memory</button><button data-view="sim" aria-pressed="false">Sim</button>
+      </div>
+      <span class="grow"></span>
+      <div class="seg" role="group" aria-label="Map framing">
+        <button data-mapmode="follow" aria-pressed="true" title="Keep the robot in the middle">Follow</button><button data-mapmode="whole" aria-pressed="false" title="Fit everything">Whole</button>
+      </div>
+      <button class="icon" id="mapZoomOut" aria-label="Zoom out" title="Zoom out">−</button>
+      <button class="icon" id="mapZoomIn" aria-label="Zoom in" title="Zoom in">+</button>
+      <button class="icon" id="mapBigClose" aria-label="Close map (Escape)" title="Close (Escape)"><svg class="ico"><use href="#i-x"/></svg></button>
+    </div>
+    <canvas id="mapBigCanvas" aria-label="Large map"></canvas>
+    <p class="hint">Scroll or pinch to zoom, drag to pan. M or Escape closes.</p>
+  </section>
   <div id="popupLayer"></div>
 </div>
 <script>
@@ -615,7 +661,9 @@ addEventListener("keydown", (e) => {
   // checkboxes and buttons are not typing, so space still means STOP when one of them has focus
   if (typingIn(e.target)) return;
   if (e.key === " ") { e.preventDefault(); stopAll(); return; }
+  if (e.key === "Escape" && bigOpen) { setBigMap(false, true); return; }
   if (e.key === "Escape" && !$("drawer").hidden) { setDrawer(false); return; }
+  if ((e.key === "m" || e.key === "M") && !e.metaKey && !e.ctrlKey && !e.altKey) { if (!e.repeat) setBigMap(!(bigOpen && !ui.clean), true); return; }
   if ((e.key === "h" || e.key === "H") && !e.metaKey && !e.ctrlKey && !e.altKey) { if (!e.repeat) setOverlays(!ui.clean); return; }
   // Cmd/Ctrl/Alt shortcuts never drive: macOS often swallows their keyup, which would leave the robot walking
   if (e.metaKey || e.ctrlKey || e.altKey) return;
@@ -925,7 +973,7 @@ fetch(q("/api/sim/world")).then((r) => r.ok ? r.json() : null).then((w) => {
   world = w;
   if (!w) return;
   $("mapPanel").hidden = false;
-  if (memOk) $("mapViews").hidden = false; else setMapView("sim");
+  if (memOk) $("mapViews").hidden = $("mapBigViews").hidden = false; else setMapView("sim");
 });
 
 // sim map: the simulator's ground truth (true pose, walls, furniture, people), drawn sharp at any size.
@@ -939,24 +987,25 @@ const WALL_STYLE = {
 };
 const OVERHEAD = ["rgba(255,255,255,.22)", 1, [6, 4]];  // walls that start above head height (facades over arcades): not obstacles
 const REGION_FILL = { indoor: "rgba(255,255,255,.055)", shade: "rgba(140,170,255,.07)" };
+let lastPose = null;
+// tick calls this ~7 times a second: draw the sim map wherever it is on screen (card and/or large view)
 function drawMap(pose) {
-  const c = $("map");
-  if (c.hidden || !c.clientWidth) return;  // not on screen: skip the work (tick calls this ~7 times a second)
-  const [x0, x1, y0, y1] = world.room, dpr = devicePixelRatio || 1;
-  const Wd = c.clientWidth, Hd = Math.round(Math.min(Math.max(Wd * (y1 - y0) / (x1 - x0), 90), 240));
-  if (c.style.height !== Hd + "px") c.style.height = Hd + "px";
-  if (c.width !== Math.round(Wd * dpr) || c.height !== Math.round(Hd * dpr)) { c.width = Math.round(Wd * dpr); c.height = Math.round(Hd * dpr); }
-  const g = c.getContext("2d");
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  const pad = 4;  // keep walls on the room's edge inside the canvas
-  const s = Math.min((Wd - 2 * pad) / (x1 - x0), (Hd - 2 * pad) / (y1 - y0));
-  const ox = (Wd - (x1 - x0) * s) / 2, oy = (Hd - (y1 - y0) * s) / 2;
-  const P = (x, y) => [ox + (x - x0) * s, Hd - oy - (y - y0) * s];
-  g.clearRect(0, 0, Wd, Hd);
-  g.fillStyle = css("--bg"); g.fillRect(0, 0, Wd, Hd);
+  lastPose = pose;
+  if (!$("map").hidden && $("map").clientWidth) drawSim($("map"), pose);
+  if (bigOpen && mapView === "sim") drawSim($("mapBigCanvas"), pose);
+}
+function drawSim(c, pose) {
+  const cv = sizeCanvas(c);
+  if (!cv) return;
+  const { g, W, H } = cv, [x0, x1, y0, y1] = world.room;
+  const { s, cx, cy } = c._xf = Object.assign(mapTransform("sim", W, H, [x0, x1, y0, y1], [pose.x, pose.y], 2), { W, H });
+  const P = (x, y) => [W / 2 + (x - cx) * s, H / 2 - (y - cy) * s];
+  // outside the world a shade darker, so its edge shows when following the robot
+  g.fillStyle = "#050607"; g.fillRect(0, 0, W, H);
+  const [ax, ay] = P(x0, y1), [bx, by] = P(x1, y0);
+  g.fillStyle = css("--bg"); g.fillRect(ax, ay, bx - ax, by - ay);
   // light regions: outside every region is open sky (a faint warm tint), indoor and shade are lifted a little
   if (world.regions && world.regions.length) {
-    const [ax, ay] = P(x0, y1), [bx, by] = P(x1, y0);
     g.fillStyle = "rgba(255,200,90,.05)"; g.fillRect(ax, ay, bx - ax, by - ay);
     for (const r of world.regions) {
       const [rx0, ry0] = P(r.rect[0], r.rect[3]), [rx1, ry1] = P(r.rect[1], r.rect[2]);
@@ -964,25 +1013,20 @@ function drawMap(pose) {
       g.fillStyle = REGION_FILL[r.light] || "transparent"; g.fillRect(rx0, ry0, rx1 - rx0, ry1 - ry0);
     }
   }
-  // grid at a round step, ~28 px apart
-  const step = niceStep(28 / s);
-  g.strokeStyle = css("--line"); g.lineWidth = 1; g.setLineDash([]); g.beginPath();
-  for (let x = Math.ceil(x0 / step) * step; x <= x1; x += step) { const [a] = P(x, 0); g.moveTo(a, 0); g.lineTo(a, Hd); }
-  for (let y = Math.ceil(y0 / step) * step; y <= y1; y += step) { const [, b] = P(0, y); g.moveTo(0, b); g.lineTo(Wd, b); }
-  g.stroke();
+  drawGrid(g, W, H, s, cx, cy);
   // walls by material
   g.lineCap = "round";
   for (const w of world.walls || []) {
     const overhead = w.z && w.z[0] >= 2.0;
     const [col, width, dash] = overhead ? OVERHEAD : (WALL_STYLE[w.mat] || [css("--muted"), 2]);
-    const [ax, ay] = P(w.a[0], w.a[1]), [bx, by] = P(w.b[0], w.b[1]);
-    g.strokeStyle = col; g.lineWidth = width; g.setLineDash(dash || []); g.beginPath(); g.moveTo(ax, ay); g.lineTo(bx, by); g.stroke();
+    const [wax, way] = P(w.a[0], w.a[1]), [wbx, wby] = P(w.b[0], w.b[1]);
+    g.strokeStyle = col; g.lineWidth = width; g.setLineDash(dash || []); g.beginPath(); g.moveTo(wax, way); g.lineTo(wbx, wby); g.stroke();
   }
   g.setLineDash([]);
   // boxes: square pillars, desks, banners, screens, chairs, bags (rotated rectangles)
   for (const b of world.boxes || []) {
-    const [cx, cy] = P(b.pos[0], b.pos[1]), w = Math.max(b.size[0] * s, 2), d = Math.max(b.size[1] * s, 2);
-    g.save(); g.translate(cx, cy); g.rotate(-(b.yaw_deg || 0) * Math.PI / 180);
+    const [bcx, bcy] = P(b.pos[0], b.pos[1]), w = Math.max(b.size[0] * s, 2), d = Math.max(b.size[1] * s, 2);
+    g.save(); g.translate(bcx, bcy); g.rotate(-(b.yaw_deg || 0) * Math.PI / 180);
     g.fillStyle = `rgb(${b.rgb})`; g.fillRect(-w / 2, -d / 2, w, d);
     g.strokeStyle = "rgba(0,0,0,.5)"; g.lineWidth = 1; g.strokeRect(-w / 2, -d / 2, w, d);
     g.restore();
@@ -1007,13 +1051,13 @@ function drawMap(pose) {
   }
   // animals (a dog on a leash): tan dot sized by its radius, the leash dashed to whoever holds it
   for (const a of world.animals || []) {
-    const [ax, ay] = P(a.pos[0], a.pos[1]), r = Math.max((a.radius || 0.22) * s, 2.5);
+    const [nx, ny] = P(a.pos[0], a.pos[1]), r = Math.max((a.radius || 0.22) * s, 2.5);
     const holder = (world.people || []).find((p) => p.id === a.holder);
     if (holder) {
       const [hx, hy] = P(holder.pos[0], holder.pos[1]);
-      g.strokeStyle = "rgba(214,167,106,.8)"; g.lineWidth = 1; g.setLineDash([2, 2]); g.beginPath(); g.moveTo(ax, ay); g.lineTo(hx, hy); g.stroke(); g.setLineDash([]);
+      g.strokeStyle = "rgba(214,167,106,.8)"; g.lineWidth = 1; g.setLineDash([2, 2]); g.beginPath(); g.moveTo(nx, ny); g.lineTo(hx, hy); g.stroke(); g.setLineDash([]);
     }
-    g.fillStyle = "#d6a76a"; g.beginPath(); g.arc(ax, ay, r, 0, 7); g.fill();
+    g.fillStyle = "#d6a76a"; g.beginPath(); g.arc(nx, ny, r, 0, 7); g.fill();
     g.strokeStyle = "rgba(0,0,0,.6)"; g.lineWidth = 1; g.stroke();
   }
   const [rx, ry] = P(pose.x, pose.y), h = pose.heading_deg * Math.PI / 180, rr = Math.max(0.25 * s, 4);
@@ -1022,12 +1066,13 @@ function drawMap(pose) {
   g.arc(rx, ry, Math.max(1.6 * s, 24), -h - 1.27, -h + 1.27); g.closePath(); g.fill();
   g.fillStyle = css("--ink"); g.beginPath(); g.arc(rx, ry, rr, 0, 7); g.fill();
   g.strokeStyle = css("--bg"); g.lineWidth = 2; g.beginPath(); g.moveTo(rx, ry); g.lineTo(rx + Math.cos(h) * rr * 0.9, ry - Math.sin(h) * rr * 0.9); g.stroke();
-  g.lineWidth = 1;
+  drawScaleBar(g, H, s);
 }
-// people and animals move: refresh the world while the sim view is open (once is enough for a static room)
+// people and animals move: refresh the world while the sim map is on screen (once is enough for a static room)
 let worldBusy = false;
 setInterval(async () => {
-  if (!world || !(world.people || world.animals) || worldBusy || document.hidden || $("map").hidden || !$("map").clientWidth) return;
+  const onScreen = (!$("map").hidden && $("map").clientWidth) || (bigOpen && mapView === "sim");
+  if (!world || !(world.people || world.animals) || worldBusy || document.hidden || !onScreen) return;
   worldBusy = true;
   try { const r = await fetch(q("/api/sim/world"), { signal: AbortSignal.timeout(1500) }); if (r.ok) world = await r.json(); } catch (e) {}
   finally { worldBusy = false; }
@@ -1105,7 +1150,7 @@ async function memPoll() {
 function showMemory() {
   $("mapPanel").hidden = false;
   $("memTools").hidden = false;
-  if (world) $("mapViews").hidden = false;
+  if (world) $("mapViews").hidden = $("mapBigViews").hidden = false;
   setMapView(mapViewChosen ? mapView : "memory");
   const rec = !!mem.recording;
   $("memRec").setAttribute("aria-pressed", String(rec));
@@ -1115,7 +1160,7 @@ function showMemory() {
   if (rec) pill($("recPill"), `REC · ${mem.frames || 0} frames`);
   const n = (mem.landmarks || []).length, p = mem.pose || {};
   $("memMeta").textContent = `x ${(+p.x || 0).toFixed(1)} m · y ${(+p.y || 0).toFixed(1)} m · ${Math.round(+p.yaw_deg || 0)}° · ${n} landmark${n === 1 ? "" : "s"}` + (mem.moving ? " · moving" : "");
-  if (mapView === "memory" && !$("mapBody").hidden) drawMemory();
+  if (mapView === "memory") drawMemory();
 }
 function setMapView(v) {
   mapView = world || v === "memory" ? v : "memory";
@@ -1125,30 +1170,29 @@ function setMapView(v) {
   $("map").hidden = mapView !== "sim";
   $("memMeta").hidden = $("memTools").hidden = mapView !== "memory";
   if (mapView !== "memory") $("resetConfirm").hidden = true;
+  $("mapBigTitle").textContent = mapView === "sim" ? "Map · Sim" : "Map · Memory";
+  syncMapMode();
+  if (bigOpen) redrawMaps();
 }
 document.querySelectorAll("[data-view]").forEach((b) => { b.onclick = () => { mapViewChosen = true; setMapView(b.dataset.view); if (mem) showMemory(); }; });
 function niceStep(m) { const e = Math.pow(10, Math.floor(Math.log10(m))), f = m / e; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * e; }
 function drawMemory() {
-  const c = $("memMap"), dpr = devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
-  if (!W || !H) return;
-  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
-  const g = c.getContext("2d");
-  g.setTransform(dpr, 0, 0, dpr, 0, 0);
-  g.clearRect(0, 0, W, H);
+  if (!mem) return;
+  if (mapView === "memory" && !$("memMap").hidden && $("memMap").clientWidth) drawMem($("memMap"));
+  if (bigOpen && mapView === "memory") drawMem($("mapBigCanvas"));
+}
+function drawMem(c) {
+  const cv = sizeCanvas(c);
+  if (!cv) return;
+  const { g, W, H } = cv;
   // screen: right = -y (robot's right), up = +x (forward at the session start)
   const pts = [[0, 0]].concat((mem.path || []).map((p) => [p[0], p[1]]), (mem.landmarks || []).map((l) => [l.x, l.y]), [[mem.pose.x, mem.pose.y]]);
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const [x, y] of pts) { const sx = -y, sy = x; x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy); }
-  const pad = 22, span = 3;  // never zoom in tighter than 3 m
-  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, sw = Math.max(x1 - x0, span), sh = Math.max(y1 - y0, span);
-  const s = Math.min((W - 2 * pad) / sw, (H - 2 * pad) / sh);
+  const { s, cx, cy } = c._xf = Object.assign(mapTransform("memory", W, H, [x0, x1, y0, y1], [-mem.pose.y, mem.pose.x], 3), { W, H });
   const P = (x, y) => [W / 2 + (-y - cx) * s, H / 2 - (x - cy) * s];
-  // grid at a round step, ~36 px apart
-  const step = niceStep(36 / s);
-  g.strokeStyle = css("--line"); g.lineWidth = 1; g.beginPath();
-  for (let v = Math.floor((cx - W / 2 / s) / step) * step; v <= cx + W / 2 / s; v += step) { const X = W / 2 + (v - cx) * s; g.moveTo(X, 0); g.lineTo(X, H); }
-  for (let v = Math.floor((cy - H / 2 / s) / step) * step; v <= cy + H / 2 / s; v += step) { const Y = H / 2 - (v - cy) * s; g.moveTo(0, Y); g.lineTo(W, Y); }
-  g.stroke();
+  g.fillStyle = css("--bg"); g.fillRect(0, 0, W, H);
+  drawGrid(g, W, H, s, cx, cy);
   // start: a ring
   const [ox, oy] = P(0, 0);
   g.strokeStyle = css("--muted"); g.lineWidth = 1.5; g.beginPath(); g.arc(ox, oy, 4, 0, 7); g.stroke();
@@ -1177,11 +1221,7 @@ function drawMemory() {
   g.lineTo(rx - dx * 3, ry - dy * 3);
   g.lineTo(rx - dx * 7 - dy * 7, ry - dy * 7 + dx * 7);
   g.closePath(); g.stroke(); g.fill();
-  // scale bar
-  const bar = niceStep(60 / s), bw = bar * s;
-  g.strokeStyle = css("--ink"); g.lineWidth = 2; g.beginPath(); g.moveTo(10, H - 12); g.lineTo(10 + bw, H - 12);
-  g.moveTo(10, H - 16); g.lineTo(10, H - 8); g.moveTo(10 + bw, H - 16); g.lineTo(10 + bw, H - 8); g.stroke();
-  g.fillStyle = css("--muted"); g.textBaseline = "bottom"; g.fillText((bar < 1 ? bar * 100 + " cm" : bar + " m"), 14 + bw, H - 6);
+  drawScaleBar(g, H, s);
 }
 $("map3d").href = q("/map3d");
 $("memRec").onclick = async () => {
@@ -1201,8 +1241,125 @@ $("resetYes").onclick = async () => {
   const d = await post("/api/memory/reset");
   if (d && d.pose) { mem = d; showMemory(); }
 };
-if ("ResizeObserver" in window) new ResizeObserver(() => { if (mem && mapView === "memory") drawMemory(); }).observe($("memMap"));
 memPoll();
+
+// --- map framing, shared by the card and the large view: follow the robot in a MAP_SPAN window (default),
+// fit everything ("whole"), or free after a pan. Each map (memory, sim) keeps its own framing.
+const MAP_SPAN = 12;  // metres across the shorter side when following
+const mapFrame = { memory: { mode: "follow", span: MAP_SPAN, center: null }, sim: { mode: "follow", span: MAP_SPAN, center: null } };
+if (ui.mapMode) for (const k of ["memory", "sim"]) if (ui.mapMode[k] === "whole") mapFrame[k].mode = "whole";
+function mapTransform(kind, W, H, bounds, focus, minSpan) {
+  const v = mapFrame[kind];
+  if (v.mode === "whole") {
+    const pad = 10, [bx0, bx1, by0, by1] = bounds, sw = Math.max(bx1 - bx0, minSpan), sh = Math.max(by1 - by0, minSpan);
+    return { s: Math.min((W - 2 * pad) / sw, (H - 2 * pad) / sh), cx: (bx0 + bx1) / 2, cy: (by0 + by1) / 2 };
+  }
+  const c = v.mode === "free" && v.center ? v.center : focus;
+  return { s: Math.min(W, H) / v.span, cx: c[0], cy: c[1] };
+}
+function sizeCanvas(c) {
+  const dpr = devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
+  if (c.hidden || !W || !H) return null;
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  return { g, W, H };
+}
+// grid at a round step, ~36 px apart, over what is on screen
+function drawGrid(g, W, H, s, cx, cy) {
+  const step = niceStep(36 / s);
+  g.strokeStyle = css("--line"); g.lineWidth = 1; g.setLineDash([]); g.beginPath();
+  for (let v = Math.floor((cx - W / 2 / s) / step) * step; v <= cx + W / 2 / s; v += step) { const X = W / 2 + (v - cx) * s; g.moveTo(X, 0); g.lineTo(X, H); }
+  for (let v = Math.floor((cy - H / 2 / s) / step) * step; v <= cy + H / 2 / s; v += step) { const Y = H / 2 - (v - cy) * s; g.moveTo(0, Y); g.lineTo(W, Y); }
+  g.stroke();
+}
+function drawScaleBar(g, H, s) {
+  const bar = niceStep(60 / s), bw = bar * s;
+  g.lineCap = "butt"; g.setLineDash([]);
+  g.strokeStyle = css("--ink"); g.lineWidth = 2; g.beginPath(); g.moveTo(10, H - 12); g.lineTo(10 + bw, H - 12);
+  g.moveTo(10, H - 16); g.lineTo(10, H - 8); g.moveTo(10 + bw, H - 16); g.lineTo(10 + bw, H - 8); g.stroke();
+  g.font = "600 11px -apple-system, system-ui, sans-serif"; g.fillStyle = css("--muted"); g.textBaseline = "bottom";
+  g.fillText((bar < 1 ? Math.round(bar * 100) + " cm" : bar + " m"), 14 + bw, H - 6);
+}
+function redrawMaps() {
+  if (mapView === "memory") drawMemory();
+  else if (world && lastPose) drawMap(lastPose);
+}
+function setMapMode(mode) {
+  const v = mapFrame[mapView];
+  v.mode = mode;
+  if (mode !== "free") v.center = null;
+  if (mode === "follow") v.span = MAP_SPAN;
+  ui.mapMode = Object.assign({}, ui.mapMode, { [mapView]: mode === "whole" ? "whole" : "follow" }); saveUi();
+  syncMapMode(); redrawMaps();
+}
+function syncMapMode() {
+  const mode = mapFrame[mapView].mode;
+  $("mapModeBtn").setAttribute("aria-pressed", String(mode === "whole"));
+  $("mapModeBtn").setAttribute("aria-label", mode === "whole" ? "Follow the robot" : "Show the whole map");
+  document.querySelectorAll("[data-mapmode]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.mapmode === mode)));
+}
+$("mapModeBtn").onclick = () => setMapMode(mapFrame[mapView].mode === "whole" ? "follow" : "whole");
+document.querySelectorAll("[data-mapmode]").forEach((b) => { b.onclick = () => setMapMode(b.dataset.mapmode); });
+// zoom keeps following the robot; from "whole" it continues from what is on screen, free to pan
+function zoomMap(factor) {
+  const v = mapFrame[mapView], xf = $("mapBigCanvas")._xf && bigOpen ? $("mapBigCanvas")._xf : (mapView === "sim" ? $("map")._xf : $("memMap")._xf);
+  if (v.mode === "whole" && xf) { v.mode = "free"; v.center = [xf.cx, xf.cy]; v.span = Math.min(xf.W, xf.H) / xf.s; }
+  v.span = Math.min(Math.max(v.span * factor, 3), 300);
+  syncMapMode(); redrawMaps();
+}
+$("mapZoomIn").onclick = () => zoomMap(1 / 1.4);
+$("mapZoomOut").onclick = () => zoomMap(1.4);
+for (const id of ["memMap", "map", "mapBigCanvas"]) $(id).addEventListener("wheel", (e) => { e.preventDefault(); zoomMap(Math.exp(e.deltaY * 0.0015)); }, { passive: false });
+// drag to pan, two fingers to pinch, on the large map only (on a phone the card must still let the page scroll)
+const pointers = new Map();
+let pinch = null;
+$("mapBigCanvas").addEventListener("pointerdown", (e) => {
+  try { $("mapBigCanvas").setPointerCapture(e.pointerId); } catch (err) {}
+  pointers.set(e.pointerId, [e.clientX, e.clientY]);
+  $("mapBigCanvas").classList.add("dragging");
+  if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), span: mapFrame[mapView].span }; }
+});
+$("mapBigCanvas").addEventListener("pointermove", (e) => {
+  const prev = pointers.get(e.pointerId);
+  if (!prev) return;
+  const v = mapFrame[mapView], xf = $("mapBigCanvas")._xf;
+  if (!xf) return;
+  pointers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pointers.size >= 2 && pinch) {
+    const [a, b] = [...pointers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
+    if (v.mode === "whole") { v.mode = "free"; v.center = [xf.cx, xf.cy]; pinch.span = Math.min(xf.W, xf.H) / xf.s; }
+    v.span = Math.min(Math.max(pinch.span * pinch.d / Math.max(d, 1), 3), 300);
+  } else if (pointers.size === 1) {
+    if (v.mode !== "free") { v.mode = "free"; v.center = [xf.cx, xf.cy]; v.span = Math.min(xf.W, xf.H) / xf.s; }
+    v.center = [v.center[0] - (e.clientX - prev[0]) / xf.s, v.center[1] + (e.clientY - prev[1]) / xf.s];
+  }
+  syncMapMode(); redrawMaps();
+});
+for (const ev of ["pointerup", "pointercancel"]) $("mapBigCanvas").addEventListener(ev, (e) => {
+  pointers.delete(e.pointerId);
+  if (pointers.size < 2) pinch = null;
+  if (!pointers.size) $("mapBigCanvas").classList.remove("dragging");
+});
+// the large map: M or the enlarge button opens it, Escape or M closes it
+let bigOpen = false;
+function setBigMap(open, focus) {
+  if (open && !memOk && !world) return;  // nothing to show
+  bigOpen = open;
+  $("mapBig").hidden = !open;
+  $("mapEnlarge").setAttribute("aria-expanded", String(open));
+  if (open && ui.clean) setOverlays(false);
+  if (open) { setMapView(mapView); redrawMaps(); }
+  if (focus) (open ? $("mapBigClose") : $("mapEnlarge")).focus();
+}
+$("mapEnlarge").onclick = () => setBigMap(!bigOpen, true);
+$("mapBigClose").onclick = () => setBigMap(false, true);
+syncMapMode();
+if ("ResizeObserver" in window) {
+  const ro = new ResizeObserver(() => redrawMaps());
+  for (const id of ["memMap", "map", "mapBigCanvas"]) ro.observe($(id));
+}
 
 // battery from the robot's BMS (state.robot.battery); hidden until the backend reports one
 function showBattery(b, lost) {

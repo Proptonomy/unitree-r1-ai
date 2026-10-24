@@ -1,5 +1,6 @@
 """End-to-end: a real MCP client starts `r1ai mcp` over stdio against a live sim bridge."""
 
+import math
 import socket
 import sys
 import threading
@@ -74,8 +75,15 @@ def test_mcp_tools_end_to_end(bridge_url):
                 x0 = sim.x
                 res = await session.call_tool("move", {"forward_m": 0.3})
                 assert not _field(res, "is_error", "isError"), res.content
-                assert "executed" in res.content[0].text and res.content[1].type == "image"
+                assert "moved" in res.content[0].text and res.content[1].type == "image"
                 assert sim.x - x0 == pytest.approx(0.3, abs=0.05)
+
+                # turn first, then walk along the new heading (not an arc)
+                x0, y0 = sim.x, sim.y
+                res = await session.call_tool("move", {"turn_deg": 60, "forward_m": 0.3})
+                assert "turned 60" in res.content[0].text
+                assert sim.heading == pytest.approx(math.radians(60), abs=0.06)
+                assert (sim.x - x0, sim.y - y0) == (pytest.approx(0.15, abs=0.05), pytest.approx(0.26, abs=0.05))
 
                 res = await session.call_tool("move", {"forward_m": 5})
                 assert "shortened" in res.content[0].text

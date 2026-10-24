@@ -7,6 +7,10 @@
 - If targets stop arriving: after `arm_hold_timeout` the arms freeze, after
   `arm_release_timeout` the weight ramps back to 0 and the robot's own
   controller takes the arms back.
+- Self-collision: a step that would bring a forearm too close to the torso,
+  head or the other forearm is not taken (the arms stop at the boundary).
+  Steps that increase the clearance are always allowed, so an arm can move
+  away from a tight pose it started in.
 """
 
 from __future__ import annotations
@@ -15,8 +19,11 @@ import threading
 import time
 from typing import Callable, Dict, Optional
 
-from .joints import ARM_SDK_JOINTS, clamp_joint
+from .joints import ARM_SDK_JOINTS, NEUTRAL_POSE, clamp_joint
+from .kinematics import clearance
 from .safety import Limits
+
+_ARM_JOINTS = [j for j in ARM_SDK_JOINTS if j.startswith(("left_", "right_"))]
 
 
 class ArmController:
@@ -32,6 +39,7 @@ class ArmController:
         self._active = False  # we are holding (or ramping into) control
         self._releasing = False
         self._deadline = 0.0  # last moment targets count as fresh
+        self._blocked = ""  # the collision pair currently stopping the arms, if any
         self._thread: Optional[threading.Thread] = None
         self._stop = threading.Event()
 
@@ -74,19 +82,38 @@ class ArmController:
                 self._weight = min(1.0, self._weight + ramp)
             if stale <= 0 and not self._releasing:
                 max_step = self.limits.max_arm_speed * self.dt
+                nxt = dict(self._cmd)
                 for k, target in self._targets.items():
                     cur = self._cmd.get(k, target)
-                    self._cmd[k] = cur + max(-max_step, min(max_step, target - cur))
+                    nxt[k] = cur + max(-max_step, min(max_step, target - cur))
+                self._cmd = self._collision_filter(self._cmd, nxt)
             cmd, weight = dict(self._cmd), self._weight
             if self._releasing and weight <= 0.0:
                 self._active = self._releasing = False
         self.backend.write_arm_cmd(cmd, weight)
+
+    def _collision_filter(self, cur: Dict[str, float], nxt: Dict[str, float]) -> Dict[str, float]:
+        """Take the step unless it moves the arms into (or deeper into) a self-collision."""
+        full_cur = dict(NEUTRAL_POSE, **cur)
+        full_nxt = dict(NEUTRAL_POSE, **nxt)
+        margin_nxt, pair = clearance(full_nxt)
+        if margin_nxt >= 0.0 or margin_nxt >= clearance(full_cur)[0]:
+            self._blocked = ""
+            return nxt
+        # keep the arms where they are, but let the head and waist carry on
+        self._blocked = pair
+        held = dict(nxt)
+        for k in _ARM_JOINTS:
+            if k in cur:
+                held[k] = cur[k]
+        return held
 
     def status(self) -> Dict[str, object]:
         with self._lock:
             return {
                 "active": self._active,
                 "releasing": self._releasing,
+                "blocked_by": self._blocked,
                 "weight": round(self._weight, 3),
                 "targets": {k: round(v, 3) for k, v in self._targets.items()} if self._active else {},
             }

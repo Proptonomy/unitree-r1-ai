@@ -9,6 +9,10 @@ Written against the official R1 examples in unitree_sdk2_python and unitree_sdk2
 
 Not tested on hardware yet. The arm path never calls MotionSwitcher's
 ReleaseMode, so the robot's balance controller stays in charge of the legs.
+
+The bridge serves requests from several threads, so every LocoClient RPC goes
+through one lock, and the mode (FSM id) is polled in the background: state()
+never waits on the robot.
 """
 
 from __future__ import annotations
@@ -28,7 +32,9 @@ _FSM_NAMES = {v: k for k, v in MODES.items()}
 class UnitreeR1(Backend):
     name = "unitree"
 
-    def __init__(self, iface: str, domain: int = 0) -> None:
+    RPC_TIMEOUT = 2.0  # s; Unitree's examples use 10, but a stop must not wait that long behind a stuck call
+
+    def __init__(self, iface: str, domain: int = 0, poll_mode: bool = True) -> None:
         try:
             from unitree_sdk2py.core.channel import ChannelFactoryInitialize, ChannelPublisher, ChannelSubscriber
             from unitree_sdk2py.idl.default import unitree_hg_msg_dds__LowCmd_
@@ -42,8 +48,9 @@ class UnitreeR1(Backend):
 
         ChannelFactoryInitialize(domain, iface)
         self._loco = LocoClient()
-        self._loco.SetTimeout(10.0)
+        self._loco.SetTimeout(self.RPC_TIMEOUT)
         self._loco.Init()
+        self._rpc_lock = threading.Lock()
 
         self._lock = threading.Lock()
         self._low_state = None
@@ -57,7 +64,9 @@ class UnitreeR1(Backend):
         self._crc = CRC()
 
         self._fsm_id: Optional[int] = None
-        self._fsm_t = 0.0
+        self._stop_poll = threading.Event()
+        if poll_mode:
+            threading.Thread(target=self._poll_mode, name="r1-mode", daemon=True).start()
 
     def _on_low_state(self, msg) -> None:
         with self._lock:
@@ -65,45 +74,51 @@ class UnitreeR1(Backend):
             self._last_state_t = time.monotonic()
 
     # -- high level ------------------------------------------------------------
+    def _rpc(self, fn, *args):
+        with self._rpc_lock:
+            return fn(*args)
+
     def walk(self, vx: float, vy: float, wz: float, duration: float) -> int:
-        return int(self._loco.SetVelocity(vx, vy, wz, duration) or 0)
+        return int(self._rpc(self._loco.SetVelocity, vx, vy, wz, duration) or 0)
 
     def stop(self) -> int:
-        return int(self._loco.SetVelocity(0.0, 0.0, 0.0, 0.5) or 0)
+        return int(self._rpc(self._loco.SetVelocity, 0.0, 0.0, 0.0, 0.5) or 0)
 
     def gesture(self, name: str) -> int:
         if name not in GESTURES:
             raise ValueError("unknown gesture %r" % name)
         if name == "wave":
-            return int(self._loco.WaveHand(False) or 0)
+            return int(self._rpc(self._loco.WaveHand, False) or 0)
         if name == "wave_and_turn":
-            return int(self._loco.WaveHand(True) or 0)
-        return int(self._loco.ShakeHand() or 0)
+            return int(self._rpc(self._loco.WaveHand, True) or 0)
+        return int(self._rpc(self._loco.ShakeHand) or 0)
 
     def set_mode(self, name: str) -> int:
         if name == "zero_torque":
             raise ValueError("zero_torque is not allowed from software: the robot would collapse")
-        code = self._loco.SetFsmId(MODES[name])
-        self._fsm_t = 0.0
-        return int(code or 0)
+        if name not in MODES:
+            raise ValueError("unknown mode %r" % name)
+        code = int(self._rpc(self._loco.SetFsmId, MODES[name]) or 0)
+        self._fsm_id = None  # unknown until the next poll
+        return code
 
-    def _get_fsm_id(self) -> Optional[int]:
+    def _read_fsm_id(self) -> Optional[int]:
         # LocoClient registers GET_FSM_ID but has no method for it; call it directly.
-        if time.monotonic() - self._fsm_t < 1.0:
-            return self._fsm_id
         try:
-            code, data = self._loco._Call(ROBOT_API_ID_LOCO_GET_FSM_ID, "{}")
-            self._fsm_id = int(json.loads(data)["data"]) if code == 0 and data else None
+            code, data = self._rpc(self._loco._Call, ROBOT_API_ID_LOCO_GET_FSM_ID, "{}")
+            return int(json.loads(data)["data"]) if code == 0 and data else None
         except Exception:
-            self._fsm_id = None
-        self._fsm_t = time.monotonic()
-        return self._fsm_id
+            return None
+
+    def _poll_mode(self) -> None:
+        while not self._stop_poll.wait(1.0):
+            self._fsm_id = self._read_fsm_id()
 
     # -- state -----------------------------------------------------------------
     def state(self) -> Dict[str, object]:
         with self._lock:
             ls, age = self._low_state, time.monotonic() - self._last_state_t
-        fsm = self._get_fsm_id()
+        fsm = self._fsm_id
         out: Dict[str, object] = {
             "backend": self.name,
             "fsm_id": fsm,
@@ -139,6 +154,7 @@ class UnitreeR1(Backend):
         self._arm_pub.Write(cmd)
 
     def close(self) -> None:
+        self._stop_poll.set()
         try:
             self.stop()
         except Exception:

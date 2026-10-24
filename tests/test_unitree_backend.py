@@ -90,7 +90,8 @@ def backend(monkeypatch):
 
     from r1ai.backends.unitree import UnitreeR1
 
-    be = UnitreeR1("eth0")
+    be = UnitreeR1("eth0", poll_mode=False)
+    be._fsm_id = be._read_fsm_id()
     # one rt/lowstate message: every motor at q = slot index / 100, level IMU
     state = SimpleNamespace(
         motor_state=[SimpleNamespace(q=i / 100.0) for i in range(35)],

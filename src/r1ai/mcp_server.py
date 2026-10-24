@@ -59,10 +59,15 @@ def _call(method: str, path: str, **kw: Any) -> Dict[str, Any]:
     return r.json()
 
 
-def _frame(width: int) -> Image:
-    r = _http.get("/api/frame.jpg", params={"width": width, "quality": 80})
+def _frame(width: int) -> Any:
+    """The camera image, or a short note if there is none. Never raises: a move that
+    already happened must still be reported."""
+    try:
+        r = _http.get("/api/frame.jpg", params={"width": width, "quality": 80})
+    except httpx.HTTPError as e:
+        return "(no camera image: %s)" % e
     if r.status_code != 200:
-        raise RuntimeError("no camera frame (%s): %s" % (r.status_code, r.text[:200]))
+        return "(no camera image: bridge said %s %s)" % (r.status_code, r.text[:120])
     return Image(data=r.content, format="jpeg")
 
 
@@ -86,24 +91,44 @@ def look(width: int = 640) -> List[Any]:
     return [_summary(), _frame(max(160, min(width, 1280)))]
 
 
-@mcp.tool(structured_output=False)
-def move(forward_m: float = 0.0, left_m: float = 0.0, turn_deg: float = 0.0) -> List[Any]:
-    """Walk relative to the current pose, then return a fresh camera image.
-
-    forward_m: metres forward (negative = backward). left_m: metres sideways to the left (negative = right).
-    turn_deg: degrees to turn left (negative = right). All three can be combined in one command.
-    The bridge caps speed and duration; the reply says what was actually executed.
-    """
+def _step(forward_m: float, left_m: float, turn_deg: float) -> str:
+    """One bridge move, waiting until it has finished. Returns what was executed."""
     res = _call("POST", "/api/move", json={"forward_m": forward_m, "left_m": left_m, "turn_deg": turn_deg})
     duration = float(res.get("duration", 0.0))
-    time.sleep(duration + 0.4)  # let the step finish and the camera settle
     if duration == 0.0:
-        text = "nothing to do"
-    else:
-        p = res["planned"]
-        text = "executed ~forward %.2f m, left %.2f m, turn %.0f deg in %.1f s" % (p["forward_m"], p["left_m"], p["turn_deg"], duration)
-        if res.get("shortened"):
-            text += " (shortened: request was larger than one command allows; repeat to go further)"
+        return ""
+    time.sleep(duration + 0.4)  # let the step finish and the camera settle
+    p = res["planned"]
+    parts = []
+    if p["turn_deg"]:
+        parts.append("turned %.0f deg" % p["turn_deg"])
+    if p["forward_m"] or p["left_m"]:
+        parts.append("moved ~forward %.2f m, left %.2f m" % (p["forward_m"], p["left_m"]))
+    text = " and ".join(parts)
+    if res.get("shortened"):
+        text += " (shortened: larger than one command allows; repeat to go further)"
+    return text
+
+
+@mcp.tool(structured_output=False)
+def move(forward_m: float = 0.0, left_m: float = 0.0, turn_deg: float = 0.0) -> List[Any]:
+    """Turn, then walk, relative to the current pose; then return a fresh camera image.
+
+    turn_deg: degrees to turn left (negative = right); done first, on the spot.
+    forward_m: metres forward (negative = backward) and left_m: metres to the left (negative = right),
+    measured after the turn. The bridge caps speed and duration; the reply says what was actually executed.
+    """
+    done = []
+    try:
+        if turn_deg:
+            done.append(_step(0.0, 0.0, turn_deg))
+        if forward_m or left_m:
+            done.append(_step(forward_m, left_m, 0.0))
+    except RuntimeError as e:
+        # report what already happened, then the refusal
+        prefix = ("; ".join(d for d in done if d) + ". ") if any(done) else ""
+        return [prefix + "Stopped: %s. %s" % (e, _summary()), _frame(640)]
+    text = "; ".join(d for d in done if d) or "nothing to do"
     return [text + ". " + _summary(), _frame(640)]
 
 

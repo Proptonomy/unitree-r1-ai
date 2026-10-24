@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hmac
 import math
 import time
 from pathlib import Path
@@ -27,6 +28,7 @@ from ..joints import ARM_SDK_JOINTS, NEUTRAL_POSE
 from ..safety import Limits, clamp_walk, plan_move
 
 STATIC = Path(__file__).parent / "static"
+MAX_HOLD_S = 30.0  # longest a single arm/head request may keep the arms before the watchdog applies
 
 
 class WalkReq(BaseModel):
@@ -86,7 +88,10 @@ def create_app(
     last_walk: Dict[str, object] = {}
 
     def auth(request: Request, token_q: Optional[str] = Query(None, alias="token")) -> None:
-        if token and request.headers.get("x-r1-token") != token and token_q != token:
+        if not token:
+            return
+        given = request.headers.get("x-r1-token") or token_q or ""
+        if not hmac.compare_digest(given.encode(), token.encode()):
             raise HTTPException(401, "missing or wrong token")
 
     def fallen(st: Dict[str, object]) -> bool:
@@ -194,7 +199,7 @@ def create_app(
         if unknown:
             raise HTTPException(400, "unknown joints %s; allowed: %s" % (unknown, ARM_SDK_JOINTS))
         try:
-            applied = arms.set_targets(req.targets, req.hold_s)
+            applied = arms.set_targets(req.targets, max(0.0, min(req.hold_s, MAX_HOLD_S)))
         except RuntimeError as e:
             raise HTTPException(503, str(e))
         return {"applied": applied, "status": arms.status()}
@@ -208,7 +213,7 @@ def create_app(
     def head(req: HeadReq) -> Dict[str, object]:
         try:
             applied = arms.set_targets(
-                {"head_yaw": math.radians(req.yaw_deg), "head_pitch": math.radians(req.pitch_deg)}, max(0.0, min(req.hold_s, 30.0))
+                {"head_yaw": math.radians(req.yaw_deg), "head_pitch": math.radians(req.pitch_deg)}, max(0.0, min(req.hold_s, MAX_HOLD_S))
             )
         except RuntimeError as e:
             raise HTTPException(503, str(e))

@@ -84,10 +84,11 @@ LIMITS: Dict[str, Tuple[float, float]] = {
     "head_yaw": (-2.0071, 2.0071),
 }
 
-# What we let software command, inside the hard limits. The waist and head get
-# a much smaller range than the hardware allows, because a fast waist swing
-# shifts the robot's balance.
-SOFT_LIMITS: Dict[str, Tuple[float, float]] = dict(LIMITS)
+# What we let software command: 0.05 rad inside the hard limits, so the motors
+# never drive into their end stops. The waist and head get a much smaller range
+# than the hardware allows, because a fast waist swing shifts the robot's balance.
+_STOP_MARGIN = 0.05
+SOFT_LIMITS: Dict[str, Tuple[float, float]] = {n: (lo + _STOP_MARGIN, hi - _STOP_MARGIN) for n, (lo, hi) in LIMITS.items()}
 SOFT_LIMITS.update(
     {
         "waist_yaw": (-0.6, 0.6),

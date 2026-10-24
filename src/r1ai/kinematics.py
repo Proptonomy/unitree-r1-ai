@@ -121,23 +121,41 @@ def arm_directions(side: str, q4: Sequence[float]) -> Tuple[np.ndarray, np.ndarr
     return upper / np.linalg.norm(upper), fore / np.linalg.norm(fore)
 
 
+# A relaxed arm (pitch, roll, yaw, elbow) the IK leans toward when the target leaves it a choice.
+_REST = {"left": np.array([0.0, 0.15, 0.0, 1.2]), "right": np.array([0.0, -0.15, 0.0, 1.2])}
+# Posture weights. Pitch/roll: just enough to prefer lifting the arm sideways over swinging it
+# up and over the head (both point the same way). Elbow: none.
+_POSTURE = np.array([0.05, 0.02, 0.05, 0.0])
+# Extra shoulder-yaw weight when the human arm is straight: yaw is then unobservable, and
+# without this the solver twists yaw to its end stop to make up for the R1's link offsets.
+_STRAIGHT_YAW = 1.0
+_STRAIGHT_BEND = 0.6  # rad of human elbow bend by which the extra yaw weight has faded out
+
+
 def solve_arm(
     side: str,
     upper_dir: Sequence[float],
     fore_dir: Sequence[float],
     limits: Dict[str, Tuple[float, float]],
     q_init: Optional[Sequence[float]] = None,
-    smooth: float = 0.02,
-    iters: int = 20,
+    smooth: float = 0.2,
+    iters: int = 25,
+    max_jump: float = 0.5,
 ) -> np.ndarray:
     """Find shoulder pitch/roll/yaw and elbow that point the arm like (upper_dir, fore_dir).
 
     Directions are in the torso frame (x forward, y left, z up). Damped
-    least squares with a numerical Jacobian, projected onto the joint limits.
-    `smooth` pulls the solution toward q_init, which keeps the shoulder yaw
-    from jumping when the arm is straight and yaw is undefined. With a warm
-    start (q_init) only that seed is solved unless the fit is poor, so it is
-    fast enough to run every webcam frame.
+    least squares with a numerical Jacobian, projected onto the joint limits,
+    with a small pull toward a natural posture (see _POSTURE).
+
+    With a warm start (q_init, the previous frame's answer) that seed is
+    solved first, with `smooth` pulling toward it so motion stays continuous.
+    The fixed seeds are only tried when that fit is poor, and only replace it
+    when clearly better and close by (`max_jump` rad per joint). A target the
+    arm can only reach through a different configuration (e.g. above the
+    shoulder-roll limit) is therefore not chased: the arm stops at its limit
+    instead of swinging through a whole new path. Without q_init (first frame,
+    or the person was lost) any configuration is allowed.
     """
     u = np.asarray(upper_dir, dtype=float)
     u = u / np.linalg.norm(u)
@@ -146,11 +164,14 @@ def solve_arm(
     names = [side + "_" + j for j in ARM_IK_JOINTS]
     lo = np.array([limits[n][0] for n in names])
     hi = np.array([limits[n][1] for n in names])
+    rest = _REST[side]
+    weights = _POSTURE.copy()
+    weights[2] += _STRAIGHT_YAW * max(0.0, 1.0 - angle_between(u, w) / _STRAIGHT_BEND)
 
     def residual(q: np.ndarray, q_ref: Optional[np.ndarray]) -> np.ndarray:
         du, dw = arm_directions(side, q)
         reg = smooth * (q - q_ref) if q_ref is not None else np.zeros(4)
-        return np.concatenate([du - u, dw - w, reg])
+        return np.concatenate([du - u, dw - w, weights * (q - rest), reg])
 
     def solve(seed: np.ndarray, q_ref: Optional[np.ndarray]) -> Tuple[np.ndarray, float]:
         q = seed.copy()
@@ -169,8 +190,9 @@ def solve_arm(
             r_new = residual(q_new, q_ref)
             new_cost = float(r_new @ r_new)
             if new_cost < cost:
+                done = cost - new_cost < 1e-9
                 q, r, cost, lam = q_new, r_new, new_cost, max(lam * 0.5, 1e-6)
-                if cost - new_cost < 1e-10 and np.linalg.norm(step) < 1e-5:
+                if done:
                     break
             else:
                 lam *= 4.0
@@ -178,20 +200,29 @@ def solve_arm(
                     break
         return q, cost
 
-    roll_out = 1.0 if side == "left" else -1.0
-    fixed_seeds = [[0.0, 0.0, 0.0, 1.2], [-1.5, 0.2 * roll_out, 0.0, 0.5], [0.0, 1.4 * roll_out, 0.0, 1.0], [-2.8, 0.2 * roll_out, 0.0, 1.0]]
+    def fit(q: np.ndarray) -> float:
+        """Cost without the warm-start term, so seeds can be compared fairly."""
+        r = residual(q, None)
+        return float(r @ r)
 
-    best_q, best_cost = None, np.inf
+    roll_out = 1.0 if side == "left" else -1.0
+    fixed_seeds = [[0.0, 0.15 * roll_out, 0.0, 1.2], [-1.5, 0.2 * roll_out, 0.0, 0.5], [0.0, 1.4 * roll_out, 0.0, 1.0], [-2.8, 0.2 * roll_out, 0.0, 1.0]]
+
+    best_q, best_fit = None, np.inf
+    q_ref = None
     if q_init is not None:
         q_ref = np.clip(np.asarray(q_init, dtype=float), lo, hi)
-        best_q, best_cost = solve(q_ref, q_ref)
-        # Directions off by < ~10 degrees: good enough, and staying near the previous frame keeps motion smooth.
-        if best_cost < 0.06:
-            return best_q
+        # Streaming: stay on the current branch. Any other configuration would be
+        # more than max_jump away, which we would refuse anyway.
+        return solve(q_ref, q_ref)[0]
     for s in fixed_seeds:
-        q, cost = solve(np.clip(np.array(s), lo, hi), None)
-        if cost < best_cost - 1e-9:
-            best_q, best_cost = q, cost
+        q = solve(np.clip(np.array(s), lo, hi), None)[0]
+        f = fit(q)
+        if q_ref is not None and np.max(np.abs(q - q_ref)) > max_jump:
+            continue  # a different arm configuration: do not swing over to it mid-stream
+        # hysteresis: only leave the warm-start branch for a clearly better fit
+        if f < best_fit - (0.05 if q_ref is not None else 1e-9):
+            best_q, best_fit = q, f
     return best_q
 
 
@@ -200,3 +231,52 @@ def angle_between(a: Sequence[float], b: Sequence[float]) -> float:
     b = np.asarray(b, dtype=float)
     c = float(np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b)))
     return float(np.arccos(np.clip(c, -1.0, 1.0)))
+
+
+# -- self-collision -----------------------------------------------------------
+# Coarse capsule model, in the pelvis frame. Conservative on purpose: it also
+# stops claps and crossed arms, because the robot has no collision checking of
+# its own when arms are driven over arm_sdk.
+_TORSO = (np.array([0.0, 0.0, -0.35]), np.array([0.0, 0.0, 0.25]))  # hips to neck
+_TORSO_CLEAR = 0.12  # torso radius ~0.09 + forearm radius ~0.03
+_HEAD = np.array([0.0, 0.0, 0.37])
+_HEAD_CLEAR = 0.12
+_FOREARMS_CLEAR = 0.07
+
+
+def _segment_distance(p1: np.ndarray, q1: np.ndarray, p2: np.ndarray, q2: np.ndarray) -> float:
+    """Closest distance between segments p1-q1 and p2-q2."""
+    d1, d2, r = q1 - p1, q2 - p2, p1 - p2
+    a, e, f = float(d1 @ d1), float(d2 @ d2), float(d2 @ r)
+    c, b = float(d1 @ r), float(d1 @ d2)
+    den = a * e - b * b
+    s = min(max((b * f - c * e) / den, 0.0), 1.0) if den > 1e-12 else 0.0
+    t = (b * s + f) / e if e > 1e-12 else 0.0
+    if t < 0.0:
+        t, s = 0.0, min(max(-c / a, 0.0), 1.0)
+    elif t > 1.0:
+        t, s = 1.0, min(max((b - c) / a, 0.0), 1.0)
+    return float(np.linalg.norm(p1 + d1 * s - (p2 + d2 * t)))
+
+
+def clearance(q: Dict[str, float]) -> Tuple[float, str]:
+    """Smallest margin (metres) between the forearms/hands and the body or each other.
+
+    Negative means the pose is in (or too close to) a self-collision. Returns
+    the margin and which pair is tightest. Waist yaw turns the arms and torso
+    together, so it is ignored here.
+    """
+    qa = {k: v for k, v in q.items() if k != "waist_yaw"}
+    kp = {n: np.asarray(v) for n, v in keypoints(qa).items()}
+    checks = []
+    for side in ("left", "right"):
+        elbow, hand = kp[side + "_elbow"], kp[side + "_hand"]
+        checks.append((_segment_distance(elbow, hand, *_TORSO) - _TORSO_CLEAR, side + " forearm/torso"))
+        checks.append((_segment_distance(elbow, hand, _HEAD, _HEAD) - _HEAD_CLEAR, side + " forearm/head"))
+    checks.append(
+        (
+            _segment_distance(kp["left_elbow"], kp["left_hand"], kp["right_elbow"], kp["right_hand"]) - _FOREARMS_CLEAR,
+            "forearm/forearm",
+        )
+    )
+    return min(checks)

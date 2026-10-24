@@ -10,6 +10,7 @@ Starts PAUSED. In the preview window:
 from __future__ import annotations
 
 import argparse
+import threading
 import time
 import urllib.request
 from pathlib import Path
@@ -69,24 +70,60 @@ class PoseTracker:
 
 
 class BridgeSender:
+    """Sends the newest targets from a background thread, so a slow network never stalls the webcam loop.
+
+    Targets that pile up while a request is in flight are dropped; only the latest pose matters.
+    """
+
     def __init__(self, url: str, token: Optional[str]) -> None:
         import httpx
 
         self._http = httpx.Client(base_url=url.rstrip("/"), headers={"X-R1-Token": token} if token else {}, timeout=1.0)
         self.error = ""
+        self._cv = threading.Condition()
+        self._pending: Optional[Dict[str, float]] = None
+        self._release = False
+        self._closed = False
+        self._thread = threading.Thread(target=self._run, name="bridge-sender", daemon=True)
+        self._thread.start()
 
     def send(self, targets: Dict[str, float]) -> None:
-        try:
-            r = self._http.post("/api/arms", json={"targets": targets, "hold_s": 0.0})
-            self.error = "" if r.status_code < 400 else r.json().get("detail", r.text)[:80]
-        except Exception as e:
-            self.error = str(e)[:80]
+        with self._cv:
+            self._pending = dict(targets)
+            self._release = False
+            self._cv.notify()
 
     def release(self) -> None:
-        try:
-            self._http.post("/api/arms/release")
-        except Exception:
-            pass
+        with self._cv:
+            self._pending = None
+            self._release = True
+            self._cv.notify()
+
+    def _run(self) -> None:
+        while True:
+            with self._cv:
+                while self._pending is None and not self._release and not self._closed:
+                    self._cv.wait()
+                if self._closed and self._pending is None and not self._release:
+                    return
+                targets, release = self._pending, self._release
+                self._pending, self._release = None, False
+            try:
+                if release:
+                    r = self._http.post("/api/arms/release")
+                else:
+                    r = self._http.post("/api/arms", json={"targets": targets, "hold_s": 0.0})
+                self.error = "" if r.status_code < 400 else str(r.json().get("detail", r.text))[:80]
+            except Exception as e:
+                self.error = str(e)[:80]
+
+    def close(self) -> None:
+        """Release the arms, wait briefly for that to go out, and stop."""
+        self.release()
+        with self._cv:
+            self._closed = True
+            self._cv.notify()
+        self._thread.join(2.0)
 
 
 def _draw(cv2, frame: np.ndarray, img_lm: Optional[np.ndarray], vis: Optional[np.ndarray], lines) -> None:
@@ -123,6 +160,7 @@ def main(args: argparse.Namespace) -> None:
     live = bool(args.live) and sender is not None
     prev: Dict[str, float] = {}
     last_send = 0.0
+    last_seen = 0.0
     fps, t_prev = 0.0, time.monotonic()
     print(__doc__)
     try:
@@ -141,6 +179,10 @@ def main(args: argparse.Namespace) -> None:
                 if raw:
                     targets = smooth(raw, now)
                     prev.update(raw)
+                    last_seen = now
+            if prev and now - last_seen > 0.5:
+                # person lost: next time, solve the arms from scratch instead of from a stale pose
+                prev.clear()
             if live and sender is not None and targets and now - last_send >= 1.0 / args.rate:
                 sender.send(targets)
                 last_send = now
@@ -183,7 +225,7 @@ def main(args: argparse.Namespace) -> None:
                 prev.clear()
     finally:
         if sender is not None:
-            sender.release()
+            sender.close()
         tracker.close()
         cap.release()
         cv2.destroyAllWindows()

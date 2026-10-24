@@ -47,7 +47,7 @@
 </header>
 <main>
   <section class="stack">
-    <div class="panel">
+    <div class="panel" id="camPanel">
       <h2>Head camera</h2>
       <img id="cam" alt="Live head camera">
     </div>
@@ -196,7 +196,10 @@ async function tick() {
       pill($("backend"), s.robot.backend);
       pill($("mode"), "mode " + (s.robot.mode ?? s.robot.fsm_id ?? "?"), s.robot.mode === "locomotion" ? "ok" : "");
       pill($("conn"), s.fallen ? "TIPPED" : (s.robot.connected ? "connected" : "no state"), s.fallen || !s.robot.connected ? "bad" : "ok");
-      pill($("armsPill"), s.arms.active ? `arms: bridge ${(s.arms.weight * 100) | 0}%` : "arms: robot", s.arms.active ? "ok" : "");
+      pill($("armsPill"),
+        s.arms.blocked_by ? `arms stopped: ${s.arms.blocked_by} too close` : (s.arms.active ? `arms: bridge ${(s.arms.weight * 100) | 0}%` : "arms: robot"),
+        s.arms.blocked_by ? "bad" : (s.arms.active ? "ok" : ""));
+      if (!s.camera && !$("camPanel").hidden) { $("camPanel").hidden = true; $("cam").removeAttribute("src"); }
       if (world && s.robot.pose) drawMap(s.robot.pose);
       drawBody(s.keypoints);
       const { keypoints, ...rest } = s;

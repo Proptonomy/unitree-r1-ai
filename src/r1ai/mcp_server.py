@@ -101,10 +101,14 @@ def _step(forward_m: float, left_m: float, turn_deg: float) -> str:
     duration = float(res.get("duration", 0.0))
     if duration == 0.0:
         return ""
-    time.sleep(duration + 0.4)  # let the step finish and the camera settle
+    if not res.get("done"):
+        time.sleep(duration + 0.4)  # let the step finish and the camera settle (checked turns come back finished)
     p = res["planned"]
     parts = []
-    if p["turn_deg"]:
+    if res.get("achieved_deg") is not None:
+        parts.append("turned %.0f deg (asked %.0f, measured by the IMU%s)" % (
+            res["achieved_deg"], p["turn_deg"], ", after one correction" if res.get("corrected_deg") else ""))
+    elif p["turn_deg"]:
         parts.append("turned %.0f deg" % p["turn_deg"])
     if p["forward_m"] or p["left_m"]:
         parts.append("moved ~forward %.2f m, left %.2f m" % (p["forward_m"], p["left_m"]))

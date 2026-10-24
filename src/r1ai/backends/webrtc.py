@@ -329,6 +329,9 @@ class UnitreeR1WebRTC(Backend):
             # rt/lf/lowstate is the low-frequency stream (about 1 Hz over Wi-Fi), so allow a gap
             "connected": low is not None and age < STATE_FRESH_S and bool(self._conn.isConnected),
             "gestures": self.gestures,
+            # how old the newest lowstate packet is (rpy and joints come from it): lets a caller wait for a reading
+            # taken after a move ended
+            "state_age_s": round(age, 3) if low is not None else None,
         }
         with self._lock:
             sport = dict(self._sport)

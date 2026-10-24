@@ -39,6 +39,15 @@ from ..sequence import validate as validate_sequence
 STATIC = Path(__file__).parent / "static"
 SEQUENCES = Path(__file__).resolve().parents[3] / "sequences"  # repo-root sequences/*.json
 STALE_WALK_S = 0.5
+# Checked turns: a pure turn is measured with the IMU yaw (one reading before, one taken after the turn has
+# settled) and, when it missed by more than TURN_TOLERANCE_DEG, corrected once. Over Wi-Fi a reading arrives
+# about once a second, so a checked turn takes the turn time plus ~1-2.5 s. Turns are open loop otherwise
+# (±30 % measured), which the pilot, Look at and the MCP tools all suffer from.
+TURN_CHECK_MIN_DEG = 10.0
+TURN_TOLERANCE_DEG = 6.0
+TURN_MAX_CORRECTION_DEG = 45.0  # a bigger miss means something else is wrong (mode, blocked): report, don't chase it
+TURN_SETTLE_S = 0.4
+TURN_READING_WAIT_S = 3.5
 LOW_BATTERY_PILOT = 10  # percent: below this the AI pilot doesn't start or keep walking  # a walk request that waited longer than this (behind a slow call) is dropped
 # Browser libraries and models for the viewer's object detection, cached by scripts/fetch_web_models.sh so the
 # viewer works at events with bad internet. The page tries /vendor/ first and falls back to the CDN.
@@ -75,6 +84,7 @@ class MoveReq(BaseModel):
     forward_m: float = 0.0
     left_m: float = 0.0
     turn_deg: float = 0.0
+    check: bool = True  # pure turns of TURN_CHECK_MIN_DEG or more: measure with the IMU and correct once; blocks until done
 
 
 class NameReq(BaseModel):
@@ -196,6 +206,7 @@ def create_app(
     # in since; motion commands run one at a time under cmd_lock.
     cmd_lock = threading.Lock()
     stops = [0]
+    walks = [0, 0.0]  # walks sent so far, monotonic time the last one ends
 
     def do_walk(vx: float, vy: float, wz: float, duration: float) -> Dict[str, object]:
         arrived, stop_seen = time.monotonic(), stops[0]
@@ -211,6 +222,8 @@ def create_app(
             code = backend.walk(vx, vy, wz, duration)
             if code == 0:
                 memory.on_walk(vx, vy, wz, duration)
+            walks[0] += 1
+            walks[1] = time.monotonic() + duration
         cmd = {"vx": vx, "vy": vy, "wz": wz, "duration": duration, "clipped": clipped, "code": code, "t": time.time()}
         last_walk.clear()
         last_walk.update(cmd)
@@ -290,6 +303,8 @@ def create_app(
     @app.post("/api/move", dependencies=[Depends(auth)])
     def move(req: MoveReq) -> Dict[str, object]:
         _finite(forward_m=req.forward_m, left_m=req.left_m, turn_deg=req.turn_deg)
+        if req.check and req.forward_m == 0.0 and req.left_m == 0.0 and abs(req.turn_deg) >= TURN_CHECK_MIN_DEG:
+            return checked_turn(req.turn_deg)
         vx, vy, wz, duration, shortened = plan_move(limits, req.forward_m, req.left_m, math.radians(req.turn_deg))
         if duration == 0.0:
             return {"duration": 0.0, "shortened": False}
@@ -301,6 +316,60 @@ def create_app(
             "turn_deg": round(math.degrees(wz * duration), 1),
         }
         return cmd
+
+    def yaw_after(t_after: float, timeout: float) -> Optional[float]:
+        """IMU yaw (rad) from a state reading taken after monotonic time t_after, or None if none came in time."""
+        end = time.monotonic() + timeout
+        while True:
+            st = backend.state()
+            rpy, age = st.get("rpy"), st.get("state_age_s")
+            taken = time.monotonic() - (age if isinstance(age, (int, float)) else 0.0)  # no age: the reading is live
+            if rpy and st.get("connected", True) and taken >= t_after:
+                return float(rpy[2])  # type: ignore[index]
+            if time.monotonic() >= end:
+                return None
+            time.sleep(0.05)
+
+    def checked_turn(turn_deg: float) -> Dict[str, object]:
+        """Turn, measure the turn with the IMU, correct it once. Blocks until the robot has settled."""
+        vx, vy, wz, duration, shortened = plan_move(limits, 0.0, 0.0, math.radians(turn_deg))
+        planned = math.degrees(wz * duration)
+        stop_seen = stops[0]
+        yaw0 = yaw_after(walks[1] + TURN_SETTLE_S, TURN_READING_WAIT_S)  # a reading taken after any previous walk settled
+        cmd = do_walk(vx, vy, wz, duration)
+        mine = walks[0]
+        out: Dict[str, object] = dict(cmd, shortened=shortened, planned={"forward_m": 0.0, "left_m": 0.0, "turn_deg": round(planned, 1)}, done=True)
+
+        def measure(since_yaw: float) -> Optional[float]:
+            y = yaw_after(walks[1] + TURN_SETTLE_S, cmd["duration"] + TURN_SETTLE_S + TURN_READING_WAIT_S)  # type: ignore[operator]
+            return None if y is None else math.degrees(math.atan2(math.sin(y - since_yaw), math.cos(y - since_yaw)))
+
+        if yaw0 is None:
+            out["check"] = "not checked: no IMU reading before the turn"
+            return out
+        achieved = measure(yaw0)
+        if achieved is None or stops[0] != stop_seen or walks[0] != mine:
+            out["check"] = "not checked: " + ("no IMU reading after the turn" if achieved is None else "a stop or another command came in")
+            return out
+        out["achieved_deg"] = round(achieved, 1)
+        if abs(planned - achieved) > TURN_MAX_CORRECTION_DEG:
+            out["check"] = "missed by %.0f deg: not corrected (blocked, or not in walking mode?)" % (planned - achieved)
+            return out
+        miss = turn_deg - achieved  # toward what was asked: also finishes a turn the duration cap shortened
+        if abs(miss) <= TURN_TOLERANCE_DEG:
+            out["check"] = "ok"
+            return out
+        vx, vy, wz, duration, _ = plan_move(limits, 0.0, 0.0, math.radians(miss))
+        cmd = do_walk(vx, vy, wz, duration)
+        mine = walks[0]
+        total = measure(yaw0)
+        out["corrected_deg"] = round(miss, 1)
+        if total is not None and stops[0] == stop_seen and walks[0] == mine:
+            out["achieved_deg"] = round(total, 1)
+            out["check"] = "corrected" if abs(turn_deg - total) <= TURN_TOLERANCE_DEG else "corrected once, still off by %.0f deg" % (turn_deg - total)
+        else:
+            out["check"] = "corrected once, not re-measured"
+        return out
 
     @app.post("/api/stop", dependencies=[Depends(auth)])
     def stop() -> Dict[str, object]:
@@ -394,7 +463,13 @@ def create_app(
             raise RuntimeError("no camera, so no pilot")
         return analyzer.pilot_step(goal, history)
 
-    pilot = PilotRunner(pilot_look, seq_move, seq_stop, pilot_ready)
+    def pilot_move(vals: Dict[str, float]) -> float:
+        if set(vals) == {"turn_deg"} and abs(vals["turn_deg"]) >= TURN_CHECK_MIN_DEG:
+            checked_turn(vals["turn_deg"])
+            return 0.0  # already finished and settled
+        return seq_move(vals)
+
+    pilot = PilotRunner(pilot_look, pilot_move, seq_stop, pilot_ready)
     jev = jev_looker if jev_looker is not None else (JevLooker(camera) if camera is not None else None)
 
     @app.post("/api/pilot", dependencies=[Depends(auth)])

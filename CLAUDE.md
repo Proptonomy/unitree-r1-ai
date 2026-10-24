@@ -26,7 +26,8 @@ Measured facts: docs/robot.md.
 
 - Forward has a dead zone: the robot doesn't walk below half stick, so the bridge walks at about 0.4 m/s and shortens
   the time. Steps under about 0.3 m are unreliable; 0.3 m is a good forward step.
-- Turns are open loop and imprecise by about ±30% until closed-loop turning lands. Check the camera after each turn.
+- Turns of 10 degrees or more are measured with the IMU and corrected once (`move` replies with the measured angle);
+  smaller ones are open loop. Still check the camera after each turn.
 - No odometry: distances are estimates. Trust the image, not the numbers.
 - State arrives about once a second, so `get_state` right after a move can lag by a second.
 - `look_direction` does not work on the AIR (no head motors): scan by turning the body in small steps instead.

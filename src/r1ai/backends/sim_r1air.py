@@ -427,6 +427,7 @@ class R1AirSim(Backend):
             "mode": snap.get("mode"),
             "connected": bool(snap) and age < STATE_FRESH_S,
             "gestures": self.gestures,
+            "state_age_s": round(age, 3) if snap else None,
             # simulator truth (the real robot has no odometry): for tests and the viewer's map
             "pose": pose,
             "moving": moving,

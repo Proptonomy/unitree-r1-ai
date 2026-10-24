@@ -93,6 +93,35 @@
   .pill.bad { color: #fff; background: rgba(255, 69, 58, .82); box-shadow: 0 0 0 1px rgba(255, 255, 255, .18); }
   #topbar .pill.bad::before { background: #fff; }
   #topbar #backend::before { display: none; }
+  /* waiting on an external AI call: calm, but unmistakable. Amber after 5 s, "slow response" after 10 s */
+  .busy { position: relative; overflow: hidden; color: var(--ink); }
+  #topbar .busy::before { background: var(--accent); box-shadow: 0 0 8px var(--accent); }
+  #topbar .busy.warn::before { background: var(--warn); box-shadow: 0 0 8px var(--warn); }
+  .busy.warn { color: var(--warn); }
+  .shim { position: absolute; left: 0; right: 0; bottom: 0; height: 2px; overflow: hidden; pointer-events: none; }
+  .shim::after { content: ""; position: absolute; top: 0; bottom: 0; width: 40%; left: 0; background: linear-gradient(90deg, transparent, var(--accent), transparent); }
+  .warn .shim::after, .shim.warn::after { background: linear-gradient(90deg, transparent, var(--warn), transparent); }
+  @media (prefers-reduced-motion: no-preference) {
+    .shim::after { animation: shim 1.3s cubic-bezier(0.645, 0.045, 0.355, 1) infinite; }
+    #topbar .busy::before { animation: breathe 1.3s ease-in-out infinite; }
+  }
+  @media (prefers-reduced-motion: reduce) { .shim::after { left: 30%; } }
+  @keyframes shim { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+  @keyframes breathe { 50% { opacity: .35; } }
+  #analyze { position: relative; overflow: hidden; min-width: 112px; }
+  #analyze.loading { background: var(--raise); color: var(--ink); box-shadow: 0 0 0 1px var(--hair); }
+  #analyze.loading.warn { color: var(--warn); }
+  #pilotStatus[data-phase]::before { content: ""; display: inline-block; width: 7px; height: 7px; border-radius: 50%; margin-right: 7px; vertical-align: 1px; background: var(--faint); }
+  #pilotStatus[data-phase="looking"]::before { background: var(--accent); }
+  #pilotStatus[data-phase="looking"].slow::before { background: var(--warn); }
+  #pilotStatus[data-phase="moving"]::before { background: var(--ok); }
+  #pilotStatus[data-phase="waiting"]::before { background: var(--warn); }
+  @media (prefers-reduced-motion: no-preference) { #pilotStatus[data-phase="looking"]::before { animation: breathe 1.3s ease-in-out infinite; } }
+  #pilotStatus.slow { color: var(--warn); }
+  #recPill { color: #fff; background: rgba(224, 38, 31, .85); box-shadow: none; font-weight: 700; }
+  #topbar #recPill::before { background: #fff; }
+  @media (prefers-reduced-motion: no-preference) { #topbar #recPill::before { animation: breathe 1.6s ease-in-out infinite; } }
+
   /* battery: a cell glyph that drains, green > 30 %, amber 15-30 %, red < 15 % (the pilot stops below 10 %) */
   .batt { display: inline-flex; align-items: center; gap: 7px; }
   .batt .cell { position: relative; width: 22px; height: 11px; padding: 2px; border-radius: 3px; box-shadow: inset 0 0 0 1.5px currentColor; margin-right: 2px; flex: none; }
@@ -194,6 +223,25 @@
 
   /* minimap tiles */
   .tile { width: 200px; padding: 8px; overflow: hidden; flex: 0 1 auto; min-height: 44px; }
+  /* memory map: where the robot has been (dead-reckoned), what it noticed; x forward is up */
+  #mapPanel { width: 280px; }
+  #memMap { height: 190px; background: var(--bg); }
+  .seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: 7px; background: rgba(0,0,0,.35); box-shadow: 0 0 0 1px var(--hair); }
+  .seg button { height: 20px; padding: 0 7px; border: 0; border-radius: 5px; background: transparent; color: var(--muted); font-size: 10px; font-weight: 600; }
+  .seg button[aria-pressed="true"] { background: var(--ink); color: #111; }
+  .maprow { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+  .maprow .btn, .confirm .btn { height: 28px; padding: 0 10px; font-size: 11px; }
+  a.btn { display: inline-flex; align-items: center; text-decoration: none; color: var(--ink); }
+  @media (hover: hover) and (pointer: fine) { a.btn:hover { background: var(--raise-hover); } }
+  #memRec[aria-pressed="true"] { background: rgba(224, 38, 31, .9); color: #fff; box-shadow: none; }
+  #memRec .dot { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--stop); margin-right: 6px; vertical-align: 0; }
+  #memRec[aria-pressed="true"] .dot { background: #fff; }
+  .btn.danger { background: var(--danger); color: #fff; box-shadow: none; }
+  .confirm { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-top: 8px; padding: 8px; border-radius: 8px; background: rgba(255, 69, 58, .12);
+    box-shadow: 0 0 0 1px rgba(255, 69, 58, .4); font-size: 12px; color: #ffb4ae; }
+  .confirm span { flex: 1 1 100%; }
+  #resetConfirm { scroll-margin-bottom: calc(var(--deck, 0px) + 16px); }  /* on a phone, clear the pinned deck */
+  #memMeta { font-size: 11px; color: var(--faint); margin-top: 6px; }
   .tile .cardhead { min-height: 24px; padding-left: 4px; }
   .tile .cardbody { margin-top: 4px; }
   canvas { width: 100%; display: block; border-radius: 8px; }
@@ -300,6 +348,9 @@
     #actsPanel { width: auto; justify-self: stretch; }
     #colR { grid-area: minis; display: grid; grid-template-columns: 1fr 1fr; gap: 10px; align-items: start; }
     body:has(#mapPanel[hidden]) #colR { grid-template-columns: 1fr; }
+    #colR { grid-template-columns: 1fr; }
+    #mapPanel { width: auto; }
+    #memMap { height: 240px; }
     .tile { width: auto; }
     .glass { -webkit-backdrop-filter: none; backdrop-filter: none; background: #15161a; }
     .pill { -webkit-backdrop-filter: none; backdrop-filter: none; }
@@ -358,6 +409,8 @@
     <span id="lat" class="pill" title="Round trip to the bridge">link …</span>
     <span id="seqPill" class="pill" hidden></span>
     <span id="pilotPill" class="pill" hidden></span>
+    <span id="recPill" class="pill" hidden></span>
+    <span id="aiBusy" class="pill busy" hidden><span class="txt"></span><i class="shim"></i></span>
     </div>
     <div class="tools">
     <span id="overlayTools"></span>
@@ -408,8 +461,26 @@
     </section>
     <section class="card glass tile" id="mapPanel" data-fold="map" hidden>
       <div class="cardhead"><h2 class="grow">Map</h2>
+        <div class="seg" id="mapViews" role="group" aria-label="Map view" hidden>
+          <button data-view="memory" aria-pressed="true">Memory</button><button data-view="sim" aria-pressed="false">Sim</button>
+        </div>
         <button class="icon fold" aria-expanded="true" aria-controls="mapBody" aria-label="Collapse map"><svg class="ico"><use href="#i-chev"/></svg></button></div>
-      <div class="cardbody" id="mapBody"><canvas id="map" width="400" height="300" aria-label="Top-down map of the simulator room"></canvas></div>
+      <div class="cardbody" id="mapBody">
+        <canvas id="memMap" aria-label="Map of where the robot has walked and what it noticed" hidden></canvas>
+        <canvas id="map" width="400" height="300" aria-label="Top-down map of the simulator room" hidden></canvas>
+        <div id="memMeta"></div>
+        <div class="maprow" id="memTools" hidden>
+          <button id="memRec" class="btn" aria-pressed="false"><span class="dot"></span><span class="lbl">Record</span></button>
+          <span class="grow" style="flex:1"></span>
+          <a id="map3d" class="btn" target="_blank" rel="noopener" title="Open the 3D view in a new tab">3D</a>
+          <button id="memReset" class="btn">Reset</button>
+        </div>
+        <div class="confirm" id="resetConfirm" role="group" aria-label="Confirm map reset" hidden>
+          <span>Clear the path and landmarks? Recorded frames on disk stay.</span>
+          <button id="resetYes" class="btn danger">Reset map</button>
+          <button id="resetNo" class="btn">Cancel</button>
+        </div>
+      </div>
     </section>
   </div>
 
@@ -653,10 +724,12 @@ function showAnalysis(d) {
   $("aiBadge").className = "pill action " + (hold ? "hold" : "go");
   $("aiPanel").classList.toggle("danger", close);
 }
+let aiT0 = 0;  // when this page's own analyze call started (performance.now)
 async function analyze(mode) {
   if (aiBusy) return;
   aiBusy = true;
-  $("aiStatus").style.color = ""; $("aiStatus").textContent = mode === "auto" ? "looking (auto)…" : "looking…";
+  aiT0 = performance.now(); renderAnalyzeBtn();  // show the pending state at once, before the next state poll
+  $("aiStatus").style.color = ""; $("aiStatus").textContent = "";
   try {
     const r = await fetch(q("/api/analyze?mode=" + mode), { method: "POST", headers, signal: AbortSignal.timeout(30000) });
     const d = await r.json();
@@ -664,7 +737,7 @@ async function analyze(mode) {
     $("aiStatus").textContent = d.skipped ? "" : "";
     showAnalysis(d);
   } catch (e) { $("aiStatus").textContent = String(e); }
-  finally { aiBusy = false; }
+  finally { aiBusy = false; renderAnalyzeBtn(); }
 }
 $("analyze").onclick = () => analyze("manual");
 
@@ -703,13 +776,34 @@ $("seqStop").onclick = () => { stopAll(); setTimeout(seqPoll, 300); };
 setInterval(() => { if ($("autoAi").checked && !document.hidden) analyze("auto"); }, 5000);
 
 // --- AI pilot: walks toward a goal; every step is logged here
-function showPilot(st) {
-  const s = $("pilotStatus");
-  s.style.color = "";
+let lastPilot = null;
+// the live line: step, phase (looking with elapsed seconds, moving, waiting and why), engine
+function renderPilotLine() {
+  const st = lastPilot, s = $("pilotStatus");
+  if (!st) return;
+  s.style.color = ""; s.classList.remove("slow");
   const eng = st.engine === "jev" ? "fast" : (st.engine === "gemini" ? "thinking" : "");
-  if (st.running) s.textContent = `walking to "${st.goal}", step ${st.step}` + (eng ? ` · ${eng}` : "");
-  else if (st.result) { s.textContent = `"${st.goal}": ${st.result}`; if (st.result !== "goal reached") s.style.color = css("--danger"); }
-  else s.textContent = "";
+  if (st.running) {
+    const ph = st.phase || "", t = st.phase_since ? Math.max(0, serverNow() - st.phase_since) : null;
+    let what = "";
+    if (ph === "looking") what = "looking…" + (t != null ? ` ${t.toFixed(1)} s` : "") + (t >= 10 ? " · slow response" : "");
+    else if (ph === "moving") what = "moving";
+    else if (ph === "waiting") { const last = (st.log || []).filter((e) => e.decision).pop(); what = "waiting" + (last ? ` (${String(last.decision).replace(/_/g, " ")})` : ""); }
+    else if (ph === "starting") what = "starting…";
+    s.textContent = `"${st.goal}" · step ${st.step}` + (what ? ` · ${what}` : "") + (eng ? ` · ${eng}` : "");
+    if (ph) s.dataset.phase = ph; else delete s.dataset.phase;
+    s.classList.toggle("slow", ph === "looking" && t >= 5);
+    pill($("pilotPill"), `AI pilot · step ${st.step}` + (ph ? ` · ${ph}` : "") + (eng ? ` · ${eng}` : ""));
+  } else {
+    delete s.dataset.phase;
+    if (st.result) { s.textContent = `"${st.goal}": ${st.result}`; if (st.result !== "goal reached") s.style.color = css("--danger"); }
+    else s.textContent = "";
+  }
+  $("pilotPill").hidden = !st.running;
+}
+function showPilot(st) {
+  lastPilot = st;
+  renderPilotLine();
   const ol = $("pilotLog");
   ol.replaceChildren();
   for (const e of [...(st.log || [])].reverse().slice(0, 12)) {
@@ -729,9 +823,7 @@ function showPilot(st) {
     }
     ol.append(li);
   }
-  // the robot is moving on its own: say so in the status bar, which stays up when the HUD is hidden
-  $("pilotPill").hidden = !st.running;
-  if (st.running) pill($("pilotPill"), `AI pilot · step ${st.step}` + (eng ? ` · ${eng}` : ""));
+  // (renderPilotLine keeps the status-bar chip up while the robot moves on its own, also with the HUD hidden)
 }
 // one probability as a tiny labelled bar (0-1)
 function prob(label, v, cls) {
@@ -772,7 +864,12 @@ fetch(q("/api/analysis")).then((r) => r.ok ? r.json() : null).then((d) => { if (
 
 // --- drawing
 let world = null;
-fetch(q("/api/sim/world")).then((r) => r.ok ? r.json() : null).then((w) => { world = w; if (w) $("mapPanel").hidden = false; });
+fetch(q("/api/sim/world")).then((r) => r.ok ? r.json() : null).then((w) => {
+  world = w;
+  if (!w) return;
+  $("mapPanel").hidden = false;
+  if (memOk) $("mapViews").hidden = false; else setMapView("sim");
+});
 
 function drawMap(pose) {
   const c = $("map"), g = c.getContext("2d");
@@ -822,6 +919,154 @@ function drawBody(kp) {
   g.textAlign = "right"; g.fillText(`L ${kp.left_hand[0].toFixed(2)} m`, c.width - 8, 24); g.textAlign = "left";
 }
 
+// --- waiting on external AI calls (state.activity), timed with the server's clock so skew doesn't matter
+let serverSkew = 0;
+const serverNow = () => Date.now() / 1000 + serverSkew;
+let activity = [];
+function modelName(m) {
+  if (!m) return "";
+  if (m === "jev") return "Jev";
+  if (m === "gemini") return "Gemini";
+  return m.split("-").map((p) => p.charAt(0).toUpperCase() + p.slice(1)).join(" ").replace("Flash Lite", "Flash-Lite");
+}
+function showActivity() {
+  const c = $("aiBusy");
+  if (!activity.length) { c.hidden = true; return; }
+  const a = activity[0], t = Math.max(0, serverNow() - a.since);
+  const what = a.what === "AI pilot look" ? "Pilot looking" : "Analyzing";
+  c.querySelector(".txt").textContent = [what, modelName(a.model), t.toFixed(1) + " s"].filter(Boolean).join(" · ")
+    + (t >= 10 ? " · slow response" : "") + (activity.length > 1 ? ` · +${activity.length - 1}` : "");
+  c.className = "pill busy" + (t >= 5 ? " warn" : "");
+  c.title = activity.map((x) => `${x.what}: ${modelName(x.model) || "model"}, ${Math.max(0, serverNow() - x.since).toFixed(1)} s`).join("\n");
+  c.hidden = false;
+}
+// the Analyze button times its own call from the click; a call started elsewhere (auto, another viewer) comes from state
+function renderAnalyzeBtn() {
+  const b = $("analyze"), server = activity.find((x) => x.what === "AI view");
+  const t = aiBusy ? (performance.now() - aiT0) / 1000 : (server ? Math.max(0, serverNow() - server.since) : null);
+  if (t == null) {
+    if (b.classList.contains("loading")) { b.className = "btn primary"; b.replaceChildren("Analyze now"); b.removeAttribute("aria-busy"); }
+    return;
+  }
+  b.className = "btn loading" + (t >= 5 ? " warn" : "");
+  b.setAttribute("aria-busy", "true");
+  const shim = el("i", null, "shim" + (t >= 5 ? " warn" : ""));
+  b.replaceChildren(document.createTextNode((t >= 10 ? "Slow response… " : "Analyzing… ") + t.toFixed(1) + " s"), shim);
+}
+setInterval(() => { if (aiBusy) renderAnalyzeBtn(); }, 100);
+
+// --- memory map: GET /api/memory about once a second; x forward is drawn up, y left to the left
+let mem = null, memOk = false, mapView = "memory", mapViewChosen = false, resetTimer = 0;
+async function memPoll() {
+  try {
+    const r = await fetch(q("/api/memory?path_points=1500"), { signal: AbortSignal.timeout(2500) });
+    if (r.status === 404 && !memOk) return;  // a bridge without memory: no map, no polling
+    if (r.ok) { mem = await r.json(); memOk = true; showMemory(); }
+  } catch (e) {}
+  setTimeout(memPoll, 1000);
+}
+function showMemory() {
+  $("mapPanel").hidden = false;
+  $("memTools").hidden = false;
+  if (world) $("mapViews").hidden = false;
+  setMapView(mapViewChosen ? mapView : "memory");
+  const rec = !!mem.recording;
+  $("memRec").setAttribute("aria-pressed", String(rec));
+  $("memRec").querySelector(".lbl").textContent = rec ? `REC · ${mem.frames || 0}` : "Record";
+  $("memRec").title = rec ? "Stop recording keyframes" : "Record camera keyframes with poses (for the 3D view)";
+  $("recPill").hidden = !rec;
+  if (rec) pill($("recPill"), `REC · ${mem.frames || 0} frames`);
+  const n = (mem.landmarks || []).length, p = mem.pose || {};
+  $("memMeta").textContent = `x ${(+p.x || 0).toFixed(1)} m · y ${(+p.y || 0).toFixed(1)} m · ${Math.round(+p.yaw_deg || 0)}° · ${n} landmark${n === 1 ? "" : "s"}` + (mem.moving ? " · moving" : "");
+  if (mapView === "memory" && !$("mapBody").hidden) drawMemory();
+}
+function setMapView(v) {
+  mapView = world || v === "memory" ? v : "memory";
+  if (!memOk) mapView = "sim";
+  document.querySelectorAll("[data-view]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.view === mapView)));
+  $("memMap").hidden = mapView !== "memory";
+  $("map").hidden = mapView !== "sim";
+  $("memMeta").hidden = $("memTools").hidden = mapView !== "memory";
+  if (mapView !== "memory") $("resetConfirm").hidden = true;
+}
+document.querySelectorAll("[data-view]").forEach((b) => { b.onclick = () => { mapViewChosen = true; setMapView(b.dataset.view); if (mem) showMemory(); }; });
+function niceStep(m) { const e = Math.pow(10, Math.floor(Math.log10(m))), f = m / e; return (f < 1.5 ? 1 : f < 3.5 ? 2 : f < 7.5 ? 5 : 10) * e; }
+function drawMemory() {
+  const c = $("memMap"), dpr = devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight;
+  if (!W || !H) return;
+  if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr); }
+  const g = c.getContext("2d");
+  g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.clearRect(0, 0, W, H);
+  // screen: right = -y (robot's right), up = +x (forward at the session start)
+  const pts = [[0, 0]].concat((mem.path || []).map((p) => [p[0], p[1]]), (mem.landmarks || []).map((l) => [l.x, l.y]), [[mem.pose.x, mem.pose.y]]);
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+  for (const [x, y] of pts) { const sx = -y, sy = x; x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy); }
+  const pad = 22, span = 3;  // never zoom in tighter than 3 m
+  const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2, sw = Math.max(x1 - x0, span), sh = Math.max(y1 - y0, span);
+  const s = Math.min((W - 2 * pad) / sw, (H - 2 * pad) / sh);
+  const P = (x, y) => [W / 2 + (-y - cx) * s, H / 2 - (x - cy) * s];
+  // grid at a round step, ~36 px apart
+  const step = niceStep(36 / s);
+  g.strokeStyle = css("--line"); g.lineWidth = 1; g.beginPath();
+  for (let v = Math.floor((cx - W / 2 / s) / step) * step; v <= cx + W / 2 / s; v += step) { const X = W / 2 + (v - cx) * s; g.moveTo(X, 0); g.lineTo(X, H); }
+  for (let v = Math.floor((cy - H / 2 / s) / step) * step; v <= cy + H / 2 / s; v += step) { const Y = H / 2 - (v - cy) * s; g.moveTo(0, Y); g.lineTo(W, Y); }
+  g.stroke();
+  // start: a ring
+  const [ox, oy] = P(0, 0);
+  g.strokeStyle = css("--muted"); g.lineWidth = 1.5; g.beginPath(); g.arc(ox, oy, 4, 0, 7); g.stroke();
+  // path
+  const path = mem.path || [];
+  if (path.length > 1) {
+    g.strokeStyle = css("--accent"); g.globalAlpha = .85; g.lineWidth = 2; g.lineJoin = g.lineCap = "round"; g.beginPath();
+    path.forEach((p, i) => { const [X, Y] = P(p[0], p[1]); i ? g.lineTo(X, Y) : g.moveTo(X, Y); });
+    g.stroke(); g.globalAlpha = 1;
+  }
+  // landmarks: dot + label with a dark halo
+  g.font = "600 11px -apple-system, system-ui, sans-serif"; g.textBaseline = "middle";
+  for (const l of mem.landmarks || []) {
+    const [X, Y] = P(l.x, l.y);
+    g.fillStyle = css("--warn"); g.beginPath(); g.arc(X, Y, 4, 0, 7); g.fill();
+    const label = String(l.label || "").slice(0, 24);
+    g.lineWidth = 3; g.strokeStyle = "rgba(0,0,0,.75)"; g.strokeText(label, X + 7, Y);
+    g.fillStyle = css("--ink"); g.fillText(label, X + 7, Y);
+  }
+  // robot: an arrow along its heading
+  const [rx, ry] = P(mem.pose.x, mem.pose.y), yaw = (+mem.pose.yaw_deg || 0) * Math.PI / 180;
+  const dx = -Math.sin(yaw), dy = -Math.cos(yaw);  // heading on screen (yaw 0 = up)
+  g.fillStyle = css("--ink"); g.strokeStyle = css("--bg"); g.lineWidth = 2; g.beginPath();
+  g.moveTo(rx + dx * 11, ry + dy * 11);
+  g.lineTo(rx - dx * 7 + dy * 7, ry - dy * 7 - dx * 7);
+  g.lineTo(rx - dx * 3, ry - dy * 3);
+  g.lineTo(rx - dx * 7 - dy * 7, ry - dy * 7 + dx * 7);
+  g.closePath(); g.stroke(); g.fill();
+  // scale bar
+  const bar = niceStep(60 / s), bw = bar * s;
+  g.strokeStyle = css("--ink"); g.lineWidth = 2; g.beginPath(); g.moveTo(10, H - 12); g.lineTo(10 + bw, H - 12);
+  g.moveTo(10, H - 16); g.lineTo(10, H - 8); g.moveTo(10 + bw, H - 16); g.lineTo(10 + bw, H - 8); g.stroke();
+  g.fillStyle = css("--muted"); g.textBaseline = "bottom"; g.fillText((bar < 1 ? bar * 100 + " cm" : bar + " m"), 14 + bw, H - 6);
+}
+$("map3d").href = q("/map3d");
+$("memRec").onclick = async () => {
+  const on = $("memRec").getAttribute("aria-pressed") !== "true";
+  const d = await post("/api/memory/record", { on });
+  if (d && typeof d.recording === "boolean") { mem = Object.assign(mem || {}, d); showMemory(); }
+};
+function confirmReset(open) {
+  clearTimeout(resetTimer);
+  $("resetConfirm").hidden = !open;
+  if (open) { $("resetConfirm").scrollIntoView({ block: "nearest" }); $("resetNo").focus({ preventScroll: true }); resetTimer = setTimeout(() => confirmReset(false), 8000); }
+}
+$("memReset").onclick = () => confirmReset(true);
+$("resetNo").onclick = () => { confirmReset(false); $("memReset").focus(); };
+$("resetYes").onclick = async () => {
+  confirmReset(false);
+  const d = await post("/api/memory/reset");
+  if (d && d.pose) { mem = d; showMemory(); }
+};
+if ("ResizeObserver" in window) new ResizeObserver(() => { if (mem && mapView === "memory") drawMemory(); }).observe($("memMap"));
+memPoll();
+
 // battery from the robot's BMS (state.robot.battery); hidden until the backend reports one
 function showBattery(b, lost) {
   const pct = b && typeof b.percent === "number" ? Math.round(b.percent) : null;
@@ -833,7 +1078,7 @@ function showBattery(b, lost) {
     const stale = lost || (b.age_s != null && b.age_s > 15);
     e.className = (id === "battery" ? "pill batt " : "batt vbatt ") + level + (stale ? " stale" : "");
     e.querySelector(".fill").style.width = Math.max(6, Math.min(100, pct)) + "%";
-    e.querySelector(".pct").textContent = pct + "%";
+    e.querySelector(".pct").textContent = pct + "%" + (pct < 15 ? " · charge soon" : "");
     const label = `Battery ${pct}%` + (b.voltage_v != null ? `, ${b.voltage_v} V` : "") + (stale ? `, last update ${lost ? "before the link dropped" : b.age_s + " s ago"}` : "")
       + (pct < 10 ? ". The AI pilot won't walk below 10%" : "");
     e.title = label; e.setAttribute("aria-label", label);
@@ -864,6 +1109,10 @@ async function tick() {
       const rpy = s.robot.rpy || [0, 0, 0], tilt = Math.max(Math.abs(rpy[0]), Math.abs(rpy[1])), maxTilt = (s.limits && s.limits.max_tilt) || 0.6;
       pill($("att"), `roll ${(rpy[0] * 57.3).toFixed(0)}° pitch ${(rpy[1] * 57.3).toFixed(0)}°`, tilt > maxTilt ? "bad" : (tilt > maxTilt * 0.6 ? "warn" : ""));
       setAlarm(s.fallen ? "Robot tipped over" : (s.robot.connected ? "" : "No robot state"));
+      if (typeof s.now === "number") serverSkew = s.now - Date.now() / 1000;
+      activity = Array.isArray(s.activity) ? s.activity : [];
+      showActivity(); renderAnalyzeBtn();
+      if (lastPilot && lastPilot.running) renderPilotLine();
       lastBattery = s.robot.battery || null;
       showBattery(lastBattery);
       showGestures(s.gestures);
@@ -874,7 +1123,7 @@ async function tick() {
       if (rest.robot.joints) rest.robot.joints = Object.fromEntries(Object.entries(rest.robot.joints).map(([k, v]) => [k, +v.toFixed(3)]));
       $("state").textContent = JSON.stringify(rest, null, 1);
     }
-  } catch (e) { pill($("conn"), "bridge not responding", "bad"); pill($("armsPill"), "arms: unknown", "bad"); pill($("lat"), "link lost", "bad"); setAlarm("Bridge not responding"); showBattery(lastBattery, true); }
+  } catch (e) { pill($("conn"), "bridge not responding", "bad"); pill($("armsPill"), "arms: unknown", "bad"); pill($("lat"), "link lost", "bad"); setAlarm("Bridge not responding"); showBattery(lastBattery, true); activity = []; showActivity(); }
   setTimeout(tick, 150);
 }
 tick();

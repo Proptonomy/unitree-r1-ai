@@ -247,8 +247,8 @@ class R1AirSim(Backend):
             if d <= step:
                 w.x, w.y = tx, ty
                 w.leg = (w.leg + 1) % len(path)
-                if w.leg == 0:
-                    w.pause_until = now + w.p.pause_s
+                # a long pause at the start of the loop, a short look around at every other corner
+                w.pause_until = now + (w.p.pause_s if w.leg == 0 else min(1.5, w.p.pause_s))
                 continue
             nx, ny = w.x + dx / d * step, w.y + dy / d * step
             w.facing = math.atan2(dy, dx)

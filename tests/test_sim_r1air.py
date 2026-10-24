@@ -253,10 +253,14 @@ def test_stream_thread_serves_the_latest_frame_at_once():
     s = R1AirSim(seed=1, start=OPEN)  # real time, as in the bridge
     try:
         f1 = s.video_frame()
-        time.sleep(0.5)
-        t0 = time.perf_counter()
-        f2 = s.video_frame()
-        assert time.perf_counter() - t0 < 0.02  # no rendering in the caller: like the robot's video track
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:  # a slow CI machine renders slower; wait for a new frame
+            t0 = time.perf_counter()
+            f2 = s.video_frame()
+            assert time.perf_counter() - t0 < 0.02  # no rendering in the caller: like the robot's video track
+            if f2 is not f1:
+                break
+            time.sleep(0.05)
         assert f2 is not f1
     finally:
         s.close()

@@ -103,6 +103,17 @@ Tools the AI gets:
 
 The AI is slow compared with the robot: every look-think-act step takes seconds. It works for "walk to the door in small steps", not for anything dynamic. There is no odometry, so the AI is told to check with the camera instead of trusting distances.
 
+## Webcam poses → gestures
+
+The AIR can't copy your arms (no arm joint control), but it can play its built-in gestures. `r1ai poses` watches you through the laptop webcam and plays the matching one: both hands up → `hands_up`, right hand up → `right_hand_up`, waving → `wave`, a hand held out forward → `shake_hand`, hands together in front of the chest → `clap`, arms spread wide → `hug`. It only ever sends `POST /api/gesture` (no walking, no arm streaming).
+
+```bash
+uv run r1ai poses --dry-run       # watch what it recognises; never sends
+uv run r1ai poses --mirror        # starts paused: space = go live, m = mirror, q = quit
+```
+
+A pose must be held for 0.8 s, then nothing fires for 8 s while the robot plays it, and the same gesture repeats only after you lower both hands. Details and thresholds: [docs/robot.md](docs/robot.md#webcam-poses---gestures). Thresholds are tuned on synthetic poses, not yet on a real webcam.
+
 ## AI view (Gemini on Vertex)
 
 The viewer can send the current camera frame to Gemini and show a short read of the scene: people and how close they are, obstacles, how far ahead looks free, and one suggested move. It only advises; nothing in it moves the robot.

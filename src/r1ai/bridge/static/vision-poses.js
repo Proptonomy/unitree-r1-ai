@@ -89,13 +89,16 @@
   const ptp = (xs) => Math.max(...xs) - Math.min(...xs);
 
   /**
-   * Per-frame pose label: a gesture name, "neutral", or null (unclear). Options as in poses.py, plus `smooth`:
-   * the 3-frame average (poses.py, a 30 fps webcam). At the robot camera's 12-15 fps a 2 Hz wave has only 3-4
-   * frames per swing and 3 frames would flatten it, so callers there pass smooth: 1.
+   * Per-frame pose label: a gesture name, "neutral", or null (unclear). Options as in poses.py, plus two for the
+   * robot's camera (defaults = poses.py, a 30 fps webcam ~2 m away):
+   * - smooth: frames in the wave's moving average (3). At 7-15 fps a 2 Hz wave has 2-4 frames per swing and
+   *   3 frames would flatten it, so the robot camera passes 1.
+   * - waveAmplitude: the sideways swing per reversal, in shoulder widths (0.3). People 3 m away on the fisheye are
+   *   ~150 px tall and the pose model sees a smaller swing than a webcam does (see vision-overlay.js).
    */
   class PoseClassifier {
     constructor(opts) {
-      this.opts = Object.assign({ mirror: false, minVisibility: 0.5, stillWindowS: 0.5, waveWindowS: 1.5, clapWindowS: 0.4, smooth: 3 }, opts || {});
+      this.opts = Object.assign({ mirror: false, minVisibility: 0.5, stillWindowS: 0.5, waveWindowS: 1.5, clapWindowS: 0.4, smooth: 3, waveAmplitude: WAVE_AMPLITUDE, waveReversals: 2 }, opts || {});
       this.hist = [];
     }
     reset() { this.hist = []; }
@@ -129,12 +132,16 @@
       const zs = frames.filter((f, i) => raised[i]).map((f) => f[side].wrist[2]);
       if (ptp(zs) > WAVE_MAX_RISE) return false;  // the hand is going up or down (raising the arms), not waving
       const n = this.opts.smooth;
-      if (n > 1) {
+      if (n === "median3") {  // keeps a 2-frame alternation (a fast wave at a low frame rate), drops one-frame jitter
+        const out = [];
+        for (let i = 0; i + 3 <= ys.length; i++) out.push([ys[i], ys[i + 1], ys[i + 2]].sort((a, b) => a - b)[1]);
+        ys = out;
+      } else if (n > 1) {
         const out = [];
         for (let i = 0; i + n <= ys.length; i++) { let s = 0; for (let k = 0; k < n; k++) s += ys[i + k]; out.push(s / n); }
         ys = out;
       }
-      return reversals(ys, WAVE_AMPLITUDE) >= 2;
+      return reversals(ys, this.opts.waveAmplitude) >= this.opts.waveReversals;
     }
     _clapping(now) {
       let frames = this._window(now, this.opts.clapWindowS);

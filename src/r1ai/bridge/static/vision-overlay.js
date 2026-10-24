@@ -528,6 +528,14 @@ addEventListener("keydown", (e) => {
 const SKEL_KEY = "r1ai.viewer.skeletons";
 const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [0, 11], [0, 12]];
 const WAVE_BACK_COOLDOWN_S = 10;
+// The robot camera reads waves with poses.py's rule, retuned for speed and for people a few metres away on the
+// fisheye (pose lite on a crop, 6-10 fps): no 3-frame smoothing (it flattens a 2 Hz wave at this frame rate), a
+// 1.2 s window, a swing of 0.2 shoulder widths (the pose model sees a smaller swing there than a webcam does;
+// poses.py: 0.3) and a 0.25 s hold (poses.py: 0.4). On the venue sim (seed 7, 150 s, 6 waves, the viewer's real
+// worker): every wave answered, 1.3-1.8 s from the first swing, no false ones. A still raised hand with 0.75 cm
+// of landmark noise (the sim pipeline measures 0.5 cm) never counts; with 1 cm, 1 run in 60. tests/js has both.
+const ROBOT_WAVE = { smooth: 1, waveWindowS: 1.2, waveAmplitude: 0.2 };
+const ROBOT_WAVE_HOLD_S = 0.25;
 let skeletonsOn = false, waveBackOn = false, lastWaveBack = -1e9, waveBusy = false;
 try { skeletonsOn = localStorage.getItem(SKEL_KEY) === "on"; } catch (e) {}
 let people = [];  // tracks: {box, clf, trig, t, lm, label}
@@ -535,9 +543,10 @@ function onPoses(poses, t) {
   if (!poses || poses.error) { if (poses && poses.error) setStat("skeletons: " + poses.error.slice(0, 40), true); return; }
   const now = t / 1000;
   for (const p of poses) {
+    if (!plausible(p)) continue;
     let tr = people.find((k) => F.iou(k.box, p.box) > 0.3);
-    if (!tr) {  // at the robot camera's 10-15 fps a 2 Hz wave has 3-4 frames per swing: no 3-frame smoothing
-      tr = { clf: new PZ.PoseClassifier({ smooth: 1 }), trig: new PZ.GestureTrigger({ allowed: ["wave"], cooldownS: WAVE_BACK_COOLDOWN_S }) };
+    if (!tr) {
+      tr = { clf: new PZ.PoseClassifier(ROBOT_WAVE), trig: newWaveTrigger() };
       people.push(tr);
     }
     const lm = [], vis = [];
@@ -547,6 +556,17 @@ function onPoses(poses, t) {
     if (waveBackOn && tr.trig.update(tr.label, now) === "wave") waveBack(tr);
   }
   people = people.filter((k) => now - k.t < 1.5);  // gone for 1.5 s: forget them (and their wave history)
+}
+function newWaveTrigger() { return new PZ.GestureTrigger({ allowed: ["wave"], cooldownS: WAVE_BACK_COOLDOWN_S, waveHoldS: ROBOT_WAVE_HOLD_S }); }
+// A pose is used only if it looks like the person in the box: both shoulders seen and most seen joints inside the
+// (padded) box. A crop with two people in it can give a few joints of the neighbour (a stray half skeleton).
+const BODY = [0, 11, 12, 13, 14, 15, 16, 23, 24, 25, 26];
+function plausible(p) {
+  const L = p.lm, b = p.box, padX = b.w * 0.3, padY = b.h * 0.1;
+  if (L[3 * 11 + 2] < 0.5 || L[3 * 12 + 2] < 0.5) return false;
+  const seen = BODY.filter((i) => L[3 * i + 2] >= 0.5);
+  const inside = seen.filter((i) => L[3 * i] >= b.x - padX && L[3 * i] <= b.x + b.w + padX && L[3 * i + 1] >= b.y - padY && L[3 * i + 1] <= b.y + b.h + padY);
+  return seen.length >= 6 && inside.length >= 0.8 * seen.length;
 }
 function drawSkeletons(g, r) {
   const ok = css("--ok") || "#34c759", acc = css("--accent") || "#64d2ff";
@@ -583,7 +603,7 @@ function setWaveBack(on) {
   waveBackOn = on;
   waveToggle.setAttribute("aria-pressed", String(on));
   if (on && !objectsOn) setObjects(true);
-  for (const k of people) k.trig = new PZ.GestureTrigger({ allowed: ["wave"], cooldownS: WAVE_BACK_COOLDOWN_S });  // no stale waves
+  for (const k of people) k.trig = newWaveTrigger();  // no stale waves
   toast(on ? "Wave back on: the robot waves when someone in view waves at it." : "Wave back off.");
 }
 skelToggle.onclick = () => setSkeletons(!skeletonsOn);

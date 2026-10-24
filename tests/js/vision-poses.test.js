@@ -40,3 +40,29 @@ test("reversals counts only swings of at least the amplitude", () => {
   assert.strictEqual(P.reversals([0, 0.1, 0, 0.1, 0], 0.3), 0);
   assert.strictEqual(P.reversals([], 0.3), 0);
 });
+
+// The robot camera's settings (vision-overlay.js ROBOT_WAVE, kept in step by hand): fast, but no false waves
+const ROBOT_WAVE = { smooth: 1, waveWindowS: 1.2, waveAmplitude: 0.2 };
+const sample = (sc, step) => sc.frames.filter((r, i) => i % step === 0).map(unpack);
+
+test("robot camera settings: every fixture wave is a wave and nothing else is, at 7.5-15 fps", () => {
+  for (const sc of fx.scenarios) for (const step of [2, 3, 4]) {
+    const c = new P.PoseClassifier(Object.assign({ mirror: sc.mirror }, ROBOT_WAVE));
+    const waves = sample(sc, step).filter((u) => c.update(u.lm, u.vis, u.t) === "wave").length;
+    if (sc.name === "jitter_right_up") continue;  // 1.5 cm of noise: see the next test
+    assert.strictEqual(waves > 0, /wave/.test(sc.name), `${sc.name} at ${30 / step} fps`);
+  }
+});
+
+test("robot camera settings: a still raised hand with 0.75 cm of landmark noise never waves", () => {
+  const sc = fx.scenarios.find((s) => s.name === "right_hand_up");
+  let seed = 7; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+  const gauss = () => Math.sqrt(-2 * Math.log(rnd())) * Math.cos(2 * Math.PI * rnd());
+  for (let rep = 0; rep < 20; rep++) for (const step of [2, 3, 4]) {
+    const c = new P.PoseClassifier(ROBOT_WAVE);
+    for (let k = 0; k < 4; k++) for (const u of sample(sc, step)) {
+      const lm = u.lm.map((p) => p.map((x) => x + 0.0075 * gauss()));
+      assert.notStrictEqual(c.update(lm, u.vis, u.t + 1.5 * k), "wave", `rep ${rep} at ${30 / step} fps`);
+    }
+  }
+});

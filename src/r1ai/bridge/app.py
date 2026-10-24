@@ -205,6 +205,10 @@ def create_app(
             "camera": camera is not None,
             "gestures": list(getattr(backend, "gestures", GESTURES)),
             "keypoints": kinematics.keypoints(joints),
+            # external AI calls in flight right now (vision model, Jev), for a "waiting on the AI" indicator
+            "activity": [a for a in (analyzer.activity() if analyzer is not None and hasattr(analyzer, "activity") else None,
+                                     pilot.activity()) if a],
+            "now": round(time.time(), 2),
         }
 
     @app.get("/api/frame.jpg", dependencies=[Depends(auth)])

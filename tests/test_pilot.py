@@ -133,3 +133,17 @@ def test_scan_follows_where_the_goal_was_last_seen(sim, monkeypatch):
     st = wait_done(c)
     moves = [e["move"] for e in st["log"] if e.get("move")]
     assert moves[0]["turn_deg"] < 0 and moves[1]["turn_deg"] < 0
+
+
+def test_state_reports_ai_calls_in_flight(sim):
+    an = ScriptedAnalyzer([look("forward")] * 5, delay=0.8)
+    c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=an))
+    assert c.get("/api/state").json()["activity"] == []
+    c.post("/api/pilot", json={"goal": "the door", "engine": "gemini", "max_steps": 2})
+    time.sleep(0.3)
+    act = c.get("/api/state").json()["activity"]
+    assert act and act[0]["what"] == "AI pilot look" and act[0]["model"] == "gemini"
+    c.post("/api/stop")
+    wait_done(c, timeout=5)
+    assert c.get("/api/state").json()["activity"] == []
+    assert c.get("/api/pilot").json()["phase"] == "idle"

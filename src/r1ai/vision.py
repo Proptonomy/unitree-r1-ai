@@ -103,6 +103,8 @@ class SceneAnalyzer:
         self._last_t = 0.0
         self._client = None
         self._error: Optional[str] = None
+        self._busy_since = 0.0
+        self._busy_model = ""
 
     def _get_client(self):
         if self._client is None:
@@ -120,6 +122,13 @@ class SceneAnalyzer:
                 vertexai=True, project=project, location=LOCATION, http_options=types.HttpOptions(timeout=20000)
             )
         return self._client
+
+    def activity(self) -> Optional[Dict[str, Any]]:
+        """The call in flight right now, for the viewer's 'waiting on the AI' indicator."""
+        with self._lock:
+            if not self._busy:
+                return None
+            return {"what": "AI view", "model": self._busy_model, "since": round(self._busy_since, 2)}
 
     def latest_unlocked(self) -> Dict[str, Any]:
         return {"busy": self._busy, "result": self._last, "error": self._error, "models": MODELS}
@@ -142,6 +151,7 @@ class SceneAnalyzer:
                 out["skipped"] = True
                 return out
             self._busy = True
+            self._busy_since, self._busy_model = time.time(), model
         try:
             result = self._run(model, mode)
             with self._lock:

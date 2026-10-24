@@ -89,13 +89,26 @@ class PilotRunner:
             if self._status["running"]:
                 raise ValueError("the pilot is already running; stop it first")
             self._cancel.clear()
-            self._status = {"running": True, "goal": goal, "step": 0, "log": [], "result": None, "engine": engine}
+            self._status = {"running": True, "goal": goal, "step": 0, "log": [], "result": None, "engine": engine,
+                            "phase": "starting", "phase_since": time.time()}
             self._run_look = look or self._look
             self._first_scan = -1.0 if scan == "right" else 1.0
         threading.Thread(target=self._run, args=(goal, max_steps, max_forward_m), name="pilot", daemon=True).start()
 
     def cancel(self) -> None:
         self._cancel.set()
+
+    def _phase(self, phase: str) -> None:
+        """looking (waiting on the vision model), moving, waiting, or idle: shown live in the viewer."""
+        with self._lock:
+            self._status["phase"], self._status["phase_since"] = phase, time.time()
+
+    def activity(self) -> Optional[Dict[str, Any]]:
+        with self._lock:
+            if self._status.get("running") and self._status.get("phase") == "looking":
+                return {"what": "AI pilot look", "model": self._status.get("engine") or "", "since": round(self._status["phase_since"], 2),
+                        "step": self._status.get("step")}
+        return None
 
     def _log(self, entry: Dict[str, Any]) -> None:
         with self._lock:
@@ -118,6 +131,7 @@ class PilotRunner:
                 if not self._ready():
                     result = "robot not ready (connection, mode or tilt)"
                     break
+                self._phase("looking")
                 try:
                     look = self._run_look(goal, history)
                 except Exception as e:
@@ -147,10 +161,12 @@ class PilotRunner:
                     result = why
                     break
                 if move is None:
+                    self._phase("waiting")
                     if self._cancel.wait(WAIT_S):
                         result = "stopped"
                         break
                     continue
+                self._phase("moving")
                 duration = self._move(move)
                 forward_left -= move.get("forward_m", 0.0)
                 if self._cancel.wait(duration + self.settle_s):
@@ -163,4 +179,4 @@ class PilotRunner:
             except Exception:
                 pass
         with self._lock:
-            self._status.update(running=False, result=result)
+            self._status.update(running=False, result=result, phase="idle", phase_since=time.time())

@@ -54,6 +54,13 @@
   }
   @keyframes alarmPulse { 50% { opacity: .55; } }
 
+  /* --- hooks for the object-detection overlay (vision-overlay.js):
+     #videoOverlay covers exactly the visible video (letterbox excluded), above the picture and below the cards;
+     #popupLayer floats above the cards but below STOP. Both let clicks through unless a child opts in. */
+  #videoOverlay { position: absolute; z-index: 2; pointer-events: none; left: 0; top: 0; width: 0; height: 0; }
+  #popupLayer { position: fixed; inset: 0; z-index: var(--z-drawer); pointer-events: none; }
+  #overlayTools { display: contents; }
+
   /* --- HUD grid */
   #hud { position: fixed; inset: 0; z-index: var(--z-hud); display: grid; gap: 12px;
     padding: max(12px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(14px, env(safe-area-inset-bottom)) max(16px, env(safe-area-inset-left));
@@ -61,7 +68,7 @@
     grid-template-rows: auto minmax(0, 1fr) auto auto;
     grid-template-areas: "top top top" "ai . minis" "ai . acts" "deck deck deck";
     pointer-events: none; }
-  #hud > :not(.col), .col > * { pointer-events: auto; }
+  #hud > :not(.col):not(#popupLayer), .col > * { pointer-events: auto; }
   .col { min-height: 0; pointer-events: none; }
   #colL { grid-area: ai; display: flex; flex-direction: column; }
   #colR { grid-area: minis; display: flex; flex-direction: column; align-items: flex-end; gap: 10px; overflow: hidden; padding: 2px; margin: -2px; }
@@ -139,6 +146,17 @@
   .pilotlog:empty { display: none; }
   .pilotlog .d { color: var(--ink); font-weight: 600; }
   .pilotlog .hazard { color: #ff8a82; font-weight: 600; }
+  .engine { display: inline-flex; padding: 2px; gap: 2px; border-radius: 8px; background: rgba(0,0,0,.35); box-shadow: 0 0 0 1px var(--hair); margin-left: auto; }
+  .engine button { height: 24px; padding: 0 9px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font-size: 11px; font-weight: 600; }
+  .engine button[aria-pressed="true"] { background: var(--ink); color: #111; }
+  @media (hover: hover) and (pointer: fine) { .engine button[aria-pressed="false"]:hover { color: var(--ink); } }
+  .probs { display: inline-flex; gap: 4px; margin-left: 6px; vertical-align: 1px; }
+  .prob { display: inline-flex; align-items: center; gap: 4px; height: 16px; padding: 0 5px; border-radius: 4px; background: var(--raise); font-size: 10px; font-weight: 600; color: var(--muted); }
+  .prob i { display: block; width: 18px; height: 3px; border-radius: 2px; background: rgba(255,255,255,.15); overflow: hidden; }
+  .prob i b { display: block; height: 100%; background: var(--muted); }
+  .prob.bad { background: rgba(255, 69, 58, .22); color: #ff8a82; }
+  .prob.bad i b { background: var(--danger); }
+  .prob.good i b { background: var(--ok); }
   #pilotPill { color: #1f1400; background: var(--warn); box-shadow: none; font-weight: 700; }
   #topbar #pilotPill::before { background: #1f1400; }
   label.check { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; cursor: pointer; user-select: none; }
@@ -305,6 +323,7 @@
 <div id="camPanel">
   <div class="camMsg" id="camMsg">Waiting for the head camera…</div>
   <img id="cam" alt="Live head camera">
+  <div id="videoOverlay"></div>
 </div>
 <div id="noCam"><div class="camMsg">This bridge was started without a camera.</div></div>
 <div id="alarmFrame" hidden></div>
@@ -323,6 +342,7 @@
     <span id="pilotPill" class="pill" hidden></span>
     </div>
     <div class="tools">
+    <span id="overlayTools"></span>
     <button id="drawerToggle" class="tool" aria-expanded="false" aria-controls="drawer" aria-label="Sequence and state"><svg class="ico"><use href="#i-code"/></svg><span class="lbl">Sequence</span></button>
     <button id="hideToggle" class="tool" aria-pressed="false" aria-label="Hide or show the HUD (H)" title="Hide or show the HUD (H)"><svg class="ico"><use href="#i-eye"/></svg><span class="lbl" id="hideLabel">Hide HUD</span><kbd>H</kbd></button>
     </div>
@@ -343,7 +363,12 @@
         <div id="aiResult" class="ai"><p class="hint" style="margin:0">No analysis yet.</p></div>
         <p class="hint">Advice only. Nothing here moves the robot.</p>
         <div class="pilot">
-          <div class="cardhead"><h3>AI pilot</h3></div>
+          <div class="cardhead"><h3>AI pilot</h3>
+            <div class="engine" role="group" aria-label="Pilot engine">
+              <button data-engine="" aria-pressed="true" title="The bridge picks: Fast when it has an OpenRouter key">Auto</button>
+              <button data-engine="jev" aria-pressed="false" title="Jev: about 0.5-1 s per look">Fast</button>
+              <button data-engine="gemini" aria-pressed="false" title="Gemini: slower, richer reasoning">Thinking</button>
+            </div></div>
           <div class="pilotrow">
             <input id="pilotGoal" type="text" maxlength="200" placeholder="Walk to… e.g. the glass door" aria-label="Pilot goal" enterkeyhint="go">
             <button id="pilotGo" class="btn primary">Go</button>
@@ -421,6 +446,7 @@
       <pre id="state"></pre>
     </section>
   </aside>
+  <div id="popupLayer"></div>
 </div>
 <script>
 const params = new URLSearchParams(location.search);
@@ -554,7 +580,23 @@ if ("ResizeObserver" in window) {
 
 // --- camera
 $("cam").src = q("/api/stream.mjpg?fps=12");
-$("cam").onload = () => { $("camMsg").hidden = true; };
+$("cam").onload = () => { $("camMsg").hidden = true; placeVideoOverlay(); };
+// #videoOverlay tracks the visible picture inside the letterbox (object-fit: contain), so an overlay can
+// map source pixels with scale = overlay width / data-w. Fires "r1:videorect" on window when it changes.
+function placeVideoOverlay() {
+  const img = $("cam"), box = $("camPanel"), o = $("videoOverlay");
+  const w = img.naturalWidth, h = img.naturalHeight, bw = box.clientWidth, bh = box.clientHeight;
+  if (!w || !h || !bw || !bh) return;
+  const s = Math.min(bw / w, bh / h), vw = Math.round(w * s), vh = Math.round(h * s);
+  const rect = { left: Math.round((bw - vw) / 2), top: Math.round((bh - vh) / 2), width: vw, height: vh, w, h };
+  const key = JSON.stringify(rect);
+  if (o.dataset.rect === key) return;
+  o.dataset.rect = key; o.dataset.w = w; o.dataset.h = h;
+  Object.assign(o.style, { left: rect.left + "px", top: rect.top + "px", width: vw + "px", height: vh + "px" });
+  dispatchEvent(new CustomEvent("r1:videorect", { detail: rect }));
+}
+if ("ResizeObserver" in window) new ResizeObserver(placeVideoOverlay).observe($("camPanel"));
+addEventListener("resize", placeVideoOverlay);
 $("cam").onerror = () => {
   if ($("camPanel").hidden) return;
   $("camMsg").hidden = false; $("camMsg").textContent = "No video from the head camera. Retrying…";
@@ -645,7 +687,8 @@ setInterval(() => { if ($("autoAi").checked && !document.hidden) analyze("auto")
 function showPilot(st) {
   const s = $("pilotStatus");
   s.style.color = "";
-  if (st.running) s.textContent = `walking to "${st.goal}", step ${st.step}`;
+  const eng = st.engine === "jev" ? "fast" : (st.engine === "gemini" ? "thinking" : "");
+  if (st.running) s.textContent = `walking to "${st.goal}", step ${st.step}` + (eng ? ` · ${eng}` : "");
   else if (st.result) { s.textContent = `"${st.goal}": ${st.result}`; if (st.result !== "goal reached") s.style.color = css("--danger"); }
   else s.textContent = "";
   const ol = $("pilotLog");
@@ -655,14 +698,31 @@ function showPilot(st) {
     li.value = e.step;
     if (e.error) { li.append(el("span", e.error, "hazard")); }
     else {
-      li.append(el("span", e.decision, "d"));
+      li.append(el("span", String(e.decision || "").replace(/_/g, " "), "d"));
       li.append(document.createTextNode(` · ${e.summary || ""}` + (e.goal ? ` (goal: ${e.goal})` : "")));
+      const p = e.probabilities;
+      if (p) {
+        const probs = el("span", null, "probs");
+        if (p.person_close != null) probs.append(prob("person", p.person_close, p.person_close >= 0.5 ? "bad" : ""));
+        if (p.path_clear != null) probs.append(prob("path", p.path_clear, p.path_clear >= 0.5 ? "good" : ""));
+        li.append(probs);
+      }
     }
     ol.append(li);
   }
   // the robot is moving on its own: say so in the status bar, which stays up when the HUD is hidden
   $("pilotPill").hidden = !st.running;
-  if (st.running) pill($("pilotPill"), `AI pilot · step ${st.step}`);
+  if (st.running) pill($("pilotPill"), `AI pilot · step ${st.step}` + (eng ? ` · ${eng}` : ""));
+}
+// one probability as a tiny labelled bar (0-1)
+function prob(label, v, cls) {
+  const x = Math.max(0, Math.min(1, +v || 0)), w = el("span", null, "prob" + (cls ? " " + cls : ""));
+  const bar = el("i"), fill = el("b");
+  fill.style.width = Math.round(x * 100) + "%";
+  bar.append(fill);
+  w.append(document.createTextNode(label), bar, document.createTextNode(Math.round(x * 100) + "%"));
+  w.title = `${label}: ${x.toFixed(2)}`;
+  return w;
 }
 async function pilotPoll() {
   try {
@@ -674,12 +734,20 @@ async function pilotPoll() {
 $("pilotGo").onclick = async () => {
   const goal = $("pilotGoal").value.trim();
   if (!goal) { $("pilotStatus").textContent = "type a goal first"; return; }
-  const d = await post("/api/pilot", { goal });
+  const body = { goal };
+  if (ui.engine) body.engine = ui.engine;  // empty: the bridge picks
+  const d = await post("/api/pilot", body);
   if (d && d.running) pilotPoll();
   else if (d && d.detail) { $("pilotStatus").textContent = d.detail; $("pilotStatus").style.color = css("--danger"); }
 };
 $("pilotGoal").addEventListener("keydown", (e) => { if (e.key === "Enter") $("pilotGo").click(); });
 $("pilotStop").onclick = () => { stopAll(); setTimeout(pilotPoll, 300); };
+function setEngine(engine) {
+  ui.engine = engine; saveUi();
+  document.querySelectorAll("[data-engine]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.engine === engine)));
+}
+document.querySelectorAll("[data-engine]").forEach((b) => { b.onclick = () => setEngine(b.dataset.engine); });
+setEngine(["jev", "gemini"].includes(ui.engine) ? ui.engine : "");
 fetch(q("/api/pilot")).then((r) => r.ok ? r.json() : null).then((st) => { if (st) { showPilot(st); if (st.running) pilotPoll(); } });
 fetch(q("/api/analysis")).then((r) => r.ok ? r.json() : null).then((d) => { if (d) { $("aiPanel").hidden = false; showAnalysis(d); } });
 
@@ -771,6 +839,8 @@ async function tick() {
   setTimeout(tick, 150);
 }
 tick();
+// shared helpers for add-on scripts (vision-overlay.js); they must not copy or replace these
+window.r1 = { post, q, headers, css, $, held, stopAll };
 </script>
 </body>
 </html>

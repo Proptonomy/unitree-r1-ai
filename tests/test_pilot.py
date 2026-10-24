@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from r1ai.backends.sim import SimRobot
 from r1ai.bridge.app import create_app
 from r1ai.camera import SimCamera
-from r1ai.pilot import PilotRunner, decide, decide_find
+from r1ai.pilot import SCAN_DEG, PilotRunner, decide, decide_find
 from r1ai.safety import Limits
 
 
@@ -28,7 +28,7 @@ def test_rules():
     assert move is None and "person" in why
     assert decide(look("turn_left", turn_deg=200, nearest_person_m=1.0), 3.0, 1)[0] == {"turn_deg": 60.0}  # clamped
     assert decide(look("turn_right", turn_deg=3), 3.0, 1)[0] == {"turn_deg": -10.0}
-    assert decide(look("scan"), 3.0, -1)[0] == {"turn_deg": -45.0}
+    assert decide(look("scan"), 3.0, -1)[0] == {"turn_deg": -SCAN_DEG}
     # endings
     assert decide(look("done"), 3.0, 1)[2] is True
     assert decide(look("forward"), 0.0, 1)[2] is True  # budget used

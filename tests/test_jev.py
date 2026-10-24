@@ -108,3 +108,16 @@ def test_a_dog_close_blocks_forward_but_not_turning():
     c["low_close"] = {"type": "noul", "noul": 0.19}
     assert jev.to_goal_step("x", c)["low_obstacle"] is None
     assert decide(jev.to_goal_step("x", c), 3.0, 1)[0] == {"forward_m": 0.4}
+
+
+def test_long_steps_only_when_nobody_is_within_three_metres():
+    a = answers(clear=0.95, close=0.03)
+    a.update(person_3m={"type": "noul", "noul": 0.07}, animal_close={"type": "noul", "noul": 0.03}, low_close={"type": "noul", "noul": 0.08})
+    step = jev.to_goal_step("the cafe terrace", a)
+    assert step["open_ahead"] and decide(step, 3.0, 1)[0] == {"forward_m": 0.8}
+    a["person_3m"]["noul"] = 0.3  # someone about 2 m away: back to the normal step
+    assert decide(jev.to_goal_step("x", a), 3.0, 1)[0] == {"forward_m": 0.4}
+    a["person_3m"]["noul"] = 0.07
+    a["low_close"]["noul"] = 0.25
+    assert decide(jev.to_goal_step("x", a), 3.0, 1)[0] == {"forward_m": 0.4}
+    assert decide(jev.to_goal_step("x", answers(clear=0.95)), 3.0, 1)[0] == {"forward_m": 0.4}  # no 3 m answer: normal step

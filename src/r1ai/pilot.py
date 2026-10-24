@@ -26,10 +26,11 @@ from typing import Any, Callable, Dict, List, Optional, Tuple
 PERSON_STOP_M = 1.5
 FORWARD_CLEAR_M = 1.0
 STEP_M = 0.4
+LONG_STEP_M = 0.8  # when the look says the way is open: nobody within ~3 m, nothing close, path clear
 STOP_SHORT_M = 0.7
 TURN_MIN, TURN_MAX = 10.0, 60.0
-SCAN_DEG = 45.0
-WAIT_S = 2.0
+SCAN_DEG = 60.0  # the camera sees ~146 deg, so 60 deg steps still overlap; 45 wasted looks
+WAIT_S = 1.0
 FIND_SCAN_DEG = 60.0  # the head camera sees ~146 deg, so 60 deg steps still overlap
 FIND_SLIGHT_DEG = 15.0  # "slightly left/right" without a measured bearing
 P_STOP_WHEN = 0.6
@@ -59,7 +60,7 @@ def decide(a: Dict[str, Any], forward_left: float, scan_sign: float) -> Tuple[Op
             return None, "forward budget used up", True
         if clear < FORWARD_CLEAR_M:
             return None, "model said forward but only %.1f m clear: waiting" % clear, False
-        step = min(STEP_M, clear - STOP_SHORT_M, forward_left)
+        step = min(LONG_STEP_M if a.get("open_ahead") else STEP_M, clear - STOP_SHORT_M, forward_left)
         goal_d = a.get("goal_distance_m")
         if goal_d is not None:
             step = min(step, max(goal_d - STOP_SHORT_M, 0.0))
@@ -91,7 +92,7 @@ class PilotRunner:
         move: Callable[[Dict[str, float]], float],  # runs a move through the bridge, returns its duration
         stop: Callable[[], None],
         ready: Callable[[], bool],
-        settle_s: float = 1.0,
+        settle_s: float = 0.5,  # camera latency is ~0.15 s on the sim, estimated 0.3-0.5 s on the robot
     ) -> None:
         self._look, self._move, self._stop, self._ready = look, move, stop, ready
         self.settle_s = settle_s

@@ -178,7 +178,10 @@ function showAnalysis(d) {
   box.append(el("div", a.summary, "summary"));
   const facts = el("div", null, "facts");
   const act = a.suggested_action || "?";
-  facts.append(el("span", act.replace(/_/g, " "), "pill action " + (["stop", "wait", "back_up"].includes(act) ? "hold" : "go")));
+  // someone within 1.5 m overrides a "go" suggestion: nobody should be within reach of a moving robot
+  const close = a.nearest_person_m != null && a.nearest_person_m < 1.5;
+  const hold = ["stop", "wait", "back_up"].includes(act) || close;
+  facts.append(el("span", act.replace(/_/g, " ") + (close && !["stop", "wait", "back_up"].includes(act) ? " (person close!)" : ""), "pill action " + (hold ? "hold" : "go")));
   facts.append(el("span", `${a.people_count} people` + (a.nearest_person_m != null ? `, nearest ~${a.nearest_person_m} m` : ""), "pill" + (a.nearest_person_m != null && a.nearest_person_m < 1.5 ? " bad" : "")));
   facts.append(el("span", `clear ahead ~${a.path_ahead_clear_m} m`, "pill"));
   box.append(facts);

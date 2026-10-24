@@ -218,7 +218,10 @@ def create_app(
             raise HTTPException(400, "gesture must be one of %s" % GESTURES)
         if arms.status()["active"]:
             raise HTTPException(409, "arms are being streamed (mimic/head); release them first")
+        stop_seen = stops[0]
         with cmd_lock:
+            if stops[0] != stop_seen:
+                raise HTTPException(409, "dropped: a stop arrived while this gesture was waiting")
             check_can_move(backend.state(), "gesture")
             code = backend.gesture(req.name)
         if code != 0:

@@ -20,7 +20,7 @@ Everything talks to the robot through one small HTTP **bridge**, which runs next
 | `r1ai mcp` | MCP server for Claude Code / Codex: `look`, `move`, `look_direction`, `stop`, `gesture`, `get_state`. Each movement returns a fresh camera image. |
 | `r1ai mimic` | Webcam → MediaPipe Pose → inverse kinematics on the R1's real arm geometry → arms, waist and (optionally) head follow you. |
 
-> **Status:** everything is tested against the simulator (43 tests, including a real MCP client driving the sim, the robot backend against a stubbed Unitree SDK, and the failure cases from an independent review). The Unitree backend is written from Unitree's official R1 examples but **has not run on a real robot yet**. Do the [first-time robot checks](#first-time-on-the-real-robot) before trusting it.
+> **Status:** everything is tested against the simulator (44 tests, including a real MCP client driving the sim, the robot backend against a stubbed Unitree SDK, and the failure cases from an independent review). The Unitree backend is written from Unitree's official R1 examples but **has not run on a real robot yet**. Do the [first-time robot checks](#first-time-on-the-real-robot) before trusting it.
 
 ## Quick start (simulator, no robot needed)
 
@@ -75,6 +75,8 @@ Do these in order, with the robot hung in its gantry or held by someone, and a s
    ```
    The head (then arms) should move gently and hand back to the robot about 2 s after the hold ends. The R1's arm_sdk weight lives in `LowCmd.mode_pr` (0–100); see `src/r1ai/backends/unitree.py`.
 
+   **Crash test, before using the mimic:** with the arms held (e.g. `hold_s: 20`), `kill -9` the bridge and watch the robot. Ctrl-C hands the arms back cleanly, but a crash or power blip leaves the last command (full arm weight) with nothing after it, and what the R1 does then is unknown. If the arms stay frozen under our gains instead of returning to the robot, keep that in mind (and tell whoever maintains this) before streaming from a webcam.
+
    **If nothing moves:** first try copying `low_state.mode_machine` into the arm `LowCmd` before publishing. Unitree's low-level examples do this, but their R1 arm_sdk example doesn't, so whether the arm path needs it is unknown until it's tried on the robot.
 
 7. **Walking.** Get the robot into locomotion mode with the remote (or start the bridge with `--allow-modes` and use `/api/mode`; Unitree says the robot must be hung up and in stance before `locomotion`). Then tap W in the viewer. Each command is at most 2 s and 0.3 m/s by default.
@@ -110,7 +112,7 @@ Tools the AI gets:
 | `move(forward_m, left_m, turn_deg)` | Relative move as one velocity command, then a fresh image. Big requests are shortened to one capped command, and the reply says so. |
 | `look_direction(yaw_deg, pitch_deg)` | Turns only the head, then an image |
 | `stop()` | Stops walking |
-| `gesture(name)` | `wave`, `wave_and_turn`, `shake_hand` |
+| `gesture(name)` | `wave`, `shake_hand` (`wave_and_turn` is left out: it turns the body outside the walk caps) |
 | `get_state()` | Full state from the bridge |
 | `set_mode(name)` | Only if `R1AI_ALLOW_MODES=1`. Off by default. |
 
@@ -153,7 +155,7 @@ Robot frame: x forward, y left, z up. Positive turn = left. Joint signs follow t
 ## Development
 
 ```bash
-uv run pytest                 # 43 tests; the MCP test starts a real bridge and MCP client
+uv run pytest                 # 44 tests; the MCP test starts a real bridge and MCP client
 ```
 
 Layout: `src/r1ai/joints.py` (R1 joint map, limits, gains), `kinematics.py` (FK/IK from the URDF), `safety.py`, `arm_control.py`, `backends/{sim,unitree}.py`, `bridge/` (FastAPI and viewer), `mcp_server.py`, `mimic/`.

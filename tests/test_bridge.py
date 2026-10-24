@@ -171,3 +171,30 @@ def test_failed_stop_is_an_error(sim, monkeypatch):
     monkeypatch.setattr(sim, "stop", lambda: 3104)
     r = client(sim).post("/api/stop")
     assert r.status_code == 502 and "3104" in r.json()["detail"]
+
+
+def test_stop_also_drops_a_queued_gesture(sim, monkeypatch):
+    import threading
+
+    log = []
+    real_walk = sim.walk
+
+    def slow_walk(*a):
+        time.sleep(0.3)
+        log.append("walk")
+        return real_walk(*a)
+
+    monkeypatch.setattr(sim, "walk", slow_walk)
+    monkeypatch.setattr(sim, "gesture", lambda name: log.append("gesture") or 0)
+    c = client(sim)
+    results = {}
+    tw = threading.Thread(target=c.post, args=("/api/walk",), kwargs={"json": {"vx": 0.1, "duration": 0.3}})
+    tg = threading.Thread(target=lambda: results.update(g=c.post("/api/gesture", json={"name": "wave"}).status_code))
+    tw.start()
+    time.sleep(0.05)
+    tg.start()  # waits behind the slow walk
+    time.sleep(0.05)
+    c.post("/api/stop")
+    tw.join()
+    tg.join()
+    assert "gesture" not in log and results["g"] == 409

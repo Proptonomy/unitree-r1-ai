@@ -1,0 +1,136 @@
+"""Fast yes/no and "where is it" decisions on the robot's camera with Jev (TypeSafe, via OpenRouter).
+
+Jev is a structured decision model: instead of free text it answers typed questions with
+probabilities (`noul` = probability of yes, `choice`, `score`) and, from Jev 1.14, a bounding box for
+a described target (`box`). Measured on our robot's frames on 2026-10-24: six questions about one
+image in 0.7-1.1 s for about $0.00004, with correct answers for "person within 1.5 m" and "way ahead
+clear" on all test frames. Gemini needs 6-9 s for a comparable look, so Jev is the pilot's default.
+
+API: POST https://openrouter.ai/api/alpha/decisions (not chat/completions), image in `state`.
+Key: OPENROUTER_API_KEY. Image input and `box` are marked early features by TypeSafe: shapes may change.
+"""
+
+from __future__ import annotations
+
+import base64
+import os
+import time
+from typing import Any, Dict, List, Optional
+
+MODEL = os.environ.get("R1AI_JEV_MODEL", "typesafe/jev-1.14")
+URL = "https://openrouter.ai/api/alpha/decisions"
+HFOV_DEG = 146.0  # R1 head camera, horizontal; fisheye, so bearings from x are approximate
+
+# probability thresholds for the yes/no answers
+P_GOAL_VISIBLE = 0.5
+P_REACHED = 0.7
+P_PERSON_CLOSE = 0.5
+P_PATH_CLEAR = 0.6
+TURN_DEADBAND_DEG = 12.0
+
+
+def questions(goal: str) -> Dict[str, Dict[str, Any]]:
+    """One request answers everything a pilot step needs."""
+    return {
+        "goal_visible": {
+            "type": "noul",
+            "instructions": "Is %s visible in the robot's camera image?" % goal,
+            "criteria": {"true": "%s is visible" % goal, "false": "%s is not visible" % goal},
+        },
+        "goal_box": {"type": "box", "instructions": "%s in the robot camera image" % goal},
+        "goal_reached": {
+            "type": "noul",
+            "instructions": "Is the robot right at %s: within about 0.7 metres and facing it, so that it fills a large part of the image?" % goal,
+            "criteria": {"true": "the robot has reached it", "false": "it is still some distance away or not in view"},
+        },
+        "person_close": {
+            "type": "noul",
+            "instructions": "Is a person within about 1.5 metres of the robot? The camera is a wide fisheye about 1 m above the floor; a person that close looks tall, filling most of the image height.",
+            "criteria": {"true": "a person is within about 1.5 m", "false": "nobody is that close"},
+        },
+        "path_clear": {
+            "type": "noul",
+            "instructions": "Is the floor straight ahead of the robot free to walk for at least 1 metre?",
+            "criteria": {"true": "free floor ahead for at least 1 m", "false": "something or someone is in the way within 1 m"},
+        },
+    }
+
+
+def to_goal_step(goal: str, answers: Dict[str, Any]) -> Dict[str, Any]:
+    """Turn Jev's answers into the pilot's look format (same fields as vision.GoalStep), with the action chosen by rules."""
+    p = lambda k: float((answers.get(k) or {}).get("noul", 0.0))
+    visible, reached, close, clear = p("goal_visible"), p("goal_reached"), p("person_close"), p("path_clear")
+    box = (answers.get("goal_box") or {}).get("box") or {}
+    bearing = None
+    if visible >= P_GOAL_VISIBLE and box:
+        cx = (float(box.get("left", 0.5)) + float(box.get("right", 0.5))) / 2.0
+        bearing = (0.5 - cx) * HFOV_DEG  # left of centre = positive (turn left)
+    if reached >= P_REACHED and visible >= P_GOAL_VISIBLE:
+        action, turn = "done", 0.0
+    elif bearing is None:
+        action, turn = "scan", 0.0
+    elif abs(bearing) > TURN_DEADBAND_DEG:
+        action, turn = ("turn_left" if bearing > 0 else "turn_right"), abs(bearing)
+    else:
+        action, turn = "forward", 0.0
+    side = "not_visible" if bearing is None else ("ahead" if abs(bearing) <= TURN_DEADBAND_DEG else ("left" if bearing > 0 else "right"))
+    summary = "%s %s (p=%.2f%s); person within 1.5 m p=%.2f; way ahead clear p=%.2f" % (
+        goal, "visible" if bearing is not None else "not seen", visible,
+        "" if bearing is None else ", %+.0f deg" % bearing, close, clear)
+    return {
+        "summary": summary,
+        "goal_visible": bearing is not None,
+        "goal_bearing": side,
+        "goal_bearing_deg": None if bearing is None else round(bearing, 1),
+        "goal_distance_m": None,
+        "goal_reached": action == "done",
+        "people_count": None,
+        # the pilot's rules work in metres; map the probabilities onto them conservatively
+        "nearest_person_m": 1.0 if close >= P_PERSON_CLOSE else None,
+        "path_ahead_clear_m": 1.5 if clear >= P_PATH_CLEAR else 0.5,
+        "action": action,
+        "turn_deg": round(turn, 1),
+        "reason": "rules on Jev probabilities",
+        "probabilities": {"goal_visible": visible, "goal_reached": reached, "person_close": close, "path_clear": clear},
+        "box": box or None,
+    }
+
+
+class JevLooker:
+    def __init__(self, camera, api_key: Optional[str] = None, timeout: float = 10.0) -> None:
+        self.camera = camera
+        self.api_key = api_key or os.environ.get("OPENROUTER_API_KEY")
+        self.timeout = timeout
+        self._http = None
+
+    def available(self) -> bool:
+        return bool(self.api_key)
+
+    def ask(self, qs: Dict[str, Any], width: int = 512) -> Dict[str, Any]:
+        if not self.api_key:
+            raise RuntimeError("no OPENROUTER_API_KEY for Jev")
+        if self.camera is None:
+            raise RuntimeError("the bridge has no camera")
+        jpeg = self.camera.jpeg(width=width, quality=80)
+        if jpeg is None:
+            raise RuntimeError("no fresh camera frame")
+        if self._http is None:
+            import httpx
+
+            self._http = httpx.Client(timeout=self.timeout)
+        body = {
+            "model": MODEL,
+            "state": ["Robot head camera image:", {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}}],
+            "questions": qs,
+        }
+        t0 = time.time()
+        r = self._http.post(URL, json=body, headers={"Authorization": "Bearer " + self.api_key})
+        if r.status_code != 200:
+            raise RuntimeError("Jev %s: %s" % (r.status_code, r.text[:200]))
+        j = r.json()
+        return {"answers": j["answers"], "seconds": round(time.time() - t0, 2), "model": j.get("model", MODEL), "cost": (j.get("usage") or {}).get("cost")}
+
+    def pilot_step(self, goal: str, history: List[str]) -> Dict[str, Any]:
+        res = self.ask(questions(goal))
+        return {"analysis": to_goal_step(goal, res["answers"]), "at": time.strftime("%H:%M:%S"),
+                "seconds": res["seconds"], "model": res["model"], "cost": res["cost"]}

@@ -28,6 +28,7 @@ from ..backends.base import GESTURES, SAFE_MODE_NAMES, Backend
 from ..camera import Camera
 from ..joints import ARM_SDK_JOINTS, NEUTRAL_POSE
 from ..safety import Limits, clamp_walk, plan_move
+from ..jev import JevLooker
 from ..pilot import PilotRunner
 from ..sequence import SequenceError, SequenceRunner
 from ..sequence import validate as validate_sequence
@@ -70,6 +71,7 @@ class PilotReq(BaseModel):
     goal: str
     max_steps: int = 15
     max_forward_m: float = 3.0
+    engine: str = ""  # "jev" (fast, default when OPENROUTER_API_KEY is set) or "gemini"
 
 
 class SequenceReq(BaseModel):
@@ -90,6 +92,7 @@ def create_app(
     allow_modes: bool = False,
     start_threads: bool = True,
     analyzer=None,
+    jev_looker=None,
 ) -> FastAPI:
     limits = limits or Limits()
     if analyzer is False:
@@ -315,6 +318,7 @@ def create_app(
         return analyzer.pilot_step(goal, history)
 
     pilot = PilotRunner(pilot_look, seq_move, seq_stop, pilot_ready)
+    jev = jev_looker if jev_looker is not None else (JevLooker(camera) if camera is not None else None)
 
     @app.post("/api/pilot", dependencies=[Depends(auth)])
     def start_pilot(body: PilotReq) -> Dict[str, object]:
@@ -324,8 +328,17 @@ def create_app(
         if sequences.status()["running"]:
             raise HTTPException(409, "a sequence is running; stop it first")
         _finite(max_forward_m=body.max_forward_m)
+        engine = body.engine or ("jev" if jev is not None and jev.available() else "gemini")
+        if engine == "jev":
+            if jev is None or not jev.available():
+                raise HTTPException(400, "Jev needs OPENROUTER_API_KEY in the bridge's environment; use engine 'gemini' or set the key")
+            look = jev.pilot_step
+        elif engine == "gemini":
+            look = None
+        else:
+            raise HTTPException(400, "engine must be 'jev' or 'gemini'")
         try:
-            pilot.start(body.goal, body.max_steps, body.max_forward_m)
+            pilot.start(body.goal, body.max_steps, body.max_forward_m, look=look, engine=engine)
         except ValueError as e:
             raise HTTPException(400, str(e))
         return pilot.status()

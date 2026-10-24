@@ -77,7 +77,7 @@ class PilotRunner:
             st["log"] = list(st["log"])
             return st
 
-    def start(self, goal: str, max_steps: int = 15, max_forward_m: float = 3.0) -> None:
+    def start(self, goal: str, max_steps: int = 15, max_forward_m: float = 3.0, look: Optional[Callable] = None, engine: str = "") -> None:
         goal = (goal or "").strip()
         if not goal:
             raise ValueError("give the pilot a goal, e.g. 'the glass door'")
@@ -89,7 +89,8 @@ class PilotRunner:
             if self._status["running"]:
                 raise ValueError("the pilot is already running; stop it first")
             self._cancel.clear()
-            self._status = {"running": True, "goal": goal, "step": 0, "log": [], "result": None}
+            self._status = {"running": True, "goal": goal, "step": 0, "log": [], "result": None, "engine": engine}
+            self._run_look = look or self._look
         threading.Thread(target=self._run, args=(goal, max_steps, max_forward_m), name="pilot", daemon=True).start()
 
     def cancel(self) -> None:
@@ -117,7 +118,7 @@ class PilotRunner:
                     result = "robot not ready (connection, mode or tilt)"
                     break
                 try:
-                    look = self._look(goal, history)
+                    look = self._run_look(goal, history)
                 except Exception as e:
                     failed += 1
                     self._log({"step": step, "error": "look failed: %s" % str(e)[:160]})
@@ -133,6 +134,7 @@ class PilotRunner:
                 move, why, finished = decide(a, forward_left, scan_sign)
                 self._log({"step": step, "at": look.get("at"), "seconds": look.get("seconds"), "summary": a.get("summary"),
                            "model": look.get("model"), "fallback": look.get("fallback"),
+                           "probabilities": a.get("probabilities"),
                            "goal": "%s, %s m" % (a.get("goal_bearing"), a.get("goal_distance_m")), "decision": why, "move": move})
                 history.append("%s -> %s" % (a.get("action"), why))
                 if finished:

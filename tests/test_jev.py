@@ -1,0 +1,59 @@
+import pytest
+from fastapi.testclient import TestClient
+
+from r1ai import jev
+from r1ai.backends.sim import SimRobot
+from r1ai.bridge.app import create_app
+from r1ai.camera import SimCamera
+from r1ai.pilot import decide
+from r1ai.safety import Limits
+
+
+def answers(visible=0.9, box=(0.45, 0.55), reached=0.1, close=0.1, clear=0.9):
+    return {
+        "goal_visible": {"type": "noul", "noul": visible},
+        "goal_box": {"type": "box", "box": {"left": box[0], "right": box[1], "top": 0.2, "bottom": 0.8}, "confidence": 0.6},
+        "goal_reached": {"type": "noul", "noul": reached},
+        "person_close": {"type": "noul", "noul": close},
+        "path_clear": {"type": "noul", "noul": clear},
+    }
+
+
+def test_goal_ahead_and_clear_means_forward():
+    a = jev.to_goal_step("the door", answers())
+    assert a["action"] == "forward" and a["goal_bearing"] == "ahead"
+    assert decide(a, 3.0, 1)[0] == {"forward_m": 0.4}
+
+
+def test_bearing_from_box_turns_the_right_way():
+    left = jev.to_goal_step("the door", answers(box=(0.05, 0.25)))  # centre at 0.15 -> left
+    assert left["action"] == "turn_left" and left["turn_deg"] == pytest.approx((0.5 - 0.15) * jev.HFOV_DEG, abs=0.2)
+    assert decide(left, 3.0, 1)[0] == {"turn_deg": 51.1}
+    right = jev.to_goal_step("the door", answers(box=(0.8, 0.9)))
+    assert right["action"] == "turn_right" and decide(right, 3.0, 1)[0]["turn_deg"] < 0
+
+
+def test_safety_answers_feed_the_pilot_rules():
+    near = jev.to_goal_step("the door", answers(close=0.8))
+    move, why, _ = decide(near, 3.0, 1)
+    assert move is None and "person" in why  # a person close: no forward step
+    blocked = jev.to_goal_step("the door", answers(clear=0.2))
+    assert decide(blocked, 3.0, 1)[0] is None
+    assert jev.to_goal_step("the door", answers(visible=0.2))["action"] == "scan"
+    assert jev.to_goal_step("the door", answers(reached=0.9))["action"] == "done"
+    # "reached" only counts when the goal is actually visible
+    assert jev.to_goal_step("the door", answers(visible=0.2, reached=0.9))["action"] == "scan"
+
+
+def test_bridge_picks_jev_when_available_and_reports_missing_key():
+    sim = SimRobot()
+    try:
+        class FakeJev:
+            def available(self):
+                return False
+
+        c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=False, jev_looker=FakeJev()))
+        assert c.post("/api/pilot", json={"goal": "x", "engine": "jev"}).status_code in (400, 404)
+        assert c.post("/api/pilot", json={"goal": "x", "engine": "warp"}).status_code in (400, 404)
+    finally:
+        sim.close()

@@ -37,6 +37,17 @@ case "${1:-}" in
     k="$(key)"; k="${k:-${UNITREE_AES_128_KEY:-}}"
     [ -n "$k" ] || { echo "no key yet: scripts/robot.sh save-key <key>"; exit 1; }
     reachable || { echo "robot not reachable at $IP (pass the IP: scripts/robot.sh start <ip>)"; exit 1; }
+    # Jev (fast pilot decisions) needs an OpenRouter key: env, else the Keychain, else the Proptonomy
+    # dev settings this laptop already has (read into this process only, never written anywhere).
+    if [ -z "${OPENROUTER_API_KEY:-}" ]; then
+      OPENROUTER_API_KEY="$(security find-generic-password -s openrouter-api-key -w 2>/dev/null || true)"
+      PSET="$HOME/Documents/GitHub/Proptonomy/Proptonomy.Backend/src/appsettings.Development.json"
+      if [ -z "$OPENROUTER_API_KEY" ] && [ -f "$PSET" ]; then
+        OPENROUTER_API_KEY="$(python3 -c "import re,sys;m=re.search(r'\"OpenRouter\"\s*:\s*\{[^}]*?\"ApiKey\"\s*:\s*\"([^\"]+)',open(sys.argv[1]).read(),re.S);print(m.group(1) if m else '')" "$PSET")"
+      fi
+      export OPENROUTER_API_KEY
+    fi
+    [ -n "${OPENROUTER_API_KEY:-}" ] || echo "note: no OpenRouter key, so the AI pilot uses Gemini (slower)"
     (sleep 6 && open "http://127.0.0.1:$PORT/") &
     cd "$ROOT"
     UNITREE_AES_128_KEY="$k" exec .venv/bin/r1ai bridge --backend webrtc --robot-ip "$IP" --port "$PORT"

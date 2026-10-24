@@ -87,6 +87,8 @@ class PilotReq(BaseModel):
     max_forward_m: float = 3.0
     engine: str = ""  # "jev" (fast, default when OPENROUTER_API_KEY is set) or "gemini"
     scan: str = "left"  # which way to look first when the goal isn't in view
+    mode: str = "walk"  # "walk" toward the goal, or "find": turn only until the goal is straight ahead
+    stop_when: str = ""  # optional yes/no question Jev answers on every look; the run ends when it is true
 
 
 class SequenceReq(BaseModel):
@@ -351,7 +353,7 @@ def create_app(
 
     @app.post("/api/pilot", dependencies=[Depends(auth)])
     def start_pilot(body: PilotReq) -> Dict[str, object]:
-        """Start walking toward a goal. Every move goes through the same caps and checks as manual driving."""
+        """Start walking toward a goal (mode "find": only turn to face it). Every move goes through the same caps and checks as manual driving."""
         if analyzer is None:
             raise HTTPException(404, "no camera, so no pilot")
         if sequences.status()["running"]:
@@ -367,7 +369,10 @@ def create_app(
         else:
             raise HTTPException(400, "engine must be 'jev' or 'gemini'")
         try:
-            pilot.start(body.goal, body.max_steps, body.max_forward_m, look=look, engine=engine, scan=body.scan)
+            if body.stop_when.strip() and engine != "jev":
+                raise ValueError("stop_when needs the Jev engine (fast yes/no answers)")
+            pilot.start(body.goal, body.max_steps, body.max_forward_m, look=look, engine=engine, scan=body.scan,
+                        mode=body.mode, stop_when=body.stop_when)
         except ValueError as e:
             raise HTTPException(400, str(e))
         return pilot.status()

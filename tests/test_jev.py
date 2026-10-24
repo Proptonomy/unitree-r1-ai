@@ -57,3 +57,13 @@ def test_bridge_picks_jev_when_available_and_reports_missing_key():
         assert c.post("/api/pilot", json={"goal": "x", "engine": "warp"}).status_code in (400, 404)
     finally:
         sim.close()
+
+
+def test_stop_when_is_one_more_yes_no_question():
+    assert "stop_when" not in jev.questions("a person")
+    q = jev.questions("a person", "the person is waving")["stop_when"]
+    assert q["type"] == "noul" and "the person is waving" in q["instructions"]
+    a = answers()
+    a["stop_when"] = {"type": "noul", "noul": 0.83}
+    assert jev.to_goal_step("a person", a)["probabilities"]["stop_when"] == pytest.approx(0.83)
+    assert "stop_when" not in jev.to_goal_step("a person", answers())["probabilities"]

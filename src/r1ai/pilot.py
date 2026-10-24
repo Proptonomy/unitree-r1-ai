@@ -9,6 +9,11 @@ fixed rules decide the move, and the model cannot override them:
 - turns are clamped to TURN_MIN..TURN_MAX degrees; "scan" turns SCAN_DEG, keeping one direction;
 - the run ends when the model says the goal is reached, at the step or forward budget, on STOP, on
   any refused command, or after two failed looks in a row.
+Mode "find" only turns: toward the goal when it is in view, FIND_SCAN_DEG at a time when it is not; it
+ends when the goal is straight ahead, or "not found" after a full turn without a sighting. It never
+steps forward, so it is the safe way to "turn and locate a person".
+"stop_when" (Jev only) is a yes/no question asked on every look ("the person is waving"): once its
+probability reaches P_STOP_WHEN the run ends, before any other rule.
 Every step is logged (what the model saw, what the rules decided) for the viewer.
 """
 
@@ -25,6 +30,9 @@ STOP_SHORT_M = 0.7
 TURN_MIN, TURN_MAX = 10.0, 60.0
 SCAN_DEG = 45.0
 WAIT_S = 2.0
+FIND_SCAN_DEG = 60.0  # the head camera sees ~146 deg, so 60 deg steps still overlap
+FIND_SLIGHT_DEG = 15.0  # "slightly left/right" without a measured bearing
+P_STOP_WHEN = 0.6
 
 
 def decide(a: Dict[str, Any], forward_left: float, scan_sign: float) -> Tuple[Optional[Dict[str, float]], str, bool]:
@@ -56,6 +64,21 @@ def decide(a: Dict[str, Any], forward_left: float, scan_sign: float) -> Tuple[Op
     return None, "model says %s" % action, False
 
 
+def decide_find(a: Dict[str, Any], scan_sign: float) -> Tuple[Optional[Dict[str, float]], str, bool]:
+    """(move or None, why, finished) for mode "find": turn toward the goal, never forward."""
+    side = a.get("goal_bearing") or "not_visible"
+    if not a.get("goal_visible") or side == "not_visible":
+        return {"turn_deg": FIND_SCAN_DEG * scan_sign}, "not in view: scanning %s" % ("left" if scan_sign > 0 else "right"), False
+    if side == "ahead":
+        return None, "found: facing it", True
+    deg = abs(a.get("goal_bearing_deg") or a.get("turn_deg") or 0.0)
+    if not deg:
+        deg = FIND_SLIGHT_DEG if side.startswith("slightly") else 30.0
+    deg = min(max(deg, TURN_MIN), TURN_MAX)
+    left = side in ("left", "slightly_left")
+    return {"turn_deg": deg if left else -deg}, "in view %s: turning %.0f deg toward it" % (side.replace("_", " "), deg), False
+
+
 class PilotRunner:
     def __init__(
         self,
@@ -77,7 +100,8 @@ class PilotRunner:
             st["log"] = list(st["log"])
             return st
 
-    def start(self, goal: str, max_steps: int = 15, max_forward_m: float = 3.0, look: Optional[Callable] = None, engine: str = "", scan: str = "left") -> None:
+    def start(self, goal: str, max_steps: int = 15, max_forward_m: float = 3.0, look: Optional[Callable] = None, engine: str = "", scan: str = "left",
+              mode: str = "walk", stop_when: str = "") -> None:
         goal = (goal or "").strip()
         if not goal:
             raise ValueError("give the pilot a goal, e.g. 'the glass door'")
@@ -85,12 +109,18 @@ class PilotRunner:
             raise ValueError("keep the goal under 200 characters")
         if not (1 <= max_steps <= 40) or not (0 <= max_forward_m <= 5):
             raise ValueError("max_steps 1-40, max_forward_m 0-5")
+        if mode not in ("walk", "find"):
+            raise ValueError("mode must be 'walk' or 'find'")
+        stop_when = (stop_when or "").strip()
+        if len(stop_when) > 200:
+            raise ValueError("keep stop_when under 200 characters")
         with self._lock:
             if self._status["running"]:
                 raise ValueError("the pilot is already running; stop it first")
             self._cancel.clear()
             self._status = {"running": True, "goal": goal, "step": 0, "log": [], "result": None, "engine": engine,
-                            "phase": "starting", "phase_since": time.time()}
+                            "mode": mode, "stop_when": stop_when or None, "phase": "starting", "phase_since": time.time()}
+            self._mode, self._stop_when = mode, stop_when
             self._run_look = look or self._look
             self._first_scan = -1.0 if scan == "right" else 1.0
         threading.Thread(target=self._run, args=(goal, max_steps, max_forward_m), name="pilot", daemon=True).start()
@@ -120,6 +150,7 @@ class PilotRunner:
         history: List[str] = []
         failed = 0
         scan_sign = self._first_scan
+        scanned = 0.0  # find mode: degrees turned while the goal was out of view
         result = "step budget used"
         try:
             for step in range(1, max_steps + 1):
@@ -133,7 +164,7 @@ class PilotRunner:
                     break
                 self._phase("looking")
                 try:
-                    look = self._run_look(goal, history)
+                    look = self._run_look(goal, history, stop_when=self._stop_when) if self._stop_when else self._run_look(goal, history)
                 except Exception as e:
                     failed += 1
                     self._log({"step": step, "error": "look failed: %s" % str(e)[:160]})
@@ -151,7 +182,19 @@ class PilotRunner:
                     scan_sign = 1.0
                 elif a.get("goal_bearing") in ("right", "slightly_right"):
                     scan_sign = -1.0
-                move, why, finished = decide(a, forward_left, scan_sign)
+                stop_p = (a.get("probabilities") or {}).get("stop_when")
+                if self._stop_when and stop_p is not None and stop_p >= P_STOP_WHEN:
+                    move, why, finished = None, "stop condition met: %s (p=%.2f)" % (self._stop_when, stop_p), True
+                elif self._mode == "find":
+                    if a.get("goal_visible") and (a.get("goal_bearing") or "not_visible") != "not_visible":
+                        scanned = 0.0
+                    move, why, finished = decide_find(a, scan_sign)
+                    if move is not None and "scanning" in why:
+                        scanned += abs(move["turn_deg"])
+                        if scanned >= 360.0 - 1e-6:  # this turn would complete the circle: everything has been in view once
+                            move, why, finished = None, "not found after a full turn", True
+                else:
+                    move, why, finished = decide(a, forward_left, scan_sign)
                 self._log({"step": step, "at": look.get("at"), "seconds": look.get("seconds"), "summary": a.get("summary"),
                            "model": look.get("model"), "fallback": look.get("fallback"),
                            "probabilities": a.get("probabilities"),

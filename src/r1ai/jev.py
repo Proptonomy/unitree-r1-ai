@@ -29,9 +29,9 @@ P_PATH_CLEAR = 0.6
 TURN_DEADBAND_DEG = 12.0
 
 
-def questions(goal: str) -> Dict[str, Dict[str, Any]]:
-    """One request answers everything a pilot step needs."""
-    return {
+def questions(goal: str, stop_when: str = "") -> Dict[str, Dict[str, Any]]:
+    """One request answers everything a pilot step needs (plus the run's own yes/no stop question, if any)."""
+    qs = {
         "goal_visible": {
             "type": "noul",
             "instructions": "Is %s visible in the robot's camera image?" % goal,
@@ -54,12 +54,22 @@ def questions(goal: str) -> Dict[str, Dict[str, Any]]:
             "criteria": {"true": "free floor ahead for at least 1 m", "false": "something or someone is in the way within 1 m"},
         },
     }
+    if stop_when:
+        qs["stop_when"] = {
+            "type": "noul",
+            "instructions": "Looking at the robot's camera image, is this true: %s?" % stop_when,
+            "criteria": {"true": "yes, this is true in the image", "false": "no, or it cannot be seen"},
+        }
+    return qs
 
 
 def to_goal_step(goal: str, answers: Dict[str, Any]) -> Dict[str, Any]:
     """Turn Jev's answers into the pilot's look format (same fields as vision.GoalStep), with the action chosen by rules."""
     p = lambda k: float((answers.get(k) or {}).get("noul", 0.0))
     visible, reached, close, clear = p("goal_visible"), p("goal_reached"), p("person_close"), p("path_clear")
+    probs = {"goal_visible": visible, "goal_reached": reached, "person_close": close, "path_clear": clear}
+    if "stop_when" in answers:
+        probs["stop_when"] = p("stop_when")
     box = (answers.get("goal_box") or {}).get("box") or {}
     bearing = None
     if visible >= P_GOAL_VISIBLE and box:
@@ -91,7 +101,7 @@ def to_goal_step(goal: str, answers: Dict[str, Any]) -> Dict[str, Any]:
         "action": action,
         "turn_deg": round(turn, 1),
         "reason": "rules on Jev probabilities",
-        "probabilities": {"goal_visible": visible, "goal_reached": reached, "person_close": close, "path_clear": clear},
+        "probabilities": probs,
         "box": box or None,
     }
 
@@ -130,7 +140,7 @@ class JevLooker:
         j = r.json()
         return {"answers": j["answers"], "seconds": round(time.time() - t0, 2), "model": j.get("model", MODEL), "cost": (j.get("usage") or {}).get("cost")}
 
-    def pilot_step(self, goal: str, history: List[str]) -> Dict[str, Any]:
-        res = self.ask(questions(goal))
+    def pilot_step(self, goal: str, history: List[str], stop_when: str = "") -> Dict[str, Any]:
+        res = self.ask(questions(goal, stop_when))
         return {"analysis": to_goal_step(goal, res["answers"]), "at": time.strftime("%H:%M:%S"),
                 "seconds": res["seconds"], "model": res["model"], "cost": res["cost"]}

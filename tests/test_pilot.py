@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from r1ai.backends.sim import SimRobot
 from r1ai.bridge.app import create_app
 from r1ai.camera import SimCamera
-from r1ai.pilot import decide
+from r1ai.pilot import PilotRunner, decide, decide_find
 from r1ai.safety import Limits
 
 
@@ -147,3 +147,83 @@ def test_state_reports_ai_calls_in_flight(sim):
     wait_done(c, timeout=5)
     assert c.get("/api/state").json()["activity"] == []
     assert c.get("/api/pilot").json()["phase"] == "idle"
+
+
+def seen(side, deg=None):
+    return {"goal_visible": side != "not_visible", "goal_bearing": side, "goal_bearing_deg": deg}
+
+
+def test_find_rules():
+    assert decide_find(seen("not_visible"), 1)[0] == {"turn_deg": 60.0}
+    assert decide_find(seen("not_visible"), -1)[0] == {"turn_deg": -60.0}
+    assert decide_find(seen("left", 35.0), 1)[0] == {"turn_deg": 35.0}
+    assert decide_find(seen("right", -80.0), 1)[0] == {"turn_deg": -60.0}  # clamped
+    assert decide_find(seen("slightly_right"), 1)[0] == {"turn_deg": -15.0}  # Gemini: no measured bearing
+    move, why, finished = decide_find(seen("ahead", 3.0), 1)
+    assert move is None and finished and why.startswith("found")
+    # nothing in find mode ever steps forward
+    for side in ("not_visible", "left", "slightly_left", "ahead", "slightly_right", "right"):
+        m = decide_find(seen(side, 20.0), 1)[0]
+        assert m is None or set(m) == {"turn_deg"}
+
+
+def run_direct(looks, **start):
+    """A PilotRunner with instant moves: (status, moves, look kwargs)."""
+    moves, kwargs = [], []
+
+    def look(goal, history, **kw):
+        kwargs.append(kw)
+        return {"analysis": looks.pop(0) if looks else seen("not_visible"), "at": "now", "seconds": 0.0}
+
+    r = PilotRunner(look, lambda m: moves.append(m) or 0.0, lambda: None, lambda: True, settle_s=0.0)
+    r.start("a person", **start)
+    end = time.time() + 5
+    while r.status()["running"] and time.time() < end:
+        time.sleep(0.02)
+    return r.status(), moves, kwargs
+
+
+def test_find_gives_up_after_one_full_turn():
+    st, moves, _ = run_direct([], mode="find", max_steps=40)
+    assert st["result"] == "not found after a full turn"
+    assert sum(m["turn_deg"] for m in moves) == pytest.approx(300.0)  # 6 views 60 deg apart cover the circle
+
+
+def test_find_counts_the_circle_again_after_a_sighting():
+    looks = [seen("not_visible")] * 3 + [seen("left", 30.0)] + [seen("not_visible")] * 3 + [seen("ahead", 0.0)]
+    st, moves, _ = run_direct(looks, mode="find", max_steps=40)
+    assert st["result"] == "found: facing it" and st["mode"] == "find"
+    assert [m["turn_deg"] for m in moves] == [60.0, 60.0, 60.0, 30.0, 60.0, 60.0, 60.0]
+
+
+def test_stop_when_ends_the_run_first():
+    def p(stop):
+        a = seen("not_visible")
+        a["probabilities"] = {"stop_when": stop}
+        return a
+
+    st, moves, kwargs = run_direct([p(0.2), p(0.9)], mode="find", stop_when="the person is waving")
+    assert st["result"].startswith("stop condition met: the person is waving") and len(moves) == 1
+    assert kwargs[0] == {"stop_when": "the person is waving"}
+    # no stop question: the look is called exactly as before
+    _, _, kwargs = run_direct([seen("ahead")], mode="find")
+    assert kwargs == [{}]
+
+
+def test_find_mode_in_sim_turns_but_never_walks(sim, monkeypatch):
+    an = ScriptedAnalyzer([dict(seen("not_visible"), action="scan"), dict(seen("right", -25.0), action="turn_right"),
+                           dict(seen("ahead", 2.0), action="forward")])
+    c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=an))
+    x0, y0 = sim.x, sim.y
+    assert c.post("/api/pilot", json={"goal": "the red pillar", "engine": "gemini", "mode": "find"}).status_code == 200
+    st = wait_done(c)
+    assert st["result"] == "found: facing it"
+    assert sim.heading == pytest.approx(math.radians(60 - 25), abs=math.radians(4))
+    assert math.hypot(sim.x - x0, sim.y - y0) < 0.05  # turned on the spot
+
+
+def test_pilot_rejects_bad_mode_and_stop_when_without_jev(sim):
+    c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=ScriptedAnalyzer([])))
+    assert c.post("/api/pilot", json={"goal": "x", "engine": "gemini", "mode": "dance"}).status_code == 400
+    r = c.post("/api/pilot", json={"goal": "x", "engine": "gemini", "stop_when": "a person waves"})
+    assert r.status_code == 400 and "Jev" in r.json()["detail"]

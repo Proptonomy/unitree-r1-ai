@@ -1,4 +1,4 @@
-"""r1ai command line: `r1ai bridge`, `r1ai mcp`, `r1ai mimic`."""
+"""r1ai command line: `r1ai bridge`, `r1ai mcp`, `r1ai mimic`, `r1ai poses`."""
 
 from __future__ import annotations
 
@@ -62,6 +62,12 @@ def _mimic(args: argparse.Namespace) -> None:
     main(args)
 
 
+def _poses(args: argparse.Namespace) -> None:
+    from .mimic.poses_run import main
+
+    main(args)
+
+
 def main(argv: Optional[List[str]] = None) -> None:
     p = argparse.ArgumentParser(prog="r1ai", description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -106,6 +112,19 @@ def main(argv: Optional[List[str]] = None) -> None:
     w.add_argument("--live", action="store_true", help="start sending immediately instead of paused")
     w.add_argument("--model", choices=["lite", "full", "heavy"], default="full", help="MediaPipe pose model size")
     w.set_defaults(func=_mimic)
+
+    g = sub.add_parser("poses", help="your pose from a webcam triggers the robot's built-in gestures (any R1, incl. AIR)")
+    g.add_argument("--bridge", default=os.environ.get("R1AI_BRIDGE_URL", "http://127.0.0.1:8765"))
+    g.add_argument("--token", default=os.environ.get("R1AI_TOKEN"))
+    g.add_argument("--camera", default="0", help="webcam index or a video file")
+    g.add_argument("--mirror", action="store_true", help="mirror image: your LEFT hand raised -> the robot's right_hand_up")
+    g.add_argument("--hold", type=float, default=0.8, help="seconds a pose must be held before it fires (wave: 0.4 after the swing is seen)")
+    g.add_argument("--cooldown", type=float, default=8.0, help="seconds after a gesture before any other may fire")
+    g.add_argument("--dry-run", action="store_true", help="never send; only show what would be sent")
+    g.add_argument("--live", action="store_true", help="start sending immediately instead of paused (needed with --no-window)")
+    g.add_argument("--no-window", action="store_true", help="no preview window (headless); events are printed")
+    g.add_argument("--model", choices=["lite", "full", "heavy"], default="full", help="MediaPipe pose model size")
+    g.set_defaults(func=_poses)
 
     args = p.parse_args(argv)
     args.func(args)

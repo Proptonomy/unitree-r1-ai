@@ -35,6 +35,39 @@ and the head camera (1280x720, fisheye) come through.
 - Joint state arrives about once a second over Wi-Fi, so "fresh" means under 2.5 s there.
 - The arm SDK is not implemented on the AIR (GET_ARM_SDK_STATUS -> 3203): arms only via built-in gestures.
 
+## Webcam poses -> gestures
+
+The AIR can't stream arm angles, so `r1ai mimic` doesn't work on it. `r1ai poses` instead watches you
+through the laptop webcam and plays the robot's matching **built-in gesture**. It only ever sends
+`POST /api/gesture`, with a name from the bridge's `/api/state` `gestures` list: no walking, no arm streaming.
+
+```bash
+scripts/robot.sh start                          # bridge on :8765 (robot standing, remote in hand)
+uv run r1ai poses --dry-run                     # watch what it recognises; never sends
+uv run r1ai poses                               # starts PAUSED: space = live, m = mirror, q = quit
+uv run r1ai poses --camera clip.mov --no-window --dry-run   # a video file, headless (events are printed)
+```
+
+| Your pose (in your torso frame, so distance and hips out of view don't matter) | Gesture |
+|---|---|
+| Both wrists above the top of your head, held still | `hands_up` |
+| Right wrist above your head, left hand down, held still (`--mirror`: your **left** hand, as in a mirror) | `right_hand_up` |
+| A raised hand swinging side to side (two swings of ~10 cm+ within 1.5 s) | `wave` |
+| One arm reaching forward at chest height, fairly straight, other hand down | `shake_hand` |
+| Both hands coming together (or held together) in front of the chest | `clap` |
+| Both arms spread wide at shoulder height | `hug` |
+
+Not used: `high_five` (it differs from `right_hand_up` / `shake_hand` only by how far forward the hand is,
+which one camera measures poorly) and `face_wave`. With the default copy mode a raised left hand alone does nothing.
+
+Timing: a pose must be held for 0.8 s (`--hold`; a wave fires 0.4 s after the swinging is seen). After any
+gesture nothing fires for 8 s (`--cooldown`, and never before the bridge has answered) while the robot plays it, and the same gesture fires again only
+after you lower both hands (neutral) for 0.3 s. The preview shows the recognised pose, the hold bar, the
+cooldown and the bridge's answer: `sent`, `unconfirmed` (sent, but the robot acknowledges some gestures only
+when finished; normal) or `refused` with the reason (e.g. stale state or tilted robot).
+Only the classifier, debounce and sender are tested (synthetic landmarks + the simulator bridge); thresholds
+have not been tuned on a real webcam yet.
+
 ## How we connect
 
 Over Wi-Fi with the Unitree app's protocol (`--backend webrtc`). See the README, "Start the real robot".

@@ -1042,9 +1042,13 @@ class Sensor:
         x = img * self.gain
         y = np.where(x < 0.7, x, 0.7 + 0.3 * (1 - np.exp(-(x - 0.7) / 0.3)))  # soft shoulder: windows blow out gently
         y *= self.vig
-        lum = float(np.mean(y[::4, ::4]))
-        if lum > 1e-4:  # auto exposure, with a lag, like a real camera
+        sample = y[::4, ::4]
+        lum = float(np.mean(sample))
+        if lum > 1e-4:  # auto exposure, with a lag, like a real camera: mean-based, but keeping highlights in range
             want = self.gain * (self.target / lum) ** 0.8
+            p95 = float(np.percentile(sample.mean(-1), 95))
+            if p95 > 0.9:
+                want = min(want, self.gain * (0.9 / p95) ** 1.5)
             self.gain = float(np.clip(self.gain + adapt * (want - self.gain), *self.GAIN_RANGE))
         u8 = (np.clip(y, 0, 1) * 255).astype(np.uint8)
         im = Image.fromarray(u8).resize((self.out_w, self.out_h), Image.BILINEAR)

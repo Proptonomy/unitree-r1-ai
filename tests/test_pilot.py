@@ -1,0 +1,101 @@
+import math
+import time
+
+import pytest
+from fastapi.testclient import TestClient
+
+from r1ai.backends.sim import SimRobot
+from r1ai.bridge.app import create_app
+from r1ai.camera import SimCamera
+from r1ai.pilot import decide
+from r1ai.safety import Limits
+
+
+def look(action, **kw):
+    a = {"action": action, "goal_bearing": "ahead", "goal_distance_m": 3.0, "goal_reached": False,
+         "nearest_person_m": None, "path_ahead_clear_m": 3.0, "turn_deg": 0}
+    a.update(kw)
+    return a
+
+
+def test_rules():
+    # forward: limited by step size, by what's ahead, and by the goal distance
+    assert decide(look("forward"), 3.0, 1)[0] == {"forward_m": 0.4}
+    assert decide(look("forward", goal_distance_m=1.0), 3.0, 1)[0] == {"forward_m": 0.3}
+    assert decide(look("forward", path_ahead_clear_m=0.8), 3.0, 1)[0] is None  # not enough room
+    # a person close: no walking, but turning away is fine
+    move, why, _ = decide(look("forward", nearest_person_m=1.0), 3.0, 1)
+    assert move is None and "person" in why
+    assert decide(look("turn_left", turn_deg=200, nearest_person_m=1.0), 3.0, 1)[0] == {"turn_deg": 60.0}  # clamped
+    assert decide(look("turn_right", turn_deg=3), 3.0, 1)[0] == {"turn_deg": -10.0}
+    assert decide(look("scan"), 3.0, -1)[0] == {"turn_deg": -45.0}
+    # endings
+    assert decide(look("done"), 3.0, 1)[2] is True
+    assert decide(look("forward"), 0.0, 1)[2] is True  # budget used
+    assert decide(look("forward", goal_distance_m=0.75), 3.0, 1)[2] is True  # already there
+
+
+class ScriptedAnalyzer:
+    def __init__(self, looks, delay=0.0):
+        self.looks, self.delay, self.calls = list(looks), delay, []
+
+    def latest(self):
+        return {"busy": False, "result": None, "error": None}
+
+    def analyze(self, mode):
+        return self.latest()
+
+    def pilot_step(self, goal, history):
+        self.calls.append((goal, list(history)))
+        time.sleep(self.delay)
+        return {"analysis": self.looks.pop(0) if self.looks else look("wait"), "at": "now", "seconds": 0.0}
+
+
+@pytest.fixture
+def sim():
+    s = SimRobot()
+    yield s
+    s.close()
+
+
+def wait_done(c, timeout=20):
+    end = time.time() + timeout
+    while time.time() < end:
+        st = c.get("/api/pilot").json()
+        if not st["running"]:
+            return st
+        time.sleep(0.2)
+    raise AssertionError("pilot did not finish")
+
+
+def test_pilot_walks_to_goal_in_sim(sim, monkeypatch):
+    import r1ai.pilot as p
+
+    monkeypatch.setattr(p, "WAIT_S", 0.1)
+    an = ScriptedAnalyzer([look("turn_left", turn_deg=30), look("forward"), look("forward"), look("done", goal_reached=True)])
+    c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=an))
+    x0 = sim.x
+    assert c.post("/api/pilot", json={"goal": "the red pillar"}).status_code == 200
+    st = wait_done(c)
+    assert st["result"] == "goal reached" and st["step"] == 4
+    assert sim.heading == pytest.approx(math.radians(30), abs=math.radians(4))
+    assert math.hypot(sim.x - x0, sim.y) == pytest.approx(0.8, abs=0.1)
+    assert [e["decision"] for e in st["log"]][-1] == "goal reached"
+    assert an.calls[0][0] == "the red pillar" and an.calls[-1][1]  # the model sees what it did before
+
+
+def test_stop_cancels_the_pilot(sim):
+    an = ScriptedAnalyzer([look("forward")] * 20, delay=0.3)
+    c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=an))
+    c.post("/api/pilot", json={"goal": "the door", "max_steps": 20})
+    time.sleep(0.8)
+    assert c.post("/api/stop").status_code == 200
+    st = wait_done(c, timeout=5)
+    assert st["result"] == "stopped" and not sim.state()["moving"]
+
+
+def test_pilot_refuses_bad_requests(sim):
+    c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=ScriptedAnalyzer([])))
+    assert c.post("/api/pilot", json={"goal": "  "}).status_code == 400
+    assert c.post("/api/pilot", json={"goal": "x", "max_steps": 500}).status_code == 400
+    assert c.post("/api/pilot", content='{"goal": "x", "max_forward_m": NaN}', headers={"content-type": "application/json"}).status_code == 400

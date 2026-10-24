@@ -28,6 +28,7 @@ from ..backends.base import GESTURES, SAFE_MODE_NAMES, Backend
 from ..camera import Camera
 from ..joints import ARM_SDK_JOINTS, NEUTRAL_POSE
 from ..safety import Limits, clamp_walk, plan_move
+from ..pilot import PilotRunner
 from ..sequence import SequenceError, SequenceRunner
 from ..sequence import validate as validate_sequence
 
@@ -63,6 +64,12 @@ class NameReq(BaseModel):
 class ArmsReq(BaseModel):
     targets: Dict[str, float]
     hold_s: float = 0.0
+
+
+class PilotReq(BaseModel):
+    goal: str
+    max_steps: int = 15
+    max_forward_m: float = 3.0
 
 
 class SequenceReq(BaseModel):
@@ -223,6 +230,7 @@ def create_app(
     def stop() -> Dict[str, object]:
         stops[0] += 1  # first, so queued walks see it
         sequences.cancel()
+        pilot.cancel()
         with cmd_lock:
             code = backend.stop()
         if code != 0:
@@ -268,6 +276,8 @@ def create_app(
 
     @app.post("/api/sequence", dependencies=[Depends(auth)])
     def run_sequence(body: SequenceReq) -> Dict[str, object]:
+        if pilot.status()["running"]:
+            raise HTTPException(409, "the AI pilot is driving; stop it first")
         try:
             steps = validate_sequence(body.steps, list(getattr(backend, "gestures", GESTURES)))
             sequences.start(steps)
@@ -289,6 +299,40 @@ def create_app(
             except ValueError:
                 continue
         return out
+
+    # -- AI pilot: walk toward a goal described in words ---------------------------
+    def pilot_ready() -> bool:
+        for _ in range(8):  # state arrives ~1 Hz over Wi-Fi; allow a short gap
+            st = backend.state()
+            if st.get("connected") and st.get("mode") == "locomotion" and not fallen(st):
+                return True
+            time.sleep(0.3)
+        return False
+
+    def pilot_look(goal: str, history: List[str]) -> Dict[str, Any]:
+        if analyzer is None:
+            raise RuntimeError("no camera, so no pilot")
+        return analyzer.pilot_step(goal, history)
+
+    pilot = PilotRunner(pilot_look, seq_move, seq_stop, pilot_ready)
+
+    @app.post("/api/pilot", dependencies=[Depends(auth)])
+    def start_pilot(body: PilotReq) -> Dict[str, object]:
+        """Start walking toward a goal. Every move goes through the same caps and checks as manual driving."""
+        if analyzer is None:
+            raise HTTPException(404, "no camera, so no pilot")
+        if sequences.status()["running"]:
+            raise HTTPException(409, "a sequence is running; stop it first")
+        _finite(max_forward_m=body.max_forward_m)
+        try:
+            pilot.start(body.goal, body.max_steps, body.max_forward_m)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        return pilot.status()
+
+    @app.get("/api/pilot", dependencies=[Depends(auth)])
+    def pilot_status() -> Dict[str, object]:
+        return pilot.status()
 
     @app.post("/api/mode", dependencies=[Depends(auth)])
     def mode(req: NameReq) -> Dict[str, object]:

@@ -51,6 +51,30 @@ class SceneAnalysis(BaseModel):
     reason: str = Field(description="Why that action, in one sentence.")
 
 
+class GoalStep(BaseModel):
+    summary: str = Field(description="One sentence: what the robot sees right now.")
+    goal_visible: bool = Field(description="Whether the goal is visible in this image.")
+    goal_bearing: str = Field(description="Where the goal is: left, slightly_left, ahead, slightly_right, right, or not_visible.")
+    goal_distance_m: Optional[float] = Field(description="Rough distance to the goal in metres; null if not visible.")
+    goal_reached: bool = Field(description="True only if the robot is at the goal (within about 0.7 m and facing it).")
+    people_count: int = Field(description="People visible.")
+    nearest_person_m: Optional[float] = Field(description="Rough distance to the nearest person in metres; null if none.")
+    path_ahead_clear_m: float = Field(description="How far straight ahead looks free to walk, in metres (0 if blocked).")
+    action: str = Field(description="One of: forward, turn_left, turn_right, scan, wait, done.")
+    turn_deg: float = Field(description="For turns: how many degrees (10-90) to face the goal or a free path; 0 otherwise.")
+    reason: str = Field(description="Why this action, in one sentence.")
+
+
+PILOT_PROMPT = """Goal: {goal}
+Recent steps (oldest first): {history}
+Look at the image and choose the robot's next single action toward the goal.
+- forward: only if the goal (or the way to it) is roughly ahead and the floor ahead is free.
+- turn_left / turn_right with turn_deg: to face the goal, or to go around something in the way.
+- scan: the goal is not visible; the robot will turn to look elsewhere (avoid scanning the same way forever).
+- wait: people are in the way or too close.
+- done: the goal is reached (within about 0.7 m and facing it)."""
+
+
 def _project() -> Optional[str]:
     p = os.environ.get("R1AI_VERTEX_PROJECT") or os.environ.get("GOOGLE_CLOUD_PROJECT")
     if p:
@@ -124,42 +148,56 @@ class SceneAnalyzer:
                 self._busy = False
         return self.latest()
 
-    def _run(self, model: str, mode: str) -> Dict[str, Any]:
+    def _generate(self, model: str, width: int, prompt: str, schema, minimal_thinking: bool = False):
         if self.camera is None:
             raise RuntimeError("the bridge has no camera")
-        jpeg = self.camera.jpeg(width=1024, quality=80)
+        jpeg = self.camera.jpeg(width=width, quality=80)
         if jpeg is None:
             raise RuntimeError("no fresh camera frame")
         from google.genai import types
 
-        client = self._get_client()
+        cfg = dict(
+            system_instruction=SYSTEM,
+            response_mime_type="application/json",
+            response_schema=schema,
+            temperature=0.2,
+            max_output_tokens=2000,
+        )
+        if minimal_thinking:  # only the Flash-Lite models accept "minimal" (3.8 Flash returns 400)
+            cfg["thinking_config"] = types.ThinkingConfig(thinking_level="minimal")
         t0 = time.time()
-        response = client.models.generate_content(
+        response = self._get_client().models.generate_content(
             model=model,
-            contents=[
-                types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"),
-                "What does the robot see right now, and what should it do next?",
-            ],
-            config=types.GenerateContentConfig(
-                system_instruction=SYSTEM,
-                response_mime_type="application/json",
-                response_schema=SceneAnalysis,
-                temperature=0.2,
-                max_output_tokens=2000,
-            ),
+            contents=[types.Part.from_bytes(data=jpeg, mime_type="image/jpeg"), prompt],
+            config=types.GenerateContentConfig(**cfg),
         )
         parsed = response.parsed
         if parsed is None:
             raise RuntimeError("the model returned no usable answer: %r" % (response.text or "")[:200])
         if isinstance(parsed, dict):
-            parsed = SceneAnalysis(**parsed)
+            parsed = schema(**parsed)
         usage = response.usage_metadata
-        return {
-            "analysis": parsed.model_dump(),
+        meta = {
             "at": time.strftime("%H:%M:%S"),
             "seconds": round(time.time() - t0, 1),
             "model": model,
-            "mode": mode,
             "tokens_in": getattr(usage, "prompt_token_count", None),
             "tokens_out": getattr(usage, "candidates_token_count", None),
         }
+        return parsed, meta
+
+    def _run(self, model: str, mode: str) -> Dict[str, Any]:
+        # Auto mode: a 512 px frame and minimal thinking. Gemini scales images itself, so a smaller
+        # upload costs the same tokens but is much quicker over a phone hotspot (measured 2.5 s -> 1.5 s).
+        auto = mode == "auto"
+        parsed, meta = self._generate(
+            model, 512 if auto else 1024, "What does the robot see right now, and what should it do next?", SceneAnalysis,
+            minimal_thinking=auto and "lite" in model,
+        )
+        return dict(meta, analysis=parsed.model_dump(), mode=mode)
+
+    def pilot_step(self, goal: str, history: List[str]) -> Dict[str, Any]:
+        """One look toward a goal, with the stronger model. Not rate-limited: the pilot calls it once per step."""
+        prompt = PILOT_PROMPT.format(goal=goal, history="; ".join(history[-6:]) or "none yet")
+        parsed, meta = self._generate(MODELS["manual"], 768, prompt, GoalStep)
+        return dict(meta, analysis=parsed.model_dump(), mode="pilot")

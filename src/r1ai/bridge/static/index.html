@@ -97,6 +97,13 @@
   .ai ul { margin: 0; padding-left: 18px; }
   .ai .hazard { color: var(--danger); font-weight: 600; }
   .ai .meta { color: var(--muted); font-size: 12px; }
+  .pilot { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+  .pilot h3 { margin: 0; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  #pilotGoal { flex: 1 1 160px; min-width: 0; font: inherit; padding: 5px 8px; border-radius: 6px; border: 1px solid var(--line); background: var(--bg); color: var(--ink); }
+  #pilotStatus { font-size: 12px; color: var(--muted); margin-top: 6px; }
+  .pilotlog { margin: 6px 0 0; padding-left: 20px; max-height: 9em; overflow: auto; font-size: 12px; }
+  .pilotlog li { margin-bottom: 3px; }
+  .pilotlog .d { font-weight: 600; }
   label.check { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; cursor: pointer; }
 
   /* --- small canvases */
@@ -189,6 +196,17 @@
         <div id="aiStatus" role="status"></div>
         <div id="aiResult" class="ai"><p class="hint" style="margin:0">No analysis yet. Press Analyze now.</p></div>
         <p class="hint">Advice only: nothing here moves the robot.</p>
+        <div class="pilot">
+          <h3>AI pilot</h3>
+          <div class="row" style="margin-top:4px">
+            <input id="pilotGoal" type="text" maxlength="200" placeholder="Walk to… e.g. the glass door" aria-label="Pilot goal">
+            <button id="pilotGo" class="small">Go</button>
+            <button id="pilotStop" class="small">Stop</button>
+          </div>
+          <div id="pilotStatus" class="meta" role="status"></div>
+          <ol id="pilotLog" class="pilotlog" reversed></ol>
+          <p class="hint">This one moves the robot: one look and a small step at a time, never closer than 1.5 m to people. STOP ends it.</p>
+        </div>
       </div>
     </section>
   </div>
@@ -439,6 +457,44 @@ $("seqRun").onclick = async () => {
 };
 $("seqStop").onclick = () => { held.clear(); post("/api/stop"); setTimeout(seqPoll, 300); };
 setInterval(() => { if ($("autoAi").checked && !document.hidden) analyze("auto"); }, 5000);
+
+// --- AI pilot: walks toward a goal; every step is logged here
+function showPilot(st) {
+  const s = $("pilotStatus");
+  s.style.color = "";
+  if (st.running) s.textContent = `walking to "${st.goal}", step ${st.step}`;
+  else if (st.result) { s.textContent = `"${st.goal}": ${st.result}`; if (st.result !== "goal reached") s.style.color = css("--danger"); }
+  else s.textContent = "";
+  const ol = $("pilotLog");
+  ol.replaceChildren();
+  for (const e of [...(st.log || [])].reverse().slice(0, 12)) {
+    const li = document.createElement("li");
+    li.value = e.step;
+    if (e.error) { li.append(el("span", e.error, "hazard")); }
+    else {
+      li.append(el("span", e.decision, "d"));
+      li.append(document.createTextNode(` · ${e.summary || ""}` + (e.goal ? ` (goal: ${e.goal})` : "")));
+    }
+    ol.append(li);
+  }
+}
+async function pilotPoll() {
+  try {
+    const st = await (await fetch(q("/api/pilot"), { signal: AbortSignal.timeout(3000) })).json();
+    showPilot(st);
+    if (st.running) setTimeout(pilotPoll, 700);
+  } catch (e) { setTimeout(pilotPoll, 1500); }
+}
+$("pilotGo").onclick = async () => {
+  const goal = $("pilotGoal").value.trim();
+  if (!goal) { $("pilotStatus").textContent = "type a goal first"; return; }
+  const d = await post("/api/pilot", { goal });
+  if (d && d.running) pilotPoll();
+  else if (d && d.detail) { $("pilotStatus").textContent = d.detail; $("pilotStatus").style.color = css("--danger"); }
+};
+$("pilotGoal").addEventListener("keydown", (e) => { if (e.key === "Enter") $("pilotGo").click(); });
+$("pilotStop").onclick = () => { held.clear(); post("/api/stop"); setTimeout(pilotPoll, 300); };
+fetch(q("/api/pilot")).then((r) => r.ok ? r.json() : null).then((st) => { if (st) { showPilot(st); if (st.running) pilotPoll(); } });
 fetch(q("/api/analysis")).then((r) => r.ok ? r.json() : null).then((d) => { if (d) { $("aiPanel").hidden = false; showAnalysis(d); } });
 
 // --- drawing

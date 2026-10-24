@@ -9,15 +9,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - python: "3.8"    # what the robot's Jetson may run (bridge only; MCP test skips)
-            extras: "dev"
-          - python: "3.12"
-            extras: "dev,mcp"
+        python: ["3.11", "3.12"]   # 3.11 is the floor (requires-python)
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
         with:
           python-version: ${{ matrix.python }}
-      - run: uv venv && uv pip install -e ".[${{ matrix.extras }}]"
+      # The exact versions in uv.lock (what Dependabot checks). The robot extras (webrtc, mimic, ai)
+      # need system libraries; their tests use stubs.
+      - run: uv sync --locked --extra dev --extra mcp
       - run: uv run --no-sync pytest -q

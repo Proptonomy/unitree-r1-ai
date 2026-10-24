@@ -10,8 +10,6 @@ import time
 import pytest
 
 pytest.importorskip("mcp")
-if sys.version_info < (3, 10):
-    pytest.skip("MCP server needs Python 3.10+", allow_module_level=True)
 
 import anyio
 import uvicorn

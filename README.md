@@ -91,6 +91,18 @@ Click an object (or anything: the click outlines it with MediaPipe's interactive
   space, Escape, any drive key, the pilot or a sequence starting, a hidden tab or the window losing focus.
   Thresholds: `bridge/static/vision-follow.js`.
 
+**Skeletons** (**K**): stick figures on the two biggest people in view (MediaPipe Pose lite on a crop around each
+person box; detection then runs at about 7 frames a second). **Wave back** (the hand button, off after every reload):
+when someone in view waves at the robot, it plays its `wave` gesture, then waits 10 s. It reads a wave with the same
+rule as `r1ai poses` (docs/robot.md) and never waves while the AI pilot, a sequence or Follow is running or a drive key
+is held. Gestures only, never walking.
+
+**Me**: your laptop webcam in a small picture-in-picture, with your skeleton, doing what `r1ai poses` does (hands up,
+right hand up, wave, shake hand, clap, hug; held 0.8 s, then 8 s cooldown; lower your hands before the same gesture
+fires again). The camera starts only when you press Me, and **Dry run** (on by default) shows what it would send
+without sending. The rules are a JS port of `src/r1ai/mimic/poses.py` (`bridge/static/vision-poses.js`), tested
+against the Python classifier's own answers (`tests/js/pose-fixtures.json`).
+
 At events with bad internet, cache the library and models once (about 40 MB); the bridge serves them at `/vendor/`,
 otherwise the viewer loads them from jsDelivr and Google's model bucket: `scripts/fetch_web_models.sh`
 (into `~/.cache/r1ai/web`, or `R1AI_WEB_CACHE`).

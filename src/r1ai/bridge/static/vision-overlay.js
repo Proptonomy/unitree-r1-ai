@@ -5,7 +5,8 @@
 // Nothing here moves the robot unless the person presses an action in the popup (Look at, Walk to, Follow).
 const { css, $, post, q, headers, held, stopAll } = window.r1;
 await import("/static/vision-follow.js");  // pure helpers (bearing, matching, Follow decision): window.R1Follow
-const F = window.R1Follow;
+await import("/static/vision-poses.js");   // poses -> gestures, ported from poses.py: window.R1Poses
+const F = window.R1Follow, PZ = window.R1Poses;
 const TASKS_VISION = "0.10.35";  // keep in step with scripts/fetch_web_models.sh
 const GCS = "https://storage.googleapis.com/mediapipe-models";
 const SOURCES = {
@@ -14,6 +15,7 @@ const SOURCES = {
     lite2: [location.origin + "/vendor/models/efficientdet_lite2.tflite", GCS + "/object_detector/efficientdet_lite2/float16/1/efficientdet_lite2.tflite"],
     lite0: [location.origin + "/vendor/models/efficientdet_lite0.tflite", GCS + "/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite"],
     seg: [location.origin + "/vendor/models/magic_touch.tflite", GCS + "/interactive_segmenter/magic_touch/float32/1/magic_touch.tflite"],
+    pose: [location.origin + "/vendor/models/pose_landmarker_lite.task", GCS + "/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task"],
   },
   detectWidth: 480,       // each pass goes to the detector at this width (the model resamples to 448 anyway)
   crop: { x: 0.25, y: 0.1, w: 0.5, h: 0.75 },  // the centre pass: ±36° around straight ahead, from above head height to ~1 m ahead on the floor
@@ -53,7 +55,16 @@ toggle.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width
 // the shortcut lives in the title: a <kbd>O</kbd> badge read as a zero object count
 const statPill = document.createElement("span");
 statPill.id = "objStat"; statPill.className = "pill"; statPill.hidden = true;
-$("overlayTools").append(statPill, toggle);
+const skelToggle = document.createElement("button");
+skelToggle.id = "skelToggle"; skelToggle.className = "tool"; skelToggle.title = "Show skeletons on the people in view (K)";
+skelToggle.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="4.5" r="2"/><path d="M12 7v7M7 10l5-2 5 2M9 21l3-7 3 7"/></svg><kbd>K</kbd>';
+skelToggle.setAttribute("aria-label", "Skeletons (K)");
+const waveToggle = document.createElement("button");
+waveToggle.id = "waveToggle"; waveToggle.className = "tool";
+waveToggle.title = "Wave back: when someone in view waves at the robot, it plays its wave gesture (then waits 10 s). Gestures only, never walking. Off after a reload.";
+waveToggle.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><path d="M7 11V6a1.5 1.5 0 0 1 3 0v4M10 10V4.5a1.5 1.5 0 0 1 3 0V10M13 10V5.5a1.5 1.5 0 0 1 3 0V12M16 9.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-12 4l-3-4.5a1.5 1.5 0 0 1 2.5-1.6L7 13"/></svg>';
+waveToggle.setAttribute("aria-label", "Wave back");  // icon only: the status bar is full; the title explains it
+$("overlayTools").append(statPill, waveToggle, skelToggle, toggle);
 
 const stats = { fps: 0, ms: 0, delegate: null, model: null, from: null, skipped: [], error: null, frames: 0 };
 let objectsOn = true;
@@ -123,6 +134,7 @@ function draw() {
   // the status bar floats over the top of the video on a wide screen: keep labels below it
   const minY = Math.max(0, $("topbar").getBoundingClientRect().bottom - overlay.getBoundingClientRect().top);
   if (sel && sel.maskCanvas) g.drawImage(sel.maskCanvas, 0, 0, r.w, r.h);
+  if (skeletonsOn) drawSkeletons(g, r);  // under the boxes
   const target = follow ? follow.st.box : null, ok = css("--ok") || "#34c759";
   for (const d of dets) {
     if (!shown(d)) continue;
@@ -169,6 +181,7 @@ function onWorker(ev) {
     busy = false;
     if (!objectsOn) return;
     dets = withHeld(dedupe(m.dets.filter(shown)), m.t); detAt = m.t; stats.frames++;
+    onPoses(m.poses, m.t);
     if (m.sig !== lastSig) { lastSig = m.sig; frameAt = m.t; }
     msHist.push(m.ms); if (msHist.length > 30) msHist.shift();
     fpsCount++;
@@ -209,7 +222,7 @@ async function pump() {
   busy = true; busySince = lastSent = now;
   try {
     const bitmap = await grab(GRAB_W);
-    worker.postMessage({ type: "detect", bitmap, t: now }, [bitmap]);
+    worker.postMessage({ type: "detect", bitmap, t: now, pose: skeletonsOn || waveBackOn }, [bitmap]);
   } catch (e) { busy = false; }
 }
 setInterval(pump, 250);  // restarts the loop after a pause (hidden tab, camera reconnect); results chain the rest
@@ -236,7 +249,7 @@ function setObjects(on) {
   try { localStorage.setItem(OBJ_KEY, on ? "on" : "off"); } catch (e) {}
   toggle.setAttribute("aria-pressed", String(on));
   document.body.classList.toggle("objects-on", on);
-  if (!on) { dets = []; $("objCount").textContent = ""; endFollow("objects switched off"); closePop(); setStat("objects off"); dispatchEvent(new CustomEvent("r1:objectsoff")); }
+  if (!on) { dets = []; people = []; $("objCount").textContent = ""; endFollow("objects switched off"); closePop(); setStat("objects off"); dispatchEvent(new CustomEvent("r1:objectsoff")); }
   else { startWorker(); if (ready) setStat(`objects ${stats.delegate}`); pump(); }
   draw();
 }
@@ -510,4 +523,118 @@ addEventListener("keydown", (e) => {
   else if (DRIVE_KEYS.has(e.key.toLowerCase())) endFollow("manual driving");
 }, true);
 
+// --- skeletons (K) and Wave back. Poses come with the detections for the two biggest people (vision-worker.js);
+// each person is tracked by box overlap and has its own PoseClassifier (vision-poses.js, the rules of r1ai poses).
+const SKEL_KEY = "r1ai.viewer.skeletons";
+const BONES = [[11, 12], [11, 13], [13, 15], [12, 14], [14, 16], [11, 23], [12, 24], [23, 24], [23, 25], [25, 27], [24, 26], [26, 28], [0, 11], [0, 12]];
+const WAVE_BACK_COOLDOWN_S = 10;
+let skeletonsOn = false, waveBackOn = false, lastWaveBack = -1e9, waveBusy = false;
+try { skeletonsOn = localStorage.getItem(SKEL_KEY) === "on"; } catch (e) {}
+let people = [];  // tracks: {box, clf, trig, t, lm, label}
+function onPoses(poses, t) {
+  if (!poses || poses.error) { if (poses && poses.error) setStat("skeletons: " + poses.error.slice(0, 40), true); return; }
+  const now = t / 1000;
+  for (const p of poses) {
+    let tr = people.find((k) => F.iou(k.box, p.box) > 0.3);
+    if (!tr) {  // at the robot camera's 10-15 fps a 2 Hz wave has 3-4 frames per swing: no 3-frame smoothing
+      tr = { clf: new PZ.PoseClassifier({ smooth: 1 }), trig: new PZ.GestureTrigger({ allowed: ["wave"], cooldownS: WAVE_BACK_COOLDOWN_S }) };
+      people.push(tr);
+    }
+    const lm = [], vis = [];
+    for (let i = 0; i < 33; i++) { lm.push([p.world[3 * i], p.world[3 * i + 1], p.world[3 * i + 2]]); vis.push(p.lm[3 * i + 2]); }
+    Object.assign(tr, { box: p.box, t: now, lm: p.lm, world: lm, vis });
+    tr.label = tr.clf.update(lm, vis, now);
+    if (waveBackOn && tr.trig.update(tr.label, now) === "wave") waveBack(tr);
+  }
+  people = people.filter((k) => now - k.t < 1.5);  // gone for 1.5 s: forget them (and their wave history)
+}
+function drawSkeletons(g, r) {
+  const ok = css("--ok") || "#34c759", acc = css("--accent") || "#64d2ff";
+  for (const k of people) {
+    if (!k.lm || detAt / 1000 - k.t > 0.4) continue;
+    const L = k.lm, P = (i) => [L[3 * i] * r.w, L[3 * i + 1] * r.h], seen = (i) => L[3 * i + 2] >= 0.5;
+    const col = k.label === "wave" ? ok : acc;
+    g.lineCap = "round";
+    for (const [a, b] of BONES) {
+      if (!seen(a) || !seen(b)) continue;
+      const [x0, y0] = P(a), [x1, y1] = P(b);
+      g.lineWidth = 5; g.strokeStyle = "rgba(0,0,0,0.45)"; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+      g.lineWidth = 2.5; g.strokeStyle = col; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    }
+    for (const i of [0, 11, 12, 13, 14, 15, 16, 23, 24]) {
+      if (!seen(i)) continue;
+      const [x, y] = P(i);
+      g.fillStyle = col; g.beginPath(); g.arc(x, y, i === 0 ? 4 : 3, 0, 7); g.fill();
+    }
+    if (k.label === "wave") {  // the only pose that matters on the robot's camera
+      const [x, y] = P(0);
+      boxLabel(g, x - 20, y - 14, "waving", "#111", col, 0);
+    }
+  }
+}
+function setSkeletons(on) {
+  skeletonsOn = on;
+  try { localStorage.setItem(SKEL_KEY, on ? "on" : "off"); } catch (e) {}
+  skelToggle.setAttribute("aria-pressed", String(on));
+  if (on && !objectsOn) setObjects(true);  // poses come with the detections
+  draw();
+}
+function setWaveBack(on) {
+  waveBackOn = on;
+  waveToggle.setAttribute("aria-pressed", String(on));
+  if (on && !objectsOn) setObjects(true);
+  for (const k of people) k.trig = new PZ.GestureTrigger({ allowed: ["wave"], cooldownS: WAVE_BACK_COOLDOWN_S });  // no stale waves
+  toast(on ? "Wave back on: the robot waves when someone in view waves at it." : "Wave back off.");
+}
+skelToggle.onclick = () => setSkeletons(!skeletonsOn);
+waveToggle.onclick = () => setWaveBack(!waveBackOn);
+addEventListener("r1:objectsoff", () => { people = []; if (waveBackOn) setWaveBack(false); });
+addEventListener("keydown", (e) => {
+  if (e.key !== "k" && e.key !== "K") return;
+  const t = e.target;
+  if (t && t.closest && (t.closest("textarea, select, [contenteditable]") || (t.tagName === "INPUT" && !["checkbox", "radio", "button", "submit", "reset", "range"].includes(t.type)))) return;
+  if (e.metaKey || e.ctrlKey || e.altKey || e.repeat) return;
+  setSkeletons(!skeletonsOn);
+});
+
+// Wave back: only the wave gesture, never while something else drives the robot, then WAVE_BACK_COOLDOWN_S
+async function waveBack(tr) {
+  const now = performance.now() / 1000;
+  if (waveBusy || now - lastWaveBack < WAVE_BACK_COOLDOWN_S) return;
+  const why = await busyElsewhere();
+  if (why) { toast(`Someone waved; not waving back: ${why}.`); return; }
+  waveBusy = true; lastWaveBack = now;
+  toast("Someone waved: waving back.", "ok");
+  try {
+    const d = await post("/api/gesture", { name: "wave" });
+    if (d && d.detail) toast("Wave back refused: " + d.detail, "bad");
+  } finally { waveBusy = false; lastWaveBack = performance.now() / 1000; }  // the cooldown counts from the answer
+}
+async function busyElsewhere() {
+  if (follow) return "Follow is running";
+  if (held.size) return "someone is driving";
+  try {
+    const [pl, sq] = await Promise.all([q("/api/pilot"), q("/api/sequence")].map((u) => fetch(u, { signal: AbortSignal.timeout(2000) }).then((r) => r.json())));
+    if (pl.running) return "the AI pilot is driving";
+    if (sq.running) return "a sequence is running";
+  } catch (e) { return "the bridge is not answering"; }
+  return "";
+}
+
+// a short message under the status bar (in #popupLayer)
+const toastEl = document.createElement("div");
+toastEl.id = "objToast"; toastEl.className = "glass"; toastEl.hidden = true; toastEl.setAttribute("role", "status");
+$("popupLayer").append(toastEl);
+let toastTimer = 0;
+function toast(text, cls) {
+  toastEl.textContent = text; toastEl.className = "glass" + (cls ? " " + cls : ""); toastEl.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => { toastEl.hidden = true; }, 4000);
+}
+
+skelToggle.setAttribute("aria-pressed", String(skeletonsOn));
+waveToggle.setAttribute("aria-pressed", "false");
+window.r1vision.sources = SOURCES;
+const { setupMe } = await import("/static/vision-me.js");
+setupMe({ $, css, post, q, headers, PZ, BONES, busyElsewhere, toast });
+window.r1vision.people = (full) => people.map((k) => Object.assign({ box: k.box, label: k.label, t: k.t }, full ? { world: k.world, vis: k.vis, lm: k.lm } : {}));
 setObjects(objectsOn);

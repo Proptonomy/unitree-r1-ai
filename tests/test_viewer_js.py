@@ -34,3 +34,16 @@ def test_js_unit_tests():
     files = [str(p) for p in sorted((ROOT / "tests" / "js").glob("*.test.js"))]
     r = subprocess.run([node, "--test", *files], capture_output=True, text=True, timeout=60)
     assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
+
+
+def test_pose_fixtures_match_poses_py():
+    """The JS pose port is tested against tests/js/pose-fixtures.json; it must still be what poses.py answers."""
+    import importlib.util
+    import json
+
+    spec = importlib.util.spec_from_file_location("make_pose_fixtures", ROOT / "tests" / "js" / "make_pose_fixtures.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    fresh = json.loads(json.dumps(mod.build(), separators=(",", ":")))
+    committed = json.loads((ROOT / "tests" / "js" / "pose-fixtures.json").read_text())
+    assert fresh == committed, "poses.py changed: run tests/js/make_pose_fixtures.py and update vision-poses.js to match"

@@ -29,4 +29,5 @@ get "$NPM/wasm/vision_wasm_module_internal.wasm" "tasks-vision/$TASKS_VISION/was
 get "$MODELS/object_detector/efficientdet_lite2/float16/1/efficientdet_lite2.tflite" "models/efficientdet_lite2.tflite"
 get "$MODELS/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite" "models/efficientdet_lite0.tflite"
 get "$MODELS/interactive_segmenter/magic_touch/float32/1/magic_touch.tflite" "models/magic_touch.tflite"
+get "$MODELS/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task" "models/pose_landmarker_lite.task"
 echo "cached in $DEST; the bridge serves it at /vendor/"

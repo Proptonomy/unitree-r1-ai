@@ -65,6 +65,8 @@ The **physical remote keeps working** either way. It's a separate radio to the r
    uv run unitree-fetch-aes-key --email <your Unitree account email> --device-type R1
    ```
    Keep the 32-character key out of the repo, e.g. in your shell profile: `export UNITREE_AES_128_KEY=<key>`.
+
+   **Known blocker (checked 2026-10-24):** Unitree's cloud login answers this tool with a bot-protection page (HTTP 567), so the fetch fails for everyone at the moment ([unitree_webrtc_connect#65](https://github.com/legion1581/unitree_webrtc_connect/issues/65)). Until that's fixed, ask your reseller or Unitree support for the robot's WebRTC AES key (it's per robot; quote the serial number), or pass `--token <access token>` if you have one from the app.
 4. **Start the bridge** and open <http://127.0.0.1:8765>:
    ```bash
    uv run r1ai bridge --backend webrtc --robot-ip <robot IP>

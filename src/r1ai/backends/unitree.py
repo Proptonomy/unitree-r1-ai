@@ -84,14 +84,25 @@ class UnitreeR1(Backend):
     def stop(self) -> int:
         return int(self._rpc(self._loco.SetVelocity, 0.0, 0.0, 0.0, 0.5) or 0)
 
+    # arm task ids behind LocoClient.WaveHand / ShakeHand (r1_loco_client.py)
+    _TASK_WAVE, _TASK_WAVE_TURN, _TASK_HAND_OUT, _TASK_HAND_BACK = 0, 1, 2, 3
+    SHAKE_HOLD_S = 3.0  # Unitree's example holds the hand out 3 s before the second call
+
     def gesture(self, name: str) -> int:
         if name not in GESTURES:
             raise ValueError("unknown gesture %r" % name)
+        # SetTaskId directly: WaveHand/ShakeHand drop the result code
         if name == "wave":
-            return int(self._rpc(self._loco.WaveHand, False) or 0)
+            return int(self._rpc(self._loco.SetTaskId, self._TASK_WAVE) or 0)
         if name == "wave_and_turn":
-            return int(self._rpc(self._loco.WaveHand, True) or 0)
-        return int(self._rpc(self._loco.ShakeHand) or 0)
+            return int(self._rpc(self._loco.SetTaskId, self._TASK_WAVE_TURN) or 0)
+        # A handshake is two calls: hold the hand out, then take it back.
+        code = int(self._rpc(self._loco.SetTaskId, self._TASK_HAND_OUT) or 0)
+        if code == 0:
+            t = threading.Timer(self.SHAKE_HOLD_S, lambda: self._rpc(self._loco.SetTaskId, self._TASK_HAND_BACK))
+            t.daemon = True
+            t.start()
+        return code
 
     def set_mode(self, name: str) -> int:
         if name == "zero_torque":
@@ -133,9 +144,11 @@ class UnitreeR1(Backend):
     # -- arm_sdk ---------------------------------------------------------------
     def read_arm_q(self) -> Dict[str, float]:
         with self._lock:
-            ls = self._low_state
+            ls, age = self._low_state, time.monotonic() - self._last_state_t
         if ls is None:
             raise RuntimeError("no rt/lowstate received yet; is the robot on and the interface right?")
+        if age > 0.5:
+            raise RuntimeError("rt/lowstate is %.1f s old; not taking arm control on stale joint positions" % age)
         return {n: float(ls.motor_state[IDL_INDEX[n]].q) for n in ARM_SDK_JOINTS}
 
     def write_arm_cmd(self, q: Dict[str, float], weight: float) -> None:

@@ -13,13 +13,13 @@ dependencies = [
     "numpy>=1.21",
     "pillow>=9",
     "fastapi>=0.95",
-    "uvicorn>=0.20",
+    "uvicorn>=0.24",
     "httpx>=0.24",
 ]
 
 [project.optional-dependencies]
 camera = ["opencv-python-headless>=4.5"]
-mcp = ["mcp>=1.2; python_version >= '3.10'"]
+mcp = ["mcp>=1.10; python_version >= '3.10'"]
 mimic = ["mediapipe>=0.10.14; python_version >= '3.9'", "opencv-python>=4.8"]
 dev = ["pytest>=7"]
 

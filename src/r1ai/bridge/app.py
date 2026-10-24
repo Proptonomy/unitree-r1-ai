@@ -11,6 +11,7 @@ import asyncio
 import contextlib
 import hmac
 import math
+import threading
 import time
 from pathlib import Path
 from typing import Dict, Optional
@@ -28,7 +29,14 @@ from ..joints import ARM_SDK_JOINTS, NEUTRAL_POSE
 from ..safety import Limits, clamp_walk, plan_move
 
 STATIC = Path(__file__).parent / "static"
-MAX_HOLD_S = 30.0  # longest a single arm/head request may keep the arms before the watchdog applies
+STALE_WALK_S = 0.5  # a walk request that waited longer than this (behind a slow call) is dropped
+
+
+def _finite(**values: float) -> None:
+    """JSON allows NaN and Infinity; no robot command should."""
+    bad = [k for k, v in values.items() if not math.isfinite(v)]
+    if bad:
+        raise HTTPException(400, "not finite numbers: %s" % ", ".join(bad))
 
 
 class WalkReq(BaseModel):
@@ -72,9 +80,12 @@ def create_app(
     if start_threads:
         arms.start()
 
+    shutting_down = threading.Event()
+
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
         yield
+        shutting_down.set()
         try:
             backend.stop()
         finally:
@@ -98,12 +109,30 @@ def create_app(
         rpy = st.get("rpy") or [0.0, 0.0, 0.0]
         return abs(rpy[0]) > limits.max_tilt or abs(rpy[1]) > limits.max_tilt  # type: ignore[index]
 
-    def do_walk(vx: float, vy: float, wz: float, duration: float) -> Dict[str, object]:
-        st = backend.state()
+    def check_can_move(st: Dict[str, object], what: str) -> None:
+        if not st.get("connected", False):
+            raise HTTPException(409, "no fresh robot state (rt/lowstate); refusing to %s" % what)
         if fallen(st):
-            raise HTTPException(409, "robot looks tipped over (rpy=%s); refusing to walk" % st.get("rpy"))
+            raise HTTPException(409, "robot looks tipped over (rpy=%s); refusing to %s" % (st.get("rpy"), what))
+
+    # STOP must win over walk commands that were already queued when it arrived.
+    # Every walk notes the stop counter on arrival and is dropped if a stop came
+    # in since; motion commands run one at a time under cmd_lock.
+    cmd_lock = threading.Lock()
+    stops = [0]
+
+    def do_walk(vx: float, vy: float, wz: float, duration: float) -> Dict[str, object]:
+        arrived, stop_seen = time.monotonic(), stops[0]
+        _finite(vx=vx, vy=vy, wz=wz, duration=duration)
         (vx, vy, wz, duration), clipped = clamp_walk(limits, vx, vy, wz, duration)
-        code = backend.walk(vx, vy, wz, duration)
+        with cmd_lock:
+            if stops[0] != stop_seen:
+                raise HTTPException(409, "dropped: a stop arrived while this walk was waiting")
+            if time.monotonic() - arrived > STALE_WALK_S:
+                raise HTTPException(409, "dropped: waited too long behind another command")
+            st = backend.state()
+            check_can_move(st, "walk")
+            code = backend.walk(vx, vy, wz, duration)
         cmd = {"vx": vx, "vy": vy, "wz": wz, "duration": duration, "clipped": clipped, "code": code, "t": time.time()}
         last_walk.clear()
         last_walk.update(cmd)
@@ -141,13 +170,13 @@ def create_app(
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     @app.get("/api/stream.mjpg", dependencies=[Depends(auth)])
-    async def stream(fps: float = 10.0, width: Optional[int] = None) -> StreamingResponse:
+    async def stream(request: Request, fps: float = 10.0, width: Optional[int] = None) -> StreamingResponse:
         if camera is None:
             raise HTTPException(404, "bridge started without a camera")
         period = 1.0 / max(1.0, min(fps, 30.0))
 
         async def gen():
-            while True:
+            while not shutting_down.is_set() and not await request.is_disconnected():
                 data = await run_in_threadpool(camera.jpeg, width, 70)
                 if data is not None:
                     yield b"--frame\r\nContent-Type: image/jpeg\r\nContent-Length: %d\r\n\r\n" % len(data) + data + b"\r\n"
@@ -161,6 +190,7 @@ def create_app(
 
     @app.post("/api/move", dependencies=[Depends(auth)])
     def move(req: MoveReq) -> Dict[str, object]:
+        _finite(forward_m=req.forward_m, left_m=req.left_m, turn_deg=req.turn_deg)
         vx, vy, wz, duration, shortened = plan_move(limits, req.forward_m, req.left_m, math.radians(req.turn_deg))
         if duration == 0.0:
             return {"duration": 0.0, "shortened": False}
@@ -175,7 +205,12 @@ def create_app(
 
     @app.post("/api/stop", dependencies=[Depends(auth)])
     def stop() -> Dict[str, object]:
-        return {"code": backend.stop()}
+        stops[0] += 1  # first, so queued walks see it
+        with cmd_lock:
+            code = backend.stop()
+        if code != 0:
+            raise HTTPException(502, "robot did not confirm the stop (code %s); use the remote / e-stop" % code)
+        return {"code": code}
 
     @app.post("/api/gesture", dependencies=[Depends(auth)])
     def gesture(req: NameReq) -> Dict[str, object]:
@@ -183,7 +218,12 @@ def create_app(
             raise HTTPException(400, "gesture must be one of %s" % GESTURES)
         if arms.status()["active"]:
             raise HTTPException(409, "arms are being streamed (mimic/head); release them first")
-        return {"code": backend.gesture(req.name)}
+        with cmd_lock:
+            check_can_move(backend.state(), "gesture")
+            code = backend.gesture(req.name)
+        if code != 0:
+            raise HTTPException(409, "robot refused the gesture (code %s)" % code)
+        return {"code": code}
 
     @app.post("/api/mode", dependencies=[Depends(auth)])
     def mode(req: NameReq) -> Dict[str, object]:
@@ -191,7 +231,11 @@ def create_app(
             raise HTTPException(403, "mode changes are disabled; start the bridge with --allow-modes")
         if req.name not in SAFE_MODE_NAMES:
             raise HTTPException(400, "mode must be one of %s" % SAFE_MODE_NAMES)
-        return {"code": backend.set_mode(req.name)}
+        with cmd_lock:
+            code = backend.set_mode(req.name)
+        if code != 0:
+            raise HTTPException(409, "robot refused the mode change (code %s)" % code)
+        return {"code": code}
 
     @app.post("/api/arms", dependencies=[Depends(auth)])
     def set_arms(req: ArmsReq) -> Dict[str, object]:
@@ -199,7 +243,9 @@ def create_app(
         if unknown:
             raise HTTPException(400, "unknown joints %s; allowed: %s" % (unknown, ARM_SDK_JOINTS))
         try:
-            applied = arms.set_targets(req.targets, max(0.0, min(req.hold_s, MAX_HOLD_S)))
+            applied = arms.set_targets(req.targets, req.hold_s)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         except RuntimeError as e:
             raise HTTPException(503, str(e))
         return {"applied": applied, "status": arms.status()}
@@ -212,9 +258,9 @@ def create_app(
     @app.post("/api/head", dependencies=[Depends(auth)])
     def head(req: HeadReq) -> Dict[str, object]:
         try:
-            applied = arms.set_targets(
-                {"head_yaw": math.radians(req.yaw_deg), "head_pitch": math.radians(req.pitch_deg)}, max(0.0, min(req.hold_s, MAX_HOLD_S))
-            )
+            applied = arms.set_targets({"head_yaw": math.radians(req.yaw_deg), "head_pitch": math.radians(req.pitch_deg)}, req.hold_s)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
         except RuntimeError as e:
             raise HTTPException(503, str(e))
         return {"applied": {k: round(math.degrees(v), 1) for k, v in applied.items()}}

@@ -9,6 +9,7 @@ Sources (all BSD-3-Clause, Unitree Robotics):
 
 from __future__ import annotations
 
+import math
 from typing import Dict, List, Tuple
 
 # Slot in LowCmd_.motor_cmd / LowState_.motor_state (unitree_hg IDL).
@@ -117,5 +118,8 @@ NEUTRAL_POSE: Dict[str, float] = {
 
 
 def clamp_joint(name: str, q: float, soft: bool = True) -> float:
+    # NaN would slip through min/max (every comparison is False) and later drive the joint into its stop
+    if not math.isfinite(q):
+        raise ValueError("joint target for %s is not a finite number: %r" % (name, q))
     lo, hi = (SOFT_LIMITS if soft else LIMITS)[name]
     return min(max(q, lo), hi)

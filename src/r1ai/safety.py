@@ -6,6 +6,7 @@ bridge clamps it here.
 
 from __future__ import annotations
 
+import math
 from dataclasses import asdict, dataclass
 from typing import Dict, Tuple
 
@@ -27,6 +28,8 @@ class Limits:
 
 
 def _clip(v: float, m: float) -> float:
+    if not math.isfinite(v):
+        return 0.0  # NaN/inf must never become "full speed"
     return max(-m, min(m, v))
 
 
@@ -36,7 +39,7 @@ def clamp_walk(limits: Limits, vx: float, vy: float, wz: float, duration: float)
         _clip(vx, limits.max_vx),
         _clip(vy, limits.max_vy),
         _clip(wz, limits.max_wz),
-        max(0.0, min(duration, limits.max_duration)),
+        max(0.0, min(duration, limits.max_duration)) if math.isfinite(duration) else 0.0,
     )
     return out, out != (vx, vy, wz, duration)
 
@@ -48,6 +51,8 @@ def plan_move(limits: Limits, forward_m: float, left_m: float, turn_rad: float) 
     capped at max_duration, so a big request moves only part of the way.
     Returns the command and whether it was shortened.
     """
+    if not all(math.isfinite(v) for v in (forward_m, left_m, turn_rad)):
+        return 0.0, 0.0, 0.0, 0.0, False
     t = max(abs(forward_m) / limits.max_vx, abs(left_m) / limits.max_vy, abs(turn_rad) / limits.max_wz, 0.0)
     if t <= 1e-6:
         return 0.0, 0.0, 0.0, 0.0, False

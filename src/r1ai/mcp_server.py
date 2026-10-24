@@ -139,15 +139,28 @@ def look_direction(yaw_deg: float = 0.0, pitch_deg: float = 0.0) -> List[Any]:
     The head returns to the robot's control a few seconds later.
     """
     res = _call("POST", "/api/head", json={"yaw_deg": yaw_deg, "pitch_deg": pitch_deg, "hold_s": 3.0})
-    applied = res["applied"]
-    time.sleep(0.4 + max(abs(math.radians(applied.get("head_yaw", 0.0))), abs(math.radians(applied.get("head_pitch", 0.0)))) / 1.5)
-    return ["head at yaw %.0f deg, pitch %.0f deg" % (applied.get("head_yaw", 0.0), applied.get("head_pitch", 0.0)), _frame(640)]
+    want = res["applied"]
+    # wait until the head is actually there (control ramps in over ~1 s, then moves at a capped speed)
+    yaw = pitch = float("nan")
+    end = time.time() + 4.0
+    while time.time() < end:
+        joints = _call("GET", "/api/state")["robot"].get("joints") or {}
+        yaw, pitch = math.degrees(joints.get("head_yaw", 0.0)), math.degrees(joints.get("head_pitch", 0.0))
+        if abs(yaw - want.get("head_yaw", 0.0)) < 2.0 and abs(pitch - want.get("head_pitch", 0.0)) < 2.0:
+            break
+        time.sleep(0.1)
+    time.sleep(0.15)  # let the camera catch up
+    note = "" if abs(yaw - want.get("head_yaw", 0.0)) < 2.0 else " (did not fully reach yaw %.0f)" % want.get("head_yaw", 0.0)
+    return ["head at yaw %.0f deg, pitch %.0f deg%s" % (yaw, pitch, note), _frame(640)]
 
 
 @mcp.tool()
 def stop() -> str:
     """Stop walking immediately."""
-    _call("POST", "/api/stop")
+    try:
+        _call("POST", "/api/stop")
+    except RuntimeError as e:
+        return "STOP NOT CONFIRMED: %s. Tell the user to use the remote / emergency stop." % e
     return "stopped"
 
 

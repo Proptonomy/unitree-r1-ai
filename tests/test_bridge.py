@@ -107,3 +107,67 @@ def test_head_turn_changes_view(sim):
     q = c.get("/api/state").json()["robot"]["joints"]
     assert q["head_yaw"] == pytest.approx(math.radians(40), abs=0.05)
     assert c.get("/api/frame.jpg").content != before
+
+
+# --- regressions from the independent review -----------------------------------
+
+def test_nan_and_inf_are_rejected(sim):
+    c = client(sim)
+
+    def raw(path, body):  # JSON with NaN/Infinity literals, which Python's json (and so the bridge) accepts
+        return c.post(path, content=body, headers={"content-type": "application/json"}).status_code
+
+    assert raw("/api/arms", '{"targets": {"left_elbow": NaN}}') == 400
+    assert raw("/api/arms", '{"targets": {"left_elbow": 1.0}, "hold_s": NaN}') == 400
+    assert raw("/api/head", '{"yaw_deg": NaN}') == 400
+    assert raw("/api/walk", '{"vx": Infinity}') == 400
+    assert raw("/api/move", '{"forward_m": NaN}') == 400
+    assert not c.get("/api/state").json()["arms"]["active"]
+
+
+def test_stop_wins_over_queued_walks(sim, monkeypatch):
+    import threading
+
+    log = []
+    real_walk = sim.walk
+
+    def slow_walk(*a):
+        time.sleep(0.3)  # a slow robot RPC
+        log.append(("walk", time.monotonic()))
+        return real_walk(*a)
+
+    real_stop = sim.stop
+
+    def logged_stop():
+        log.append(("stop", time.monotonic()))
+        return real_stop()
+
+    monkeypatch.setattr(sim, "walk", slow_walk)
+    monkeypatch.setattr(sim, "stop", logged_stop)
+    c = client(sim)
+    threads = [threading.Thread(target=c.post, args=("/api/walk",), kwargs={"json": {"vx": 0.2, "duration": 0.4}}) for _ in range(6)]
+    for t in threads:
+        t.start()
+        time.sleep(0.02)
+    time.sleep(0.1)
+    assert c.post("/api/stop").status_code == 200
+    for t in threads:
+        t.join()
+    kinds = [k for k, _ in log]
+    assert "stop" in kinds
+    assert "walk" not in kinds[kinds.index("stop") + 1:], kinds  # nothing walked after the stop
+    assert not sim.state()["moving"]
+
+
+def test_no_fresh_state_no_motion(sim, monkeypatch):
+    orig = sim.state
+    monkeypatch.setattr(sim, "state", lambda: dict(orig(), connected=False))
+    c = client(sim)
+    assert c.post("/api/walk", json={"vx": 0.1}).status_code == 409
+    assert c.post("/api/gesture", json={"name": "wave"}).status_code == 409
+
+
+def test_failed_stop_is_an_error(sim, monkeypatch):
+    monkeypatch.setattr(sim, "stop", lambda: 3104)
+    r = client(sim).post("/api/stop")
+    assert r.status_code == 502 and "3104" in r.json()["detail"]

@@ -38,6 +38,10 @@ class FakeLoco:
         self.calls.append(("SetFsmId", fsm))
         return 0
 
+    def SetTaskId(self, task):
+        self.calls.append(("SetTaskId", task))
+        return 0
+
     def WaveHand(self, turn=False):
         self.calls.append(("WaveHand", turn))
 
@@ -135,3 +139,22 @@ def test_walk_forwards_capped_duration_and_no_zero_torque(backend):
         be.set_mode("zero_torque")
     be.set_mode("damp")
     assert loco.calls[-1] == ("SetFsmId", 1)
+
+
+def test_gestures_return_codes_and_handshake_takes_hand_back(backend, monkeypatch):
+    import time
+
+    be, loco = backend
+    assert be.gesture("wave") == 0 and loco.calls[-1] == ("SetTaskId", 0)
+    monkeypatch.setattr(type(be), "SHAKE_HOLD_S", 0.05)
+    be.gesture("shake_hand")
+    assert loco.calls[-1] == ("SetTaskId", 2)  # hand out
+    time.sleep(0.2)
+    assert loco.calls[-1] == ("SetTaskId", 3)  # and back again, without a second request
+
+
+def test_stale_lowstate_refuses_arm_control(backend):
+    be, _ = backend
+    be._last_state_t -= 2.0
+    with pytest.raises(RuntimeError):
+        be.read_arm_q()

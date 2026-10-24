@@ -15,6 +15,7 @@
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from typing import Callable, Dict, Optional
@@ -22,6 +23,8 @@ from typing import Callable, Dict, Optional
 from .joints import ARM_SDK_JOINTS, NEUTRAL_POSE, clamp_joint
 from .kinematics import clearance
 from .safety import Limits
+
+MAX_HOLD_S = 30.0  # longest one request may keep the arms before the watchdog applies
 
 _ARM_JOINTS = [j for j in ARM_SDK_JOINTS if j.startswith(("left_", "right_"))]
 
@@ -46,14 +49,18 @@ class ArmController:
     # -- inputs --------------------------------------------------------------
     def set_targets(self, targets: Dict[str, float], hold_s: float = 0.0) -> Dict[str, float]:
         """Set targets for any subset of ARM_SDK_JOINTS. Returns the clamped targets."""
-        clean = {k: clamp_joint(k, float(v)) for k, v in targets.items() if k in ARM_SDK_JOINTS}
+        clean = {k: clamp_joint(k, float(v)) for k, v in targets.items() if k in ARM_SDK_JOINTS}  # raises on NaN/inf
+        if not math.isfinite(hold_s):
+            raise ValueError("hold_s must be a finite number")
+        hold_s = min(max(hold_s, 0.0), MAX_HOLD_S)
         now = self.clock()
         with self._lock:
             if not self._active or self._releasing:
-                # (Re)take control from wherever the joints are right now.
+                # (Re)take control from wherever the joints are right now. Mid-release the
+                # joints sit between our old command and the robot's own pose, so start there.
                 measured = self.backend.read_arm_q()
+                self._cmd = dict(measured)
                 if not self._active:
-                    self._cmd = dict(measured)
                     self._targets = dict(measured)
                     self._weight = 0.0
                 self._active, self._releasing = True, False

@@ -20,7 +20,7 @@ Everything talks to the robot through one small HTTP **bridge**, which runs next
 | `r1ai mcp` | MCP server for Claude Code / Codex: `look`, `move`, `look_direction`, `stop`, `gesture`, `get_state`. Each movement returns a fresh camera image. |
 | `r1ai mimic` | Webcam → MediaPipe Pose → inverse kinematics on the R1's real arm geometry → arms, waist and (optionally) head follow you. |
 
-> **Status:** everything is tested against the simulator (32 tests, including a real MCP client driving the sim, and the robot backend against a stubbed Unitree SDK). The Unitree backend is written from Unitree's official R1 examples but **has not run on a real robot yet**. Do the [first-time robot checks](#first-time-on-the-real-robot) before trusting it.
+> **Status:** everything is tested against the simulator (43 tests, including a real MCP client driving the sim, the robot backend against a stubbed Unitree SDK, and the failure cases from an independent review). The Unitree backend is written from Unitree's official R1 examples but **has not run on a real robot yet**. Do the [first-time robot checks](#first-time-on-the-real-robot) before trusting it.
 
 ## Quick start (simulator, no robot needed)
 
@@ -31,6 +31,8 @@ uv run r1ai bridge            # simulated R1 at http://127.0.0.1:8765
 ```
 
 Open <http://127.0.0.1:8765>: camera, top-down map, the robot's upper body, and W/A/S/D/Q/E driving (space = stop).
+
+**Scripted demo:** `uv run python scripts/demo.py` while the page is open. The robot looks around, finds the red pillar using only its camera and walks up to it, then runs through arm poses (including a clap that the self-collision guard stops) and waves.
 
 **Let Claude drive it:** start `claude` in this folder. The `.mcp.json` here registers the `unitree-r1` MCP server. Then try *"look around and walk to the red pillar"*.
 
@@ -131,10 +133,15 @@ How it works: MediaPipe gives 3D body landmarks. We build a torso frame from you
 
 - Speed caps: 0.3 m/s forward, 0.2 m/s sideways, 0.6 rad/s turning (all flags on `r1ai bridge`).
 - Every walk command carries a duration of at most 2 s, which the robot enforces itself. If the laptop, network or AI dies mid-step, the robot stops.
+- STOP always wins: walk requests that were waiting when a stop arrived are dropped, and so is any walk that waited more than 0.5 s behind a slow call. If the robot doesn't confirm a stop, the API returns an error and the AI is told to use the e-stop.
 - No continuous-move commands and no `zero_torque` anywhere. Mode changes are off unless `--allow-modes`.
-- Walking is refused when body roll or pitch is over 0.6 rad.
-- Arm targets are clamped to soft limits inside the URDF limits; the waist is limited to ±0.6 rad.
+- Walking and gestures are refused when body roll or pitch is over 0.6 rad, or when the robot's state is missing or stale.
+- NaN and Infinity are rejected everywhere (JSON allows them; a NaN would otherwise slip past every `min`/`max` limit).
+- Arm targets stay 0.05 rad inside the URDF joint limits; the waist is limited to ±0.6 rad and the head to ±69°/±29°.
+- Self-collision guard: on every 50 Hz step, a capsule model checks the forearms against the torso, the head and each other. A step that would bring them too close is not taken; the arm stops at the boundary and can always move away. It is deliberately conservative: claps and crossed arms are stopped too.
+- Arm control only takes over from fresh joint readings (under 0.5 s old), never holds for more than 30 s per request, and hands back 2 s after the last request.
 - Arm streaming never calls `MotionSwitcher.ReleaseMode`, so the balance controller stays active.
+- Ctrl-C stops the robot and hands the arms back within about 3 s, even with viewers connected.
 - Without `--token`, the bridge listens on localhost only unless you pass `--host`, and then it warns.
 
 None of this replaces a person with the e-stop and an open area.
@@ -146,7 +153,7 @@ Robot frame: x forward, y left, z up. Positive turn = left. Joint signs follow t
 ## Development
 
 ```bash
-uv run pytest                 # 32 tests; the MCP test starts a real bridge and MCP client
+uv run pytest                 # 43 tests; the MCP test starts a real bridge and MCP client
 ```
 
 Layout: `src/r1ai/joints.py` (R1 joint map, limits, gains), `kinematics.py` (FK/IK from the URDF), `safety.py`, `arm_control.py`, `backends/{sim,unitree}.py`, `bridge/` (FastAPI and viewer), `mcp_server.py`, `mimic/`.

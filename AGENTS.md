@@ -9,5 +9,9 @@
   - walk commands always carry a capped duration; never `continous_move=True`, never `zero_torque`;
   - mode changes only with `--allow-modes`; never exposed to the MCP server unless `R1AI_ALLOW_MODES=1`;
   - the R1 arm_sdk weight is `LowCmd.mode_pr` (0..100). Slot 29 is head pitch on the R1, unlike the G1;
-  - never call MotionSwitcher ReleaseMode in the arm path.
+  - never call MotionSwitcher ReleaseMode in the arm path;
+  - every numeric input is checked with math.isfinite (JSON allows NaN, which slips past min/max);
+  - motion commands go through the bridge's cmd_lock and the stop counter, so a stop beats queued walks;
+  - the arm controller's self-collision filter (kinematics.clearance) runs on every step; don't bypass it;
+  - streaming IK stays on its current branch (solve_arm with q_init never jumps configuration).
 - Joint signs: elbow 0 = 90 degree bend (forearm forward); check new kinematics against `kinematics.frames()` in tests.

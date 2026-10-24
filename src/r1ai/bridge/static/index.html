@@ -97,7 +97,7 @@ const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v
 
 async function post(path, body) {
   try {
-    const r = await fetch(path, { method: "POST", headers, body: JSON.stringify(body || {}) });
+    const r = await fetch(path, { method: "POST", headers, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(3000) });
     const j = await r.json().catch(() => ({}));
     $("err").textContent = r.ok ? "" : (j.detail || r.statusText);
     return j;
@@ -107,11 +107,13 @@ async function post(path, body) {
 // --- driving: while a key is held, resend a 0.4 s command every 200 ms
 const VEL = { w: [0.3, 0, 0], s: [-0.2, 0, 0], a: [0, 0.15, 0], d: [0, -0.15, 0], q: [0, 0, 0.5], e: [0, 0, -0.5] };
 const held = new Set();
-setInterval(() => {
-  if (!held.size) return;
+let walkInFlight = false;  // never queue walks behind a slow one: they could land after a stop
+setInterval(async () => {
+  if (!held.size || walkInFlight) return;
   let vx = 0, vy = 0, wz = 0;
   for (const k of held) { vx += VEL[k][0]; vy += VEL[k][1]; wz += VEL[k][2]; }
-  post("/api/walk", { vx, vy, wz, duration: 0.4 });
+  walkInFlight = true;
+  try { await post("/api/walk", { vx, vy, wz, duration: 0.4 }); } finally { walkInFlight = false; }
 }, 200);
 function press(k) { if (VEL[k]) held.add(k); }
 function releaseKey(k) { if (held.delete(k) && !held.size) post("/api/stop"); }
@@ -190,7 +192,7 @@ function pill(el, text, cls) { el.textContent = text; el.className = "pill" + (c
 
 async function tick() {
   try {
-    const r = await fetch(q("/api/state"));
+    const r = await fetch(q("/api/state"), { signal: AbortSignal.timeout(1500) });
     if (r.ok) {
       const s = await r.json();
       pill($("backend"), s.robot.backend);
@@ -206,7 +208,7 @@ async function tick() {
       if (rest.robot.joints) rest.robot.joints = Object.fromEntries(Object.entries(rest.robot.joints).map(([k, v]) => [k, +v.toFixed(3)]));
       $("state").textContent = JSON.stringify(rest, null, 1);
     }
-  } catch (e) { pill($("conn"), "bridge offline", "bad"); }
+  } catch (e) { pill($("conn"), "bridge not responding", "bad"); pill($("armsPill"), "arms: unknown", "bad"); }
   setTimeout(tick, 150);
 }
 tick();

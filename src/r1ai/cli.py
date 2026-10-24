@@ -34,7 +34,8 @@ def _bridge(args: argparse.Namespace) -> None:
         print("WARNING: the bridge listens on %s without a token; anyone on this network can move the robot." % args.host)
     app = create_app(backend, camera, limits, token=token, allow_modes=args.allow_modes)
     print("r1ai bridge: backend=%s camera=%s  ->  http://%s:%d/" % (args.backend, camera_spec, args.host, args.port))
-    uvicorn.run(app, host=args.host, port=args.port, log_level="warning")
+    # bounded shutdown: an open video stream must not keep Ctrl-C from stopping the robot and releasing the arms
+    uvicorn.run(app, host=args.host, port=args.port, log_level="warning", timeout_graceful_shutdown=2)
 
 
 def _mcp(args: argparse.Namespace) -> None:

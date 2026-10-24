@@ -1,6 +1,7 @@
 """End-to-end: a real MCP client starts `r1ai mcp` over stdio against a live sim bridge."""
 
 import math
+import os
 import socket
 import sys
 import threading
@@ -59,7 +60,10 @@ def test_mcp_tools_end_to_end(bridge_url):
     url, sim = bridge_url
 
     async def run():
-        params = StdioServerParameters(command=sys.executable, args=["-m", "r1ai.cli", "mcp", "--bridge", url])
+        # run the server from this checkout, whatever the environment's editable install points at
+        src = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "src")
+        env = dict(os.environ, PYTHONPATH=src + os.pathsep + os.environ.get("PYTHONPATH", ""))
+        params = StdioServerParameters(command=sys.executable, args=["-m", "r1ai.cli", "mcp", "--bridge", url], env=env)
         async with stdio_client(params) as (read, write):
             async with ClientSession(read, write) as session:
                 await session.initialize()

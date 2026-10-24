@@ -128,3 +128,27 @@ def test_head_still_moves_while_arms_are_blocked():
     q = be.sent[-1][0]
     assert ctrl.status()["blocked_by"] == "forearm/forearm"
     assert q["head_yaw"] == pytest.approx(0.8)
+
+
+def test_huge_hold_is_capped():
+    from r1ai.arm_control import MAX_HOLD_S
+
+    lim = Limits()
+    be, clock, ctrl = make(lim)
+    ctrl.set_targets({"head_yaw": 0.3}, hold_s=1e9)
+    run(ctrl, clock, MAX_HOLD_S + lim.arm_release_timeout + lim.arm_ramp + 0.5)
+    assert not ctrl.status()["active"]
+
+
+def test_retake_during_release_starts_from_measured_pose():
+    be, clock, ctrl = make()
+    ctrl.set_targets({"left_elbow": 0.3}, hold_s=5)
+    run(ctrl, clock, 2.0)
+    ctrl.release()
+    run(ctrl, clock, 0.5)
+    be.q["left_elbow"] = 0.9  # where the joint really is mid-release
+    ctrl.set_targets({"head_yaw": 0.1}, hold_s=5)
+    clock.t += 0.02
+    ctrl.step()
+    # continues from 0.9 (one rate-limited step toward the old target), not from the stale 0.3 command
+    assert be.sent[-1][0]["left_elbow"] == pytest.approx(0.9 - 1.5 * 0.02)

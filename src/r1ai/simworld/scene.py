@@ -195,6 +195,12 @@ def _walls(entries: List[Dict[str, Any]]) -> List[Wall]:
     return out
 
 
+def look_height(look: str) -> float:
+    from .people import LOOKS
+
+    return float(LOOKS.get(look, {}).get("h", 1.72))  # type: ignore[arg-type]
+
+
 def load(source: Union[str, Path, Dict[str, Any], None] = None) -> Scene:
     """A scene from a JSON file, a dict, or the name of a built-in scene (default: the venue lobby)."""
     if source is None:
@@ -213,12 +219,14 @@ def load(source: Union[str, Path, Dict[str, Any], None] = None) -> Scene:
     for i, p in enumerate(d.get("people", [])):
         path = [tuple(q) for q in p.get("path", [])]
         pos = tuple(p.get("pos", path[0] if path else (0.0, 0.0)))
-        people.append(Person(p.get("id", "p%d" % i), p.get("look", "p%02d" % (i % 12)), pos,  # type: ignore[arg-type]
-                             math.radians(p.get("facing_deg", 0.0)), p.get("height", 1.72), path,  # type: ignore[arg-type]
+        look = p.get("look", "p%02d" % (i % 12 + 1))
+        people.append(Person(p.get("id", "p%d" % i), look, pos,  # type: ignore[arg-type]
+                             math.radians(p.get("facing_deg", 0.0)), p.get("height", look_height(look)), path,  # type: ignore[arg-type]
                              p.get("speed", 0.7), p.get("pause_s", 2.0)))
     st = d.get("robot_start", {"x": 0.0, "y": 0.0, "heading_deg": 0.0})
     walls = _walls(d["walls"])
     doors = [w for w in walls if w.mat in ("glass_door", "dark_door")]
+    doors.sort(key=lambda w: abs(w.p1[0] - w.p2[0]) > 1e-6)  # the viewer draws the door on a wall along y: prefer one
     door = {"name": "door", "x": 0.0, "y0": 0.0, "y1": 0.0, "h": 2.2, "rgb": [110, 70, 40]}
     if doors:  # the viewer's map draws one door as a vertical line at x between y0 and y1
         w = doors[0]

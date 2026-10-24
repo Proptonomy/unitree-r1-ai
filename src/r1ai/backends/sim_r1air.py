@@ -156,6 +156,10 @@ class R1AirSim(Backend):
         self._sensor: Optional[rd.Sensor] = None
         self._frame: Optional[np.ndarray] = None
         self._frame_t = -1e9
+        self._stream = start_thread  # background video only alongside the real-time sim thread
+        self._stream_thread: Optional[threading.Thread] = None
+        self._want_t = 0.0
+        self._render_s = 0.09
         self._stop_evt = threading.Event()
         self._record(now)
         if start_thread:
@@ -400,24 +404,55 @@ class R1AirSim(Backend):
             return [rd.PersonView(w.p.look, w.x, w.y, w.facing, w.p.height) for w in self._walkers]
 
     def video_frame(self, width: int = 0, height: int = 0) -> np.ndarray:
-        """The latest frame of the 15 fps stream, showing the world ~150 ms ago. Always 1280x720 (like the robot)."""
+        """The latest frame of the camera stream, showing the world ~150 ms ago. Always 1280x720 (like the robot).
+
+        With the sim thread running (the bridge), frames are rendered in the background while anyone asks for
+        them in the last few seconds, and this returns the newest at once, like the robot's video track. Without
+        it (tests, scripts), a frame is rendered on demand at most video_fps times per (fake) second.
+        """
+        if not self._stream:
+            return self._render_due()
+        self._want_t = time.monotonic()
+        if self._frame is None:
+            self._render_due()
+        if self._stream_thread is None or not self._stream_thread.is_alive():
+            self._stream_thread = threading.Thread(target=self._stream_loop, name="sim-video", daemon=True)
+            self._stream_thread.start()
+        return self._frame  # type: ignore[return-value]
+
+    def _stream_loop(self) -> None:
+        period = 1.0 / self.profile.video_fps
+        while not self._stop_evt.is_set() and time.monotonic() - self._want_t < 3.0:
+            t0 = time.monotonic()
+            self._render_now()
+            self._stop_evt.wait(max(0.0, period - (time.monotonic() - t0)))
+
+    def _render_due(self) -> np.ndarray:
+        with self._render_lock:
+            if self._frame is not None and self.clock() - self._frame_t < 1.0 / self.profile.video_fps:
+                return self._frame
+        return self._render_now()
+
+    def _render_now(self) -> np.ndarray:
         pr = self.profile
         with self._render_lock:
             now = self.clock()
-            if self._frame is not None and now - self._frame_t < 1.0 / pr.video_fps:
-                return self._frame
             if self._renderer is None:
                 self._renderer = rd.Renderer(self.scene, self.camera_model)
                 self._sensor = rd.Sensor(self._renderer, np.random.default_rng(int(self.rng.integers(1 << 30))))
+            # the frame is published when rendered, so aim at video_latency_s from now in total
+            lag = max(pr.video_latency_s - self._render_s, 0.0) if self._stream else pr.video_latency_s
             with self._lock:
-                x, y, hd, wz, bob, sway = self._pose_at(now - pr.video_latency_s)
+                x, y, hd, wz, bob, sway = self._pose_at(now - lag)
             persons = self.people_views()
             r = self._renderer
+            t0 = time.monotonic()
             P, _ = r.panorama(x, y, hd + sway, persons)
             P = rd.motion_blur_columns(P, abs(wz) * (1.0 / 25.0) * r.ppr)  # ~1/25 s exposure indoors
             img = r.to_fisheye(P, d_row=-bob * r.ppr)
             self._frame = self._sensor.develop(img)  # type: ignore[union-attr]
             self._frame_t = now
+            self._render_s = 0.8 * self._render_s + 0.2 * (time.monotonic() - t0)
             return self._frame
 
     render = video_frame

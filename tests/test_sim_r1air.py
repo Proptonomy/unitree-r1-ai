@@ -245,3 +245,18 @@ def test_scene_json_round_trip():
                     "robot_start": {"x": 1, "y": 1, "heading_deg": 45}})
     assert sc.collides(tiny, 2.0, 2.5, 0.25) == "high_table"
     assert sc.collides(tiny, 1.0, 1.0, 0.25) is None
+
+
+def test_stream_thread_serves_the_latest_frame_at_once():
+    import time
+
+    s = R1AirSim(seed=1, start=OPEN)  # real time, as in the bridge
+    try:
+        f1 = s.video_frame()
+        time.sleep(0.5)
+        t0 = time.perf_counter()
+        f2 = s.video_frame()
+        assert time.perf_counter() - t0 < 0.02  # no rendering in the caller: like the robot's video track
+        assert f2 is not f1
+    finally:
+        s.close()

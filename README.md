@@ -194,10 +194,19 @@ Every step's frame and decision is saved in `autowalk-runs/`. Run it only with t
 
 ```bash
 uv sync --all-extras
-uv run r1ai bridge            # simulated R1 in a small room at http://127.0.0.1:8765
+uv run r1ai bridge                          # simulated R1 AIR in a venue lobby at http://127.0.0.1:8765
+uv run r1ai bridge --sim-seed 1             # the same randomness every run
+uv run r1ai bridge --sim-profile ideal      # the old perfect robot in a small room with coloured pillars
+uv run python scripts/sim_people.py         # once: AI-generated people for the camera (~$1.40 on Vertex; else drawn people)
 ```
 
-Claude Code works against the simulator the same way (start `claude` and try *"look around and walk to the red pillar"*). `uv run python scripts/demo.py` runs a scripted demo while the viewer is open.
+The default profile, `r1air`, behaves like our robot as measured (forward dead zone, slow start-up, uneven
+turns, state once a second, battery drain, slow gestures) and looks like its camera (146° fisheye, 20° down,
+marble lobby with people), so code and AI that work here should work on the robot. Details, numbers and what
+is still unrealistic: [docs/sim.md](docs/sim.md).
+
+Claude Code works against the simulator the same way (start `claude` and try *"look around and walk to the person in the yellow sweater"*).
+`uv run python scripts/demo.py` (finds a red object by colour) runs a scripted demo against `--sim-profile ideal`.
 
 ## R1 EDU: Ethernet cable and the Unitree SDK
 

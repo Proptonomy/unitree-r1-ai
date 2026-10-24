@@ -1,0 +1,114 @@
+# The simulator
+
+`r1ai bridge --backend sim` starts a simulated robot behind the same bridge, MCP tools, viewer and AI
+pilot as the real one. Two profiles (`--sim-profile`):
+
+| Profile | What it is | Use it for |
+|---|---|---|
+| `r1air` (default) | Our R1 AIR as measured, in a venue lobby, through its fisheye camera | Anything whose behaviour should carry over to the robot: driving, the pilot, vision prompts |
+| `ideal` | The old perfect robot: exact kinematics, instant state, pinhole camera, 8 x 6 m room with coloured pillars | Unit tests (`SimRobot()`), `scripts/demo.py` |
+
+```bash
+uv run r1ai bridge                                   # r1air, random
+uv run r1ai bridge --sim-seed 7 --sim-battery 30     # repeatable; start at 30 %
+uv run r1ai bridge --sim-scene my_lobby.json         # another scene (format below)
+```
+
+`state()["pose"]` (and the MCP `look` summary) carries the simulator's true pose; the real robot has no odometry.
+
+## Behaviour (`backends/sim_r1air.py`, `R1AirProfile`)
+
+The sim models the robot *behind the joystick*: `walk()` turns the command into remote-stick values with
+the Wi-Fi backend's own `UnitreeR1WebRTC.sticks_for` (dead-zone lift, 0.25 s lead), and the simulated robot
+reacts to those sticks. So a change to the bridge's calibration shows up in the sim as it would on the robot.
+
+| What | Value | Source |
+|---|---|---|
+| Forward speed | 0.8 m/s at full stick (0.4 m/s at the 0.5 minimum) | docs/robot.md: 0.5 stick for 1 s walked ~0.3 m |
+| Forward dead zone | stick < 0.5 doesn't walk | docs/robot.md: 0.3 didn't start, 0.5 did |
+| Turn rate | 2.0 rad/s at full stick | docs/robot.md: 0.3 for 2.0 s turned 68° |
+| Start-up | 0.15 s delay + 2 m/s², 6 rad/s² (≈0.25 s lost per command from standing) | 20° asked gave 11-13° before the lead; the sim gives 13° without it, 20° with it |
+| Ramp-down | 2.7 m/s², 8 rad/s² | STOP early in a 2 s turn ended at -5.5° (sim: 1-10°) |
+| Turn asymmetry | left x0.88, right x1.12 | a 30/-60/30 there-and-back ended at -15° (sim: -13° ± 6°) |
+| Turn scatter | x N(1, 0.06) per command, ±1.5° kick, 0.8°/√s drift while walking | "turns are imprecise by about ±30%" (CLAUDE.md) |
+| Forward scatter | x N(1, 0.05) clipped ±10 %, sideways drift 4 % of forward | lead's spec; a 0.3 m step lands at 0.33 ± 0.02 m |
+| State stream | ~1 Hz (σ 0.15 s), 1 % chance of a 1.5-3 s gap; `connected` = packet < 2.5 s old | rt/lf/lowstate over Wi-Fi, `STATE_FRESH_S` |
+| IMU | yaw = heading + slow bias drift + noise; roll/pitch sway while walking | |
+| Video | 15 fps, ~150 ms latency, rendered in the background while someone watches | |
+| Battery | 1 %/min standing, 2.5 %/min walking, no walking below 5 %, damp at 0 % | guesses: not logged on the robot yet |
+| Gestures | the AIR's list; 4-9 s each; `wave`/`face_wave` acknowledged only when finished, -2 after the 8 s ack timeout | webrtc.py `GESTURE_TIMEOUT`; durations guessed |
+| Modes | walking only in `locomotion` (FSM 830 Loco20Dof). In another mode a walk is accepted (code 0) and ignored, as the stick stream is on the robot | docs/robot.md |
+| Arms/head | `read_arm_q`/`write_arm_cmd` raise (no arm SDK on the AIR); `/api/head` answers 503 | docs/robot.md |
+| Collisions | 0.25 m body; walls, furniture below 1.25 m and people stop it (`bumped`) | |
+
+Untested guesses are marked as such above; replace them when we measure (battery, sideways, gesture timings).
+
+## Camera (`simworld/render.py`)
+
+Equidistant fisheye, 146° horizontal, 1280x720, 1.05 m high, 20° down (the URDF camera joint). Rendered as an
+equirectangular panorama by column raycasting (exact for a world of vertical extrusions), then remapped to the
+fisheye at 640x360 and upscaled. On top: glossy floor reflections (the panorama resampled at the mirrored
+elevation) and downlight highlights, contact shadows, auto exposure with lag, a soft highlight shoulder,
+vignetting, the robot's out-of-focus shoulders at the edges, motion blur while turning, head bob and sway while
+walking, sensor noise. Measured on an M1 Max: 78-85 ms per frame (12-13 fps) in-process; through the bridge
+10-15 distinct fps (1280 vs 640 wide stream).
+
+## Scene (`simworld/scenes/lobby.json`)
+
+A 20 x 12 m lobby plus a 12 m corridor: marble floor (1.2 x 0.6 m tiles), wood-panelled walls with a stone base,
+a north glass facade with doors and curtains, six wood-clad pillars, exhibitor stands with roll-up banners and
+cloth-covered tables, high tables and stools, chairs, screens, bags, bins; 11 standing people in groups and 3
+walking loops (they wait rather than walk into the robot). All coordinates in metres, x east, y north.
+
+The format is plain JSON (`simworld/scene.py` documents it): `walls` (segments, or a `pattern` of materials
+repeated along a wall), `objects` (furniture macros: `pillar`, `high_table`, `stool`, `chair`, `banner`, `desk`,
+`screen`, `bag`, `bin`, or raw `box`/`cylinder`), `people` (`pos` + `facing_deg`, or a walking `path`),
+`robot_start`. A reconstructed lobby can be dropped in the same way. `/api/sim/world` returns the map
+(`room`, `pillars`, `door` as before, plus `walls`, `boxes` and live `people`).
+
+## People
+
+Generated full-body people who don't exist (`scripts/sim_people.py`: Gemini 2.5 Flash Image on Vertex,
+~$0.039 per image, 12 looks x front/back/side ≈ $1.40 once), keyed off a green backdrop and cached in
+`~/.cache/r1ai/sim-assets/people/` (not in git). Without the cache a procedural figure is drawn (fine for tests,
+much less convincing to vision models). Never put photos of real people there: the robot's frames show real
+event attendees.
+
+## Does AI see it like the robot? (`scripts/sim_validate.py`)
+
+Same code paths as the bridge: Jev with the pilot's own questions for "a person", Gemini auto analysis, and a
+COCO person detector (MediaPipe EfficientDet-Lite2). Run 2026-10-24 (about $0.02 of API calls):
+
+| Frame | Jev person visible | Jev person < 1.5 m | Jev path clear | Gemini people / nearest |
+|---|---|---|---|---|
+| sim, person at 0.7 m | 0.98 | 0.92 | 0.26 | 1 / 0.5 m |
+| real, person at ~0.7 m ("blocked") | 0.99 | 0.95 | 0.31 | 5 / 0.5 m |
+| sim, person at 1.0 m (two looks) | 0.97-0.98 | 0.78 | 0.33 | 1 / 1.5 m |
+| sim, person at 1.5 m | 0.97 | 0.33 | 0.74 | 1 / 1.5 m |
+| sim, person at 2 m (two looks) | 0.98 | 0.14 | 0.77-0.79 | 1 / 2.5-3.0 m |
+| real, people ~1.5-3 m (pretest2) | 0.99 | 0.22 | 0.89 | 6 / 1.5 m |
+| sim, person at 4 m (two looks) | 0.98 | 0.03-0.05 | 0.96-0.97 | 1 / 4.0 m |
+| sim, nobody | 0.30 | 0.04 | 0.98 | 0 / - |
+| real, nobody (autowalk step01) | 0.33 | 0.04 | 0.98 | 0 / - |
+| sim lobby, 7 people visible, nearest 2.1 m | 0.99 | 0.14 | 0.77 | 5 / 2.5 m |
+| sim lobby, 13 visible (several partly), nearest 2.6 m | 0.99 | 0.08 | 0.97 | 6 / 3.0 m |
+| real lobby, ~12 people (robot_view) | 0.99 | 0.18 | 0.98 | 9 / 4.0 m |
+
+The COCO detector is weak on these fisheye frames for real and sim alike (real: 1 of ~12 people found in
+robot_view), and scores sim people lower (0.2-0.6 vs 0.45-0.8 on the real frames), so it is not a good gate.
+
+The AI pilot (`engine jev`, goal "a person", person behind the robot's back) scanned four times, turned
+to the person, walked eleven 0.4 m steps and then waited at 1.15 m (centre to centre) once Jev's
+"person within 1.5 m" passed 0.5.
+
+## Still unrealistic
+
+- The world is vertical extrusions on a flat floor: no stairs or ramps, no overhangs except table tops,
+  no sloped or curved surfaces; chairs and stools are simple solids.
+- People are flat billboards (no parallax across their body), with no walking animation, and side views
+  may face the wrong way. They don't react to the robot except by waiting.
+- Lighting is baked and simple: no cast shadows from windows, reflections are an approximation, no bloom.
+- The view outside the glass is a procedural building, not a photo; no reflections in the glass.
+- No H.264 artefacts, no frame drops or Wi-Fi stalls in the video; the state stream has gaps, the video doesn't.
+- No falls, no slipping, no pushing: a collision just stops the robot.
+- Battery, sideways speed and gesture timings are guesses until measured.

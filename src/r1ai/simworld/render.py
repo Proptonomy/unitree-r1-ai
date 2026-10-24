@@ -111,7 +111,7 @@ class Renderer:
         first_floor = int(np.argmax(self.row_tan < 0))
         self.mip_row_bounds = np.array([first_floor] + [int(np.argmax((lvl <= L) & (np.arange(self.rows) >= first_floor))) for L in order[1:]] + [self.rows])
         self._floor_mip = [self._floor_mip[L] for L in order]
-        self.floor_fresnel = (0.05 + 0.45 * (1 - np.clip(self.row_sin, 0, 1)) ** 5).astype(np.float32)
+        self.floor_fresnel = (0.07 + 0.5 * (1 - np.clip(self.row_sin, 0, 1)) ** 4).astype(np.float32)
         # which panorama pixels the fisheye image actually samples (plus room for walking sway)
         used = np.zeros((self.rows, self.cols), bool)
         used[np.clip(self.map_r.astype(np.int64), 0, self.rows - 1), np.clip(self.map_c.astype(np.int64), 0, self.cols - 1)] = True
@@ -123,8 +123,8 @@ class Renderer:
         c0 = np.clip(self.map_c, 0, self.cols - 1.001)
         ri, ci = r0.astype(np.int64), c0.astype(np.int64)
         self._idx = (ri * self.cols + ci).astype(np.int64)
-        self._fr = (r0 - ri).astype(np.float32)[..., None]
-        self._fc = (c0 - ci).astype(np.float32)[..., None]
+        fr, fc = (r0 - ri).astype(np.float32)[..., None], (c0 - ci).astype(np.float32)[..., None]
+        self._w = [(1 - fr) * (1 - fc), (1 - fr) * fc, fr * (1 - fc), fr * fc]
 
     # -- scene preparation ---------------------------------------------------------
     def _prep_scene(self) -> None:
@@ -273,7 +273,7 @@ class Renderer:
         img = tx.facade()
         col = ((uf * tx.FACADE_PX_M).astype(np.int64)) % img.shape[1]
         row = np.clip((tx.FACADE_Z0_ROW - zf * tx.FACADE_PX_M).astype(np.int64), 0, img.shape[0] - 1)
-        out = img[row, col] * np.array([0.82, 0.86, 1.0], np.float32)
+        out = img[row, col] * np.array([0.7, 0.76, 1.1], np.float32)  # daylight through indoor white balance: blue
         frame = (u < 0.05) | (u > self.w_len[seg] - 0.05) | (z < 0.06) | ((z > 2.9) & (z < 3.0))
         if name == "glass_door":
             frame |= np.abs(u - self.w_len[seg] / 2) < 0.04
@@ -521,10 +521,12 @@ class Renderer:
         flat = P.reshape(-1, 3)
         idx = self._idx + int(round(d_row)) * C + int(round(d_col))
         np.clip(idx, 0, flat.shape[0] - C - 2, out=idx)
-        fr, fc = self._fr, self._fc
-        a = flat[idx] * (1 - fc) + flat[idx + 1] * fc
-        b = flat[idx + C] * (1 - fc) + flat[idx + C + 1] * fc
-        return a * (1 - fr) + b * fr
+        w00, w01, w10, w11 = self._w
+        out = flat[idx] * w00
+        out += flat[idx + 1] * w01
+        out += flat[idx + C] * w10
+        out += flat[idx + C + 1] * w11
+        return out
 
 
 def _bilinear(img: np.ndarray, fx: np.ndarray, fy: np.ndarray) -> np.ndarray:

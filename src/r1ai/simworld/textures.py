@@ -130,22 +130,25 @@ def facade() -> np.ndarray:
     img = np.zeros((h, w, 3), np.float32)
     zz = 20.0 - (np.arange(h, dtype=np.float32) + 0.5) / 20.0  # metres above outside ground
     xx = (np.arange(w, dtype=np.float32) + 0.5) / 20.0
-    sky = np.array([2.2, 2.25, 2.4], np.float32)
+    sky = np.array([1.5, 1.55, 1.7], np.float32)
     img[:] = sky
     # building: 0..14 m high, white concrete floor bands and long window rows, mullions every 1.6 m
     bld = (zz < 14.0)[:, None] & np.ones((1, w), bool)
-    concrete = np.array([1.9, 1.9, 2.0], np.float32)
-    glass_c = np.array([1.05, 1.12, 1.35], np.float32)
+    concrete = np.array([1.25, 1.25, 1.3], np.float32)
+    glass_c = np.array([0.55, 0.6, 0.72], np.float32)
     win = ((zz % 3.2) > 0.9)[:, None] & ((xx % 1.6) > 0.12)[None, :]
     bimg = np.where(win[..., None], glass_c, concrete)
     bimg *= (0.9 + 0.15 * rng.random((1, w, 1))).astype(np.float32)
     img = np.where(bld[..., None], bimg, img)
     ground = (zz < 0.0)[:, None]
-    plaza = np.array([1.35, 1.35, 1.45], np.float32)
+    plaza = np.array([0.95, 0.95, 1.0], np.float32)
     img = np.where(np.broadcast_to(ground[..., None], img.shape), plaza, img)
-    # a line of dark trees / planters at the building's foot
-    trees = (zz < 2.2)[:, None] & (zz > 0.0)[:, None] & (np.sin(xx * 1.7)[None, :] > 0.3)
-    img = np.where(trees[..., None], np.array([0.75, 0.85, 0.8], np.float32), img)
+    # round shrubs in planters along the building's foot
+    cx = np.round(xx / 6.0) * 6.0
+    shrub = ((xx[None, :] - cx[None, :]) ** 2 / 1.4 ** 2 + (zz[:, None] - 0.9) ** 2 / 1.1 ** 2) < 1.0
+    img = np.where(shrub[..., None], np.array([0.32, 0.42, 0.36], np.float32), img)
+    planter = (zz[:, None] < 0.5) & (zz[:, None] > 0.0) & (np.abs(xx[None, :] - cx[None, :]) < 1.6)
+    img = np.where(planter[..., None], np.array([0.6, 0.6, 0.62], np.float32), img)
     return img.astype(np.float32)
 
 

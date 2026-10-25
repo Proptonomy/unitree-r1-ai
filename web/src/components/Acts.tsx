@@ -191,7 +191,7 @@ function RootedCapabilities({ onCreated }: { onCreated: () => void }) {
         right_shoulder_roll: -0.22,
         right_elbow: el,
       },
-      hold_s: 8.0,
+      hold_s: 3.0,
     });
   };
 
@@ -223,7 +223,14 @@ function RootedCapabilities({ onCreated }: { onCreated: () => void }) {
 
       <div className="mt-2 border-t border-white/10 pt-2">
         <div className="mb-1.5 flex items-center justify-between text-xs">
-          <span><b>100 Hz Arm SDK</b> <span className="text-default-500">· rt/arm_sdk direct poses</span></span>
+          <span><b>100 Hz Arm SDK</b> <span className="text-default-500">· rt/arm_sdk direct poses (UDP 8891)</span></span>
+          <button
+            type="button"
+            className="text-[11px] font-semibold text-amber-300 underline"
+            onClick={() => post("/api/arms/release")}
+          >
+            Release arms now
+          </button>
         </div>
         <div className="flex flex-wrap gap-1.5" id="armPresetBtns">
           {ARM_POSE_PRESETS.map((p) => (
@@ -232,7 +239,7 @@ function RootedCapabilities({ onCreated }: { onCreated: () => void }) {
               type="button"
               className={chip}
               data-arm-preset={p.name}
-              onClick={() => post("/api/arms", { targets: p.targets, hold_s: 8.0 })}
+              onClick={() => post("/api/arms", { targets: p.targets, hold_s: 3.0 })}
             >
               {p.label}
             </button>

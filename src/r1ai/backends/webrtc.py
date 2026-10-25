@@ -477,6 +477,8 @@ class UnitreeR1WebRTC(Backend):
             self._taught_until = 0.0
             self._taught_active = None
             self.stop_taught()
+        if self._arm_weight > 0.0:
+            self.write_arm_cmd({}, 0.0)
         if self._fsm_id in BY_FSM_ID:
             # a routine is playing: ask for Lock (stand still). Untested mid-routine; a refusal makes the
             # bridge tell the user to use the remote's emergency stop.
@@ -678,6 +680,42 @@ class UnitreeR1WebRTC(Backend):
             raise RuntimeError("arm/head streaming is not available over Wi-Fi")
         self._arm_cmd.update(q)
         self._arm_weight = max(0.0, min(1.0, float(weight)))
+        if self._robot_ip:
+            import socket
+            from ..joints import NEUTRAL_POSE
+
+            merged = dict(NEUTRAL_POSE)
+            st_joints = (self._low or {}).get("motor_state") or []
+            for name, idx in IDL_INDEX.items():
+                if idx < len(st_joints):
+                    merged[name] = float(st_joints[idx].get("q", 0.0))
+            merged.update(self._arm_cmd)
+            q17 = [
+                merged.get("left_shoulder_pitch", 0.0),
+                merged.get("left_shoulder_roll", 0.15),
+                merged.get("left_shoulder_yaw", 0.0),
+                merged.get("left_elbow", 1.2),
+                merged.get("left_wrist_roll", 0.0),
+                0.0,
+                0.0,
+                merged.get("right_shoulder_pitch", 0.0),
+                merged.get("right_shoulder_roll", -0.15),
+                merged.get("right_shoulder_yaw", 0.0),
+                merged.get("right_elbow", 1.2),
+                merged.get("right_wrist_roll", 0.0),
+                0.0,
+                0.0,
+                merged.get("waist_yaw", 0.0),
+                merged.get("head_pitch", 0.0),
+                merged.get("head_yaw", 0.0),
+            ]
+            try:
+                if not hasattr(self, "_udp_sock"):
+                    self._udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                payload = json.dumps({"q": [round(float(v), 4) for v in q17], "weight": round(self._arm_weight, 3)}).encode("utf-8")
+                self._udp_sock.sendto(payload, (self._robot_ip, 8891))
+            except Exception:
+                pass
 
     def latest_frame(self) -> Optional[np.ndarray]:
         with self._lock:

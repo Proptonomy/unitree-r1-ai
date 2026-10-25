@@ -262,7 +262,7 @@ function mulV(R: Mat3, v: Vec3): Vec3 {
 }
 function addV(a: Vec3, b: Vec3): Vec3 { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
 
-let lastBodyState: { kp: Json; joints: Json; rpy: number[] } | null = null;
+let lastBodyState: { kp: Json; joints: Json; rpy: number[]; taught?: Json } | null = null;
 let smoothJoints: Record<string, number> = {};
 let smoothKp: Record<string, [number, number, number]> = {};
 let smoothRpy: [number, number, number] = [0, 0, 0];
@@ -378,7 +378,22 @@ function drawStickman(c: HTMLCanvasElement, kp: Json) {
   g.clearRect(0, 0, W, H);
   // Full-body scale: head is around z=+0.40 m, feet around z=-0.63 m (total ~1.05 m span)
   const s = 230 * sScale, cy = H * 0.42;
-  const P = (p?: number[]): [number, number] => p ? [W / 2 + p[1] * s, cy - p[2] * s] : [W / 2, cy];
+  const tp = lastBodyState?.taught;
+  let rollAngle = 0;
+  if (tp && tp.name === "cartwheel") {
+    const t = +tp.elapsed_s || 0;
+    if (t >= 0.7 && t <= 3.4) {
+      const u = (t - 0.7) / 2.7;
+      rollAngle = u * u * (3 - 2 * u) * Math.PI * 2;
+    }
+  }
+  const cr = Math.cos(rollAngle), sr = Math.sin(rollAngle);
+  const P = (p?: number[]): [number, number] => {
+    if (!p) return [W / 2, cy];
+    const y = p[1] * cr - p[2] * sr;
+    const z = p[1] * sr + p[2] * cr;
+    return [W / 2 + y * s, cy - z * s];
+  };
   const line = (a: string, b: string, w: number, col: string) => {
     if (!kp[a] || !kp[b]) return;
     const [x0, y0] = P(kp[a]), [x1, y1] = P(kp[b]);
@@ -442,8 +457,18 @@ function drawBody3D(c: HTMLCanvasElement, kp: Json, joints: Json, rpy: number[])
     ...(joints || {}),
   };
 
-  // Base orientation from IMU roll/pitch (clamped so the visualization stays readable)
-  const roll = Math.max(-0.8, Math.min(0.8, rpy?.[0] || 0));
+  // Base orientation from IMU roll/pitch (clamped unless performing a 360° cartwheel!)
+  const tp = lastBodyState?.taught;
+  let roll = Math.max(-0.8, Math.min(0.8, rpy?.[0] || 0));
+  if (tp && tp.name === "cartwheel") {
+    const t = +tp.elapsed_s || 0;
+    // Full 360° (2*pi) sideways roll between t=0.7s and t=3.4s, landing upright on feet!
+    if (t >= 0.7 && t <= 3.4) {
+      const u = (t - 0.7) / 2.7;
+      const smoothU = u * u * (3 - 2 * u);
+      roll = smoothU * Math.PI * 2;
+    }
+  }
   const pitch = Math.max(-0.8, Math.min(0.8, rpy?.[1] || 0));
   const Rroot = rotRpy(roll, pitch, 0);
   const frames: Record<string, { R: Mat3; p: Vec3 }> = { pelvis: { R: Rroot, p: [0, 0, 0] } };
@@ -582,9 +607,9 @@ export function redrawBody() {
   renderBodyNow();
 }
 
-function drawBody(kp: Json, joints?: Json, rpy?: number[]) {
+function drawBody(kp: Json, joints?: Json, rpy?: number[], taught?: Json) {
   if (!kp) return;
-  lastBodyState = { kp, joints: joints || {}, rpy: rpy || [0, 0, 0] };
+  lastBodyState = { kp, joints: joints || {}, rpy: rpy || [0, 0, 0], taught: taught || null };
   if (!animFrame) {
     animFrame = requestAnimationFrame(animLoop);
   }
@@ -707,6 +732,6 @@ export function startMaps() {
   }, 700);
   onState((s) => {
     if (s.robot.pose) { lastPose = s.robot.pose; if (world && view() === "sim") redrawMaps(); }
-    drawBody(s.keypoints, s.robot.joints, s.robot.rpy);
+    drawBody(s.keypoints, s.robot.joints, s.robot.rpy, s.robot.taught_playing);
   });
 }

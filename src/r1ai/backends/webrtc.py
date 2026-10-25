@@ -192,6 +192,29 @@ CUSTOM_YAML_PRESETS: Dict[str, Dict[str, Any]] = {
             [0.3, 0.25, 0.0, 0.97, 0.15, 0.0, 0.0, 0.3, -0.25, 0.0, 0.97, -0.15, 0.0, 0.0, 0.0, 0.0, 0.0],
         ],
     },
+    "cartwheel": {
+        "label": "Cartwheel 360° (Slå hjul)",
+        "hold": False,
+        "time": [0.0, 0.7, 1.3, 2.0, 2.7, 3.4, 4.2, 5.0],
+        "q": [
+            # 0. Neutral stand
+            [0.3, 0.25, 0.0, 0.97, 0.15, 0.0, 0.0, 0.3, -0.25, 0.0, 0.97, -0.15, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # 1. Wind-up: raise both arms wide overhead into cartwheel star posture
+            [-2.5, 0.65, 0.0, 1.35, 0.0, 0.0, 0.0, -2.5, -0.65, 0.0, 1.35, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # 2. Plant lead (right) hand on ground (90° inverted)
+            [-2.2, 1.15, 0.0, 1.45, 0.0, 0.0, 0.0, -2.85, -0.55, 0.0, 1.55, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # 3. Full handstand (180° inverted: both arms straight overhead supporting body, legs split wide)
+            [-2.95, 0.45, 0.0, 1.55, 0.0, 0.0, 0.0, -2.95, -0.45, 0.0, 1.55, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # 4. Push off trailing (left) hand (270° rotation, legs swinging down)
+            [-2.85, 0.55, 0.0, 1.55, 0.0, 0.0, 0.0, -2.2, -1.15, 0.0, 1.45, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # 5. Land on feet (360° complete, arms out for balance)
+            [-1.2, 0.85, 0.0, 1.1, 0.0, 0.0, 0.0, -1.2, -0.85, 0.0, 1.1, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # 6. Gymnast finish: arms high V
+            [-2.3, 0.45, 0.0, 1.2, 0.0, 0.0, 0.0, -2.3, -0.45, 0.0, 1.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # 7. Back to neutral
+            [0.3, 0.25, 0.0, 0.97, 0.15, 0.0, 0.0, 0.3, -0.25, 0.0, 0.97, -0.15, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ],
+    },
 }
 
 # FSM names -> our mode names. The R1 AIR (20 DOF) walks in Loco20Dof (830), not Run (811).

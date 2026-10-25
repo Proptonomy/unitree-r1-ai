@@ -23,11 +23,11 @@
     STOP_OBJECT: 0.5,       // other targets: stop when the larger side of the box reaches this...
     STOP_OBJECT_BOTTOM: 0.75,  // ...or its bottom edge (on the floor ~1.2 m away) does
     RESUME_OBJECT: 0.4, RESUME_OBJECT_BOTTOM: 0.68,
-    OTHER_PERSON_H: 0.45,   // any OTHER person this tall ends the follow
+    OTHER_PERSON_H: 0.56,   // any OTHER person this tall (~1.9 m away) ends the follow (was 0.45 ~3 m, which tripped on bystanders in a room)
     MIN_PERSON_SCORE: 0.15, // people counted for "someone close": low on purpose (fisheye people often score 0.15-0.4)
-    LOST_MS: 1000,          // target not seen this long: stop and end
-    STALE_MS: 700,          // detections older than this are not trusted (detector or video stalled)
-    FROZEN_MS: 1500,        // we kept sending moves but the picture has not changed this long: stop and end
+    LOST_MS: 1350,          // target not seen this long: stop and end
+    STALE_MS: 900,          // detections older than this are not trusted (detector or video stalled)
+    FROZEN_MS: 1950,        // we kept sending moves but the picture has not changed this long: stop and end
     MAX_MS: 60000,          // a follow never runs longer than this
     // Forward: the AIR has a dead zone, so the bridge raises any forward command to half stick (~0.4 m/s) and
     // shortens it. 0.5 s commands every 350 ms tick keep the stick stream going without gaps (each new command

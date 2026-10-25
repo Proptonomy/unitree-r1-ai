@@ -30,7 +30,7 @@ const SOURCES = {
 // (was 0% outdoors).
 const MIN_SCORE = { person: 0.15, dog: 0.2, cat: 0.2 };
 const SHOW_MIN = 0.35;
-const HOLD_MS = 650;  // keep a person/object box that flickered out for up to ~650 ms so Follow doesn't drop track
+const HOLD_MS = 1100;  // keep a person box that flickered out during a turn for up to ~1.1 s so Follow doesn't drop track
 const DETECT_W = 480;       // click-to-segment frames
 const GRAB_W = 960;         // detection frames: the worker makes a whole picture and a 2x centre crop from these
 const MIN_PERIOD_MS = 66;   // at most ~15 detections a second
@@ -133,17 +133,26 @@ function draw() {
   const acc = css("--accent") || "#64d2ff", danger = css("--danger") || "#ff453a";
   // the status bar floats over the top of the video on a wide screen: keep labels below it
   const minY = Math.max(0, $("topbar").getBoundingClientRect().bottom - overlay.getBoundingClientRect().top);
-  if (sel && sel.maskCanvas) g.drawImage(sel.maskCanvas, 0, 0, r.w, r.h);
   if (skeletonsOn) drawSkeletons(g, r);  // under the boxes
   const target = follow ? follow.st.box : null, ok = css("--ok") || "#34c759";
+  const selBox = sel && sel.label ? sel.box : null;
   for (const d of dets) {
     if (!shown(d)) continue;
     const x = d.box.x * r.w, y = d.box.y * r.h, w = d.box.w * r.w, h = d.box.h * r.h, close = personClose(d) || F.animalClose(d);
-    const isTarget = target && F.iou(d.box, target) > 0.6, col = close ? danger : isTarget ? ok : acc;
-    g.lineWidth = isTarget ? 5 : 4; g.strokeStyle = "rgba(0,0,0,0.5)"; g.strokeRect(x, y, w, h);  // halo: readable on bright video
+    const isTarget = target && F.iou(d.box, target) > 0.5;
+    const isSelected = selBox && (d.box === selBox || F.iou(d.box, selBox) > 0.5);
+    const col = close ? danger : isTarget ? ok : isSelected ? "#ffd60a" : acc;
+    g.lineWidth = isTarget || isSelected ? 5 : 4; g.strokeStyle = "rgba(0,0,0,0.55)"; g.strokeRect(x, y, w, h);  // halo: readable on bright video
+    if (isSelected) {
+      g.fillStyle = "rgba(255, 214, 10, 0.14)";
+      g.fillRect(x, y, w, h);
+    } else if (isTarget) {
+      g.fillStyle = "rgba(52, 199, 89, 0.14)";
+      g.fillRect(x, y, w, h);
+    }
     if (d.held) g.setLineDash([5, 4]);  // missed in this frame, kept for a moment
-    g.lineWidth = isTarget ? 3 : 2; g.strokeStyle = col; g.strokeRect(x, y, w, h); g.setLineDash([]);
-    boxLabel(g, x, y, `${d.label} ${pct(d.score)}${close ? " · close" : ""}${isTarget ? " · following" : ""}`, close ? css("--on-danger") || "#fff" : "#111", col, minY);
+    g.lineWidth = isTarget || isSelected ? 3.5 : 2; g.strokeStyle = col; g.strokeRect(x, y, w, h); g.setLineDash([]);
+    boxLabel(g, x, y, `${d.label} ${pct(d.score)}${close ? " · close" : ""}${isTarget ? " · following" : isSelected ? " · selected" : ""}`, close ? css("--on-danger") || "#fff" : "#111", col, minY);
   }
   if (sel && !sel.label && sel.box) {  // a clicked thing the detector has no name for: its outline's box
     g.setLineDash([6, 4]); g.lineWidth = 2; g.strokeStyle = acc;
@@ -191,9 +200,16 @@ function onWorker(ev) {
       stats.ms = Math.round([...msHist].sort((a, b) => a - b)[msHist.length >> 1]);
       setStat(`objects ${Math.round(stats.fps)} fps`);
     }
-    if (sel && sel.label) {  // keep tracking it, but only by overlap: jumping to a neighbour would change its numbers
-      const t = F.match(dets, sel.label, sel.box);
-      if (t && F.iou(t.box, sel.box) > 0.3) sel.box = t.box;
+    if (sel && sel.label) {  // keep tracking the selected bounding box live while the popup is open
+      const t = F.match(dets, sel.label, sel.box, sel.vel);
+      if (t) {
+        const prevCx = sel.box.x + sel.box.w / 2, prevCy = sel.box.y + sel.box.h / 2;
+        const curCx = t.box.x + t.box.w / 2, curCy = t.box.y + t.box.h / 2;
+        sel.vel = { vx: (curCx - prevCx) * 0.5, vy: (curCy - prevCy) * 0.5 };
+        sel.box = t.box;
+        sel.score = t.score;
+        if (!pop.hidden) { updatePop(); placePop(); }
+      }
     }
     draw();
     const n = dets.filter(shown).length;
@@ -284,23 +300,52 @@ $("popupLayer").append(pop);
 const P = (id) => pop.querySelector("#" + id);
 
 let segSeq = 0;
+function pickBoxAt(u, v) {
+  let hit = null;
+  // 1. Exact hit inside a detected bounding box (prefer people first, then smallest box)
+  for (const d of dets) {
+    if (!shown(d)) continue;
+    const b = d.box;
+    if (u >= b.x && u <= b.x + b.w && v >= b.y && v <= b.y + b.h) {
+      if (!hit || (d.label === "person" && hit.label !== "person") || (d.label === hit.label && b.w * b.h < hit.box.w * hit.box.h)) {
+        hit = d;
+      }
+    }
+  }
+  if (hit) return hit;
+  // 2. Generous snap margin (6% of frame) around moving bounding boxes so clicking near a walking person still grabs their box
+  let bestDist = 0.08;
+  for (const d of dets) {
+    if (!shown(d)) continue;
+    const b = d.box;
+    const dx = u < b.x ? b.x - u : u > b.x + b.w ? u - (b.x + b.w) : 0;
+    const dy = v < b.y ? b.y - v : v > b.y + b.h ? v - (b.y + b.h) : 0;
+    const dist = Math.hypot(dx, dy);
+    if (dist < bestDist) {
+      bestDist = dist;
+      hit = d;
+    }
+  }
+  return hit;
+}
+
 canvas.addEventListener("click", async (e) => {
   if (!objectsOn) return;
   const rect = canvas.getBoundingClientRect();
   const u = (e.clientX - rect.left) / rect.width, v = (e.clientY - rect.top) / rect.height;
   if (!(u >= 0 && u <= 1 && v >= 0 && v <= 1)) return;
-  let hit = null;
-  for (const d of dets) {
-    const b = d.box;
-    if (shown(d) && u >= b.x && u <= b.x + b.w && v >= b.y && v <= b.y + b.h && (!hit || b.w * b.h < hit.box.w * hit.box.h)) hit = d;
-  }
+  const hit = pickBoxAt(u, v);
   const id = ++segSeq;
-  sel = { id, label: hit ? hit.label : null, score: hit ? hit.score : null, box: hit ? hit.box : null, clickBox: { x: u, y: v, w: 0, h: 0 }, name: null, maskCanvas: null };
-  openPop();
-  if (ready && worker) {
-    try { const bitmap = await grab(DETECT_W); worker.postMessage({ type: "segment", id, bitmap, x: u, y: v }, [bitmap]); }
-    catch (err) { info("Couldn't read the camera frame."); }
+  if (hit) {
+    // Bounding-box selection: lock directly onto the detected rectangle (no photoshop brush mask)
+    sel = { id, label: hit.label, score: hit.score, box: hit.box, vel: { vx: 0, vy: 0 }, clickBox: hit.box, name: null, maskCanvas: null };
+    openPop();
+    draw();
+    return;
   }
+  sel = { id, label: null, score: null, box: null, clickBox: { x: u, y: v, w: 0, h: 0 }, name: null, maskCanvas: null };
+  openPop();
+  info("Click inside a detected bounding box rectangle to Follow or Walk to it.");
   draw();
 });
 function onSegment(m) {

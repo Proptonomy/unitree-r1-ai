@@ -163,7 +163,19 @@ def to_goal_step(goal: str, answers: Dict[str, Any]) -> Dict[str, Any]:
             if (right >= P_SIDE and cx < 0.45) or (right <= 1.0 - P_SIDE and cx > 0.55):
                 box_rejected, box = box, {}
                 bearing = -SIDE_TURN_DEG if right >= P_SIDE else SIDE_TURN_DEG
-    if reached >= P_REACHED and visible >= P_GOAL_VISIBLE:
+    # When walking to a person (or object), the safety rule stops at ~1.5 m (person_close >= 0.5 or path_clear < 0.6),
+    # whereas Jev's goal_reached asks for 0.7 m. If the target is visible straight ahead (within TURN_DEADBAND_DEG) and
+    # we are already at the 1.5 m safety stop (close >= P_PERSON_CLOSE or (probs.get("person_3m", 0) >= 0.75 and clear < P_PATH_CLEAR)
+    # or reached >= 0.25 with close >= 0.4), count the goal as reached so the pilot finishes cleanly instead of waiting forever.
+    at_target_stop = (
+        bearing is not None
+        and abs(bearing) <= TURN_DEADBAND_DEG
+        and (
+            (close >= P_PERSON_CLOSE and ("person" in goal.lower() or reached >= 0.18))
+            or (reached >= 0.22 and clear < P_PATH_CLEAR and probs.get("person_3m", 0.0) >= 0.7)
+        )
+    )
+    if (reached >= P_REACHED and visible >= P_GOAL_VISIBLE) or at_target_stop:
         action, turn = "done", 0.0
     elif bearing is None and visible >= 0.35 and box:
         # Jev boxed the target with moderate confidence (0.35..0.50); use the box bearing rather than scanning 60 deg away

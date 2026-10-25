@@ -74,6 +74,7 @@ _YAML_JOINT_MAP: List[Tuple[int, str]] = [
 ]
 
 DEFAULT_TAUGHT_ACTIONS: List[Dict[str, Any]] = [
+    {"name": "cartwheel", "time": 5.0},
     {"name": "ro_ro", "time": 9.2},
     {"name": "spin_wheel", "time": 5.2},
     {"name": "boxing_combo", "time": 3.8},
@@ -462,6 +463,15 @@ class R1AirSim(Backend):
                 for idx, jname in _YAML_JOINT_MAP:
                     if idx < qs.shape[1]:
                         q[jname] = float(np.interp(t, ts, qs[:, idx]))
+                if tname == "cartwheel":
+                    # Spread legs into a star during the inverted phase (0.7s .. 3.4s) and land back on feet
+                    inv = math.sin(math.pi * min(max((t - 0.7) / 2.7, 0.0), 1.0)) if 0.7 <= t <= 3.4 else 0.0
+                    q["left_hip_roll"] = 0.03 + 0.55 * inv
+                    q["right_hip_roll"] = -0.03 - 0.55 * inv
+                    q["left_knee"] = 0.669 * (1.0 - 0.85 * inv)
+                    q["right_knee"] = 0.669 * (1.0 - 0.85 * inv)
+                    q["left_hip_pitch"] = -0.312 * (1.0 - 0.85 * inv)
+                    q["right_hip_pitch"] = -0.312 * (1.0 - 0.85 * inv)
             else:
                 env = math.sin(math.pi * min(t / max(tdur, 0.1), 1.0))
                 q.update(

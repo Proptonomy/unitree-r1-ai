@@ -259,6 +259,15 @@ landmarks and the keyframe cameras (click one to see its frame). Details, camera
 
 ![The simulator's map in the viewer (M, then Sim): the indoor lobby, the doors and the outdoor plaza, with people, a dog and the robot](docs/img/sim-map.jpg)
 
+The easy way, in the background with the viewer opened (routines and mode buttons on):
+
+```bash
+scripts/robot.sh sim        # start; extra bridge options go after it, e.g. --sim-seed 1
+scripts/robot.sh sim-stop   # stop (it checks that port 8765 is the simulator, never the robot)
+```
+
+By hand, in the foreground:
+
 ```bash
 uv sync --all-extras
 uv run r1ai bridge                          # simulated R1 AIR in a venue lobby at http://127.0.0.1:8765

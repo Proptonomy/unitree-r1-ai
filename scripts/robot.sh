@@ -6,6 +6,8 @@
 #   scripts/robot.sh start [robot-ip] [bridge options]   start the bridge and open the viewer,
 #                                            e.g. start 172.20.10.4 --pilot-max-step 1.5
 #   scripts/robot.sh walk-check              guided first walk, turn, STOP and video-delay check (bridge running)
+#   scripts/robot.sh sim [bridge options]    the simulator instead of the robot, in the background + the viewer
+#   scripts/robot.sh sim-stop                stop the simulator (never touches a real-robot bridge)
 #
 # Robot IP: argument, else $UNITREE_ROBOT_IP, else the last one that worked (172.20.10.4 on the hotspot).
 set -euo pipefail
@@ -20,6 +22,27 @@ key() { security find-generic-password -a "$SERIAL" -s "$SERVICE" -w 2>/dev/null
 
 reachable() {
   curl -s -m 3 "http://$IP:9991/con_notify" | base64 -d 2>/dev/null | grep -q '"data2"'
+}
+
+# Jev (fast pilot decisions) needs an OpenRouter key: env, else the Keychain, else the Proptonomy
+# dev settings this laptop already has (read into this process only, never written anywhere).
+openrouter_key() {
+  if [ -z "${OPENROUTER_API_KEY:-}" ]; then
+    OPENROUTER_API_KEY="$(security find-generic-password -s openrouter-api-key -w 2>/dev/null || true)"
+    PSET="$HOME/Documents/GitHub/Proptonomy/Proptonomy.Backend/src/appsettings.Development.json"
+    if [ -z "$OPENROUTER_API_KEY" ] && [ -f "$PSET" ]; then
+      OPENROUTER_API_KEY="$(python3 -c "import re,sys;m=re.search(r'\"OpenRouter\"\s*:\s*\{[^}]*?\"ApiKey\"\s*:\s*\"([^\"]+)',open(sys.argv[1]).read(),re.S);print(m.group(1) if m else '')" "$PSET")"
+    fi
+    export OPENROUTER_API_KEY
+  fi
+}
+
+# what listens on $PORT: "sim", "webrtc", "unitree", "other" or "" (nothing)
+on_port() {
+  lsof -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1 || { echo ""; return; }
+  curl -s -m 2 "http://127.0.0.1:$PORT/api/state" | python3 -c "import json,sys
+try: print(json.load(sys.stdin)['robot']['backend'])
+except Exception: print('other')" 2>/dev/null || echo other
 }
 
 case "${1:-}" in
@@ -39,27 +62,45 @@ case "${1:-}" in
     k="$(key)"; k="${k:-${UNITREE_AES_128_KEY:-}}"
     [ -n "$k" ] || { echo "no key yet: scripts/robot.sh save-key <key>"; exit 1; }
     reachable || { echo "robot not reachable at $IP (pass the IP: scripts/robot.sh start <ip>)"; exit 1; }
-    # Jev (fast pilot decisions) needs an OpenRouter key: env, else the Keychain, else the Proptonomy
-    # dev settings this laptop already has (read into this process only, never written anywhere).
-    if [ -z "${OPENROUTER_API_KEY:-}" ]; then
-      OPENROUTER_API_KEY="$(security find-generic-password -s openrouter-api-key -w 2>/dev/null || true)"
-      PSET="$HOME/Documents/GitHub/Proptonomy/Proptonomy.Backend/src/appsettings.Development.json"
-      if [ -z "$OPENROUTER_API_KEY" ] && [ -f "$PSET" ]; then
-        OPENROUTER_API_KEY="$(python3 -c "import re,sys;m=re.search(r'\"OpenRouter\"\s*:\s*\{[^}]*?\"ApiKey\"\s*:\s*\"([^\"]+)',open(sys.argv[1]).read(),re.S);print(m.group(1) if m else '')" "$PSET")"
-      fi
-      export OPENROUTER_API_KEY
-    fi
+    openrouter_key
     [ -n "${OPENROUTER_API_KEY:-}" ] || echo "note: no OpenRouter key, so the AI pilot uses Gemini (slower)"
     (sleep 6 && open "http://127.0.0.1:$PORT/") &
     cd "$ROOT"
     UNITREE_AES_128_KEY="$k" exec .venv/bin/r1ai bridge --backend webrtc --robot-ip "$IP" --port "$PORT" "${@:3}"
+    ;;
+  sim)
+    case "$(on_port)" in
+      sim) echo "the simulator already runs: http://127.0.0.1:$PORT/"; open "http://127.0.0.1:$PORT/"; exit 0 ;;
+      "") ;;
+      *) echo "port $PORT is taken by something else (the real robot's bridge?); stop that first"; exit 1 ;;
+    esac
+    openrouter_key
+    mkdir -p "$HOME/.r1ai"
+    cd "$ROOT"
+    # routines and mode buttons are on: harmless in the simulator, and that's where to try them
+    nohup .venv/bin/r1ai bridge --backend sim --port "$PORT" --sim-battery 100 --allow-performances --allow-modes "${@:2}" \
+      > "$HOME/.r1ai/sim.log" 2>&1 &
+    for _ in $(seq 1 40); do [ "$(on_port)" = sim ] && break; sleep 0.5; done
+    if [ "$(on_port)" = sim ]; then
+      echo "simulator running: http://127.0.0.1:$PORT/  (log: ~/.r1ai/sim.log; stop: scripts/robot.sh sim-stop)"
+      open "http://127.0.0.1:$PORT/"
+    else
+      echo "the simulator didn't start; see ~/.r1ai/sim.log"; exit 1
+    fi
+    ;;
+  sim-stop)
+    case "$(on_port)" in
+      sim) kill $(lsof -nP -tiTCP:$PORT -sTCP:LISTEN) && echo "simulator stopped" ;;
+      "") echo "no simulator running" ;;
+      *) echo "port $PORT is not the simulator (the real robot's bridge?); not touching it"; exit 1 ;;
+    esac
     ;;
   walk-check)
     cd "$ROOT"
     exec .venv/bin/python scripts/wifi_walk_check.py
     ;;
   *)
-    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
     ;;
 esac

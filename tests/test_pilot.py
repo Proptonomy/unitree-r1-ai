@@ -20,8 +20,14 @@ def look(action, **kw):
 
 def test_rules():
     # forward: limited by step size, by what's ahead, and by the goal distance
-    assert decide(look("forward"), 3.0, 1)[0] == {"forward_m": 0.4}
+    assert decide(look("forward", path_ahead_clear_m=2.0), 3.0, 1)[0] == {"forward_m": 0.4}
     assert decide(look("forward", goal_distance_m=1.0), 3.0, 1)[0] == {"forward_m": 0.3}
+    # the step grows with the open space ahead, unless someone is within 3 m
+    assert decide(look("forward"), 3.0, 1)[0] == {"forward_m": 0.8}
+    assert decide(look("forward", path_ahead_clear_m=4.5), 3.0, 1)[0] == {"forward_m": 1.5}
+    assert decide(look("forward", path_ahead_clear_m=4.5, nearest_person_m=2.5), 3.0, 1)[0] == {"forward_m": 0.4}
+    assert decide(look("forward", path_ahead_clear_m=4.5, nearest_person_m=4.0), 3.0, 1)[0] == {"forward_m": 1.5}
+    assert decide(look("forward", path_ahead_clear_m=4.5, goal_distance_m=2.0), 3.0, 1)[0] == {"forward_m": 1.3}
     assert decide(look("forward", path_ahead_clear_m=0.8), 3.0, 1)[0] is None  # not enough room
     # a person close: no walking, but turning away is fine
     move, why, _ = decide(look("forward", nearest_person_m=1.0), 3.0, 1)
@@ -79,7 +85,7 @@ def test_pilot_walks_to_goal_in_sim(sim, monkeypatch):
     st = wait_done(c)
     assert st["result"] == "goal reached" and st["step"] == 4
     assert sim.heading == pytest.approx(math.radians(30), abs=math.radians(4))
-    assert math.hypot(sim.x - x0, sim.y) == pytest.approx(0.8, abs=0.1)
+    assert math.hypot(sim.x - x0, sim.y) == pytest.approx(1.6, abs=0.15)  # two 0.8 m steps: 3 m looked clear
     assert [e["decision"] for e in st["log"]][-1] == "goal reached"
     assert an.calls[0][0] == "the red pillar" and an.calls[-1][1]  # the model sees what it did before
 
@@ -92,6 +98,28 @@ def test_stop_cancels_the_pilot(sim):
     assert c.post("/api/stop").status_code == 200
     st = wait_done(c, timeout=5)
     assert st["result"] == "stopped" and not sim.state()["moving"]
+
+
+def test_a_far_step_is_sent_in_parts_and_stop_ends_it_between_them(sim):
+    moves = []
+    runner = PilotRunner(lambda g, h: {"analysis": look("forward", path_ahead_clear_m=5.0)}, lambda m: moves.append(m) or 0.2,
+                         lambda: None, lambda: True)
+    runner.settle_s = 0.0
+    runner.start("the far wall", max_steps=1, max_forward_m=3.0)
+    end = time.time() + 5
+    while runner.status()["running"] and time.time() < end:
+        time.sleep(0.02)
+    assert moves == [{"forward_m": 0.5}] * 3
+    moves.clear()
+    runner = PilotRunner(lambda g, h: {"analysis": look("forward", path_ahead_clear_m=5.0)}, lambda m: moves.append(m) or 0.5,
+                         lambda: None, lambda: True)
+    runner.start("the far wall", max_steps=1, max_forward_m=3.0)
+    time.sleep(0.25)
+    runner.cancel()
+    end = time.time() + 5
+    while runner.status()["running"] and time.time() < end:
+        time.sleep(0.02)
+    assert runner.status()["result"] == "stopped" and moves == [{"forward_m": 0.5}]
 
 
 def test_stop_during_a_slow_look_ends_the_run_at_once(sim):

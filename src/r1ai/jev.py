@@ -38,6 +38,9 @@ P_OPEN_PERSON_3M = 0.15
 P_OPEN_OTHER = 0.2
 P_OPEN_PATH = 0.85
 P_LOW_CLOSE = 0.4
+# Long steps: "free for at least 4 m" on 48 venue-sim frames with a known clear distance (2026-10-25): >= 0.85 only
+# with >= 3.9 m truly clear (7.0 m mostly); frames 1.2-2.1 m clear read up to 0.68, so lower cut-offs aren't safe.
+P_FAR_PATH = 0.85
 TURN_DEADBAND_DEG = 12.0
 # Jev's box sometimes lands on a similar object (asked for the green pillar, it boxed the red one in 3
 # of 5 tries on one sim frame) while its yes/no "is it in the right half?" stayed right (0.99). When the
@@ -87,6 +90,13 @@ def questions(goal: str, stop_when: str = "") -> Dict[str, Dict[str, Any]]:
                             "people at 3 m look much smaller than you'd expect.",
             "criteria": {"true": "a person is within about 3 m", "false": "nobody is within about 3 m"},
         },
+        "path_4m": {
+            "type": "noul",
+            "instructions": "Is the floor straight ahead of the robot free to walk for at least 4 metres, with no person, animal, wall, glass, "
+                            "pillar, furniture or other obstacle in the way? The camera is a wide fisheye about 1 m above the floor; "
+                            "things a few metres away look much smaller than you'd expect.",
+            "criteria": {"true": "free floor straight ahead for at least 4 m", "false": "something or someone is in the way within 4 m, or it cannot be seen that far"},
+        },
         "path_clear": {
             "type": "noul",
             "instructions": "Is the floor straight ahead of the robot free to walk for at least 1 metre?",
@@ -122,6 +132,10 @@ def to_goal_step(goal: str, answers: Dict[str, Any]) -> Dict[str, Any]:
         probs["person_3m"] = p("person_3m")
         open_ahead = (low is None and probs["person_3m"] < P_OPEN_PERSON_3M and close < P_OPEN_OTHER and clear >= P_OPEN_PATH
                       and probs.get("animal_close", 0.0) < P_OPEN_OTHER and probs.get("low_close", 0.0) < P_OPEN_OTHER)
+    far_ahead = False
+    if "path_4m" in answers:
+        probs["path_4m"] = p("path_4m")
+        far_ahead = open_ahead and probs["path_4m"] >= P_FAR_PATH
     box = (answers.get("goal_box") or {}).get("box") or {}
     bearing = None
     box_rejected = None
@@ -158,7 +172,7 @@ def to_goal_step(goal: str, answers: Dict[str, Any]) -> Dict[str, Any]:
         "people_count": None,
         # the pilot's rules work in metres; map the probabilities onto them conservatively
         "nearest_person_m": 1.0 if close >= P_PERSON_CLOSE else None,
-        "path_ahead_clear_m": 2.5 if open_ahead else (1.5 if clear >= P_PATH_CLEAR and low is None else 0.5),
+        "path_ahead_clear_m": 4.0 if far_ahead else (2.5 if open_ahead else (1.5 if clear >= P_PATH_CLEAR and low is None else 0.5)),
         "open_ahead": open_ahead,
         "low_obstacle": low,
         "action": action,

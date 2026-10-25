@@ -121,3 +121,18 @@ def test_long_steps_only_when_nobody_is_within_three_metres():
     a["low_close"]["noul"] = 0.25
     assert decide(jev.to_goal_step("x", a), 3.0, 1)[0] == {"forward_m": 0.4}
     assert decide(jev.to_goal_step("x", answers(clear=0.95)), 3.0, 1)[0] == {"forward_m": 0.4}  # no 3 m answer: normal step
+
+
+def test_far_steps_need_the_four_metre_answer_and_an_open_way():
+    a = answers(clear=0.95, close=0.03)
+    a.update(person_3m={"type": "noul", "noul": 0.07}, animal_close={"type": "noul", "noul": 0.03}, low_close={"type": "noul", "noul": 0.08},
+             path_4m={"type": "noul", "noul": 0.93})
+    step = jev.to_goal_step("x", a)
+    assert step["path_ahead_clear_m"] == 4.0 and decide(step, 3.0, 1)[0] == {"forward_m": 1.5}
+    assert decide(step, 1.0, 1)[0] == {"forward_m": 1.0}  # never past the forward budget
+    a["path_4m"]["noul"] = 0.7  # read on frames with only 1.2-2.1 m clear: the 0.8 m step at most
+    assert decide(jev.to_goal_step("x", a), 3.0, 1)[0] == {"forward_m": 0.8}
+    a["path_4m"]["noul"] = 0.93
+    a["person_3m"]["noul"] = 0.3  # someone within ~3 m: the normal step, however open the floor looks
+    assert decide(jev.to_goal_step("x", a), 3.0, 1)[0] == {"forward_m": 0.4}
+    assert "path_4m" in jev.questions("x")

@@ -3,8 +3,10 @@
 Each step: one fresh camera look by the vision model (where is the goal, what is in the way), then
 fixed rules decide the move, and the model cannot override them:
 - a person within PERSON_STOP_M: no walking forward (turning away or waiting only);
-- forward only when at least FORWARD_CLEAR_M looks clear, at most STEP_M per step, and never so far
-  that less than STOP_SHORT_M would remain to whatever is ahead;
+- forward only when at least FORWARD_CLEAR_M looks clear, and never so far that less than STOP_SHORT_M
+  would remain to whatever is ahead; the step grows with the open space: STEP_M normally, LONG_STEP_M
+  when OPEN_CLEAR_M is clear and nobody is within OPEN_PERSON_M, FAR_STEP_M when FAR_CLEAR_M is clear too
+  (a long step is sent as several commands of at most CHUNK_M, with STOP checked between them);
 - never backwards (the camera only looks forward);
 - turns are clamped to TURN_MIN..TURN_MAX degrees; "scan" turns SCAN_DEG, keeping one direction;
 - the run ends when the model says the goal is reached, at the step or forward budget, on STOP, on
@@ -19,6 +21,7 @@ Every step is logged (what the model saw, what the rules decided) for the viewer
 
 from __future__ import annotations
 
+import math
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -27,6 +30,12 @@ PERSON_STOP_M = 1.5
 FORWARD_CLEAR_M = 1.0
 STEP_M = 0.4
 LONG_STEP_M = 0.8  # when the look says the way is open: nobody within ~3 m, nothing close, path clear
+OPEN_CLEAR_M, OPEN_PERSON_M = 2.5, 3.0
+# Speed: with 4 m or more clear ahead, 1.5 m per look. On 48 venue-sim frames with a known clear distance
+# (2026-10-25), Gemini's "path_ahead_clear_m" >= 4 always had >= 2.9 m truly clear, and Jev's "free for 4 m"
+# >= 0.85 always >= 3.9 m, so a 1.5 m step leaves at least 1.4 m.
+FAR_CLEAR_M, FAR_STEP_M = 4.0, 1.5
+CHUNK_M = 0.5  # one walk command; the bridge caps a command at max_vx * max_duration (0.6 m by default)
 STOP_SHORT_M = 0.7
 TURN_MIN, TURN_MAX = 10.0, 60.0
 SCAN_DEG = 60.0  # the camera sees ~146 deg, so 60 deg steps still overlap; 45 wasted looks
@@ -60,7 +69,12 @@ def decide(a: Dict[str, Any], forward_left: float, scan_sign: float) -> Tuple[Op
             return None, "forward budget used up", True
         if clear < FORWARD_CLEAR_M:
             return None, "model said forward but only %.1f m clear: waiting" % clear, False
-        step = min(LONG_STEP_M if a.get("open_ahead") else STEP_M, clear - STOP_SHORT_M, forward_left)
+        if "open_ahead" in a:  # Jev: its yes/no answers already decided whether the way is open
+            open_ = bool(a["open_ahead"])
+        else:
+            open_ = clear >= OPEN_CLEAR_M and (near is None or near >= OPEN_PERSON_M)
+        cap = (FAR_STEP_M if clear >= FAR_CLEAR_M else LONG_STEP_M) if open_ else STEP_M
+        step = min(cap, clear - STOP_SHORT_M, forward_left)
         goal_d = a.get("goal_distance_m")
         if goal_d is not None:
             step = min(step, max(goal_d - STOP_SHORT_M, 0.0))
@@ -254,9 +268,17 @@ class PilotRunner:
                         break
                     continue
                 self._phase("moving")
-                duration = self._move(move)
-                forward_left -= move.get("forward_m", 0.0)
-                if self._cancel.wait(duration + self.settle_s):
+                fwd = move.get("forward_m", 0.0)
+                parts = [dict(move)] if fwd <= CHUNK_M + 1e-9 else [{"forward_m": round(fwd / n, 3)} for n in [math.ceil(fwd / CHUNK_M - 1e-9)] for _ in range(n)]
+                cancelled = False
+                for i, part in enumerate(parts):
+                    duration = self._move(part)
+                    forward_left -= part.get("forward_m", 0.0)
+                    # the next part goes out as this one ends, before the stick is released: one continuous walk
+                    if self._cancel.wait(duration + (self.settle_s if i == len(parts) - 1 else 0.0)):
+                        cancelled = True
+                        break
+                if cancelled:
                     result = "stopped"
                     break
         except Exception as e:  # a refused move (person, tilt, no state) ends the run

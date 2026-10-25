@@ -134,6 +134,28 @@ class PilotRunner:
     def cancel(self) -> None:
         self._cancel.set()
 
+    def _look_unless_cancelled(self, goal: str, history: List[str]) -> Optional[Dict[str, Any]]:
+        """The look, or None as soon as STOP is pressed: a look takes 4-10 s, and the run must not keep showing
+        "running" that long after STOP. An abandoned look finishes in the background and is ignored."""
+        done, box = threading.Event(), {}
+        fn, stop_when = self._run_look, self._stop_when
+
+        def work() -> None:
+            try:
+                box["look"] = fn(goal, list(history), stop_when=stop_when) if stop_when else fn(goal, list(history))
+            except Exception as e:
+                box["error"] = e
+            finally:
+                done.set()
+
+        threading.Thread(target=work, name="pilot-look", daemon=True).start()
+        while not done.wait(0.05):
+            if self._cancel.is_set():
+                return None
+        if "error" in box:
+            raise box["error"]
+        return box["look"]
+
     def _phase(self, phase: str) -> None:
         """looking (waiting on the vision model), moving, waiting, or idle: shown live in the viewer."""
         with self._lock:
@@ -171,7 +193,10 @@ class PilotRunner:
                     break
                 self._phase("looking")
                 try:
-                    look = self._run_look(goal, history, stop_when=self._stop_when) if self._stop_when else self._run_look(goal, history)
+                    look = self._look_unless_cancelled(goal, history)
+                    if look is None:
+                        result = "stopped"
+                        break
                 except Exception as e:
                     failed += 1
                     self._log({"step": step, "error": "look failed: %s" % str(e)[:160]})

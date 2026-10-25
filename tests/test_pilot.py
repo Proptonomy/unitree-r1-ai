@@ -94,6 +94,20 @@ def test_stop_cancels_the_pilot(sim):
     assert st["result"] == "stopped" and not sim.state()["moving"]
 
 
+def test_stop_during_a_slow_look_ends_the_run_at_once(sim):
+    # a Gemini look takes 4-10 s; STOP must not leave the pilot "running" until it comes back
+    an = ScriptedAnalyzer([look("forward")] * 5, delay=5.0)
+    c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=an))
+    c.post("/api/pilot", json={"goal": "the door", "engine": "gemini"})
+    time.sleep(0.3)
+    t0 = time.time()
+    assert c.post("/api/stop").status_code == 200
+    st = wait_done(c, timeout=2)
+    assert time.time() - t0 < 1.0 and st["result"] == "stopped" and st["log"] == []
+    time.sleep(0.2)
+    assert not sim.state()["moving"]
+
+
 def test_pilot_refuses_bad_requests(sim):
     c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=ScriptedAnalyzer([])))
     assert c.post("/api/pilot", json={"goal": "  "}).status_code == 400
@@ -106,13 +120,20 @@ def test_pilot_look_retries_once_on_a_server_hiccup(monkeypatch):
 
     calls = []
 
-    def fake_generate(self, model, width, prompt, schema, minimal_thinking=False):
+    errors = ["ServerError: 504 DEADLINE_EXCEEDED"]
+
+    def fake_generate(self, model, width, prompt, schema, minimal_thinking=False, **kw):
         calls.append(model)
         if len(calls) == 1:
-            raise RuntimeError("ServerError: 504 DEADLINE_EXCEEDED")
+            raise RuntimeError(errors[0])
         return schema(**look("forward", summary="ok", goal_visible=True, people_count=0, reason="r")), {"model": model, "seconds": 1.0}
 
     monkeypatch.setattr(vision.SceneAnalyzer, "_generate", fake_generate)
+    r = vision.SceneAnalyzer(camera=object()).pilot_step("the door", [])
+    assert calls == [vision.MODELS["manual"], vision.MODELS["auto"]] and "retried" in r["fallback"]
+    # an answer that doesn't parse (a cut-off JSON) is retried the same way
+    calls.clear()
+    errors[0] = "the model returned no usable answer (finish MAX_TOKENS): '{\"summary\":\"Two men'"
     r = vision.SceneAnalyzer(camera=object()).pilot_step("the door", [])
     assert calls == [vision.MODELS["manual"], vision.MODELS["auto"]] and "retried" in r["fallback"]
     # a non-transient error (bad request) is not retried

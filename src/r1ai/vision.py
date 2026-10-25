@@ -188,7 +188,7 @@ class SceneAnalyzer:
         return self.latest()
 
     def _generate(self, model: str, width: int, prompt: str, schema, minimal_thinking: bool = False, jpeg: Optional[bytes] = None,
-                  system: str = SYSTEM):
+                  system: str = SYSTEM, thinking_level: Optional[str] = None, max_output_tokens: int = 2000):
         if jpeg is None:
             if self.camera is None:
                 raise RuntimeError("the bridge has no camera")
@@ -202,10 +202,12 @@ class SceneAnalyzer:
             response_mime_type="application/json",
             response_schema=schema,
             temperature=0.2,
-            max_output_tokens=2000,
+            max_output_tokens=max_output_tokens,
         )
         if minimal_thinking:  # only the Flash-Lite models accept "minimal" (3.8 Flash returns 400)
             cfg["thinking_config"] = types.ThinkingConfig(thinking_level="minimal")
+        elif thinking_level:
+            cfg["thinking_config"] = types.ThinkingConfig(thinking_level=thinking_level)
         t0 = time.time()
         response = self._get_client().models.generate_content(
             model=model,
@@ -214,7 +216,8 @@ class SceneAnalyzer:
         )
         parsed = response.parsed
         if parsed is None:
-            raise RuntimeError("the model returned no usable answer: %r" % (response.text or "")[:200])
+            finish = getattr((response.candidates or [None])[0], "finish_reason", None)
+            raise RuntimeError("the model returned no usable answer (finish %s): %r" % (getattr(finish, "name", finish), (response.text or "")[:200]))
         if isinstance(parsed, dict):
             parsed = schema(**parsed)
         usage = response.usage_metadata
@@ -241,11 +244,14 @@ class SceneAnalyzer:
         """One look toward a goal, with the stronger model. Not rate-limited: the pilot calls it once per step."""
         prompt = PILOT_PROMPT.format(goal=goal, history="; ".join(history[-6:]) or "none yet")
         try:
-            parsed, meta = self._generate(MODELS["manual"], 768, prompt, GoalStep)
+            # "low" thinking: with the default, 3.8 Flash thought for up to ~1500 tokens and 5-17 s per look, and a long think
+            # could use up the output budget so the JSON came back cut off ("no usable answer", seen on 2026-10-25).
+            # Low measured 4.7-8.7 s on 8 sim looks, all parsed; the bigger budget keeps a long think from cutting the answer.
+            parsed, meta = self._generate(MODELS["manual"], 768, prompt, GoalStep, thinking_level="low", max_output_tokens=8192)
         except Exception as e:
-            # Vertex occasionally answers 504 DEADLINE_EXCEEDED / 503 / 429 (seen twice on 2026-10-24).
-            # One hiccup shouldn't end a walk: retry the same look once with the faster model.
-            if not _transient(e):
+            # Vertex occasionally answers 504 DEADLINE_EXCEEDED / 503 / 429 (seen twice on 2026-10-24), or an answer that
+            # doesn't parse. One hiccup shouldn't end a walk: retry the same look once with the faster model.
+            if not (_transient(e) or "no usable answer" in str(e)):
                 raise
             parsed, meta = self._generate(MODELS["auto"], 512, prompt, GoalStep, minimal_thinking="lite" in MODELS["auto"])
             meta["fallback"] = "retried on %s after %s" % (MODELS["auto"], type(e).__name__)

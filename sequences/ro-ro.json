@@ -1,0 +1,14 @@
+[
+  {"gesture": "clap"},
+  {"move": {"turn_deg": 25}},
+  {"move": {"turn_deg": -50}},
+  {"move": {"turn_deg": 25}},
+  {"gesture": "clap"},
+  {"move": {"turn_deg": 25}},
+  {"move": {"turn_deg": -50}},
+  {"move": {"turn_deg": 25}},
+  {"gesture": "hands_up"},
+  {"wait": 1},
+  {"gesture": "wave"},
+  {"stop": true}
+]

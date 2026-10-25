@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import json
 import logging
 import os
 import threading
@@ -68,6 +69,9 @@ GESTURE_ACTIONS: Dict[str, str] = {
     "hands_up": "HandsUp",
     "right_hand_up": "RightHandUp",
 }
+# Arm motions taught in the Unitree app ("teach mode"), saved on the robot by name. API ids from unitree_sdk2's
+# g1_arm_action_api.hpp (the same "arm" service as the gestures): list, play by name, stop.
+ARM_ACTION_LIST, ARM_CUSTOM_ACTION, ARM_CUSTOM_STOP = 7107, 7108, 7113
 HOLD_GESTURES = {"shake_hand", "high_five", "hug"}  # poses that stay until released
 HOLD_S = 3.0
 
@@ -144,6 +148,7 @@ class UnitreeR1WebRTC(Backend):
         self._sport: Dict[str, Any] = {}
         self._bms: Dict[str, Any] = {}
         self._bms_t = 0.0
+        self._taught_playing = False  # a taught arm motion is playing: STOP stops it too
 
         # The H.264 decoder warns about every packet until the first keyframe arrives; that's normal.
         logging.getLogger("aiortc.codecs.h264").setLevel(logging.ERROR)
@@ -212,6 +217,20 @@ class UnitreeR1WebRTC(Backend):
             timeout or REQUEST_TIMEOUT,
         )
         return int(((resp or {}).get("data", {}).get("header", {}).get("status", {}) or {}).get("code", -1))
+
+    async def _request_data(self, topic: str, api_id: int, parameter: Dict[str, Any], timeout: float) -> Tuple[int, Any]:
+        """Like _request, plus the reply's data (JSON-decoded when it is a JSON string)."""
+        resp = await asyncio.wait_for(
+            self._conn.datachannel.pub_sub.publish_request_new(topic, {"api_id": api_id, "parameter": parameter}), timeout)
+        body = (resp or {}).get("data", {}) or {}
+        code = int(((body.get("header", {}) or {}).get("status", {}) or {}).get("code", -1))
+        data = body.get("data")
+        if isinstance(data, str):
+            try:
+                data = json.loads(data)
+            except ValueError:
+                pass
+        return code, data
 
     def _call(self, topic_key: str, api_key: str, parameter: Dict[str, Any], timeout: Optional[float] = None, timeout_code: int = -1) -> int:
         t = timeout or REQUEST_TIMEOUT
@@ -300,6 +319,8 @@ class UnitreeR1WebRTC(Backend):
             self._run(self._set_sticks(0.0, 0.0, 0.0, 0.0))
         except Exception:
             return -1
+        if self._taught_playing:
+            self.stop_taught()
         if self._fsm_id in BY_FSM_ID:
             # a routine is playing: ask for Lock (stand still). Untested mid-routine; a refusal makes the
             # bridge tell the user to use the remote's emergency stop.
@@ -330,6 +351,37 @@ class UnitreeR1WebRTC(Backend):
             t.daemon = True
             t.start()
         return code
+
+    # -- taught arm motions (Unitree app teach mode) -------------------------------
+    def taught_actions(self) -> Tuple[int, Any]:
+        """(code, the robot's action list as it sends it). Read-only."""
+        try:
+            return self._run(self._request_data(self._topic["ARM_REQUEST"], ARM_ACTION_LIST, {}, REQUEST_TIMEOUT), timeout=REQUEST_TIMEOUT)
+        except (asyncio.TimeoutError, TimeoutError, concurrent.futures.TimeoutError):
+            return -1, None
+
+    def play_taught(self, name: str) -> int:
+        """Play a taught motion by its exact saved name. Like gestures, it may answer only when it has finished."""
+        self._taught_playing = True
+        try:
+            return self._custom(name)
+        finally:
+            self._taught_playing = False
+
+    def _custom(self, name: str) -> int:
+        try:
+            code, _ = self._run(self._request_data(self._topic["ARM_REQUEST"], ARM_CUSTOM_ACTION, {"action_name": name}, GESTURE_TIMEOUT),
+                                timeout=GESTURE_TIMEOUT)
+            return code
+        except (asyncio.TimeoutError, TimeoutError, concurrent.futures.TimeoutError):
+            return UNCONFIRMED
+
+    def stop_taught(self) -> int:
+        try:
+            code, _ = self._run(self._request_data(self._topic["ARM_REQUEST"], ARM_CUSTOM_STOP, {}, REQUEST_TIMEOUT), timeout=REQUEST_TIMEOUT)
+            return code
+        except (asyncio.TimeoutError, TimeoutError, concurrent.futures.TimeoutError):
+            return -1
 
     def set_mode(self, name: str) -> int:
         if name not in MODE_FSM_NAMES:

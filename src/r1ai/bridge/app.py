@@ -428,6 +428,58 @@ def create_app(
             raise HTTPException(409, "robot refused the gesture (code %s)" % code)
         return {"code": code, "confirmed": True}
 
+    # -- arm motions taught in the Unitree app (teach mode), saved on the robot by name ------
+    def taught_names(data: Any) -> List[str]:
+        """The action names in the robot's list, whatever its exact shape (strings, or objects with a name)."""
+        out: List[str] = []
+
+        def walk(x: Any) -> None:
+            if isinstance(x, str):
+                out.append(x)
+            elif isinstance(x, dict):
+                for k in ("action_name", "name"):
+                    if isinstance(x.get(k), str):
+                        out.append(x[k])
+                        return
+                for v in x.values():
+                    walk(v)
+            elif isinstance(x, list):
+                for v in x:
+                    walk(v)
+
+        walk(data)
+        return out
+
+    @app.get("/api/taught", dependencies=[Depends(auth)])
+    def taught() -> Dict[str, object]:
+        """What the robot has saved. Read-only."""
+        if not hasattr(backend, "taught_actions"):
+            return {"supported": False, "names": [], "raw": None}
+        code, data = backend.taught_actions()
+        return {"supported": True, "code": code, "names": taught_names(data), "raw": data}
+
+    @app.post("/api/taught/play", dependencies=[Depends(auth)])
+    def play_taught(req: NameReq) -> Dict[str, object]:
+        """Play a taught arm motion by its exact saved name (never guessed). STOP stops it."""
+        if not hasattr(backend, "play_taught"):
+            raise HTTPException(404, "this robot connection has no taught motions")
+        code, data = backend.taught_actions()
+        names = taught_names(data)
+        if req.name not in names:
+            raise HTTPException(400, "no taught motion called %r on the robot; it has %s" % (req.name, names))
+        if pilot.status()["running"] or sequences.status()["running"]:
+            raise HTTPException(409, "the AI pilot or a sequence is running; stop it first")
+        stop_seen = stops[0]
+        with cmd_lock:
+            if stops[0] != stop_seen:
+                raise HTTPException(409, "dropped: a stop arrived while this was waiting")
+            check_can_move(backend.state(), "play a taught motion")
+        # outside cmd_lock, like gestures: it may answer only when finished, and a STOP must not wait behind it
+        code = backend.play_taught(req.name)
+        if code not in (0, -2):
+            raise HTTPException(409, "robot refused the taught motion (code %s)" % code)
+        return {"code": code, "confirmed": code == 0}
+
     # -- the robot's own routines: dances, kung fu (r1ai.performances) ---------------
     @app.get("/api/performances", dependencies=[Depends(auth)])
     def performances() -> Dict[str, object]:

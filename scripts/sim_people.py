@@ -72,10 +72,12 @@ def client():
 
 
 WAVE_TEXT = {
-    "wave1": ("raised, upper arm out to the side at shoulder height, forearm tilted about 35 degrees OUTWARD away from the head, "
-              "so the open hand is well outside the line of the shoulder"),
-    "wave2": ("raised, upper arm out to the side at shoulder height, forearm tilted about 30 degrees INWARD toward the head, "
-              "so the open hand is right above the top of the head"),
+    "waveup": ("raised, upper arm out to the side at shoulder height, elbow bent, the forearm straight up and vertical, "
+               "the hand beside the head, not over it"),
+    "wave1": ("raised, upper arm out to the side at shoulder height, elbow bent, the forearm leaning about 45 degrees OUTWARD, "
+              "away from the head: the hand is clearly further out to the side than the elbow, well outside the shoulder"),
+    "wave2": ("raised, upper arm out to the side at shoulder height, elbow bent, the forearm leaning about 40 degrees INWARD, "
+              "toward the head: the hand is clearly closer to the head than the elbow, above the top of the head"),
 }
 
 
@@ -177,6 +179,59 @@ def key_wave(raw: Path, front_raw: Path, dst: Path) -> None:
     dst.with_suffix(".json").write_text(json.dumps({"height_ratio": round((y1 - y0) / front_h, 4)}))
 
 
+SWING_DEG = {"wave1": -22.0, "wave2": 30.0}  # forearm from vertical, seen from the front: - out (image left), + in
+
+
+def swing_frames(look: str) -> None:
+    """The waving frames, made from one generated raised-arm photo (<look>_waveup): the forearm and hand are cut
+    out around the pose's elbow and wrist and rotated about the elbow to fixed angles, so the hand really swings
+    side to side relative to the elbow (the image model can't be told a forearm angle reliably)."""
+    import json
+
+    import mediapipe as mp
+    from mediapipe.tasks.python import BaseOptions, vision
+
+    from r1ai.mimic.run import model_path
+
+    src = CACHE / ("%s_waveup.png" % look)
+    base = Image.open(src).convert("RGBA")
+    W, H = base.size
+    pad = int(W * 0.45)  # room for the hand swinging out
+    canvas = Image.new("RGBA", (W + 2 * pad, H), (0, 0, 0, 0))
+    canvas.paste(base, (pad, 0))
+    grey = Image.new("RGB", canvas.size, (128, 128, 128))
+    grey.paste(canvas, (0, 0), canvas)
+    lm = vision.PoseLandmarker.create_from_options(vision.PoseLandmarkerOptions(
+        base_options=BaseOptions(model_asset_path=str(model_path("full"))), running_mode=vision.RunningMode.IMAGE))
+    k = lm.detect(mp.Image(image_format=mp.ImageFormat.SRGB, data=np.ascontiguousarray(np.asarray(grey)))).pose_landmarks[0]
+    Cw, Ch = canvas.size
+    E = np.array([k[14].x * Cw, k[14].y * Ch])  # right elbow
+    Wr = np.array([k[16].x * Cw, k[16].y * Ch])  # right wrist
+    f = Wr - E
+    L = float(np.linalg.norm(f))
+    A, B, r = E + 0.15 * f, Wr + 0.85 * f / L * (0.75 * L), 0.36 * L  # forearm + hand, as a capsule
+    yy, xx = np.mgrid[0:Ch, 0:Cw].astype(np.float32)
+    ab = B - A
+    t = np.clip(((xx - A[0]) * ab[0] + (yy - A[1]) * ab[1]) / float(ab.dot(ab)), 0, 1)
+    d = np.hypot(xx - (A[0] + t * ab[0]), yy - (A[1] + t * ab[1]))
+    arr = np.asarray(canvas).copy()
+    mask = (d < r) & (arr[..., 3] > 0)
+    forearm = np.zeros_like(arr)
+    forearm[mask] = arr[mask]
+    rest = arr.copy()
+    rest[mask] = 0
+    now_deg = np.degrees(np.arctan2(f[0], -f[1]))  # current lean from vertical (+ = toward image right)
+    meta = json.loads(src.with_suffix(".json").read_text())
+    for view, target in SWING_DEG.items():
+        # target is measured toward the head (image right for the person's right arm) as positive
+        rot = Image.fromarray(forearm).rotate(now_deg - target, center=(float(E[0]), float(E[1])), resample=Image.BICUBIC)
+        out = Image.fromarray(rest)
+        out.alpha_composite(rot)
+        out.save(CACHE / ("%s_%s.png" % (look, view)))
+        (CACHE / ("%s_%s.json" % (look, view))).write_text(json.dumps(meta))
+        print("swung", look, view, "forearm %.0f deg from vertical (was %.0f)" % (target, now_deg))
+
+
 def key(raw: Path, dst: Path, keep_box: bool = False) -> None:
     """Green-screen key: alpha from how much greener than red/blue a pixel is, then despill and crop."""
     a = np.asarray(Image.open(raw).convert("RGB"), np.float32) / 255.0
@@ -215,7 +270,8 @@ def main() -> None:
     ap.add_argument("--looks", nargs="*", default=sorted(LOOKS) + sorted(ANIMALS))
     ap.add_argument("--views", nargs="*", default=list(VIEWS))
     ap.add_argument("--key-only", action="store_true")
-    ap.add_argument("--waves", nargs="*", default=[], help="also make waving frames (wave1, wave2) of these looks, from their front photo")
+    ap.add_argument("--waves", nargs="*", default=[], help="also make waving frames of these looks: one raised-arm edit of the "
+                    "front photo (waveup), then wave1/wave2 by swinging its forearm")
     ap.add_argument("--jobs", type=int, default=4)
     args = ap.parse_args()
     raw_dir = CACHE / "raw"
@@ -231,7 +287,7 @@ def main() -> None:
                     print("ok", fut.result().name, flush=True)
                 except Exception as e:
                     print("FAILED", e, flush=True)
-    waves = [(lk, v) for lk in args.waves for v in ("wave1", "wave2")]
+    waves = [(lk, "waveup") for lk in args.waves]
     if waves and not args.key_only:
         missing = [(lk, v) for lk, v in waves if not (raw_dir / ("%s_%s.png" % (lk, v))).exists()]
         print("editing %d waving frames (~$%.2f)" % (len(missing), COST_PER_IMAGE * len(missing)), flush=True)
@@ -246,6 +302,7 @@ def main() -> None:
         if raw.exists():
             key_wave(raw, raw_dir / ("%s_front.png" % lk), CACHE / ("%s_%s.png" % (lk, v)))
             print("keyed", lk, v)
+            swing_frames(lk)
     for lk, v in todo:
         if args.waves and lk not in args.waves and not args.looks:
             continue

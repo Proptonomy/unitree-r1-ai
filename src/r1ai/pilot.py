@@ -207,6 +207,8 @@ class PilotRunner:
         scan_sign = self._first_scan
         scanned = 0.0  # find mode: degrees turned while the goal was out of view
         last_turn, reversals = 0.0, 0
+        turn_gain = 1.0  # online calibration: measured bearing change / commanded turn
+        prev_bearing: Optional[float] = None
         result = "step budget used"
         try:
             for step in range(1, max_steps + 1):
@@ -236,6 +238,13 @@ class PilotRunner:
                     result = "stopped"
                     break
                 a = look["analysis"]
+                cur_bearing = a.get("goal_bearing_deg")
+                if self._mode == "walk" and last_turn and prev_bearing is not None and isinstance(cur_bearing, (int, float)):
+                    measured_shift = prev_bearing - float(cur_bearing)
+                    if last_turn * measured_shift > 0 and abs(last_turn) >= 8.0 and prev_bearing * float(cur_bearing) > 0:
+                        obs_gain = min(max(measured_shift / last_turn, 0.6), 1.5)
+                        turn_gain = 0.75 * turn_gain + 0.25 * obs_gain
+                prev_bearing = float(cur_bearing) if isinstance(cur_bearing, (int, float)) else None
                 # scan toward where the goal was last seen, so a goal that slipped out of view is found again quickly
                 if a.get("goal_bearing") in ("left", "slightly_left"):
                     scan_sign = 1.0
@@ -254,6 +263,10 @@ class PilotRunner:
                             move, why, finished = None, "not found after a full turn", True
                 else:
                     move, why, finished = decide(a, forward_left, scan_sign, self.max_step_m)
+                    if move and move.get("turn_deg") and abs(turn_gain - 1.0) > 0.04 and "scanning" not in why:
+                        cal_deg = min(max(abs(move["turn_deg"]) / turn_gain, TURN_MIN), TURN_MAX)
+                        move = dict(move, turn_deg=round(cal_deg if move["turn_deg"] > 0 else -cal_deg, 1))
+                        why += " (cal %.2fx)" % turn_gain
                 turn = (move or {}).get("turn_deg", 0.0)
                 if turn and last_turn and turn * last_turn < 0:
                     reversals += 1

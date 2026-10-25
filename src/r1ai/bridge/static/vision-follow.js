@@ -69,6 +69,37 @@
     return { m: 2.0, how: "distance unknown: fixed 2.0 m" };
   }
 
+  /**
+   * Continuous distance estimate (metres) for path planning: fuses box height (for people) with the floor-contact
+   * bottom edge y+h through the R1's 1.05 m high, 20° downward-pitched camera.
+   */
+  function estimateDistanceM(label, box) {
+    if (!box) return 2.5;
+    const bottom = clamp(box.y + box.h, 0.35, 0.99);
+    // Floor ray depression angle below horizon (~0.36 in image y is the horizon)
+    const depRad = Math.max(0.08, (bottom - 0.34) * 1.15);
+    const dFloor = clamp(1.05 / Math.tan(depRad), 0.7, 12.0);
+    if (isPerson(label) && box.h > 0.05) {
+      const dHeight = clamp(1.35 / box.h, 0.8, 12.0);
+      // When feet are visible inside the frame (bottom < 0.94), fuse height and floor contact
+      const d = bottom < 0.94 ? 0.65 * dHeight + 0.35 * dFloor : dHeight;
+      return Math.round(d * 100) / 100;
+    }
+    return Math.round(dFloor * 100) / 100;
+  }
+
+  /** Cosine similarity (0..1) between two normalized RGB/HSV histograms captured from bounding boxes. */
+  function sigSimilarity(a, b) {
+    if (!a || !b || a.length !== b.length) return 1.0;
+    let dot = 0, na = 0, nb = 0;
+    for (let i = 0; i < a.length; i++) {
+      dot += a[i] * b[i];
+      na += a[i] * a[i];
+      nb += b[i] * b[i];
+    }
+    return na > 0 && nb > 0 ? dot / Math.sqrt(na * nb) : 1.0;
+  }
+
   function iou(a, b) {
     const x0 = Math.max(a.x, b.x), y0 = Math.max(a.y, b.y);
     const x1 = Math.min(a.x + a.w, b.x + b.w), y1 = Math.min(a.y + a.h, b.y + b.h);
@@ -77,17 +108,27 @@
     return union > 0 ? inter / union : 0;
   }
 
-  /** The detection that is most likely the same object as `last` (same label; overlap, else nearest centre), or null. */
-  function match(dets, label, last, vel) {
-    let best = null, bestIou = 0.12;
-    for (const d of dets) if (d.label === label) { const v = iou(d.box, last); if (v > bestIou) { best = d; bestIou = v; } }
+  /** The detection that is most likely the same object as `last` (same label; overlap + appearance, else nearest predicted centre), or null. */
+  function match(dets, label, last, vel, targetSig) {
+    let best = null, bestScore = 0.12;
+    for (const d of dets) {
+      if (d.label !== label) continue;
+      const v = iou(d.box, last);
+      const sim = targetSig && d.sig ? sigSimilarity(targetSig, d.sig) : 1.0;
+      if (v > 0.05 && sim >= 0.55 && v * (0.7 + 0.3 * sim) > bestScore) {
+        best = d;
+        bestScore = v * (0.7 + 0.3 * sim);
+      }
+    }
     if (best) return best;
     let bestDist = 0.28;
     const vx = (vel && vel.vx) || 0, vy = (vel && vel.vy) || 0;
     const cx = last.x + last.w / 2 + vx, cy = last.y + last.h / 2 + vy;
     for (const d of dets) {
       if (d.label !== label) continue;
-      const dist = Math.hypot(d.box.x + d.box.w / 2 - cx, d.box.y + d.box.h / 2 - cy);
+      const sim = targetSig && d.sig ? sigSimilarity(targetSig, d.sig) : 1.0;
+      if (sim < 0.5) continue;
+      const dist = Math.hypot(d.box.x + d.box.w / 2 - cx, d.box.y + d.box.h / 2 - cy) / (0.6 + 0.4 * sim);
       if (dist < bestDist) { best = d; bestDist = dist; }
     }
     return best;
@@ -117,35 +158,87 @@
   /** A dog or cat about 1.5 m away or closer (the robot must not walk on). */
   function animalClose(d) { return isAnimal(d.label) && d.score >= 0.2 && d.box.y + d.box.h >= FOLLOW.STOP_ANIMAL_BOTTOM; }
 
-  function startFollow(label, box, now) {
+  function buildPathPlan(bearing_deg, distance_m, turnGain, vxGain) {
+    const rad = (bearing_deg * Math.PI) / 180;
+    const tx = Math.round(distance_m * Math.cos(rad) * 100) / 100;
+    const ty = Math.round(distance_m * Math.sin(rad) * 100) / 100;
+    // Smooth pursuit curve from robot (0,0) to target (tx, ty) in robot body frame (x forward, y left)
+    const waypoints = [
+      { x: 0, y: 0 },
+      { x: Math.round(tx * 0.35 * 100) / 100, y: Math.round(ty * 0.2 * 100) / 100 },
+      { x: Math.round(tx * 0.7 * 100) / 100, y: Math.round(ty * 0.6 * 100) / 100 },
+      { x: tx, y: ty },
+    ];
+    return {
+      bearing_deg: Math.round(bearing_deg * 10) / 10,
+      distance_m,
+      target_xy: [tx, ty],
+      turn_gain: Math.round(turnGain * 100) / 100,
+      vx_gain: Math.round(vxGain * 100) / 100,
+      waypoints,
+    };
+  }
+
+  function startFollow(label, box, now, sig) {
     // unseenMoveAt: the first move we sent that the picture has not changed since (null: none pending)
-    return { label, box, vel: { vx: 0, vy: 0 }, missedTicks: 0, startedAt: now, lastSeenAt: now, holding: false, farTicks: 0, unseenMoveAt: null };
+    const b0 = bearingDeg(box.x + box.w / 2);
+    const d0 = estimateDistanceM(label, box);
+    return {
+      label,
+      box,
+      sig: sig || null,
+      vel: { vx: 0, vy: 0 },
+      missedTicks: 0,
+      startedAt: now,
+      lastSeenAt: now,
+      lastStepAt: now,
+      lastCmd: null,
+      turnGain: 1.0,
+      vxGain: 1.0,
+      path: buildPathPlan(b0, d0, 1.0, 1.0),
+      holding: false,
+      farTicks: 0,
+      unseenMoveAt: null,
+    };
   }
 
   /**
    * One Follow tick. Pure: returns what to do and the next state; the caller sends it.
    *   st:  from startFollow / the previous tick
-   *   inp: { now, dets: [{label, score, box}], detAt (capture time of those detections), frameAt (last time the picture changed) }
+   *   inp: { now, dets: [{label, score, box, sig?}], detAt (capture time of those detections), frameAt (last time the picture changed), aiBox? }
    * Returns { st, cmd: {vx, wz} | null, stop: bool, end: string | null, why }.
    * `stop` means send /api/stop now; `end` means the follow is over (always together with stop).
    */
   function followStep(st, inp) {
     const now = inp.now, F = FOLLOW;
+    const dtS = clamp((now - (st.lastStepAt || now)) / 1000, 0.05, 1.0);
     const finish = (why) => ({ st, cmd: null, stop: true, end: why, why });
     if (now - st.startedAt > F.MAX_MS) return finish("time limit (" + F.MAX_MS / 1000 + " s)");
     if (st.unseenMoveAt != null && inp.frameAt > st.unseenMoveAt) st = Object.assign({}, st, { unseenMoveAt: null });
     if (st.unseenMoveAt != null && now - st.unseenMoveAt > F.FROZEN_MS) return finish("video frozen");
     const fresh = now - inp.detAt <= F.STALE_MS;
     const dets = fresh ? inp.dets : [];
-    const t = fresh ? match(dets, st.label, st.box, st.vel) : null;
+
+    // Predict where the box shifted in image x due to our own commanded turn since the last tick
+    const cmdTurnDeg = st.lastCmd && st.lastCmd.wz ? (st.lastCmd.wz * dtS * 180 / Math.PI) * (st.turnGain || 1.0) : 0;
+    const predVel = {
+      vx: ((st.vel && st.vel.vx) || 0) + cmdTurnDeg / F.HFOV_DEG,
+      vy: (st.vel && st.vel.vy) || 0,
+    };
+    let t = fresh ? match(dets, st.label, st.box, predVel, st.sig) : null;
+    // If local detector missed the box, fall back to the AI model's target box if fresh
+    if (!t && inp.aiBox) {
+      t = { label: st.label, score: 0.8, box: inp.aiBox };
+    }
     if (!t) {
       if (now - st.lastSeenAt > F.LOST_MS) return finish(fresh ? "lost the " + st.label : "detection stalled");
       const missed = (st.missedTicks || 0) + 1;
-      const nextLost = Object.assign({}, st, { missedTicks: missed, vel: { vx: 0, vy: 0 } });
+      const nextLost = Object.assign({}, st, { missedTicks: missed, vel: { vx: 0, vy: 0 }, lastStepAt: now, lastCmd: null });
       // If the target was near the left/right edge when lost, gently turn toward that side on tick 2+ to re-acquire
       const lastB = bearingDeg(st.box.x + st.box.w / 2);
       if (missed >= 2 && Math.abs(lastB) > F.TURN_DEADBAND_DEG && !st.holding) {
         const wz = Math.sign(lastB) * F.WZ_MIN;
+        nextLost.lastCmd = { vx: 0, wz };
         return { st: nextLost, cmd: { vx: 0, wz: Math.round(wz * 100) / 100 }, stop: false, end: null, why: "re-acquiring " + st.label + " (" + (lastB > 0 ? "left" : "right") + ")" };
       }
       return { st: nextLost, cmd: null, stop: false, end: null, why: "looking for the " + st.label };  // the last 0.4 s walk runs out by itself
@@ -156,8 +249,42 @@
     }
     const prevCx = st.box.x + st.box.w / 2, prevCy = st.box.y + st.box.h / 2;
     const curCx = t.box.x + t.box.w / 2, curCy = t.box.y + t.box.h / 2;
+    const prevB = bearingDeg(prevCx), prevD = estimateDistanceM(st.label, st.box);
+    const b = bearingDeg(curCx), dNow = estimateDistanceM(st.label, t.box);
+
+    // Online calibration: compare measured visual bearing/distance change against what our last command should have produced
+    let turnGain = st.turnGain || 1.0;
+    let vxGain = st.vxGain || 1.0;
+    if (st.lastCmd && Math.abs(st.lastCmd.wz) >= 0.2 && dtS >= 0.15) {
+      const expectedShiftDeg = (st.lastCmd.wz * dtS * 180) / Math.PI;
+      const measuredShiftDeg = prevB - b; // turning left (+wz) reduces positive left bearing
+      if (expectedShiftDeg * measuredShiftDeg > 0 && Math.abs(expectedShiftDeg) >= 2.5) {
+        const obsGain = clamp(measuredShiftDeg / expectedShiftDeg, 0.55, 1.55);
+        turnGain = 0.8 * turnGain + 0.2 * obsGain;
+      }
+    }
+    if (st.lastCmd && st.lastCmd.vx >= 0.2 && dtS >= 0.15) {
+      const expectedStepM = st.lastCmd.vx * dtS;
+      const measuredStepM = prevD - dNow;
+      if (measuredStepM > 0.02 && expectedStepM > 0.05) {
+        const obsVxGain = clamp(measuredStepM / expectedStepM, 0.5, 1.5);
+        vxGain = 0.85 * vxGain + 0.15 * obsVxGain;
+      }
+    }
+
     const vel = { vx: clamp((curCx - prevCx) * 0.5, -0.12, 0.12), vy: clamp((curCy - prevCy) * 0.5, -0.12, 0.12) };
-    const next = Object.assign({}, st, { box: t.box, vel, missedTicks: 0, lastSeenAt: now });
+    const path = buildPathPlan(b, dNow, turnGain, vxGain);
+    const next = Object.assign({}, st, {
+      box: t.box,
+      sig: t.sig || st.sig || null,
+      vel,
+      missedTicks: 0,
+      lastSeenAt: now,
+      lastStepAt: now,
+      turnGain,
+      vxGain,
+      path,
+    });
     let stop = false;
     const [near, far] = nearFar(st.label, t.box);
     if (!next.holding && near) { next.holding = true; next.farTicks = 0; stop = true; }
@@ -165,13 +292,20 @@
       next.farTicks = far ? (st.farTicks || 0) + 1 : 0;
       if (next.farTicks >= F.RESUME_TICKS) { next.holding = false; next.farTicks = 0; }
     }
-    const b = bearingDeg(t.box.x + t.box.w / 2), ab = Math.abs(b);
-    const wz = ab > F.TURN_DEADBAND_DEG ? Math.sign(b) * clamp(ab * F.WZ_PER_DEG, F.WZ_MIN, F.WZ_MAX) : 0;
+    const ab = Math.abs(b);
+    // Apply calibrated turn gain so an under-turning or over-turning robot converges smoothly without zig-zagging
+    const rawWz = ab > F.TURN_DEADBAND_DEG ? Math.sign(b) * (ab * F.WZ_PER_DEG) / clamp(turnGain, 0.7, 1.4) : 0;
+    const wz = ab > F.TURN_DEADBAND_DEG ? Math.sign(b) * clamp(Math.abs(rawWz), F.WZ_MIN, F.WZ_MAX) : 0;
     const vx = !next.holding && ab <= F.WALK_CONE_DEG ? F.VX : 0;
     const why = (next.holding ? "holding: " + st.label + " close" : vx ? "walking" : "") + (wz ? (vx || next.holding ? ", " : "") + "turning " + (b > 0 ? "left" : "right") : "") || "centred";
-    if (stop || (!vx && !wz)) return { st: next, cmd: null, stop, end: null, why };
+    if (stop || (!vx && !wz)) {
+      next.lastCmd = null;
+      return { st: next, cmd: null, stop, end: null, why };
+    }
     if (next.unseenMoveAt == null) next.unseenMoveAt = now;
-    return { st: next, cmd: { vx, wz: Math.round(wz * 100) / 100 }, stop: false, end: null, why };
+    const cmd = { vx, wz: Math.round(wz * 100) / 100 };
+    next.lastCmd = cmd;
+    return { st: next, cmd, stop: false, end: null, why };
   }
 
 
@@ -198,7 +332,7 @@
     return out;
   }
 
-  const api = { FOLLOW, overlap, mergePasses, bearingDeg, lookTurnDeg, whereWords, roughDistance, iou, partOfTarget, match, personClose, animalClose, startFollow, followStep };
+  const api = { FOLLOW, overlap, mergePasses, bearingDeg, lookTurnDeg, whereWords, roughDistance, estimateDistanceM, sigSimilarity, buildPathPlan, iou, partOfTarget, match, personClose, animalClose, startFollow, followStep };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.R1Follow = api;
 })(typeof self !== "undefined" ? self : this);

@@ -138,6 +138,18 @@ class PilotReq(BaseModel):
     scan: str = "left"  # which way to look first when the goal isn't in view
     mode: str = "walk"  # "walk" toward the goal, or "find": turn only until the goal is straight ahead
     stop_when: str = ""  # optional yes/no question Jev answers on every look; the run ends when it is true
+    target_box: Optional[Dict[str, Any]] = None  # optional {x, y, w, h, label, bearing_deg, distance_m} of clicked object
+
+
+class LocateTargetReq(BaseModel):
+    label: str = "person"
+    x: Optional[float] = None
+    y: Optional[float] = None
+    w: Optional[float] = None
+    h: Optional[float] = None
+    ref_crop_b64: Optional[str] = None
+    expected_bearing_deg: Optional[float] = None
+    expected_distance_m: Optional[float] = None
 
 
 class SequenceReq(BaseModel):
@@ -785,11 +797,56 @@ def create_app(
         try:
             if body.stop_when.strip() and engine != "jev":
                 raise ValueError("stop_when needs the Jev engine (fast yes/no answers)")
+            # If the user clicked a specific bounding box, crop it as a visual reference for the AI model
+            # and record its initial estimated waypoint on the memory map.
+            tb = body.target_box
+            if jev is not None:
+                jev.set_target_reference(None, "")
+            if isinstance(tb, dict) and camera is not None:
+                bx, by, bw, bh = float(tb.get("x", 0)), float(tb.get("y", 0)), float(tb.get("w", 0)), float(tb.get("h", 0))
+                if 0 <= bx < 1 and 0 <= by < 1 and 0 < bw <= 1 and 0 < bh <= 1:
+                    rgb = camera.frame()
+                    if rgb is not None and jev is not None:
+                        crop_jpg = encode_jpeg(crop_box(rgb, bx, by, bw, bh), width=256, quality=82)
+                        b_deg = float(tb.get("bearing_deg", (0.5 - (bx + bw / 2.0)) * 146.0))
+                        d_m = float(tb.get("distance_m", 2.5))
+                        jev.set_target_reference(crop_jpg, f"initial target bearing {b_deg:+.0f} deg, ~{d_m:.1f} m")
+                        try:
+                            memory.add_landmark(str(tb.get("label") or body.goal)[:32], b_deg, d_m, "pilot-target", "walk-to target")
+                        except Exception:
+                            pass
             pilot.start(body.goal, body.max_steps, body.max_forward_m, look=look, engine=engine, scan=body.scan,
                         mode=body.mode, stop_when=body.stop_when)
         except ValueError as e:
             raise HTTPException(400, str(e))
         return pilot.status()
+
+    @app.post("/api/locate-target", dependencies=[Depends(auth)])
+    def locate_target(req: LocateTargetReq) -> Dict[str, object]:
+        """Crop a clicked target box (or use an existing reference crop) and ask Jev where that exact target is now."""
+        if camera is None:
+            raise HTTPException(404, "no camera")
+        ref_b64 = req.ref_crop_b64
+        if not ref_b64 and req.x is not None and req.y is not None and req.w is not None and req.h is not None:
+            rgb = camera.frame()
+            if rgb is not None and 0 <= req.x < 1 and 0 <= req.y < 1 and 0 < req.w <= 1 and 0 < req.h <= 1:
+                crop_jpg = encode_jpeg(crop_box(rgb, req.x, req.y, req.w, req.h), width=256, quality=82)
+                import base64 as _b64
+
+                ref_b64 = _b64.b64encode(crop_jpg).decode()
+                if jev is not None:
+                    jev.set_target_reference(crop_jpg, "")
+                if req.expected_bearing_deg is None:
+                    return {"ref_crop_b64": ref_b64, "visible": True, "box": {"x": req.x, "y": req.y, "w": req.w, "h": req.h}}
+        if jev is None or not jev.available():
+            return {"ref_crop_b64": ref_b64, "visible": False, "box": None, "note": "no Jev key"}
+        try:
+            out = jev.locate_target(req.label, ref_crop_b64=ref_b64, expected_bearing_deg=req.expected_bearing_deg,
+                                    expected_distance_m=req.expected_distance_m)
+            out["ref_crop_b64"] = ref_b64
+            return out
+        except Exception as e:
+            raise HTTPException(502, str(e)[:200])
 
     @app.get("/api/pilot", dependencies=[Depends(auth)])
     def pilot_status() -> Dict[str, object]:

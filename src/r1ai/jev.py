@@ -222,11 +222,17 @@ class JevLooker:
         self.api_key = api_key or os.environ.get("OPENROUTER_API_KEY")
         self.timeout = timeout
         self._http = None
+        self.target_crop_b64: Optional[str] = None
+        self.target_hint: str = ""
+
+    def set_target_reference(self, crop_jpeg: Optional[bytes], hint: str = "") -> None:
+        self.target_crop_b64 = base64.b64encode(crop_jpeg).decode() if crop_jpeg else None
+        self.target_hint = hint
 
     def available(self) -> bool:
         return bool(self.api_key)
 
-    def ask(self, qs: Dict[str, Any], width: int = 512) -> Dict[str, Any]:
+    def ask(self, qs: Dict[str, Any], width: int = 512, ref_crop_b64: Optional[str] = None, path_hint: str = "") -> Dict[str, Any]:
         if not self.api_key:
             raise RuntimeError("no OPENROUTER_API_KEY for Jev")
         if self.camera is None:
@@ -238,9 +244,21 @@ class JevLooker:
             import httpx
 
             self._http = httpx.Client(timeout=self.timeout)
+        state_items: List[Any] = []
+        crop_b64 = ref_crop_b64 or self.target_crop_b64
+        if crop_b64:
+            state_items.extend([
+                "Reference crop of the exact target object/person selected by the user:",
+                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + crop_b64}},
+            ])
+        caption = "Robot head camera image" + (f" ({path_hint})" if path_hint else "") + ":"
+        state_items.extend([
+            caption,
+            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}},
+        ])
         body = {
             "model": MODEL,
-            "state": ["Robot head camera image:", {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}}],
+            "state": state_items,
             "questions": qs,
         }
         t0 = time.time()
@@ -250,8 +268,38 @@ class JevLooker:
         j = r.json()
         return {"answers": j["answers"], "seconds": round(time.time() - t0, 2), "model": j.get("model", MODEL), "cost": (j.get("usage") or {}).get("cost")}
 
+    def locate_target(self, label: str, ref_crop_b64: Optional[str] = None, expected_bearing_deg: Optional[float] = None,
+                      expected_distance_m: Optional[float] = None) -> Dict[str, Any]:
+        """Locate the specific target object/person in the current camera frame using its reference crop and path estimate."""
+        hint_parts = []
+        if expected_bearing_deg is not None:
+            hint_parts.append("expected bearing %+.0f deg" % expected_bearing_deg)
+        if expected_distance_m is not None:
+            hint_parts.append("expected distance ~%.1f m" % expected_distance_m)
+        path_hint = ", ".join(hint_parts)
+        desc = f"the target {label} shown in the reference crop" if (ref_crop_b64 or self.target_crop_b64) else f"the {label}"
+        qs = {
+            "visible": {
+                "type": "noul",
+                "instructions": f"Is {desc} visible in the robot head camera image?",
+                "criteria": {"true": "visible in the camera image", "false": "not visible"},
+            },
+            "box": {"type": "box", "instructions": f"{desc} in the robot head camera image"},
+        }
+        res = self.ask(qs, ref_crop_b64=ref_crop_b64, path_hint=path_hint)
+        ans = res["answers"]
+        vis = float((ans.get("visible") or {}).get("noul", 0.0))
+        raw_box = (ans.get("box") or {}).get("box") or {}
+        box = None
+        if vis >= 0.4 and raw_box and "left" in raw_box and "right" in raw_box:
+            x0, x1 = float(raw_box.get("left", 0.0)), float(raw_box.get("right", 0.0))
+            y0, y1 = float(raw_box.get("top", 0.0)), float(raw_box.get("bottom", 0.0))
+            if x1 > x0 and y1 > y0:
+                box = {"x": round(x0, 4), "y": round(y0, 4), "w": round(x1 - x0, 4), "h": round(y1 - y0, 4)}
+        return {"visible": vis >= 0.4 and box is not None, "probability": round(vis, 3), "box": box, "seconds": res["seconds"]}
+
     def pilot_step(self, goal: str, history: List[str], stop_when: str = "") -> Dict[str, Any]:
         eff_goal = normalize_goal_after_turn(goal, history)
-        res = self.ask(questions(eff_goal, stop_when))
+        res = self.ask(questions(eff_goal, stop_when), path_hint=self.target_hint)
         return {"analysis": to_goal_step(eff_goal, res["answers"]), "at": time.strftime("%H:%M:%S"),
                 "seconds": res["seconds"], "model": res["model"], "cost": res["cost"]}

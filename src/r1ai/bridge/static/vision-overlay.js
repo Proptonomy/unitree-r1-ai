@@ -89,10 +89,40 @@ function inside(b, o) {
   return w > 0 && h > 0 ? (w * h) / (b.w * b.h || 1) : 0;
 }
 
+// Extract a 12-bin normalized RGB appearance signature from the inner 50% of a bounding box on #cam
+const sigCanvas = document.createElement("canvas");
+sigCanvas.width = 16; sigCanvas.height = 16;
+const sigCtx = sigCanvas.getContext("2d", { willReadFrequently: true });
+function computeBoxSig(box) {
+  try {
+    const nw = cam.naturalWidth, nh = cam.naturalHeight;
+    if (!nw || !nh) return null;
+    const sx = Math.max(0, Math.min(nw - 2, (box.x + box.w * 0.25) * nw));
+    const sy = Math.max(0, Math.min(nh - 2, (box.y + box.h * 0.2) * nh));
+    const sw = Math.max(2, Math.min(nw - sx, box.w * 0.5 * nw));
+    const sh = Math.max(2, Math.min(nh - sy, box.h * 0.6 * nh));
+    sigCtx.drawImage(cam, sx, sy, sw, sh, 0, 0, 16, 16);
+    const data = sigCtx.getImageData(0, 0, 16, 16).data;
+    const hist = new Array(12).fill(0);
+    for (let i = 0; i < data.length; i += 4) {
+      hist[Math.min(3, data[i] >> 6)]++;
+      hist[4 + Math.min(3, data[i + 1] >> 6)]++;
+      hist[8 + Math.min(3, data[i + 2] >> 6)]++;
+    }
+    const norm = Math.hypot(...hist) || 1;
+    return hist.map((v) => Math.round((v / norm) * 1000) / 1000);
+  } catch (e) {
+    return null;
+  }
+}
+
 // People who drop out of one frame (scores flicker around the threshold) are kept for HOLD_MS where they were,
 // marked held, unless a current person box overlaps them.
 let recentPeople = [];  // [{d, t}]
 function withHeld(cur, t) {
+  for (const d of cur) {
+    if (!d.sig) d.sig = computeBoxSig(d.box);
+  }
   const people = cur.filter((d) => d.label === "person");
   const held = recentPeople.filter((r) => t - r.t <= HOLD_MS && !people.some((p) => F.iou(p.box, r.d.box) > 0.3))
     .map((r) => Object.assign({}, r.d, { held: true }));
@@ -157,6 +187,34 @@ function draw() {
   if (sel && !sel.label && sel.box) {  // a clicked thing the detector has no name for: its outline's box
     g.setLineDash([6, 4]); g.lineWidth = 2; g.strokeStyle = acc;
     g.strokeRect(sel.box.x * r.w, sel.box.y * r.h, sel.box.w * r.w, sel.box.h * r.h); g.setLineDash([]);
+  }
+  // Draw estimated floor path & calibration HUD when Follow is active (or when a target box is selected)
+  const activeBox = target || selBox;
+  const activeLabel = follow ? follow.st.label : (sel && sel.label);
+  if (activeBox && activeLabel) {
+    const tx = (activeBox.x + activeBox.w / 2) * r.w;
+    const ty = Math.min(r.h - 8, (activeBox.y + activeBox.h) * r.h);
+    const sx = r.w * 0.5, sy = r.h - 4;
+    const pathCol = target ? ok : "#ffd60a";
+    // Curved floor trajectory from robot feet (bottom center) to target base
+    g.save();
+    g.strokeStyle = pathCol;
+    g.lineWidth = 3;
+    g.setLineDash([8, 5]);
+    g.beginPath();
+    g.moveTo(sx, sy);
+    g.quadraticCurveTo(sx + (tx - sx) * 0.35, sy - (sy - ty) * 0.55, tx, ty);
+    g.stroke();
+    g.setLineDash([]);
+    // Target floor waypoint ring
+    g.fillStyle = pathCol;
+    g.beginPath();
+    g.arc(tx, ty, 5, 0, Math.PI * 2);
+    g.fill();
+    const pathInfo = follow && follow.st.path ? follow.st.path : F.buildPathPlan(F.bearingDeg(activeBox.x + activeBox.w / 2), F.estimateDistanceM(activeLabel, activeBox), 1.0, 1.0);
+    const calTxt = follow && follow.st.turnGain && Math.abs(follow.st.turnGain - 1) > 0.02 ? ` · cal ${follow.st.turnGain.toFixed(2)}×` : "";
+    boxLabel(g, Math.max(8, Math.min(r.w - 150, tx - 55)), Math.min(r.h - 22, ty + 6), `path ~${pathInfo.distance_m.toFixed(1)}m · ${pathInfo.bearing_deg > 0 ? "+" : ""}${pathInfo.bearing_deg}°${calTxt}`, "#111", pathCol, minY);
+    g.restore();
   }
 }
 if ("ResizeObserver" in window) new ResizeObserver(draw).observe(overlay);
@@ -445,17 +503,27 @@ P("objLook").onclick = async () => {
 P("objWalk").onclick = () => {
   if (!sel || !sel.box) return;
   const name = sel.name || sel.label;
-  if (!name) { info("Press Describe first, so the pilot knows what to look for."); return; }
-  const goal = `the ${name} ${F.whereWords(sel.box)}`;
+  if (!name) { info("Click a detected bounding box first.", "bad"); return; }
+  const b = sel.box;
+  const bDeg = Math.round(F.bearingDeg(b.x + b.w / 2) * 10) / 10;
+  const dM = F.estimateDistanceM(sel.label || name, b);
+  const goal = `the ${name} ${F.whereWords(b)}`;
   endFollow("Walk to");
   if (document.body.classList.contains("clean")) $("hideToggle").click();  // show the HUD: the pilot log is in the AI card
   const card = $("aiPanel");
   if (card.classList.contains("folded")) card.querySelector(".fold").click();
   const walkMode = document.querySelector('[data-pmode="walk"]');
   if (walkMode && walkMode.getAttribute("aria-pressed") !== "true") walkMode.click();  // not the turn-only Find mode
-  $("pilotGoal").value = goal;
+  const goalInput = $("pilotGoal");
+  goalInput.value = goal;
+  goalInput.dataset.targetBox = JSON.stringify({
+    x: b.x, y: b.y, w: b.w, h: b.h,
+    label: sel.label || name,
+    bearing_deg: bDeg,
+    distance_m: dM,
+  });
   $("pilotGo").click();
-  info(`AI pilot: walking to “${goal}”. Its steps are in the AI card; STOP ends it.`, "ok");
+  info(`AI pilot: walking to “${goal}” (~${dM} m, ${bDeg > 0 ? "+" : ""}${bDeg}°). Reference crop sent to AI.`, "ok");
 };
 
 // Describe: the fast vision model looks at a crop around the box
@@ -508,9 +576,21 @@ P("objFollow").onclick = async () => {
   } catch (e) { info("Bridge not responding; not following.", "bad"); return; }
   if (!sel || held.size) return;  // closed, or someone started driving while we asked
   endFollow(null);
-  follow = { st: F.startFollow(sel.label, sel.box, performance.now()) };
+  const initBox = sel.box, initLabel = sel.label, initSig = sel.sig || computeBoxSig(initBox);
+  follow = { st: F.startFollow(initLabel, initBox, performance.now(), initSig), refCropB64: null, aiBox: null, aiBusy: false, lastAiAt: 0 };
+  // Capture the reference crop of the exact clicked object on the bridge and place its initial waypoint on the map
+  post("/api/locate-target", { label: initLabel, x: initBox.x, y: initBox.y, w: initBox.w, h: initBox.h })
+    .then((res) => { if (follow && res && res.ref_crop_b64) follow.refCropB64 = res.ref_crop_b64; })
+    .catch(() => {});
+  post("/api/memory/landmark", {
+    label: initLabel,
+    bearing_deg: Math.round(F.bearingDeg(initBox.x + initBox.w / 2) * 10) / 10,
+    distance_m: F.estimateDistanceM(initLabel, initBox),
+    source: "follow-target",
+    note: "tracked target",
+  }).catch(() => {});
   follow.timer = setInterval(followTick, FOLLOW_TICK_MS);
-  B("followText").textContent = `Following ${sel.label}`;
+  B("followText").textContent = `Following ${initLabel}`;
   bar.classList.remove("ended"); bar.hidden = false; placeBar();
   closePop();
   followTick();
@@ -519,9 +599,30 @@ async function followTick() {
   if (!follow) return;
   if (held.size) { endFollow("manual driving"); return; }  // a held drive key always wins
   const f = follow;
-  const r = F.followStep(f.st, { now: performance.now(), dets, detAt, frameAt });
+  const now = performance.now();
+  const aiBox = f.aiBox && now - f.aiBoxAt < 900 ? f.aiBox : null;
+  const r = F.followStep(f.st, { now, dets, detAt, frameAt, aiBox });
   f.st = r.st;
-  B("followWhy").textContent = r.why;
+  const p = f.st.path;
+  const pathStr = p ? ` (~${p.distance_m.toFixed(1)} m, ${p.bearing_deg > 0 ? "+" : ""}${p.bearing_deg}°${Math.abs((f.st.turnGain || 1) - 1) > 0.02 ? `, cal ${f.st.turnGain.toFixed(2)}×` : ""})` : "";
+  B("followWhy").textContent = r.why + pathStr;
+  draw();
+  // When local detector misses a tick (or every 1.4 s to verify track), ask the AI model with the reference crop + path estimate
+  if (!f.aiBusy && f.refCropB64 && ((f.st.missedTicks || 0) >= 1 || now - f.lastAiAt > 1400)) {
+    f.aiBusy = true;
+    f.lastAiAt = now;
+    post("/api/locate-target", {
+      label: f.st.label,
+      ref_crop_b64: f.refCropB64,
+      expected_bearing_deg: p ? p.bearing_deg : 0,
+      expected_distance_m: p ? p.distance_m : 2.5,
+    }).then((res) => {
+      if (follow === f && res && res.visible && res.box) {
+        f.aiBox = res.box;
+        f.aiBoxAt = performance.now();
+      }
+    }).catch(() => {}).finally(() => { f.aiBusy = false; });
+  }
   if (r.end) { endFollow(r.end); return; }
   if (r.stop) stopAll();
   if (!r.cmd || followBusy) return;

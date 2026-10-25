@@ -145,10 +145,22 @@ function Pilot() {
     if (mode === "find") body.mode = "find";  // walk is the default, so old bridges get the old request
     const until = (whenRef.current?.value || "").trim();
     if (until && !gem) body.stop_when = until;
+    const rawBox = goalRef.current?.dataset.targetBox;
+    if (rawBox) {
+      try {
+        const tb = JSON.parse(rawBox);
+        body.target_box = tb;
+        if (typeof tb.bearing_deg === "number") body.scan = tb.bearing_deg >= 0 ? "left" : "right";
+      } catch { /* ignore */ }
+      delete goalRef.current!.dataset.targetBox;
+    }
     const err = await startPilot(body);
     if (err) setNote({ text: err, bad: true });
   };
-  const onEnter = (e: React.KeyboardEvent) => { if (e.key === "Enter") document.getElementById("pilotGo")?.click(); };
+  const onEnter = (e: React.KeyboardEvent) => {
+    if (e.key !== "Enter" && goalRef.current) delete goalRef.current.dataset.targetBox;
+    if (e.key === "Enter") document.getElementById("pilotGo")?.click();
+  };
   const hint = mode === "find" ? FIND_HINT : maxStep ? WALK_HINT.replace("a small step", "a step of at most " + maxStep + " m") : WALK_HINT;
   return (
     <div className="mt-4 border-t border-white/10 pt-3">

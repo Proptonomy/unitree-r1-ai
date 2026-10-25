@@ -42,7 +42,7 @@ export function Drawer() {
         <IconButton id="drawerClose" icon={X} label="Close sequence and state panel" onClick={() => { setDrawer(false); document.getElementById("drawerToggle")?.focus(); }} />
       </div>
       <section className="flex flex-none flex-col">
-        <h3 className="eyebrow mb-2 !text-default-400">Sequence (JSON)</h3>
+        <h3 className="eyebrow mb-2">Sequence (JSON)</h3>
         <div className="flex items-center gap-2">
           <select id="seqPick" className="field min-w-0 flex-1 !text-xs" aria-label="Saved sequences" defaultValue=""
             onChange={(e) => { const v = e.target.value; if (v && text.current) text.current.value = JSON.stringify(saved[v], null, 2); }}>
@@ -58,7 +58,7 @@ export function Drawer() {
         <p className="hint">Steps: <code className="font-mono text-[11px]">{'{"move": {"forward_m", "left_m", "turn_deg"}}'}</code>, <code className="font-mono text-[11px]">{'{"gesture": "wave"}'}</code>, <code className="font-mono text-[11px]">{'{"wait": 2}'}</code>, <code className="font-mono text-[11px]">{'{"stop": true}'}</code>. STOP anywhere ends the sequence.</p>
       </section>
       <section className="flex min-h-[140px] flex-[1_0_auto] flex-col">
-        <h3 className="eyebrow mb-2 !text-default-400">State</h3>
+        <h3 className="eyebrow mb-2">State</h3>
         <StateDump />
       </section>
     </aside>

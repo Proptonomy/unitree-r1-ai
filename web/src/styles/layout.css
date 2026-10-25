@@ -64,7 +64,7 @@
 #topbar .pill.warn::before { background: var(--color-warning); }
 #topbar .pill.bad::before { background: var(--color-danger-foreground); }
 #topbar #backend::before, #topbar #battery::before { display: none; }
-#backend { letter-spacing: 0.075em; text-transform: uppercase; font-size: 11px; color: var(--muted); }
+#backend { letter-spacing: 0.075em; text-transform: uppercase; font-size: 11px; }
 #pilotPill { background: var(--color-warning); color: var(--color-warning-foreground); box-shadow: none; }
 #topbar #pilotPill::before { background: var(--color-warning-foreground); }
 #recPill { background: var(--stop); color: #fff; box-shadow: none; }
@@ -139,7 +139,7 @@ canvas { width: 100%; display: block; border-radius: var(--radius-xl); }
 .key.on svg { color: var(--color-background); }
 .key.on b { color: var(--color-default-300); }
 @media (hover: hover) and (pointer: fine) { .key:not(.on):hover { background: var(--color-content2); } }
-.keyhint { display: flex; gap: 12px; align-items: center; margin-top: 8px; padding-left: 2px; color: var(--faint); font-size: 12px; }
+.keyhint { display: flex; gap: 12px; align-items: center; margin-top: 8px; padding-left: 2px; color: var(--muted); font-size: 12px; }
 
 #cmd { justify-self: center; align-self: end; margin-bottom: 8px; height: 32px; padding: 0 16px; display: inline-flex; align-items: center; gap: 8px;
   border-radius: var(--radius-lg); font: 600 12px/1 var(--font-mono); letter-spacing: 0.02em; color: var(--muted); white-space: nowrap; }
@@ -190,6 +190,10 @@ body.clean .card, body.clean #drawer, body.clean #mapBig { display: none !import
   #alarm { top: 52px; }
   .brand, #backend, #att:not(.warn):not(.bad) { display: none; }
   #mapPanel { display: none !important; }
+  .tool .lbl { display: none; }
+  /* the gesture panel scrolls inside the space between the status bar and the deck instead of growing over the bar */
+  #actsPanel { max-height: calc(100dvh - var(--hdr, 32px) - var(--deck, 160px) - 40px); overflow: auto; }
+  #colR { display: none; }
 }
 
 /* --- phone portrait: a handheld controller. Status and video pinned on top, pad and STOP pinned at the thumbs */
@@ -238,6 +242,6 @@ body.clean .card, body.clean #drawer, body.clean #mapBig { display: none !import
   #stopWrap { grid-area: stop; }
   button.stop { width: 100px; height: 100px; }
   #err { right: 0; width: calc(100vw - 32px); }
-  #drawer { left: 0; right: 0; top: auto; bottom: var(--deck, 180px); width: auto; max-height: 70vh; border-radius: var(--radius-2xl) var(--radius-2xl) 0 0; background: var(--color-content1); }
+  #drawer { left: 0; right: 0; top: auto; bottom: var(--deck, 180px); width: auto; max-height: min(70vh, calc(100dvh - var(--hdr, 56px) - var(--deck, 180px))); border-radius: var(--radius-2xl) var(--radius-2xl) 0 0; background: var(--color-content1); }
   @keyframes drawerIn { from { opacity: 0; transform: translateY(16px); } }
 }

@@ -71,6 +71,7 @@
     font: 600 11px/1 var(--font-mono); padding: 3px 5px; border-radius: var(--radius-sm);
     background: rgba(255, 255, 255, 0.1); color: var(--muted);
   }
+  .tool kbd { color: var(--color-foreground); }  /* on the lighter chip scrim the secondary grey drops under 4.5:1 */
   .tool[aria-pressed="true"] kbd, .tool[aria-expanded="true"] kbd { background: rgba(26, 26, 26, 0.12); color: var(--color-default-300); }
 
   /* the overlay's object count on the Objects button */
@@ -78,7 +79,7 @@
   .objcount:empty { display: none; }
   .tool[aria-pressed="true"] .objcount { background: rgba(26, 26, 26, 0.12); color: var(--color-background); }
 
-  .hint { color: var(--faint); font-size: 12px; margin: 12px 0 0; }
+  .hint { color: var(--muted); font-size: 12px; margin: 12px 0 0; }  /* instructions, so secondary ink: the metadata grey is 3.3:1 over a bright frame */
 
   /* segmented control (radiogroup): exactly one of 2-5 */
   .seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--radius-lg); background: rgba(0, 0, 0, 0.3); box-shadow: inset 0 0 0 1px var(--hair); }

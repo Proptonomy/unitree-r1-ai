@@ -26,7 +26,7 @@ function Routines() {
   const note = playing ? `· playing ${playingLabel || playing}: STOP ends it` : still ? "· ready" : "· stand still first (Stand still, or L2 + UP on the remote)";
   return (
     <div id="routines" className="mt-2 border-t border-white/10 pt-2">
-      <div className="mb-2 text-xs"><b>Routines</b> <span id="routineNote" className="text-default-400">{note}</span></div>
+      <div className="mb-2 text-xs"><b>Routines</b> <span id="routineNote" className="text-default-500">{note}</span></div>
       <div className="flex flex-wrap gap-2" id="routineBtns">
         {routines.routines.map((r: Json) => (
           <button key={r.name} type="button" className={chip} data-routine={r.name} disabled={!still} onClick={() => setPick(r)}>{r.label}</button>

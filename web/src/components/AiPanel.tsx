@@ -42,7 +42,7 @@ export function verdict(a: Json) {
 function Analysis() {
   const d = useStore(aiStore, (a) => a.data);
   const r = d?.result;
-  if (!r) return <p className="m-0 text-xs text-default-400">No analysis yet.</p>;
+  if (!r) return <p className="m-0 text-xs text-default-500">No analysis yet.</p>;
   const a = r.analysis, v = verdict(a);
   return (
     <div className="grid gap-3">

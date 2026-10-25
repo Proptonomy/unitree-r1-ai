@@ -69,9 +69,10 @@
   color-scheme: dark;
 
   /* Chrome over the camera picture. Proptonomy's --color-dark-scrim (0.68) is derived so that #e8e6e1 text clears
-     4.5:1 over a pure-white region of a photo. VIEWER: cards also carry secondary text (#a9a5a1), which needs the
-     scrim at 0.86 for the same 4.5:1 over white, so cards use --glass and the small one-colour chips --glass-chip. */
-  --glass: rgba(26, 26, 26, 0.86);
+     4.5:1 over a pure-white region of a photo. VIEWER: cards also carry secondary text (#a9a5a1) and danger text
+     (#e08585), which need the scrim at 0.88 for the same 4.5:1 over the brightest frames measured on the sim
+     (lobby glass, plaza sky), so cards use --glass and the small one-colour chips --glass-chip. */
+  --glass: rgba(26, 26, 26, 0.88);
   --glass-chip: rgba(26, 26, 26, 0.72);
   --hair: rgba(255, 255, 255, 0.1); /* --color-dark-border */
   --raise: rgba(255, 255, 255, 0.06); /* --color-dark-card: a control on glass */

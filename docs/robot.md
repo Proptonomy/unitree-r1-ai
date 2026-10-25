@@ -91,6 +91,23 @@ Thresholds were tuned on a guided real-webcam run (2026-10-24, laptop camera, st
 gesture fired on its prompt, and arms down, hand on head, arms crossed, left hand up and touching the chin
 fired nothing. Not yet tried against the real robot.
 
+## Root access: UniShell (not done yet)
+
+https://wiki.robolegion.com/en/r1/jailbreak/unishell (RoboLegion, read 2026-10-25). Our robot matches what it
+supports: **R1 AIR, firmware 1.4.2** (the page lists AIR and PRO on 1.4.2 only). It's one Python script,
+`unishell.py`, run from the laptop with the robot's IP. You press **L1 + L2 + Start** on the remote twice in a
+row, which starts a shell helper on the robot (via `vui_service`). The script then turns on root SSH:
+`PermitRootLogin yes`, the ssh service enabled on every boot, and a **published root password**
+(`robolegion`).
+
+If we do it:
+- change the root password right after the first login; until then anyone on the same Wi-Fi can log in as root;
+- it edits the robot's system files: expect a firmware update to undo or block it, and check whether it voids
+  the warranty first;
+- what root would give us is untested. Possibly Unitree's DDS topics on the robot itself (the Wi-Fi path has
+  no arm control and refuses `SET_VELOCITY`), but the arm SDK answered "not implemented" (3203) on the AIR, so
+  arm control may still not be there.
+
 ## How we connect
 
 Over Wi-Fi with the Unitree app's protocol (`--backend webrtc`). See the README, "Start the real robot".

@@ -27,4 +27,6 @@
   `body.clean` and `window.r1` are a contract with `static/vision-overlay.js`/`vision-me.js`, which both viewers load:
   keep them, and keep those elements always mounted (Follow's stop conditions listen on them).
   Driving keys and STOP live in `web/src/lib/drive.ts`, ported from the classic page (one addition: a hidden tab stops a walk).
+  Before committing a viewer change that touches behaviour, run `web/e2e/parity.mjs` against `/` and `/classic` on a spare
+  sim bridge (never 8765, never the real robot) and compare; `web/e2e/contrast.mjs` checks text over real frames.
 - Joint signs: elbow 0 = 90 degree bend (forearm forward); check new kinematics against `kinematics.frames()` in tests.

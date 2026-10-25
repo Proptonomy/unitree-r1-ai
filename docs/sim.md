@@ -104,13 +104,13 @@ event attendees.
 Two people wave at the robot: "waver" in the lobby (3.2 m in front of the default start) and "plaza_waver" just
 outside the east facade door. When the robot is within 4 m and has them within 50° of its heading, they turn to it
 and wave for 3-4 s, then not again for 15-25 s (`/api/sim/world` people[].waving). The hand alternates between two
-frames at 2 Hz: the forearm 22° out from vertical and 30° in toward the head. Both frames come from one generated
+frames at 2 Hz: the forearm 27° out from vertical and 27° in toward the head, the hand at the same height. Both frames come from one generated
 raised-arm edit of the person's own photo, with the forearm and hand rotated about the elbow (found by MediaPipe),
 because the image model can't be told a forearm angle reliably. Checked with MediaPipe Pose (`sim_validate.py
---waves`, and the wave-back rule from mimic/poses.py on a lite-model person crop). On the crop: right wrist above
-the shoulder and forearm up in every wave frame at 1.5-3 m, and the wrist-minus-elbow swing is 0.41-0.57 shoulder
-widths (the rule wants reversals of 0.3 or more). Full model on the whole frame: wrist above the shoulder in 11 of 12
-wave frames (the outward frame at 1.5 m reads at shoulder height), never with the arm down. At 4 m the person is often too small for a pose.
+--waves`, and the wave-back rule from mimic/poses.py on a lite-model person crop). On the crop, from the robot's
+start view (3.2 m, ~10° off centre) and straight on at 2-3 m: the forearm changes 60-70° between the frames, the
+wrist-minus-elbow swing is 0.51-0.60 shoulder widths (the rule wants reversals of 0.3 or more), the wrist is
+above the shoulder (0.20-0.43) and the forearm up (cos to vertical 0.50-0.69) in both frames. At 4 m the person is often too small for a pose.
 
 ## Does AI see it like the robot? (`scripts/sim_validate.py`)
 

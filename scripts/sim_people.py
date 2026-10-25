@@ -179,7 +179,7 @@ def key_wave(raw: Path, front_raw: Path, dst: Path) -> None:
     dst.with_suffix(".json").write_text(json.dumps({"height_ratio": round((y1 - y0) / front_h, 4)}))
 
 
-SWING_DEG = {"wave1": -22.0, "wave2": 30.0}  # forearm from vertical, seen from the front: - out (image left), + in
+SWING_DEG = {"wave1": -27.0, "wave2": 27.0}  # forearm from vertical, seen from the front: - out (image left), + in
 
 
 def swing_frames(look: str) -> None:

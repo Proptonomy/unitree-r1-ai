@@ -8,7 +8,8 @@ from fastapi.testclient import TestClient
 
 from r1ai.backends import webrtc
 from r1ai.backends.sim import SimRobot, make_sim
-from r1ai.backends.sim_r1air import R1AirProfile, R1AirSim
+from r1ai.backends.base import Backend
+from r1ai.backends.sim_r1air import LOW_BATTERY, R1AirProfile, R1AirSim
 from r1ai.bridge.app import create_app
 from r1ai.camera import SimCamera
 from r1ai.safety import Limits, plan_move
@@ -149,9 +150,10 @@ def test_battery_drains_and_robot_stops_walking_when_empty():
     assert s.state()["battery"]["percent"] == 5
     run(s, c, 30)  # 1 %/min standing
     x0 = s.x
-    s.walk(0.4, 0.0, 0.0, 1.0)
+    assert s.walk(0.4, 0.0, 0.0, 1.0) == LOW_BATTERY
     run(s, c, 2.0)
     assert s.soc < 5.0 and s.x == x0
+    assert "Battery under 5%" in s.refusal(LOW_BATTERY)
 
 
 def test_walks_only_in_locomotion():
@@ -353,3 +355,38 @@ def test_waving_frames_render_taller_than_the_person_only_by_the_hand():
     assert 1.0 <= up.height_scale < 1.25 and down.height_scale == 1.0
     drawn = people.draw_person(dict(people.LOOKS["p07"], _frame="wave1"), "wave1")
     assert drawn.size[1] > 0  # the fallback draws a raised arm too
+
+
+def test_low_battery_walk_is_refused_with_a_reason_and_charging_fixes_it():
+    s, c = sim(battery_pct=4.0)
+    run(s, c, 1.5)
+    client = TestClient(create_app(s, SimCamera(s), Limits(), analyzer=False))
+    r = client.post("/api/move", json={"forward_m": 0.3})
+    assert r.status_code == 409
+    assert "Battery under 5%" in r.json()["detail"] and "/api/sim/charge" in r.json()["detail"]  # shown in the viewer
+    r = client.post("/api/sim/charge")
+    assert r.status_code == 200 and r.json()["percent"] == 100.0
+    run(s, c, 1.5)  # the next state packet reports it
+    assert client.get("/api/state").json()["robot"]["battery"]["percent"] == 100
+    assert client.post("/api/move", json={"forward_m": 0.3}).status_code == 200
+
+
+def test_an_empty_battery_sits_the_robot_down_and_charging_stands_it_up():
+    s, c = sim(battery_pct=0.01)
+    run(s, c, 2.0)
+    assert s.mode == "damp"
+    assert s.charge()["mode"] == "locomotion"
+
+
+def test_charge_is_for_simulators_only():
+    class NotASim(Backend):
+        def state(self):
+            return {"connected": True, "mode": "locomotion"}
+
+    client = TestClient(create_app(NotASim(), None, Limits(), analyzer=False, start_threads=False))
+    assert client.post("/api/sim/charge").status_code == 404
+    ideal = SimRobot()
+    try:
+        assert TestClient(create_app(ideal, SimCamera(ideal, 160, 100), Limits(), analyzer=False)).post("/api/sim/charge").json()["percent"] == 100.0
+    finally:
+        ideal.close()

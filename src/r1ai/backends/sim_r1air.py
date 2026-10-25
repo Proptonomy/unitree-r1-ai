@@ -15,7 +15,10 @@ What is modelled, and where the numbers come from (all overridable in R1AirProfi
 - state (IMU, joints, mode, battery) arrives ~1 Hz with jitter and the odd longer gap, like rt/lf/lowstate
   over Wi-Fi; "connected" means a packet younger than STATE_FRESH_S, as in webrtc.py;
 - video ~15 fps with ~150 ms latency, 1280x720 fisheye (146 deg), 1.05 m high, 20 deg down;
-- battery drains (~1 %/min standing, ~2.5 %/min walking; guesses) and the robot stops walking below 5 %;
+- battery drains (~1 %/min standing, ~2.5 %/min walking; guesses). Below 5 % the sim refuses walks with code
+  LOW_BATTERY and says so (POST /api/sim/charge refills it). What the real AIR does on a nearly empty battery is
+  not known (it may sit down, refuse, or just stop answering the sticks); this is the sim's choice, so a user
+  isn't left wondering why nothing moves;
 - gestures take 4-9 s; wave and face_wave are acknowledged only when finished, and the bridge's 8 s
   ack timeout returns -2 (unconfirmed) for one that runs longer;
 - modes: walks only in locomotion (FSM 830, Loco20Dof on the AIR). Like the real stick path, a walk in
@@ -132,6 +135,8 @@ class _Dog:
     facing: float
     engaged_s: float = 0.0  # how long it has been busy with the robot (it loses interest after a while)
 
+
+LOW_BATTERY = 3  # walk refused: battery under min_walk_pct
 
 DOG_RADIUS = 0.22
 DOG_SPEED = 1.0  # m/s
@@ -405,6 +410,8 @@ class R1AirSim(Backend):
         pr = self.profile
         now = self.clock()
         with self._lock:
+            if self.soc < pr.min_walk_pct and any(abs(a) > 1e-9 for a in (vx, vy, wz)):
+                return LOW_BATTERY
             st = self._stick
             if now >= st["until"]:
                 st["onset"] = now  # sticks leave centre now (a continuing stream keeps its onset)
@@ -421,6 +428,21 @@ class R1AirSim(Backend):
         with self._lock:
             self._stick.update(lx=0.0, ly=0.0, rx=0.0, until=0.0)
         return 0
+
+    def refusal(self, code: int) -> Optional[str]:
+        if code == LOW_BATTERY:
+            return ("Battery under %.0f%% (%.0f%%): the robot won't walk. Sim: POST /api/sim/charge or restart with --sim-battery 100"
+                    % (self.profile.min_walk_pct, self.soc))
+        return None
+
+    def charge(self, percent: float = 100.0) -> Dict[str, object]:
+        """Simulator only: refill the battery (and stand back up into locomotion if it had run flat)."""
+        with self._lock:
+            self.soc = max(0.0, min(100.0, float(percent)))
+            if self.mode == "damp" and self.soc > 0:
+                self.mode = self.profile.start_mode
+            self._next_packet = min(self._next_packet, self.clock())  # report it with the next state packet
+        return {"percent": round(self.soc, 1), "mode": self.mode}
 
     def gesture(self, name: str) -> int:
         if name not in GESTURE_ACTIONS:

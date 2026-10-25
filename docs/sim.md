@@ -36,7 +36,7 @@ reacts to those sticks. So a change to the bridge's calibration shows up in the 
 | State stream | ~1 Hz (σ 0.15 s), 1 % chance of a 1.5-3 s gap; `connected` = packet < 2.5 s old | rt/lf/lowstate over Wi-Fi, `STATE_FRESH_S` |
 | IMU | yaw = heading + slow bias drift + noise; roll/pitch sway while walking | |
 | Video | 15 fps, ~150 ms latency, rendered in the background while someone watches | |
-| Battery | 1 %/min standing, 2.5 %/min walking, no walking below 5 %, damp at 0 % | guesses: not logged on the robot yet |
+| Battery | 1 %/min standing, 2.5 %/min walking; below 5 % a walk is refused (code 3, "Battery under 5% ...", shown in the viewer); damp at 0 %. `POST /api/sim/charge` (sim only) refills it | drain rates are guesses; what the real AIR does when nearly empty is unknown, so the refusal is the sim's choice |
 | Gestures | the AIR's list; 4-9 s each; `wave`/`face_wave` acknowledged only when finished, -2 after the 8 s ack timeout | webrtc.py `GESTURE_TIMEOUT`; durations guessed |
 | Modes | walking only in `locomotion` (FSM 830 Loco20Dof). In another mode a walk is accepted (code 0) and ignored, as the stick stream is on the robot | docs/robot.md |
 | Arms/head | `read_arm_q`/`write_arm_cmd` raise (no arm SDK on the AIR); `/api/head` answers 503 | docs/robot.md |

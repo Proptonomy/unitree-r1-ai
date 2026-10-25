@@ -186,9 +186,14 @@ class SimRobot(Backend):
                 "joints": joints,
                 "pose": {"x": round(self.x, 3), "y": round(self.y, 3), "heading_deg": round(math.degrees(self.heading), 1)},
                 "moving": self._v != (0.0, 0.0, 0.0),
-                "battery": {"percent": 87, "current_ma": None, "voltage_v": None, "age_s": 0.0},
+                "battery": {"percent": getattr(self, "battery_pct", 87), "current_ma": None, "voltage_v": None, "age_s": 0.0},
                 "bumped": self.bumped,
             }
+
+    def charge(self, percent: float = 100.0) -> Dict[str, object]:
+        """Simulator only. The ideal robot's battery never drains; this just sets the number it reports."""
+        self.battery_pct = max(0.0, min(100.0, float(percent)))
+        return {"percent": self.battery_pct, "mode": self.mode}
 
     def close(self) -> None:
         self._stop.set()

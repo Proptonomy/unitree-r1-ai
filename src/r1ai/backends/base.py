@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 # High-level modes (Unitree loco FSM ids). Changing mode is not exposed to the AI.
 MODES: Dict[str, int] = {
@@ -46,6 +46,10 @@ class Backend:
     def write_arm_cmd(self, q: Dict[str, float], weight: float) -> None:
         """Send arm_sdk targets. weight 0..1 blends from the robot's own arm control to ours."""
         raise NotImplementedError
+
+    def refusal(self, code: int) -> Optional[str]:
+        """Why the last command came back with this non-zero code, in words for the user, if the backend knows."""
+        return None
 
     def close(self) -> None:
         pass

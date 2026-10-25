@@ -229,7 +229,7 @@ def create_app(
         last_walk.clear()
         last_walk.update(cmd)
         if code != 0:
-            raise HTTPException(409, "robot refused the walk command (code %s, mode %s)" % (code, st.get("mode")))
+            raise HTTPException(409, backend.refusal(code) or "robot refused the walk command (code %s, mode %s)" % (code, st.get("mode")))
         return cmd
 
     @app.get("/", include_in_schema=False)
@@ -602,6 +602,13 @@ def create_app(
             return analyzer.describe(jpeg, req.label.strip()[:60])
         except Exception as e:  # shown in the popup; the bridge keeps running
             raise HTTPException(409 if str(e).startswith("busy") else 502, "%s: %s" % (type(e).__name__, str(e)[:240]))
+
+    @app.post("/api/sim/charge", dependencies=[Depends(auth)])
+    def sim_charge() -> Dict[str, object]:
+        """Simulator only: battery back to 100 %. 404 on a real robot."""
+        if not hasattr(backend, "charge"):
+            raise HTTPException(404, "not a simulator")
+        return backend.charge(100.0)  # type: ignore[attr-defined]
 
     @app.get("/api/sim/world", dependencies=[Depends(auth)])
     def world() -> Dict[str, object]:

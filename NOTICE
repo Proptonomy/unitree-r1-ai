@@ -11,3 +11,12 @@ all under the BSD-3-Clause license (Copyright (c) Unitree Robotics):
   https://github.com/unitreerobotics/unitree_ros
 
 unitree_sdk2py itself is not bundled; it is imported at runtime on the robot.
+
+The browser viewer (web/, built into src/r1ai/bridge/static/next) bundles:
+
+- Manrope (Copyright 2018 The Manrope Project Authors) and JetBrains Mono (Copyright 2020 The JetBrains Mono
+  Project Authors), both under the SIL Open Font License 1.1, via Fontsource
+  https://github.com/sharanda/manrope  https://github.com/JetBrains/JetBrainsMono
+- React and React DOM (MIT, Copyright (c) Meta Platforms, Inc. and affiliates) https://react.dev
+- Lucide icons (ISC, Copyright (c) Lucide Contributors) https://lucide.dev
+- Tailwind CSS's base styles (MIT, Copyright (c) Tailwind Labs, Inc.) https://tailwindcss.com

@@ -2,6 +2,7 @@
 // #seqRun and #seqStop are a contract with vision-overlay.js: clicking either ends a Follow. Always mounted.
 import { X } from "lucide-react";
 import { useEffect, useRef } from "react";
+import { q } from "../lib/api";
 import { bridgeStore } from "../lib/bridge";
 import { runSequence, seqStatusText, seqStore, stopSequence } from "../lib/pilot";
 import { useStore } from "../lib/store";
@@ -61,6 +62,7 @@ export function Drawer() {
         <h3 className="eyebrow mb-2">State</h3>
         <StateDump />
       </section>
+      <p className="hint m-0">The classic viewer (same features) is at <a className="text-foreground underline" href={q("/classic")}>/classic</a> for a while.</p>
     </aside>
   );
 }

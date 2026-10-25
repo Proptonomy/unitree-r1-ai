@@ -57,7 +57,7 @@ LOW_BATTERY_PILOT = 10  # percent: below this the AI pilot doesn't start or keep
 WEB_CACHE = Path(os.environ.get("R1AI_WEB_CACHE") or Path.home() / ".cache" / "r1ai" / "web")
 MEDIA_TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json",
                ".html": "text/html", ".woff2": "font/woff2", ".woff": "font/woff", ".svg": "image/svg+xml", ".png": "image/png"}
-# The React viewer (web/), built into static/next and committed so the bridge needs no Node. Served at /next.
+# The React viewer (web/), built into static/next and committed so the bridge needs no Node. Served at / and /next.
 NEXT = STATIC / "next"
 
 
@@ -242,8 +242,17 @@ def create_app(
             raise HTTPException(409, backend.refusal(code) or "robot refused the walk command (code %s, mode %s)" % (code, st.get("mode")))
         return cmd
 
+    # The viewer: the React one (web/, built into static/next) when it is built, else the classic page, which
+    # stays at /classic for a while (same features; plain HTML and JS).
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
+        f = _file_under(NEXT, "index.html")
+        if f is None:
+            return FileResponse(STATIC / "index.html")
+        return FileResponse(f, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/classic", include_in_schema=False)
+    def classic() -> FileResponse:
         return FileResponse(STATIC / "index.html")
 
     # No token on these two: the page loads them as module scripts and MediaPipe builds its wasm URLs itself,

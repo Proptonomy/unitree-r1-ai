@@ -344,6 +344,10 @@ def test_serves_the_react_viewer(sim):
             for font in re.findall(r"url\((/next/assets/[^)]+\.woff2)\)", a.text):
                 f = c.get(font)
                 assert f.status_code == 200 and f.headers["content-type"] == "font/woff2", font
+    # it is the default at /; the classic page stays at /classic
+    assert c.get("/").text == r.text
+    classic = c.get("/classic")
+    assert classic.status_code == 200 and "/static/vision-overlay.js" in classic.text
     # the vision scripts it shares with the classic viewer, and nothing outside the bundle
     assert c.get("/static/vision-overlay.js").status_code == 200
     assert c.get("/next/../app.py").status_code == 404

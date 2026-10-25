@@ -29,13 +29,13 @@ def test_complete_motion_path(name):
     assert ts[0] == 0 and 0 < ts[-1] <= 20
     assert qs.shape == (len(ts), 17)
     assert np.isfinite(qs).all() and np.isfinite(ts).all()
-    assert (np.diff(ts) > 0).all() and np.diff(ts).max() <= 0.050001
+    assert (np.diff(ts) > 0).all() and np.diff(ts).max() <= 0.010001
     # No commands for the AIR's absent wrist, waist, or head joints.
     assert (qs[:, [4, 5, 6, 11, 12, 13, 14, 15, 16]] == 0).all()
     assert np.array_equal(qs[0], qs[-1])
     # Neutral settling time at both ends, plus eased first/last transitions.
-    assert np.array_equal(qs[ts <= 0.5], np.tile(qs[0], ((ts <= 0.5).sum(), 1)))
-    assert np.array_equal(qs[ts >= ts[-1] - 0.5], np.tile(qs[-1], ((ts >= ts[-1] - 0.5).sum(), 1)))
+    assert np.array_equal(qs[ts <= 0.25], np.tile(qs[0], ((ts <= 0.25).sum(), 1)))
+    assert np.array_equal(qs[ts >= ts[-1] - 0.25], np.tile(qs[-1], ((ts >= ts[-1] - 0.25).sum(), 1)))
     speeds = np.diff(qs, axis=0) / np.diff(ts)[:, None]
     assert abs(speeds).max() <= 2.5  # rad/s, deliberately below the URDF actuator maximum
     accelerations = np.diff(speeds, axis=0) / ((np.diff(ts)[1:] + np.diff(ts)[:-1]) / 2)[:, None]
@@ -49,6 +49,23 @@ def test_complete_motion_path(name):
         q = {joint: float(np.interp(t, ts, qs[:, idx])) for idx, joint in YAML_JOINTS.items()}
         margin, pair = clearance(q)
         assert margin >= 0.02, (name, t, pair, margin)
+
+
+@pytest.mark.parametrize("name,old_duration", [
+    ("proptonomy_welcome", 12.0), ("disco_spotlight", 14.0),
+    ("robot_ripple", 12.5), ("maestro", 12.5),
+    ("victory_pulse", 10.5), ("proptonomy_showtime", 19.0),
+])
+def test_brisk_phrases_do_not_stop_at_each_beat(name, old_duration):
+    spec = PROPTONOMY_MOTIONS[name]
+    ts, qs = np.asarray(spec["time"]), np.asarray(spec["q"])
+    assert ts[-1] <= old_duration * (2 / 3) + 1e-6
+    # Exclude only the first/last second of the neutral transition. The first
+    # version spent 15-25% of the remaining path below 0.1 rad/s on every motor.
+    # Allow a small tolerance for a deliberate accent, not repeated full stops.
+    speeds = abs(np.diff(qs, axis=0) / np.diff(ts)[:, None]).max(axis=1)
+    phrase = speeds[(ts[:-1] >= 1.0) & (ts[:-1] < ts[-1] - 1.0)]
+    assert np.mean(phrase < 0.1) < 0.05
 
 
 @pytest.mark.parametrize("name", PROPTONOMY_MOTIONS)

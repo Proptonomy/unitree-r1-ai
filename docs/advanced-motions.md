@@ -60,5 +60,19 @@ docs/robot.md has the details: our robot (AIR, firmware 1.4.2) matches what it s
 
 Weeks of work per routine at first; falls can break parts, and the warranty question from step 3 applies.
 
+**Ready-made material (checked 2026-10-25).** Nothing ready to run exists for the R1. Everything shared is for
+Unitree's bigger G1, whose body differs (29 joints against the AIR's 20), so the trained controllers don't carry
+over, but the recorded motions do:
+- [unitreerobotics/unitree_ros](https://github.com/unitreerobotics/unitree_ros) has `robots/r1_air_description/R1_AIR.urdf`:
+  our robot's body model, the starting point for training;
+- [unitreerobotics/unitree_rl_lab](https://github.com/unitreerobotics/unitree_rl_lab): Unitree's Isaac Lab training
+  code, with G1 dance tasks;
+- [experientialtech/g1-moves](https://github.com/experientialtech/g1-moves): 60 dance, martial-arts and acrobatic clips
+  with trained G1 controllers; the clips could be retargeted to the R1;
+- Unitree's open motion-capture dataset for H1/G1, and community G1 dance projects
+  ([g1-dance-rl](https://github.com/OyunbatBatzorig/g1-dance-rl), [g1-dance-studio](https://github.com/mizuharaa/g1-dance-studio));
+- [xr_teleoperate issue #287](https://github.com/unitreerobotics/xr_teleoperate/issues/287): R1 support for Unitree's VR
+  teleoperation is asked for, and promised for later.
+
 Fight scenes reuse step 4 with a live input instead of a recorded one. Our webcam pose tracking (`r1ai poses`,
 the viewer's "Me") is the beginning of that input, but today it only triggers preset gestures.

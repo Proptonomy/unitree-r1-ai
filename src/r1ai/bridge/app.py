@@ -527,7 +527,7 @@ def create_app(
         target = req.backend.strip().lower()
         if target not in ("sim", "webrtc"):
             raise HTTPException(400, "backend must be 'sim' or 'webrtc'")
-        if backend.name == target:
+        if backend.name == target and backend.state().get("connected", False):
             return {"backend": backend.name, "switched": False}
         stops[0] += 1
         sequences.cancel()

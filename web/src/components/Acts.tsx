@@ -55,6 +55,22 @@ const ARM_POSE_PRESETS: { name: string; label: string; targets: Record<string, n
     },
   },
   {
+    name: "wheel_windup",
+    label: "Wheel wind-up",
+    targets: {
+      left_shoulder_pitch: 0.2, left_shoulder_roll: 0.35, left_shoulder_yaw: 0.0, left_elbow: 1.1,
+      right_shoulder_pitch: -1.7, right_shoulder_roll: -0.08, right_shoulder_yaw: 0.1, right_elbow: 0.65,
+    },
+  },
+  {
+    name: "wheel_pull",
+    label: "Wheel pull-down",
+    targets: {
+      left_shoulder_pitch: 0.2, left_shoulder_roll: 0.35, left_shoulder_yaw: 0.0, left_elbow: 1.1,
+      right_shoulder_pitch: 0.45, right_shoulder_roll: -0.45, right_shoulder_yaw: 0.15, right_elbow: 1.4,
+    },
+  },
+  {
     name: "neutral",
     label: "Neutral",
     targets: {

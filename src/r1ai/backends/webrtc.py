@@ -170,6 +170,28 @@ CUSTOM_YAML_PRESETS: Dict[str, Dict[str, Any]] = {
             [0.3, 0.25, 0.0, 0.97, 0.15, 0.0, 0.0, 0.3, -0.25, 0.0, 0.97, -0.15, 0.0, 0.0, 0.0, 0.0, 0.0],
         ],
     },
+    "spin_wheel": {
+        "label": "Spin the Wheel (Lykkehjul)",
+        "hold": False,
+        "time": [0.0, 0.9, 1.3, 1.65, 2.1, 3.0, 4.2, 5.2],
+        "q": [
+            # Neutral start
+            [0.3, 0.25, 0.0, 0.97, 0.15, 0.0, 0.0, 0.3, -0.25, 0.0, 0.97, -0.15, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # 1. Wind-up: raise right arm high to top of wheel rim, left arm balances
+            [0.2, 0.35, 0.0, 1.1, 0.0, 0.0, 0.0, -1.75, -0.18, 0.15, 0.55, -0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # 2. Engage rim: press right rubber fist inward onto wheel pegs
+            [0.2, 0.35, 0.0, 1.1, 0.0, 0.0, 0.0, -1.65, -0.04, 0.05, 0.75, -0.5, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # 3. Fast downward spin stroke (0.35 s sweep from top rim down past hip!)
+            [0.2, 0.35, 0.0, 1.1, 0.0, 0.0, 0.0, 0.45, -0.12, 0.0, 1.45, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # 4. Follow-through & clear outward so spinning spokes/pegs don't hit the arm
+            [0.2, 0.35, 0.0, 1.1, 0.0, 0.0, 0.0, 0.55, -0.55, 0.2, 1.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # 5. Celebrate while the wheel spins!
+            [-2.2, 0.35, 0.0, 0.35, 0.0, 0.0, 0.0, -2.2, -0.35, 0.0, 0.35, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [-1.9, 0.65, 0.0, 0.65, 0.0, 0.0, 0.0, -1.9, -0.65, 0.0, 0.65, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # 6. Return to neutral
+            [0.3, 0.25, 0.0, 0.97, 0.15, 0.0, 0.0, 0.3, -0.25, 0.0, 0.97, -0.15, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ],
+    },
 }
 
 # FSM names -> our mode names. The R1 AIR (20 DOF) walks in Loco20Dof (830), not Run (811).

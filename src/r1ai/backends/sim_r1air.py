@@ -75,6 +75,7 @@ _YAML_JOINT_MAP: List[Tuple[int, str]] = [
 
 DEFAULT_TAUGHT_ACTIONS: List[Dict[str, Any]] = [
     {"name": "ro_ro", "time": 9.2},
+    {"name": "spin_wheel", "time": 5.2},
     {"name": "boxing_combo", "time": 3.8},
     {"name": "viking_cheer", "time": 6.2},
     {"name": "Wanker", "time": 26.4},

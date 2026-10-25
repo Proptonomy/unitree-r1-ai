@@ -9,7 +9,7 @@
     HFOV_DEG: 146,
     LOOK_MAX_DEG: 60,       // Look at turns at most this much per command
     TURN_DEADBAND_DEG: 8,   // closer to straight ahead than this: no turning
-    WALK_CONE_DEG: 15,      // walk forward only while the target is within this of straight ahead
+    WALK_CONE_DEG: 28,      // walk forward while steering if target is within this cone (was 15: avoids stop-and-go)
     // Closeness by box height (fraction of the frame). On the robot's photos (2026-10-24, fisheye, camera ~1.2 m up)
     // a standing person ~3.5 m away is ~0.40 tall, ~2.5-3 m ~0.50, ~2 m ~0.63, within ~1.5 m 0.8-1.0.
     STOP_PERSON_H: 0.45,    // target person this tall: stop and hold (~3 m, well before the 1.5 m rule)
@@ -78,12 +78,13 @@
   }
 
   /** The detection that is most likely the same object as `last` (same label; overlap, else nearest centre), or null. */
-  function match(dets, label, last) {
-    let best = null, bestIou = 0.15;
+  function match(dets, label, last, vel) {
+    let best = null, bestIou = 0.12;
     for (const d of dets) if (d.label === label) { const v = iou(d.box, last); if (v > bestIou) { best = d; bestIou = v; } }
     if (best) return best;
-    let bestDist = 0.2;
-    const cx = last.x + last.w / 2, cy = last.y + last.h / 2;
+    let bestDist = 0.28;
+    const vx = (vel && vel.vx) || 0, vy = (vel && vel.vy) || 0;
+    const cx = last.x + last.w / 2 + vx, cy = last.y + last.h / 2 + vy;
     for (const d of dets) {
       if (d.label !== label) continue;
       const dist = Math.hypot(d.box.x + d.box.w / 2 - cx, d.box.y + d.box.h / 2 - cy);
@@ -118,7 +119,7 @@
 
   function startFollow(label, box, now) {
     // unseenMoveAt: the first move we sent that the picture has not changed since (null: none pending)
-    return { label, box, startedAt: now, lastSeenAt: now, holding: false, farTicks: 0, unseenMoveAt: null };
+    return { label, box, vel: { vx: 0, vy: 0 }, missedTicks: 0, startedAt: now, lastSeenAt: now, holding: false, farTicks: 0, unseenMoveAt: null };
   }
 
   /**
@@ -136,16 +137,27 @@
     if (st.unseenMoveAt != null && now - st.unseenMoveAt > F.FROZEN_MS) return finish("video frozen");
     const fresh = now - inp.detAt <= F.STALE_MS;
     const dets = fresh ? inp.dets : [];
-    const t = fresh ? match(dets, st.label, st.box) : null;
+    const t = fresh ? match(dets, st.label, st.box, st.vel) : null;
     if (!t) {
       if (now - st.lastSeenAt > F.LOST_MS) return finish(fresh ? "lost the " + st.label : "detection stalled");
-      return { st, cmd: null, stop: false, end: null, why: "looking for the " + st.label };  // the last 0.4 s walk runs out by itself
+      const missed = (st.missedTicks || 0) + 1;
+      const nextLost = Object.assign({}, st, { missedTicks: missed, vel: { vx: 0, vy: 0 } });
+      // If the target was near the left/right edge when lost, gently turn toward that side on tick 2+ to re-acquire
+      const lastB = bearingDeg(st.box.x + st.box.w / 2);
+      if (missed >= 2 && Math.abs(lastB) > F.TURN_DEADBAND_DEG && !st.holding) {
+        const wz = Math.sign(lastB) * F.WZ_MIN;
+        return { st: nextLost, cmd: { vx: 0, wz: Math.round(wz * 100) / 100 }, stop: false, end: null, why: "re-acquiring " + st.label + " (" + (lastB > 0 ? "left" : "right") + ")" };
+      }
+      return { st: nextLost, cmd: null, stop: false, end: null, why: "looking for the " + st.label };  // the last 0.4 s walk runs out by itself
     }
     for (const d of dets) {
       if (d !== t && personClose(d) && !partOfTarget(d.box, t.box)) return finish("someone else is close");
       if (d !== t && animalClose(d) && !partOfTarget(d.box, t.box)) return finish("an animal is close");
     }
-    const next = Object.assign({}, st, { box: t.box, lastSeenAt: now });
+    const prevCx = st.box.x + st.box.w / 2, prevCy = st.box.y + st.box.h / 2;
+    const curCx = t.box.x + t.box.w / 2, curCy = t.box.y + t.box.h / 2;
+    const vel = { vx: clamp((curCx - prevCx) * 0.5, -0.12, 0.12), vy: clamp((curCy - prevCy) * 0.5, -0.12, 0.12) };
+    const next = Object.assign({}, st, { box: t.box, vel, missedTicks: 0, lastSeenAt: now });
     let stop = false;
     const [near, far] = nearFar(st.label, t.box);
     if (!next.holding && near) { next.holding = true; next.farTicks = 0; stop = true; }

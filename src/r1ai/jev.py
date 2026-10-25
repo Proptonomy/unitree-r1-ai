@@ -14,8 +14,23 @@ from __future__ import annotations
 
 import base64
 import os
+import re
 import time
 from typing import Any, Dict, List, Optional
+
+_STALE_WHERE_RE = re.compile(
+    r"\s+(?:straight ahead|slightly (?:left|right) of center|on the (?:left|right)|far to the (?:left|right))$",
+    re.IGNORECASE,
+)
+
+
+def normalize_goal_after_turn(goal: str, history: List[str]) -> str:
+    """After the robot has already turned or moved (step 2+), strip an initial 'on the left/right' suffix added by
+    Walk-to so the vision model still recognises the target once it is centred in front of the robot."""
+    if not history:
+        return goal
+    cleaned = _STALE_WHERE_RE.sub("", goal).strip()
+    return cleaned or goal
 
 MODEL = os.environ.get("R1AI_JEV_MODEL", "typesafe/jev-1.14")
 URL = "https://openrouter.ai/api/alpha/decisions"
@@ -150,6 +165,11 @@ def to_goal_step(goal: str, answers: Dict[str, Any]) -> Dict[str, Any]:
                 bearing = -SIDE_TURN_DEG if right >= P_SIDE else SIDE_TURN_DEG
     if reached >= P_REACHED and visible >= P_GOAL_VISIBLE:
         action, turn = "done", 0.0
+    elif bearing is None and visible >= 0.35 and box:
+        # Jev boxed the target with moderate confidence (0.35..0.50); use the box bearing rather than scanning 60 deg away
+        cx = (float(box.get("left", 0.5)) + float(box.get("right", 0.5))) / 2.0
+        bearing = (0.5 - cx) * HFOV_DEG
+        action, turn = (("turn_left" if bearing > 0 else "turn_right"), abs(bearing)) if abs(bearing) > TURN_DEADBAND_DEG else ("forward", 0.0)
     elif bearing is None:
         action, turn = "scan", 0.0
     elif abs(bearing) > TURN_DEADBAND_DEG:
@@ -219,6 +239,7 @@ class JevLooker:
         return {"answers": j["answers"], "seconds": round(time.time() - t0, 2), "model": j.get("model", MODEL), "cost": (j.get("usage") or {}).get("cost")}
 
     def pilot_step(self, goal: str, history: List[str], stop_when: str = "") -> Dict[str, Any]:
-        res = self.ask(questions(goal, stop_when))
-        return {"analysis": to_goal_step(goal, res["answers"]), "at": time.strftime("%H:%M:%S"),
+        eff_goal = normalize_goal_after_turn(goal, history)
+        res = self.ask(questions(eff_goal, stop_when))
+        return {"analysis": to_goal_step(eff_goal, res["answers"]), "at": time.strftime("%H:%M:%S"),
                 "seconds": res["seconds"], "model": res["model"], "cost": res["cost"]}

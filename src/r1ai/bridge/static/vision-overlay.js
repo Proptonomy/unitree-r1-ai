@@ -30,7 +30,7 @@ const SOURCES = {
 // (was 0% outdoors).
 const MIN_SCORE = { person: 0.15, dog: 0.2, cat: 0.2 };
 const SHOW_MIN = 0.35;
-const HOLD_MS = 300;  // a person box missing for a frame or two stays (dashed) this long, so it doesn't flicker out
+const HOLD_MS = 650;  // keep a person/object box that flickered out for up to ~650 ms so Follow doesn't drop track
 const DETECT_W = 480;       // click-to-segment frames
 const GRAB_W = 960;         // detection frames: the worker makes a whole picture and a 2x centre crop from these
 const MIN_PERIOD_MS = 66;   // at most ~15 detections a second
@@ -485,10 +485,10 @@ async function followTick() {
   try { d = await post("/api/walk", { vx: r.cmd.vx, vy: 0, wz: r.cmd.wz, duration: F.FOLLOW.WALK_S }); } finally { followBusy = false; }
   if (follow !== f) { stopAll(); return; }  // ended while this walk was on its way: make sure it doesn't run on
   // Robot state arrives about once a second over Wi-Fi, so the bridge sometimes refuses one walk for "no fresh robot
-  // state": the robot just doesn't move on that tick. Ride that out for 2 s; any other refusal ends the follow.
-  if (d && d.detail && /no fresh robot state/.test(d.detail)) {
+  // state" or "waited too long": the robot just doesn't move on that tick. Ride that out for 2.5 s.
+  if (d && d.detail && /no fresh robot state|waited too long/.test(d.detail)) {
     if (f.staleSince == null) f.staleSince = performance.now();
-    if (performance.now() - f.staleSince > 2000) endFollow("no fresh robot state for 2 s");
+    if (performance.now() - f.staleSince > 2500) endFollow("no fresh robot state for 2.5 s");
     return;
   }
   f.staleSince = null;

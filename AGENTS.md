@@ -12,6 +12,8 @@
   - over Wi-Fi the bridge streams joystick messages only for that duration, then centres the sticks;
     a new command or stop replaces the stream at once;
   - mode changes only with `--allow-modes`; never exposed to the MCP server unless `R1AI_ALLOW_MODES=1`;
+  - built-in routines (`/api/perform`: dances, kung fu) only with `--allow-performances`, only from stance, and
+    never in the MCP server; their FSM ids must match unitree_webrtc_connect's table (never guessed);
   - the R1 arm_sdk weight is `LowCmd.mode_pr` (0..100). Slot 29 is head pitch on the R1, unlike the G1;
   - never call MotionSwitcher ReleaseMode in the arm path;
   - every numeric input is checked with math.isfinite (JSON allows NaN, which slips past min/max);

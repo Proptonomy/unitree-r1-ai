@@ -14,6 +14,8 @@ Measured facts: docs/robot.md.
   call `stop` and tell the user. When unsure, stop.
 - If `stop` replies "STOP NOT CONFIRMED", tell the user at once to hold `L2 + B` on the remote (emergency stop).
 - Never change modes (no `set_mode`, no `/api/mode`, no `--allow-modes`). The user stands the robot up with the remote.
+- Never start the robot's built-in routines (dances, kung fu: `/api/perform`). A person next to the robot starts
+  those from the viewer; there is deliberately no MCP tool for them.
 - Never call the bridge's HTTP API directly to get around a refusal, and never start, stop or restart the bridge
   process (`r1ai bridge`): it holds the robot's only Wi-Fi connection.
 - If a command is refused (stale state, tilt, dropped after a stop), stop and report it; don't retry in a loop.

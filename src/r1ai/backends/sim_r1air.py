@@ -41,6 +41,7 @@ import numpy as np
 from PIL import Image
 
 from ..joints import ARM_SDK_JOINTS, NEUTRAL_POSE
+from ..performances import PERFORMANCES
 from ..simworld import render as rd
 from ..simworld import scene as sc
 from .base import Backend
@@ -182,6 +183,7 @@ class R1AirSim(Backend):
         self.soc = float(profile.battery_start_pct if battery_pct is None else battery_pct)
         self._imu_bias = 0.0
         self._gesture: Optional[Tuple[str, float, float]] = None  # name, t0, duration
+        self._performance: Optional[Tuple[str, float]] = None  # routine name, t0 (r1ai.performances)
         self._walkers = [_Walker(p, p.pos[0], p.pos[1], p.facing, base_facing=p.facing,
                                  next_wave=now + float(self.rng.uniform(1.0, 4.0))) for p in self.scene.people]
         by_id = {w.p.id: w for w in self._walkers}
@@ -253,13 +255,15 @@ class R1AirSim(Backend):
             else:
                 self.x, self.y = nx, ny
             # battery
-            rate = pr.drain_walk_pct_min if self._gait_on else pr.drain_idle_pct_min
+            rate = pr.drain_walk_pct_min if (self._gait_on or self._performance) else pr.drain_idle_pct_min
             self.soc = max(0.0, self.soc - rate * dt / 60.0)
             if self.soc <= 0.0:
                 self.mode = "damp"
             self._imu_bias += math.radians(0.05) * math.sqrt(dt) * float(self.rng.standard_normal())
             if self._gesture is not None and now - self._gesture[1] > self._gesture[2]:
                 self._gesture = None
+            if self._performance is not None and now - self._performance[1] > PERFORMANCES[self._performance[0]].sim_s:
+                self._performance, self.mode = None, "stance"  # a finished routine ends standing still
             self._move_people(dt, now)
             self._record(now)
             if now >= self._next_packet:
@@ -369,7 +373,8 @@ class R1AirSim(Backend):
         rpy = [float(n[0] + 0.6 * sway), float(n[1] + bob), float((self.heading + self._imu_bias + n[2] + math.pi) % (2 * math.pi) - math.pi)]
         self._snap = {
             "mode": self.mode,
-            "fsm_id": MODE_FSM.get(self.mode),
+            "fsm_id": PERFORMANCES[self._performance[0]].fsm_id if self._performance else MODE_FSM.get(self.mode),
+            "performing": self._performance[0] if self._performance else None,
             "rpy": rpy,
             "joints": self._joints(now),
             "soc": int(round(self.soc)),
@@ -381,6 +386,11 @@ class R1AirSim(Backend):
 
     def _joints(self, now: float) -> Dict[str, float]:
         q = dict(NEUTRAL_POSE)
+        if self._performance is not None:  # a stand-in for the routine: both arms swing in turn
+            t = now - self._performance[1]
+            for side, ph in (("left", 0.0), ("right", math.pi)):
+                q.update({side + "_shoulder_pitch": -0.9 + 0.8 * math.sin(2 * math.pi * 0.8 * t + ph), side + "_elbow": 0.6})
+            return q
         if self._gesture is None:
             return q
         name, t0, dur = self._gesture
@@ -427,9 +437,33 @@ class R1AirSim(Backend):
     def stop(self) -> int:
         with self._lock:
             self._stick.update(lx=0.0, ly=0.0, rx=0.0, until=0.0)
+            if self._performance is not None:  # like the real bridge: STOP asks for Lock; the sim always accepts
+                self._performance, self.mode = None, "stance"
+                self._next_packet = min(self._next_packet, self.clock())
+        return 0
+
+    @property
+    def performances(self) -> List[str]:  # type: ignore[override]
+        return list(PERFORMANCES)
+
+    def perform(self, name: str) -> int:
+        """Like the robot: only from Lock (stance), else 1001; plays for PERFORMANCES[name].sim_s, then stance."""
+        if name not in PERFORMANCES:
+            raise ValueError("unknown routine %r" % name)
+        self._sleep(self.profile.ack_rtt_s)
+        with self._lock:
+            if self.mode != "stance" or self._performance is not None:
+                return 1001
+            self._stick.update(lx=0.0, ly=0.0, rx=0.0, until=0.0)
+            self._performance, self.mode = (name, self.clock()), "performing"
+            self._next_packet = min(self._next_packet, self.clock())
         return 0
 
     def refusal(self, code: int) -> Optional[str]:
+        if code in (1001, 1002, 1003):
+            from ..performances import refusal
+
+            return refusal(code)
         if code == LOW_BATTERY:
             return ("Battery under %.0f%% (%.0f%%): the robot won't walk. Sim: POST /api/sim/charge or restart with --sim-battery 100"
                     % (self.profile.min_walk_pct, self.soc))
@@ -486,6 +520,7 @@ class R1AirSim(Backend):
             "mode": snap.get("mode"),
             "connected": bool(snap) and age < STATE_FRESH_S,
             "gestures": self.gestures,
+            "performing": snap.get("performing"),
             "state_age_s": round(age, 3) if snap else None,
             # simulator truth (the real robot has no odometry): for tests and the viewer's map
             "pose": pose,

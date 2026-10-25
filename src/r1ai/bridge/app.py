@@ -32,6 +32,8 @@ from ..safety import Limits, clamp_walk, plan_move
 from ..jev import JevLooker
 from ..memory import Memory
 from ..recon.routes import mount_recon
+from ..performances import CLEAR_RADIUS_M, PERFORMANCES
+from ..performances import MIN_BATTERY_PCT as PERF_MIN_BATTERY_PCT
 from ..pilot import FAR_STEP_M, REAL_MAX_STEP_M, PilotRunner
 from ..sequence import SequenceError, SequenceRunner
 from ..sequence import validate as validate_sequence
@@ -151,6 +153,7 @@ def create_app(
     web_cache: Optional[Path] = None,
     pilot_max_step_m: Optional[float] = None,
     pilot_settle_s: float = 0.5,
+    allow_performances: bool = False,
 ) -> FastAPI:
     limits = limits or Limits()
     web_cache = web_cache or WEB_CACHE
@@ -203,6 +206,8 @@ def create_app(
             raise HTTPException(409, "no fresh robot state (rt/lowstate); refusing to %s" % what)
         if fallen(st):
             raise HTTPException(409, "robot looks tipped over (rpy=%s); refusing to %s" % (st.get("rpy"), what))
+        if st.get("performing"):
+            raise HTTPException(409, "a routine (%s) is playing; STOP ends it. Refusing to %s" % (st["performing"], what))
 
     # STOP must win over walk commands that were already queued when it arrived.
     # Every walk notes the stop counter on arrival and is dropped if a stop came
@@ -406,6 +411,46 @@ def create_app(
         if code != 0:
             raise HTTPException(409, "robot refused the gesture (code %s)" % code)
         return {"code": code, "confirmed": True}
+
+    # -- the robot's own routines: dances, kung fu (r1ai.performances) ---------------
+    @app.get("/api/performances", dependencies=[Depends(auth)])
+    def performances() -> Dict[str, object]:
+        names = list(getattr(backend, "performances", []))
+        return {
+            "allowed": allow_performances,
+            "routines": [{"name": n, "label": PERFORMANCES[n].label} for n in names],
+            "performing": backend.state().get("performing"),
+            "needs": "mode stance (standing still), battery %d%% or more, %.0f m clear all around, the remote in hand"
+                     % (PERF_MIN_BATTERY_PCT, CLEAR_RADIUS_M),
+        }
+
+    @app.post("/api/perform", dependencies=[Depends(auth)])
+    def perform(req: NameReq) -> Dict[str, object]:
+        """Start a built-in routine. Not in the MCP tools: a person next to the robot starts these, never an AI."""
+        if not allow_performances:
+            raise HTTPException(403, "routines are off; start the bridge with --allow-performances")
+        names = list(getattr(backend, "performances", []))
+        if req.name not in names:
+            raise HTTPException(400, "routine must be one of %s" % names)
+        if pilot.status()["running"] or sequences.status()["running"]:
+            raise HTTPException(409, "the AI pilot or a sequence is running; stop it first")
+        stop_seen = stops[0]
+        with cmd_lock:
+            if stops[0] != stop_seen:
+                raise HTTPException(409, "dropped: a stop arrived while this was waiting")
+            if time.monotonic() < walks[1]:
+                raise HTTPException(409, "the robot is still walking; wait until it stands still")
+            st = backend.state()
+            check_can_move(st, "start a routine")
+            if st.get("mode") != "stance":
+                raise HTTPException(409, "routines start only from standing still (mode stance); the robot is in %s" % st.get("mode"))
+            pct = (st.get("battery") or {}).get("percent")
+            if isinstance(pct, (int, float)) and pct < PERF_MIN_BATTERY_PCT:
+                raise HTTPException(409, "battery %s%%: routines need %d%% or more" % (pct, PERF_MIN_BATTERY_PCT))
+            code = backend.perform(req.name)
+        if code != 0:
+            raise HTTPException(409, "robot refused the routine (code %s): %s" % (code, backend.refusal(code) or "unknown code"))
+        return {"code": code, "started": req.name}
 
     # -- JSON command sequences -------------------------------------------------
     def seq_move(vals: Dict[str, float]) -> float:

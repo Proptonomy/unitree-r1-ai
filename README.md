@@ -199,6 +199,14 @@ The rules:
 
 Every move goes through the same caps and checks as manual driving, and STOP (Space, the viewer's Stop, the MCP `stop` tool) ends the run. It won't start while a sequence runs, and the other way round. Same setup as the AI view.
 
+## Routines: dances and kung fu
+
+The R1's firmware has its own routines (Dance 1-3, Twist, Kung fu, Jeet Kune Do in the Wi-Fi library's list).
+Start the bridge with `--allow-performances` (and `--allow-modes` for the Stand still / Walk mode buttons), stand
+the robot still, and the viewer's **Routines** panel starts them after a confirmation. Not tried on our robot yet,
+never available to Claude, and STOP only asks the robot to stand still: keep the remote's L2 + B ready. Handstands,
+cartwheels and custom choreography: the plan is in [docs/advanced-motions.md](docs/advanced-motions.md).
+
 ## Sequences
 
 A sequence is a JSON list of steps that the bridge runs one after the other:

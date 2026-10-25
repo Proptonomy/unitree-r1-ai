@@ -21,6 +21,7 @@ GESTURES: List[str] = ["wave", "wave_and_turn", "shake_hand"]
 class Backend:
     name = "base"
     gestures: List[str] = GESTURES  # what gesture() accepts on this backend
+    performances: List[str] = []  # built-in whole-body routines perform() accepts (r1ai.performances)
 
     def walk(self, vx: float, vy: float, wz: float, duration: float) -> int:
         """Velocity command; the robot stops by itself after `duration` seconds. Returns an SDK code (0 = ok)."""
@@ -33,6 +34,10 @@ class Backend:
         raise NotImplementedError
 
     def set_mode(self, name: str) -> int:
+        raise NotImplementedError
+
+    def perform(self, name: str) -> int:
+        """Start one of the robot's own routines (a dance, kung fu). Returns the robot's answer code (0 = started)."""
         raise NotImplementedError
 
     def state(self) -> Dict[str, object]:

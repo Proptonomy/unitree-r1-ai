@@ -283,6 +283,12 @@
   #gestures { display: flex; flex-wrap: wrap; gap: 6px; }
   .chipbtn { height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--raise); box-shadow: 0 0 0 1px var(--hair); font-size: 12px; font-weight: 600; }
   #release { color: var(--muted); }
+  .chipbtn:disabled { opacity: .45; cursor: not-allowed; }
+  #routines { margin-top: 8px; padding-top: 8px; box-shadow: 0 -1px 0 var(--hair); }
+  .routinehead { font-size: 12px; margin-bottom: 6px; }
+  #routineNote { color: var(--faint); font-weight: 400; }
+  #routines .chips { display: flex; flex-wrap: wrap; gap: 6px; }
+  #routines .chips + .chips { margin-top: 6px; }
 
   /* --- deck: pad (left thumb), live command readout, emergency stop (right thumb) */
   #deck { grid-area: deck; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: end; gap: 16px; pointer-events: none; }
@@ -539,6 +545,19 @@
 
   <section class="card glass" id="actsPanel" aria-label="Gestures">
     <div id="gestures"><button id="release" class="chipbtn">Release arms</button></div>
+    <div id="routines" hidden>
+      <div class="routinehead"><b>Routines</b> <span id="routineNote"></span></div>
+      <div class="chips" id="routineBtns"></div>
+      <div class="chips" id="routineModes" hidden>
+        <button class="chipbtn" data-mode="stance" title="Stand still (Lock): routines start from here">Stand still</button>
+        <button class="chipbtn" data-mode="locomotion" title="Back to walking">Walk mode</button>
+      </div>
+      <div class="confirm" id="routineConfirm" role="group" aria-label="Confirm routine" hidden>
+        <span id="routineAsk"></span>
+        <button id="routineYes" class="btn danger">Start</button>
+        <button id="routineNo" class="btn">Cancel</button>
+      </div>
+    </div>
   </section>
 
   <div id="deck">
@@ -691,6 +710,40 @@ function showGestures(names) {
     b.onclick = () => post("/api/gesture", { name: n });
     $("gestures").insertBefore(b, $("release"));
   }
+}
+
+// --- the robot's own routines (dances, kung fu): only with --allow-performances, started by a person here
+let routines = null, routinePick = null;
+fetch(q("/api/performances")).then((r) => r.ok ? r.json() : null).then((d) => {
+  if (!d || !d.allowed || !d.routines.length) return;
+  routines = d;
+  $("routines").hidden = false;
+  for (const r of d.routines) {
+    const b = document.createElement("button");
+    b.className = "chipbtn"; b.textContent = r.label; b.dataset.routine = r.name;
+    b.onclick = () => {
+      routinePick = r;
+      $("routineAsk").textContent = `Start ${r.label}? Needs ${d.needs}. STOP asks it to stand still; the remote's L2 + B is the emergency stop.`;
+      $("routineConfirm").hidden = false;
+    };
+    $("routineBtns").appendChild(b);
+  }
+});
+$("routineNo").onclick = () => { $("routineConfirm").hidden = true; routinePick = null; };
+$("routineYes").onclick = async () => {
+  $("routineConfirm").hidden = true;
+  if (routinePick) await post("/api/perform", { name: routinePick.name });
+  routinePick = null;
+};
+document.querySelectorAll("#routineModes [data-mode]").forEach((b) => { b.onclick = () => post("/api/mode", { name: b.dataset.mode }); });
+function showRoutines(s) {
+  if (!routines) return;
+  const playing = s.robot.performing, still = s.robot.mode === "stance" && !playing && !s.fallen && s.robot.connected;
+  const label = playing && (routines.routines.find((r) => r.name === playing) || {}).label;
+  $("routineNote").textContent = playing ? `· playing ${label || playing}: STOP ends it` : (still ? "· ready" : "· stand still first (Stand still, or L2 + UP on the remote)");
+  document.querySelectorAll("#routineBtns button").forEach((b) => { b.disabled = !still; });
+  if (!still) $("routineConfirm").hidden = true;
+  $("routineModes").hidden = !s.allow_modes;
 }
 
 // --- HUD layout: hide all (H), fold single cards, drawer; remembered per browser
@@ -1420,6 +1473,7 @@ async function tick() {
       lastBattery = s.robot.battery || null;
       showBattery(lastBattery);
       showGestures(s.gestures);
+      showRoutines(s);
       if (!s.camera && !$("camPanel").hidden) { $("camPanel").hidden = true; $("cam").removeAttribute("src"); }
       if (world && s.robot.pose) drawMap(s.robot.pose);
       drawBody(s.keypoints);

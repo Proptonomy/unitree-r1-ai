@@ -33,6 +33,8 @@ import numpy as np
 
 from ..camera import Camera
 from ..joints import IDL_INDEX
+from ..performances import BY_FSM_ID, PERFORMANCES
+from ..performances import refusal as performance_refusal
 from .base import Backend
 
 REQUEST_TIMEOUT = 2.0  # s for any request/response over the data channel
@@ -117,6 +119,8 @@ class UnitreeR1WebRTC(Backend):
             raise SystemExit("the R1 needs its AES key: set UNITREE_AES_128_KEY (unitree-fetch-aes-key --device-type R1)")
         self._topic, self._api, self._fsm, self._actions = RTC_TOPIC, LOCO_API, R1_FSM, ARM_ACTION
         self.gestures: List[str] = [g for g, a in GESTURE_ACTIONS.items() if a in ARM_ACTION]
+        # only routines whose id the library agrees with: a wrong id could start some other motion
+        self.performances: List[str] = [n for n, p in PERFORMANCES.items() if R1_FSM.get(p.fsm) == p.fsm_id]
 
         def new_conn():
             if ip:
@@ -294,9 +298,25 @@ class UnitreeR1WebRTC(Backend):
     def stop(self) -> int:
         try:
             self._run(self._set_sticks(0.0, 0.0, 0.0, 0.0))
-            return 0
         except Exception:
             return -1
+        if self._fsm_id in BY_FSM_ID:
+            # a routine is playing: ask for Lock (stand still). Untested mid-routine; a refusal makes the
+            # bridge tell the user to use the remote's emergency stop.
+            return self._call("SPORT_MOD", "SET_FSM_ID", {"data": self._fsm["Lock"]})
+        return 0
+
+    def perform(self, name: str) -> int:
+        if name not in self.performances:
+            raise ValueError("unknown routine %r" % name)
+        try:
+            self._run(self._set_sticks(0.0, 0.0, 0.0, 0.0))
+        except Exception:
+            return -1
+        return self._call("SPORT_MOD", "SET_FSM_ID", {"data": PERFORMANCES[name].fsm_id})
+
+    def refusal(self, code: int) -> Optional[str]:
+        return performance_refusal(code)
 
     def gesture(self, name: str) -> int:
         if name not in GESTURE_ACTIONS or GESTURE_ACTIONS[name] not in self._actions:
@@ -322,6 +342,8 @@ class UnitreeR1WebRTC(Backend):
         fsm = self._fsm_id
         names = {v: k for k, v in self._fsm.items()}
         mode = _MODE_LABELS.get(names.get(fsm, ""), names.get(fsm)) if fsm is not None else None
+        if fsm in BY_FSM_ID:
+            mode = "performing"
         out: Dict[str, object] = {
             "backend": self.name,
             "fsm_id": fsm,
@@ -329,6 +351,7 @@ class UnitreeR1WebRTC(Backend):
             # rt/lf/lowstate is the low-frequency stream (about 1 Hz over Wi-Fi), so allow a gap
             "connected": low is not None and age < STATE_FRESH_S and bool(self._conn.isConnected),
             "gestures": self.gestures,
+            "performing": BY_FSM_ID.get(fsm) if fsm is not None else None,
             # how old the newest lowstate packet is (rpy and joints come from it): lets a caller wait for a reading
             # taken after a move ended
             "state_age_s": round(age, 3) if low is not None else None,

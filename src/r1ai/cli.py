@@ -41,7 +41,8 @@ def _bridge(args: argparse.Namespace) -> None:
     if args.host not in ("127.0.0.1", "localhost") and not token:
         print("WARNING: the bridge listens on %s without a token; anyone on this network can move the robot." % args.host)
     app = create_app(backend, camera, limits, token=token, allow_modes=args.allow_modes,
-                     pilot_max_step_m=args.pilot_max_step, pilot_settle_s=args.pilot_settle)
+                     pilot_max_step_m=args.pilot_max_step, pilot_settle_s=args.pilot_settle,
+                     allow_performances=args.allow_performances)
     if hasattr(signal, "SIGUSR1"):  # `kill -USR1 <pid>` prints every thread's stack, for debugging hangs
         faulthandler.register(signal.SIGUSR1, all_threads=True)
     what = "%s (%s)" % (args.backend, args.sim_profile) if args.backend == "sim" else args.backend
@@ -102,6 +103,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     b.add_argument("--port", type=int, default=8765)
     b.add_argument("--token", help="require this token (X-R1-Token header or ?token=); also R1AI_TOKEN")
     b.add_argument("--allow-modes", action="store_true", help="allow stand/sit/damp mode changes over HTTP")
+    b.add_argument("--allow-performances", action="store_true",
+                   help="allow the robot's own dances and kung fu routines from the viewer (never from the MCP tools)")
     b.add_argument("--max-vx", type=float, default=0.3)
     b.add_argument("--max-vy", type=float, default=0.2)
     b.add_argument("--max-wz", type=float, default=0.6)

@@ -110,6 +110,11 @@ class RootedReq(BaseModel):
     rooted: bool
 
 
+class BackendSwitchReq(BaseModel):
+    backend: str  # "sim" or "webrtc"
+    robot_ip: str = ""
+
+
 class CreateMotionReq(BaseModel):
     name: str
     hold: bool = False
@@ -502,6 +507,87 @@ def create_app(
         if not on:
             arms.release()
         return {"rooted": on}
+
+    @app.post("/api/backend", dependencies=[Depends(auth)])
+    def switch_backend(req: BackendSwitchReq) -> Dict[str, object]:
+        """Hot-swap the bridge between the simulator ('sim') and the real robot over Wi-Fi ('webrtc')."""
+        nonlocal backend, camera
+        target = req.backend.strip().lower()
+        if target not in ("sim", "webrtc"):
+            raise HTTPException(400, "backend must be 'sim' or 'webrtc'")
+        if backend.name == target:
+            return {"backend": backend.name, "switched": False}
+        stops[0] += 1
+        sequences.cancel()
+        pilot.cancel()
+        arms.release()
+
+        if target == "sim":
+            from ..backends.sim import make_sim
+            from ..camera import SimCamera
+
+            new_be = make_sim("r1air", battery_pct=100.0)
+            new_cam: Optional[Camera] = SimCamera(new_be)  # type: ignore[arg-type]
+        else:
+            import subprocess
+            import urllib.request
+            from ..backends.webrtc import UnitreeR1WebRTC, WebRTCCamera
+
+            aes_key = os.environ.get("UNITREE_AES_128_KEY", "").strip()
+            if not aes_key:
+                try:
+                    aes_key = subprocess.check_output(
+                        ["security", "find-generic-password", "-a", "E39N1000Q5UB1F0D", "-s", "unitree-r1-aes-key", "-w"],
+                        text=True,
+                        stderr=subprocess.DEVNULL,
+                    ).strip()
+                except Exception:
+                    aes_key = ""
+            if not aes_key:
+                raise HTTPException(400, "No Unitree AES key in environment or Keychain (scripts/robot.sh save-key <key>)")
+
+            candidates = [req.robot_ip.strip()] if req.robot_ip.strip() else [
+                os.environ.get("UNITREE_ROBOT_IP", "").strip(),
+                "172.20.10.3",
+                "172.20.10.4",
+            ]
+            candidates = [ip for ip in candidates if ip]
+            chosen_ip = None
+            for ip in candidates:
+                try:
+                    with urllib.request.urlopen(f"http://{ip}:9991/con_notify", timeout=2.0) as resp:
+                        if resp.status == 200:
+                            chosen_ip = ip
+                            break
+                except Exception:
+                    continue
+            if not chosen_ip:
+                raise HTTPException(503, f"Robot not reachable on WebRTC port 9991 (tried {', '.join(candidates)}); check hotspot & power")
+            try:
+                new_be = UnitreeR1WebRTC(chosen_ip, aes_key, video=True)
+                new_cam = WebRTCCamera(new_be)
+            except BaseException as e:
+                raise HTTPException(503, f"Could not connect to robot at {chosen_ip}: {e}")
+
+        old_be, old_cam = backend, camera
+        with cmd_lock:
+            backend, camera = new_be, new_cam
+            app.state.backend, app.state.camera = new_be, new_cam
+            arms.backend = new_be
+            memory.backend = new_be
+            memory.camera = new_cam
+            if analyzer is not None and hasattr(analyzer, "camera"):
+                analyzer.camera = new_cam
+            if jev is not None and hasattr(jev, "camera"):
+                jev.camera = new_cam
+        try:
+            old_be.stop()
+            if old_cam is not None:
+                old_cam.close()
+            old_be.close()
+        except Exception:
+            pass
+        return {"backend": backend.name, "switched": True}
 
     @app.post("/api/arm-action", dependencies=[Depends(auth)])
     def run_arm_action(req: NameReq) -> Dict[str, object]:

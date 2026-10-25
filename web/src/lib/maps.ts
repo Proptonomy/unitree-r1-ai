@@ -203,6 +203,7 @@ export function redrawMaps() {
     if (shown(canvases.map)) drawSim(canvases.map!, lastPose);
     if (bigOpen() && canvases.big) drawSim(canvases.big, lastPose);
   }
+  redrawBody();
 }
 
 // --- the robot's body: toggle between actual 3D Unitree R1 AIR CAD model ("3d") and full-body stickman with legs + arms ("stick")
@@ -293,27 +294,36 @@ export function attachBodyOrbit(c: HTMLCanvasElement) {
   };
 }
 
+function sizeBodyCanvas(c: HTMLCanvasElement) {
+  const dpr = Math.max(2, devicePixelRatio || 1);
+  const wCss = c.clientWidth || 200, hCss = c.clientHeight || Math.round(wCss * 0.8);
+  const W = Math.round(wCss * dpr), H = Math.round(hCss * dpr);
+  if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
+  return { W, H, sScale: Math.min(W / 400, H / 320) };
+}
+
 function drawStickman(c: HTMLCanvasElement, kp: Json) {
+  const { W, H, sScale } = sizeBodyCanvas(c);
   const g = c.getContext("2d")!;
-  g.clearRect(0, 0, c.width, c.height);
+  g.clearRect(0, 0, W, H);
   // Full-body scale: head is around z=+0.40 m, feet around z=-0.63 m (total ~1.05 m span)
-  const s = 230, cy = c.height * 0.42;
-  const P = (p?: number[]): [number, number] => p ? [c.width / 2 + p[1] * s, cy - p[2] * s] : [c.width / 2, cy];
+  const s = 230 * sScale, cy = H * 0.42;
+  const P = (p?: number[]): [number, number] => p ? [W / 2 + p[1] * s, cy - p[2] * s] : [W / 2, cy];
   const line = (a: string, b: string, w: number, col: string) => {
     if (!kp[a] || !kp[b]) return;
     const [x0, y0] = P(kp[a]), [x1, y1] = P(kp[b]);
-    g.strokeStyle = col; g.lineWidth = w; g.lineCap = "round"; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    g.strokeStyle = col; g.lineWidth = w * sScale; g.lineCap = "round"; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
   };
   const dot = (a: string, r: number, col: string) => {
     if (!kp[a]) return;
     const [x, y] = P(kp[a]);
-    g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+    g.fillStyle = col; g.beginPath(); g.arc(x, y, r * sScale, 0, 7); g.fill();
   };
   const ink = css("--ink"), acc = css("--accent"), muted = css("--muted");
   // Floor reference line beneath feet
   const footZ = Math.min(kp.left_foot ? kp.left_foot[2] : -0.62, kp.right_foot ? kp.right_foot[2] : -0.62);
-  const floorY = cy - footZ * s + 4;
-  g.strokeStyle = css("--line"); g.lineWidth = 1.5; g.beginPath(); g.moveTo(c.width * 0.2, floorY); g.lineTo(c.width * 0.8, floorY); g.stroke();
+  const floorY = cy - footZ * s + 4 * sScale;
+  g.strokeStyle = css("--line"); g.lineWidth = 1.5 * sScale; g.beginPath(); g.moveTo(W * 0.2, floorY); g.lineTo(W * 0.8, floorY); g.stroke();
 
   // Legs (hip -> knee -> ankle -> foot)
   if (kp.left_hip && kp.right_hip) {
@@ -340,18 +350,18 @@ function drawStickman(c: HTMLCanvasElement, kp: Json) {
     dot(side + "_elbow", 4, ink);
   }
   const [hx, hy] = P(kp.head);
-  g.fillStyle = ink; g.beginPath(); g.arc(hx, hy - 8, 13, 0, 7); g.fill();
+  g.fillStyle = ink; g.beginPath(); g.arc(hx, hy - 8 * sScale, 13 * sScale, 0, 7); g.fill();
   // Visor slit on stickman head
-  g.strokeStyle = acc; g.lineWidth = 3; g.beginPath(); g.moveTo(hx - 8, hy - 8); g.lineTo(hx + 8, hy - 8); g.stroke();
+  g.strokeStyle = acc; g.lineWidth = 3 * sScale; g.beginPath(); g.moveTo(hx - 8 * sScale, hy - 8 * sScale); g.lineTo(hx + 8 * sScale, hy - 8 * sScale); g.stroke();
 
-  g.fillStyle = muted; g.font = `600 20px ${css("--font-mono") || "monospace"}`;
-  if (kp.right_hand) g.fillText(`R ${kp.right_hand[0].toFixed(2)} m`, 8, 22);
-  if (kp.left_hand) { g.textAlign = "right"; g.fillText(`L ${kp.left_hand[0].toFixed(2)} m`, c.width - 8, 22); g.textAlign = "left"; }
+  g.fillStyle = muted; g.font = `600 ${Math.round(20 * sScale)}px ${css("--font-mono") || "monospace"}`;
+  if (kp.right_hand) g.fillText(`R ${kp.right_hand[0].toFixed(2)} m`, 8 * sScale, 22 * sScale);
+  if (kp.left_hand) { g.textAlign = "right"; g.fillText(`L ${kp.left_hand[0].toFixed(2)} m`, W - 8 * sScale, 22 * sScale); g.textAlign = "left"; }
 }
 
 function drawBody3D(c: HTMLCanvasElement, kp: Json, joints: Json, rpy: number[]) {
+  const { W, H, sScale } = sizeBodyCanvas(c);
   const g = c.getContext("2d")!;
-  const W = c.width, H = c.height;
   g.clearRect(0, 0, W, H);
 
   const q: Record<string, number> = {
@@ -390,7 +400,7 @@ function drawBody3D(c: HTMLCanvasElement, kp: Json, joints: Json, rpy: number[])
       x1 * cp + z0 * sp,
     ];
   };
-  const fov = 440, dist = 1.65;
+  const fov = 440 * sScale, dist = 1.65;
   const proj = (v: Vec3): [number, number, number] => {
     const d = Math.max(0.3, dist - v[2]);
     const s = fov / d;
@@ -476,12 +486,12 @@ function drawBody3D(c: HTMLCanvasElement, kp: Json, joints: Json, rpy: number[])
 
   // Hand reach HUD + drag hint
   const muted = css("--muted");
-  g.fillStyle = muted; g.font = `600 20px ${css("--font-mono") || "monospace"}`;
-  if (kp?.right_hand) g.fillText(`R ${kp.right_hand[0].toFixed(2)} m`, 8, 22);
-  if (kp?.left_hand) { g.textAlign = "right"; g.fillText(`L ${kp.left_hand[0].toFixed(2)} m`, W - 8, 22); g.textAlign = "left"; }
-  g.font = `500 16px ${css("--font-sans") || "system-ui"}`;
+  g.fillStyle = muted; g.font = `600 ${Math.round(20 * sScale)}px ${css("--font-mono") || "monospace"}`;
+  if (kp?.right_hand) g.fillText(`R ${kp.right_hand[0].toFixed(2)} m`, 8 * sScale, 22 * sScale);
+  if (kp?.left_hand) { g.textAlign = "right"; g.fillText(`L ${kp.left_hand[0].toFixed(2)} m`, W - 8 * sScale, 22 * sScale); g.textAlign = "left"; }
+  g.font = `500 ${Math.round(16 * sScale)}px ${css("--font-sans") || "system-ui"}`;
   g.fillStyle = "rgba(255,255,255,0.4)";
-  g.fillText("drag to rotate · dbl-click reset", 8, H - 8);
+  g.fillText("drag to rotate · dbl-click reset", 8 * sScale, H - 8 * sScale);
 }
 
 export function redrawBody() {
@@ -586,13 +596,26 @@ async function memPoll() {
 }
 
 let worldBusy = false;
-export function startMaps() {
+export function refreshWorld() {
   getJson("/api/sim/world").then((w) => {
     world = w;
-    if (!w) return;
+    if (!w) {
+      mapStore.set({ hasWorld: false });
+      setMapView("memory");
+      return;
+    }
     mapStore.set({ hasWorld: true });
     if (!mapStore.get().memOk) setMapView("sim");
-  }).catch(() => {});
+    redrawMaps();
+  }).catch(() => {
+    world = null;
+    mapStore.set({ hasWorld: false });
+    setMapView("memory");
+  });
+}
+
+export function startMaps() {
+  refreshWorld();
   memPoll();
   // people and animals move: refresh the world while the sim map is on screen
   setInterval(async () => {

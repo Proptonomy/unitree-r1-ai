@@ -3,10 +3,12 @@
 import { createStore } from "./store";
 
 const UI_KEY = "r1ai.viewer.ui";
+export type CardSize = { w?: number; h?: number };
 export interface Ui {
   clean: boolean;
   drawer: boolean;
   folded: Record<string, boolean>;
+  cardSizes: Record<string, CardSize>;
   engine: "" | "jev" | "gemini";
   pilotMode: "walk" | "find";
   mapMode: { memory?: "whole" | "follow"; sim?: "whole" | "follow" };
@@ -19,6 +21,7 @@ export const uiStore = createStore<Ui & { bigMap: boolean }>({
   clean: !!saved.clean,
   drawer: !!saved.drawer,
   folded: saved.folded && typeof saved.folded === "object" ? saved.folded : {},
+  cardSizes: saved.cardSizes && typeof saved.cardSizes === "object" ? saved.cardSizes : {},
   engine: saved.engine === "jev" || saved.engine === "gemini" ? saved.engine : "",
   pilotMode: saved.pilotMode === "find" ? "find" : "walk",
   mapMode: saved.mapMode && typeof saved.mapMode === "object" ? saved.mapMode : {},
@@ -34,5 +37,13 @@ uiStore.subscribe(() => {
 export function setClean(clean: boolean) { uiStore.set({ clean }); }
 export function setDrawer(open: boolean) { uiStore.set(open ? { drawer: true, clean: false } : { drawer: false }); }
 export function setFolded(name: string, folded: boolean) { uiStore.set((s) => ({ folded: { ...s.folded, [name]: folded } })); }
+export function setCardSize(id: string, size: CardSize | null) {
+  uiStore.set((s) => {
+    const next = { ...s.cardSizes };
+    if (!size) delete next[id];
+    else next[id] = size;
+    return { cardSizes: next };
+  });
+}
 export function setBodyMode(bodyMode: "3d" | "stick") { uiStore.set({ bodyMode }); }
 export function setRootedUi(rooted: boolean) { uiStore.set({ rooted }); }

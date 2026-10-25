@@ -8,7 +8,7 @@ import type { Json } from "../lib/api";
 import { bridgeStore } from "../lib/bridge";
 import { useStore } from "../lib/store";
 import { setRootedUi, uiStore } from "../lib/ui";
-import { Button } from "../ui";
+import { Button, CardResizeHandles, useCardSizeStyle } from "../ui";
 
 const chip = "btn";
 const label = (n: string) => n.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
@@ -287,8 +287,11 @@ export function Acts() {
     await post("/api/rooted", { rooted: next });
   };
 
+  const sizeStyle = useCardSizeStyle("actsPanel");
+
   return (
-    <section className="card glass" id="actsPanel" aria-label="Gestures">
+    <section style={sizeStyle} className={"card glass" + (sizeStyle?.height ? " resized-h" : "")} id="actsPanel" aria-label="Gestures">
+      <CardResizeHandles id="actsPanel" />
       <div className="mb-2 flex items-center justify-between text-xs">
         <b>Gestures &amp; Actions</b>
         <button

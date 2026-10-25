@@ -2,8 +2,9 @@
 // tools on the right. vision-overlay.js adds its own tools (Objects, Skeletons, Wave back, Me) into #overlayTools.
 import { Code2, Eye, EyeOff } from "lucide-react";
 import { memo, useEffect, useState } from "react";
+import { post } from "../lib/api";
 import { bridgeStore, serverNow } from "../lib/bridge";
-import { mapStore } from "../lib/maps";
+import { mapStore, refreshWorld } from "../lib/maps";
 import { pilotStore, seqStore } from "../lib/pilot";
 import { useStore } from "../lib/store";
 import { setClean, setDrawer, uiStore } from "../lib/ui";
@@ -59,13 +60,36 @@ const Chips = memo(function Chips() {
   const seq = useStore(seqStore, (x) => x.st);
   const pilot = useStore(pilotStore, (x) => x.pill);
   const mem = useStore(mapStore, (m) => m.mem);
+  const [switching, setSwitching] = useState(false);
   if (!s && !lost) return <span className="pill">connecting…</span>;
   const r = s?.robot || {};
   const rpy = r.rpy || [0, 0, 0], tilt = Math.max(Math.abs(rpy[0]), Math.abs(rpy[1])), maxTilt = (s?.limits && s.limits.max_tilt) || 0.6;
   const arms = s?.arms || {};
+  const isSim = r.backend === "sim";
+  const toggleBackend = async () => {
+    if (switching) return;
+    setSwitching(true);
+    try {
+      const target = isSim ? "webrtc" : "sim";
+      const res = await post("/api/backend", { backend: target });
+      if (res && res.backend) refreshWorld();
+    } finally {
+      setSwitching(false);
+    }
+  };
   return (
     <>
       <Chip id="backend" text={r.backend || "…"} />
+      <button
+        id="backendSwitch"
+        type="button"
+        className="pill cursor-pointer border border-white/15 hover:bg-white/15"
+        disabled={switching}
+        title={isSim ? "Switch from simulator to real R1 robot over Wi-Fi" : "Switch from real robot to simulator"}
+        onClick={toggleBackend}
+      >
+        {switching ? "switching…" : isSim ? "⇄ Switch to Robot" : "⇄ Switch to Sim"}
+      </button>
       <Chip id="conn" text={lost ? "bridge not responding" : s.fallen ? "TIPPED" : r.connected ? "connected" : "no state"}
         cls={lost || s.fallen || !r.connected ? "bad" : "ok"} />
       <Battery id="battery" />

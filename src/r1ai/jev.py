@@ -240,25 +240,39 @@ class JevLooker:
         jpeg = self.camera.jpeg(width=width, quality=80)
         if jpeg is None:
             raise RuntimeError("no fresh camera frame")
+        crop_b64 = ref_crop_b64 or self.target_crop_b64
+        if crop_b64:
+            # Composite the clicked reference target crop as a 64x64 inset badge in the top-left corner of the
+            # 512x288 camera frame so Jev sees the exact visual target while keeping a single 512x288 coordinate frame.
+            try:
+                import io
+                from PIL import Image, ImageDraw
+
+                main_img = Image.open(io.BytesIO(jpeg)).convert("RGB")
+                crop_img = Image.open(io.BytesIO(base64.b64decode(crop_b64))).convert("RGB").resize((64, 64))
+                draw = ImageDraw.Draw(main_img)
+                draw.rectangle([2, 2, 69, 69], fill=(255, 214, 10))
+                main_img.paste(crop_img, (4, 4))
+                buf = io.BytesIO()
+                main_img.save(buf, format="JPEG", quality=82)
+                jpeg = buf.getvalue()
+            except Exception:
+                pass
         if self._http is None:
             import httpx
 
             self._http = httpx.Client(timeout=self.timeout)
-        state_items: List[Any] = []
-        crop_b64 = ref_crop_b64 or self.target_crop_b64
+        caption = "Robot head camera image"
         if crop_b64:
-            state_items.extend([
-                "Reference crop of the exact target object/person selected by the user:",
-                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + crop_b64}},
-            ])
-        caption = "Robot head camera image" + (f" ({path_hint})" if path_hint else "") + ":"
-        state_items.extend([
-            caption,
-            {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}},
-        ])
+            caption += " (top-left yellow-bordered inset shows the exact target clicked by the user" + (f"; {path_hint}" if path_hint else "") + ")"
+        elif path_hint:
+            caption += f" ({path_hint})"
         body = {
             "model": MODEL,
-            "state": state_items,
+            "state": [
+                caption + ":",
+                {"type": "image_url", "image_url": {"url": "data:image/jpeg;base64," + base64.b64encode(jpeg).decode()}},
+            ],
             "questions": qs,
         }
         t0 = time.time()

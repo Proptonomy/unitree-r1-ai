@@ -1,0 +1,116 @@
+/*
+ * Control recipes shared by the React components and by the DOM that vision-overlay.js and vision-me.js build
+ * (they create .tool, .btn, .icon, .pill and .glass elements). Proptonomy's Button contract: one variant per job
+ * (primary / secondary / tertiary / ghost / danger), a 1px edge on every filled button, 4px corners at every size,
+ * semibold labels; focus-visible rings in the focus clay; disabled is the attribute and shows not-allowed.
+ */
+@layer components {
+  .glass {
+    background: var(--glass);
+    box-shadow: 0 0 0 1px var(--hair), 0 8px 24px rgba(0, 0, 0, 0.28);
+    -webkit-backdrop-filter: blur(16px) saturate(1.2);
+    backdrop-filter: blur(16px) saturate(1.2);
+    border-radius: var(--radius-2xl);
+    color: var(--color-foreground);
+  }
+
+  /* --- buttons */
+  .btn {
+    display: inline-flex; align-items: center; justify-content: center; gap: 4px;
+    height: 32px; padding: 0 12px; border-radius: var(--radius-lg);
+    font: 600 12px/1 var(--font-sans); letter-spacing: 0.005em; white-space: nowrap;
+    color: var(--color-foreground); background: var(--raise); border: 1px solid var(--color-divider);
+    text-decoration: none;
+  }
+  .btn.primary, .btn-primary { background: var(--color-primary); color: var(--color-primary-foreground); border-color: var(--edge-primary); }
+  .btn.danger, .btn-danger { background: var(--color-danger); color: var(--color-danger-foreground); border-color: var(--edge-danger); }
+  .btn-ghost { background: transparent; border-color: transparent; }
+  .btn-lg { height: 40px; padding: 0 16px; font-size: 13px; }
+  @media (hover: hover) and (pointer: fine) {
+    .btn:not(:disabled):hover { background: var(--raise-hover); }
+    .btn.primary:not(:disabled):hover, .btn-primary:not(:disabled):hover { background: var(--color-primary-500); }
+    .btn.danger:not(:disabled):hover, .btn-danger:not(:disabled):hover { background: var(--color-danger-600); }
+  }
+  .btn:disabled { opacity: 0.5; }
+
+  /* status-bar tools (toggles): neutral selection, never the accent (DESIGN.md "Selected chrome") */
+  .tool {
+    display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px;
+    border: 1px solid var(--hair); border-radius: var(--radius-lg);
+    background: var(--glass-chip); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    color: var(--color-foreground); font: 600 12px/1 var(--font-sans);
+  }
+  .tool[aria-pressed="true"], .tool[aria-expanded="true"] {
+    background: var(--color-foreground); color: var(--color-background); border-color: var(--color-foreground);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .tool:not([aria-pressed="true"]):not([aria-expanded="true"]):hover { background: rgba(58, 57, 55, 0.92); }
+  }
+  .tool .ico, .btn .ico { width: 16px; height: 16px; }
+
+  .icon {
+    display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0;
+    border-radius: var(--radius-lg); background: transparent; color: var(--muted); font: 600 14px/1 var(--font-sans);
+  }
+  @media (hover: hover) and (pointer: fine) { .icon:not(:disabled):hover { background: var(--raise-hover); color: var(--color-foreground); } }
+
+  /* the overlay's tool icons are inline svgs drawn for stroke */
+  .ico { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+
+  /* --- chips: one-colour status, on the video */
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; white-space: nowrap;
+    border-radius: var(--radius-lg); background: var(--glass-chip); box-shadow: 0 0 0 1px var(--hair);
+    -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
+    color: var(--color-foreground); font: 600 12px/1 var(--font-sans);
+  }
+  .pill.bad { background: var(--color-danger); color: var(--color-danger-foreground); box-shadow: none; }
+  .pill.warn { color: var(--color-warning); }
+
+  kbd {
+    font: 600 11px/1 var(--font-mono); padding: 3px 5px; border-radius: var(--radius-sm);
+    background: rgba(255, 255, 255, 0.1); color: var(--muted);
+  }
+  .tool[aria-pressed="true"] kbd, .tool[aria-expanded="true"] kbd { background: rgba(26, 26, 26, 0.12); color: var(--color-default-300); }
+
+  /* the overlay's object count on the Objects button */
+  .objcount { min-width: 18px; padding: 3px 5px; border-radius: var(--radius-sm); background: rgba(255, 255, 255, 0.12); font: 700 11px/1 var(--font-sans); text-align: center; }
+  .objcount:empty { display: none; }
+  .tool[aria-pressed="true"] .objcount { background: rgba(26, 26, 26, 0.12); color: var(--color-background); }
+
+  .hint { color: var(--faint); font-size: 12px; margin: 12px 0 0; }
+
+  /* segmented control (radiogroup): exactly one of 2-5 */
+  .seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--radius-lg); background: rgba(0, 0, 0, 0.3); box-shadow: inset 0 0 0 1px var(--hair); }
+  .seg button { height: 28px; padding: 0 10px; border: 0; border-radius: 3px; background: transparent; color: var(--muted); font: 600 12px/1 var(--font-sans); }
+  .seg button[aria-checked="true"], .seg button[aria-pressed="true"] { background: var(--color-selected); color: var(--color-selected-foreground); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); }
+  @media (hover: hover) and (pointer: fine) { .seg button:not([aria-checked="true"]):not([aria-pressed="true"]):hover { color: var(--color-foreground); } }
+
+  /* an inline confirmation (never a browser dialog) */
+  .confirm { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; padding: 8px 12px; border-radius: var(--radius-xl);
+    background: var(--color-danger-50); box-shadow: inset 0 0 0 1px var(--color-danger-300); font-size: 12px; color: var(--color-danger-700); }
+  .confirm > span { flex: 1 1 100%; }
+
+  label.check { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: 12px; user-select: none; }
+  label.check input { width: 16px; height: 16px; margin: 0; accent-color: var(--color-primary); }
+
+  .field {
+    height: 32px; min-width: 0; padding: 0 12px; font: 500 13px/1 var(--font-sans); color: var(--color-foreground);
+    background: rgba(0, 0, 0, 0.35); border: 1px solid var(--color-divider); border-radius: var(--radius-lg);
+  }
+  .field::placeholder { color: var(--faint); }
+  .field:disabled { opacity: 0.5; cursor: not-allowed; }
+  @media (hover: hover) and (pointer: fine) { .field:not(:disabled):hover { border-color: var(--color-default-300); } }
+
+  .eyebrow { font-size: 11px; line-height: 1; letter-spacing: 0.075em; font-weight: 600; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+}
+
+/* cursor: pointer on enabled controls, not-allowed on disabled ones (proptonomy-frontend globals.css) */
+button:not(:disabled):not([aria-disabled="true"]), [role="button"]:not([aria-disabled="true"]), label[for], label.check, summary, select:not(:disabled) { cursor: pointer; }
+button:disabled, button[aria-disabled="true"] { cursor: not-allowed; }
+:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+
+/* press feedback; hover only where hover exists; no transition: all */
+button { -webkit-tap-highlight-color: transparent; transition: background-color 140ms ease, color 140ms ease, transform 100ms var(--ease-out); }
+button:not(:disabled):active { transform: scale(0.97); }
+@media (prefers-reduced-motion: reduce) { button { transition: none; } button:active { transform: none !important; } }

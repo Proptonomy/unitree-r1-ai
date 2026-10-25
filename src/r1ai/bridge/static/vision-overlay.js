@@ -143,7 +143,7 @@ function draw() {
     g.lineWidth = isTarget ? 5 : 4; g.strokeStyle = "rgba(0,0,0,0.5)"; g.strokeRect(x, y, w, h);  // halo: readable on bright video
     if (d.held) g.setLineDash([5, 4]);  // missed in this frame, kept for a moment
     g.lineWidth = isTarget ? 3 : 2; g.strokeStyle = col; g.strokeRect(x, y, w, h); g.setLineDash([]);
-    boxLabel(g, x, y, `${d.label} ${pct(d.score)}${close ? " · close" : ""}${isTarget ? " · following" : ""}`, close ? "#fff" : "#111", col, minY);
+    boxLabel(g, x, y, `${d.label} ${pct(d.score)}${close ? " · close" : ""}${isTarget ? " · following" : ""}`, close ? css("--on-danger") || "#fff" : "#111", col, minY);
   }
   if (sel && !sel.label && sel.box) {  // a clicked thing the detector has no name for: its outline's box
     g.setLineDash([6, 4]); g.lineWidth = 2; g.strokeStyle = acc;

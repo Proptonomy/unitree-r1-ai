@@ -55,7 +55,10 @@ LOW_BATTERY_PILOT = 10  # percent: below this the AI pilot doesn't start or keep
 # Browser libraries and models for the viewer's object detection, cached by scripts/fetch_web_models.sh so the
 # viewer works at events with bad internet. The page tries /vendor/ first and falls back to the CDN.
 WEB_CACHE = Path(os.environ.get("R1AI_WEB_CACHE") or Path.home() / ".cache" / "r1ai" / "web")
-MEDIA_TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json"}
+MEDIA_TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json",
+               ".html": "text/html", ".woff2": "font/woff2", ".woff": "font/woff", ".svg": "image/svg+xml", ".png": "image/png"}
+# The React viewer (web/), built into static/next and committed so the bridge needs no Node. Served at /next.
+NEXT = STATIC / "next"
 
 
 def _file_under(root: Path, rel: str) -> Optional[Path]:
@@ -251,6 +254,25 @@ def create_app(
         if f is None or f.suffix not in (".js", ".css"):
             raise HTTPException(404, "not found")
         return FileResponse(f, media_type=MEDIA_TYPES[f.suffix], headers={"Cache-Control": "no-cache"})
+
+    # The React viewer: index at /next, its hashed bundle under /next/assets/. No token, like /static: the files
+    # are the viewer's own code; every API call from it carries the token.
+    @app.get("/next", include_in_schema=False)
+    @app.get("/next/", include_in_schema=False)
+    def next_index() -> FileResponse:
+        f = _file_under(NEXT, "index.html")
+        if f is None:
+            raise HTTPException(404, "the viewer is not built; run npm run build in web/")
+        return FileResponse(f, media_type="text/html", headers={"Cache-Control": "no-cache"})
+
+    @app.get("/next/{path:path}", include_in_schema=False)
+    def next_file(path: str) -> FileResponse:
+        f = _file_under(NEXT, path)
+        if f is None or f.suffix not in MEDIA_TYPES:
+            raise HTTPException(404, "not found")
+        # file names under assets/ carry a content hash, so they never change
+        cache = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
+        return FileResponse(f, media_type=MEDIA_TYPES[f.suffix], headers={"Cache-Control": cache})
 
     @app.api_route("/vendor/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)  # HEAD: the page probes for a local copy
     def vendor(path: str) -> FileResponse:

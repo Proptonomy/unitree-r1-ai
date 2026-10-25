@@ -1,0 +1,32 @@
+// HUD layout state: hidden HUD (H), folded cards, the drawer, the large map, pilot engine and mode, map framing.
+// Remembered per browser under the classic viewer's key and schema, so both viewers agree while both exist.
+import { createStore } from "./store";
+
+const UI_KEY = "r1ai.viewer.ui";
+export interface Ui {
+  clean: boolean;
+  drawer: boolean;
+  folded: Record<string, boolean>;
+  engine: "" | "jev" | "gemini";
+  pilotMode: "walk" | "find";
+  mapMode: { memory?: "whole" | "follow"; sim?: "whole" | "follow" };
+}
+let saved: Partial<Ui> = {};
+try { saved = JSON.parse(localStorage.getItem(UI_KEY) || "null") || {}; } catch { /* private window */ }
+export const uiStore = createStore<Ui & { bigMap: boolean }>({
+  clean: !!saved.clean,
+  drawer: !!saved.drawer,
+  folded: saved.folded && typeof saved.folded === "object" ? saved.folded : {},
+  engine: saved.engine === "jev" || saved.engine === "gemini" ? saved.engine : "",
+  pilotMode: saved.pilotMode === "find" ? "find" : "walk",
+  mapMode: saved.mapMode && typeof saved.mapMode === "object" ? saved.mapMode : {},
+  bigMap: false,
+});
+uiStore.subscribe(() => {
+  const { bigMap: _, ...rest } = uiStore.get();
+  try { localStorage.setItem(UI_KEY, JSON.stringify(rest)); } catch { /* blocked storage */ }
+});
+
+export function setClean(clean: boolean) { uiStore.set({ clean }); }
+export function setDrawer(open: boolean) { uiStore.set(open ? { drawer: true, clean: false } : { drawer: false }); }
+export function setFolded(name: string, folded: boolean) { uiStore.set((s) => ({ folded: { ...s.folded, [name]: folded } })); }

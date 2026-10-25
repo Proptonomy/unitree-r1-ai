@@ -1,0 +1,109 @@
+/*
+ * Design tokens: the Proptonomy design system's dark theme (proptonomy-frontend tailwind.config.js and
+ * src/styles/tokens.css, copied, not imported). The viewer is always dark, as camera monitors are: light chrome
+ * over live video fights the picture. Values are the Proptonomy ones; the few the viewer adds are marked VIEWER
+ * and say why.
+ */
+@theme {
+  --font-sans: "Manrope Variable", "Manrope", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  /* surfaces and text (dark) */
+  --color-background: #1a1a1a;
+  --color-foreground: #e6e4e0;
+  --color-divider: #3a3937;
+  --color-focus: #c47f64;
+  --color-content1: #262524;
+  --color-content2: #2e2d2b;
+  --color-content3: #3e3d3b;
+  --color-default-50: #222120;
+  --color-default-100: #2a2928;
+  --color-default-200: #3a3937;
+  --color-default-300: #4a4846;
+  --color-default-400: #8a8682; /* metadata only */
+  --color-default-500: #a9a5a1; /* secondary text */
+  --color-default-600: #e6e4e0;
+  --color-default-700: #f2f0ec;
+  --color-selected: #3a3937;
+  --color-selected-foreground: #e6e4e0;
+
+  /* brand and status (dark: ramps reversed, solid fills carry a charcoal label) */
+  --color-primary: #c47f64;
+  --color-primary-foreground: #1a1a1a;
+  --color-primary-50: #2b1a13;
+  --color-primary-100: #543326;
+  --color-primary-300: #a6664d;
+  --color-primary-500: #d19983;
+  --color-primary-700: #e8d5cd;
+  --color-success: #8c8f83;
+  --color-success-foreground: #1a1a1a;
+  --color-success-50: #1a1e18;
+  --color-success-100: #343b31;
+  --color-success-700: #d2d5cf;
+  --color-warning: #cca65c;
+  --color-warning-foreground: #1a1a1a;
+  --color-warning-50: #2d2411;
+  --color-warning-100: #584622;
+  --color-warning-700: #e9dfcc;
+  --color-danger: #e08585;
+  --color-danger-foreground: #1a1a1a;
+  --color-danger-50: #350909;
+  --color-danger-100: #571010;
+  --color-danger-300: #9b1c1c;
+  --color-danger-600: #e08a84;
+  --color-danger-700: #efb2ac;
+  --color-teal-600: #8fb8b2;
+  --color-teal-100: #1b3f3b;
+  --color-info-600: #9fb6c2;
+
+  /* radius: one tight ramp (DESIGN.md section 7). 4px controls, 8px cards */
+  --radius-sm: 2px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-xl: 6px;
+  --radius-2xl: 8px;
+  --radius-3xl: 12px;
+}
+
+:root {
+  color-scheme: dark;
+
+  /* Chrome over the camera picture. Proptonomy's --color-dark-scrim (0.68) is derived so that #e8e6e1 text clears
+     4.5:1 over a pure-white region of a photo. VIEWER: cards also carry secondary text (#a9a5a1), which needs the
+     scrim at 0.86 for the same 4.5:1 over white, so cards use --glass and the small one-colour chips --glass-chip. */
+  --glass: rgba(26, 26, 26, 0.86);
+  --glass-chip: rgba(26, 26, 26, 0.72);
+  --hair: rgba(255, 255, 255, 0.1); /* --color-dark-border */
+  --raise: rgba(255, 255, 255, 0.06); /* --color-dark-card: a control on glass */
+  --raise-hover: rgba(255, 255, 255, 0.11);
+  /* button edges: a 1px inside border one step darker than the fill (Proptonomy --edge-*, dark) */
+  --edge-primary: #a6664d;
+  --edge-danger: #cb5450;
+
+  /* VIEWER: the emergency stop. ISO 13850 red on a yellow collar, deliberately outside the brand palette:
+     Proptonomy's dark danger (#e08585) is a pale pink, and a stop button must read as one from across a room. */
+  --stop: #e0261f;
+  --stop-collar: #f5c400;
+
+  /* The variables vision-overlay.js, vision-me.js and vision-overlay.css read (shared with the classic viewer).
+     Boxes are teal, the hue the design system keeps for things its brand palette has no answer for; close
+     people/animals are danger; the followed object and a wave are success. --accent must stay a 6-digit hex:
+     the segmenter's outline parses it. */
+  --accent: #8fb8b2;
+  --ok: #8c8f83;
+  --danger: #e08585;
+  --on-danger: #1a1a1a;
+  --warn: #cca65c;
+  --ink: #e6e4e0;
+  --muted: #a9a5a1;
+  --faint: #8a8682;
+  --bg: #1a1a1a;
+  --line: rgba(255, 255, 255, 0.07);
+  --r: 8px;
+
+  --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  --z-hud: 1;
+  --z-drawer: 2;
+  --z-stop: 3;
+  --z-alarm: 4;
+}

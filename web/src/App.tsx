@@ -1,0 +1,81 @@
+// The viewer. Video first: the head camera fills the window, the HUD floats over it, STOP is always on screen.
+import { useEffect } from "react";
+import { $, css, headers, post, q } from "./lib/api";
+import { bridgeStore, startPolling } from "./lib/bridge";
+import { held, setUiKeys, stopAll } from "./lib/drive";
+import { startMaps } from "./lib/maps";
+import { initAi, initPilot, initSequences } from "./lib/pilot";
+import { useStore } from "./lib/store";
+import { setClean, setDrawer, uiStore } from "./lib/ui";
+import { AiPanel } from "./components/AiPanel";
+import { Acts } from "./components/Acts";
+import { Camera } from "./components/Camera";
+import { Deck } from "./components/Deck";
+import { Drawer } from "./components/Drawer";
+import { BigMap, RightColumn, setBigMap } from "./components/Maps";
+import { TopBar } from "./components/TopBar";
+
+// Escape closes the large map, then the drawer; M toggles the large map; H hides or shows the HUD (lib/drive.ts
+// calls this after its typing check and before driving, as the classic viewer's one keydown handler did).
+setUiKeys((e) => {
+  const ui = uiStore.get();
+  if (e.key === "Escape" && ui.bigMap) { setBigMap(false, true); return true; }
+  if (e.key === "Escape" && ui.drawer) { setDrawer(false); return true; }
+  const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
+  if ((e.key === "m" || e.key === "M") && plain) { if (!e.repeat) setBigMap(!(ui.bigMap && !ui.clean), true); return true; }
+  if ((e.key === "h" || e.key === "H") && plain) { if (!e.repeat) setClean(!ui.clean); return true; }
+  return false;
+});
+
+function Alarm() {
+  const s = useStore(bridgeStore, (b) => b.state), lost = useStore(bridgeStore, (b) => b.lost);
+  const text = lost ? "Bridge not responding" : !s ? "" : s.fallen ? "Robot tipped over" : s.robot.connected ? "" : "No robot state";
+  return (
+    <>
+      <div id="alarmFrame" hidden={!text} />
+      <div id="alarm" role="alert" hidden={!text}>{text}</div>
+    </>
+  );
+}
+
+let overlayLoaded = false;
+function loadOverlay() {
+  if (overlayLoaded) return;
+  overlayLoaded = true;
+  // the helpers vision-overlay.js takes from the page; it must not copy or replace them
+  (window as unknown as { r1: unknown }).r1 = { post, q, headers, css, $, held, stopAll };
+  const url = "/static/vision-overlay.js";
+  import(/* @vite-ignore */ url).catch((e) => console.error("vision overlay failed to load", e));
+}
+
+export function App() {
+  const clean = useStore(uiStore, (u) => u.clean);
+  useEffect(() => { document.body.classList.toggle("clean", clean); }, [clean]);
+  useEffect(() => {
+    startPolling(); startMaps(); initPilot(); initSequences(); initAi();
+    // the drawer and the large map sit between the status bar and the deck; on a phone the video sits under the bar
+    const ro = new ResizeObserver(() => {
+      document.documentElement.style.setProperty("--hdr", ($("topbar")?.offsetHeight || 32) + "px");
+      document.documentElement.style.setProperty("--deck", ($("deck")?.offsetHeight || 180) + "px");
+    });
+    ro.observe($("topbar")!); ro.observe($("deck")!);
+    loadOverlay();
+    return () => ro.disconnect();
+  }, []);
+  return (
+    <>
+      <Camera />
+      <Alarm />
+      <div id="hud">
+        <TopBar />
+        <div className="col" id="colL"><AiPanel /></div>
+        <RightColumn />
+        <Acts />
+        <Deck />
+        <Drawer />
+        <BigMap />
+        <div id="popupLayer" />
+      </div>
+    </>
+  );
+}

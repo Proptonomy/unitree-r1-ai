@@ -324,3 +324,27 @@ def test_describe_never_passes_on_a_distance():
     assert drop_distances("Around 5 feet away, a bin.") == ""
     assert drop_distances("A poster for Scale 2026 with 3 logos.") == "A poster for Scale 2026 with 3 logos."
     assert drop_distances("The person is a few metres away.") == ""
+
+
+def test_serves_the_react_viewer(sim):
+    """/next is the React viewer (web/, built into static/next and committed): the page and every file it loads."""
+    import re
+
+    c = client(sim)
+    r = c.get("/next")
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
+    assert c.get("/next/").text == r.text
+    refs = re.findall(r'(?:src|href)="(/next/[^"]+)"', r.text)
+    assert any(x.endswith(".js") for x in refs) and any(x.endswith(".css") for x in refs)
+    for ref in refs:
+        a = c.get(ref)
+        assert a.status_code == 200, ref
+        assert "immutable" in a.headers["cache-control"]
+        if ref.endswith(".css"):  # the fonts the stylesheet points at are bundled too (no internet needed)
+            for font in re.findall(r"url\((/next/assets/[^)]+\.woff2)\)", a.text):
+                f = c.get(font)
+                assert f.status_code == 200 and f.headers["content-type"] == "font/woff2", font
+    # the vision scripts it shares with the classic viewer, and nothing outside the bundle
+    assert c.get("/static/vision-overlay.js").status_code == 200
+    assert c.get("/next/../app.py").status_code == 404
+    assert c.get("/next/assets/..%2F..%2Findex.html").status_code == 404

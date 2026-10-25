@@ -16,6 +16,8 @@ Our robot is an **R1 AIR** (firmware v1.4.2). It has no developer computer and n
 
 Everything goes through one small HTTP **bridge** on the laptop. All safety limits live there, so it doesn't matter whether a person, a script or an AI sends the command.
 
+![The viewer on the simulator: the robot's fisheye camera with detected people, the AI view and pilot on the left, the map, gestures and STOP on the right](docs/img/viewer.jpg)
+
 ## What works on the R1 AIR over Wi-Fi
 
 Tested on our robot on 2026-10-24 (`--backend webrtc`):
@@ -65,6 +67,8 @@ uv run r1ai bridge --backend webrtc --robot-ip <robot IP>    # or --serial <seri
 
 <http://127.0.0.1:8765>: the live camera fills the window, with the controls on top of it.
 
+![Click a detected person: the viewer gives its direction and rough distance, with Look at, Walk to, Describe, Remember and Follow](docs/img/objects.jpg)
+
 - Hold **W/S** (forward/back), **A/D** (step sideways), **Q/E** (turn). Letting go stops. **Space = STOP.** **H** hides the overlays.
 - Keys never drive while you are typing in a text field.
 - The AI view, the AI pilot (a goal field) and the sequence panel (see below) are part of the page.
@@ -96,6 +100,8 @@ person box; detection then runs at about 7 frames a second). **Wave back** (the 
 when someone in view waves at the robot, it plays its `wave` gesture, then waits 10 s. It reads a wave with the same
 rule as `r1ai poses` (docs/robot.md) and never waves while the AI pilot, a sequence or Follow is running or a drive key
 is held. Gestures only, never walking.
+
+![Skeletons and Wave back on the simulator: a person waves, the viewer says "Someone waved: waving back." and the robot's body panel shows its arm up](docs/img/wave-back.jpg)
 
 **Me**: your laptop webcam in a small picture-in-picture, with your skeleton, doing what `r1ai poses` does (hands up,
 right hand up, wave, shake hand, clap, hug; held 0.8 s, then 8 s cooldown; lower your hands before the same gesture
@@ -167,6 +173,8 @@ The viewer can send the current camera frame to Gemini and show a short read of 
 
 ## AI pilot (walk to a goal in words)
 
+![The AI pilot walking to "the glass entrance doors" on the simulator with the fast Jev engine: each step shows what the look said and the move the rules chose](docs/img/pilot.jpg)
+
 Type a goal in the viewer's pilot field ("the glass door", "the red banner") and press Go, or post it:
 
 ```bash
@@ -231,6 +239,8 @@ Every step's frame and decision is saved in `autowalk-runs/`. Run it only with t
 
 ## 3D map
 
+![The 3D map page on a recorded simulator walk: a rough point cloud from monocular depth, the path and the keyframe cameras](docs/img/map3d.jpg)
+
 `http://127.0.0.1:8765/map3d` shows what the robot has walked through, from a recorded session's keyframes: a rough
 live point cloud from monocular depth on the laptop (`uv sync --extra depth`), a metric one from MapAnything on a
 RunPod GPU (`uv run python scripts/recon_session.py ~/.r1ai/sessions/<session>`, about $0.05 a run), the path,
@@ -238,6 +248,8 @@ landmarks and the keyframe cameras (click one to see its frame). Details, camera
 [docs/recon3d.md](docs/recon3d.md).
 
 ## Simulator (no robot needed)
+
+![The simulator's map in the viewer (M, then Sim): the indoor lobby, the doors and the outdoor plaza, with people, a dog and the robot](docs/img/sim-map.jpg)
 
 ```bash
 uv sync --all-extras

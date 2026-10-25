@@ -429,6 +429,7 @@ def create_app(
         stops[0] += 1  # first, so queued walks see it
         sequences.cancel()
         pilot.cancel()
+        arms.release()
         memory.on_stop()
         with cmd_lock:
             code = backend.stop()
@@ -441,7 +442,8 @@ def create_app(
         allowed = list(getattr(backend, "gestures", GESTURES))
         if req.name not in allowed:
             raise HTTPException(400, "gesture must be one of %s" % allowed)
-        if arms.status()["active"]:
+        arm_st = arms.status()
+        if arm_st["active"] and not arm_st.get("releasing"):
             raise HTTPException(409, "arms are being streamed (mimic/head); release them first")
         stop_seen = stops[0]
         with cmd_lock:
@@ -914,6 +916,11 @@ def create_app(
     @app.post("/api/arms/release", dependencies=[Depends(auth)])
     def release_arms() -> Dict[str, object]:
         arms.release()
+        if hasattr(backend, "unitree_arm_action") and getattr(backend, "rooted", False):
+            try:
+                backend.unitree_arm_action("release_arm")  # type: ignore[attr-defined]
+            except Exception:
+                pass
         return arms.status()
 
     @app.post("/api/head", dependencies=[Depends(auth)])

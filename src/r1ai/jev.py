@@ -240,33 +240,14 @@ class JevLooker:
         jpeg = self.camera.jpeg(width=width, quality=80)
         if jpeg is None:
             raise RuntimeError("no fresh camera frame")
-        crop_b64 = ref_crop_b64 or self.target_crop_b64
-        if crop_b64:
-            # Composite the clicked reference target crop as a 64x64 inset badge in the top-left corner of the
-            # 512x288 camera frame so Jev sees the exact visual target while keeping a single 512x288 coordinate frame.
-            try:
-                import io
-                from PIL import Image, ImageDraw
-
-                main_img = Image.open(io.BytesIO(jpeg)).convert("RGB")
-                crop_img = Image.open(io.BytesIO(base64.b64decode(crop_b64))).convert("RGB").resize((64, 64))
-                draw = ImageDraw.Draw(main_img)
-                draw.rectangle([2, 2, 69, 69], fill=(255, 214, 10))
-                main_img.paste(crop_img, (4, 4))
-                buf = io.BytesIO()
-                main_img.save(buf, format="JPEG", quality=82)
-                jpeg = buf.getvalue()
-            except Exception:
-                pass
         if self._http is None:
             import httpx
 
             self._http = httpx.Client(timeout=self.timeout)
         caption = "Robot head camera image"
-        if crop_b64:
-            caption += " (top-left yellow-bordered inset shows the exact target clicked by the user" + (f"; {path_hint}" if path_hint else "") + ")"
-        elif path_hint:
-            caption += f" ({path_hint})"
+        hint = path_hint or self.target_hint
+        if hint:
+            caption += f" ({hint})"
         body = {
             "model": MODEL,
             "state": [
@@ -286,12 +267,16 @@ class JevLooker:
                       expected_distance_m: Optional[float] = None) -> Dict[str, Any]:
         """Locate the specific target object/person in the current camera frame using its reference crop and path estimate."""
         hint_parts = []
+        exp_cx = None
         if expected_bearing_deg is not None:
-            hint_parts.append("expected bearing %+.0f deg" % expected_bearing_deg)
+            exp_cx = max(0.05, min(0.95, 0.5 - expected_bearing_deg / HFOV_DEG))
+            side_desc = "near the center" if abs(expected_bearing_deg) < 12 else ("left of center" if expected_bearing_deg > 0 else "right of center")
+            hint_parts.append("expected target bearing %+.0f deg (%s, around x=%.2f)" % (expected_bearing_deg, side_desc, exp_cx))
         if expected_distance_m is not None:
             hint_parts.append("expected distance ~%.1f m" % expected_distance_m)
         path_hint = ", ".join(hint_parts)
-        desc = f"the target {label} shown in the reference crop" if (ref_crop_b64 or self.target_crop_b64) else f"the {label}"
+        pos_clause = f" around horizontal position x={exp_cx:.2f}" if exp_cx is not None else ""
+        desc = f"the target {label}{pos_clause}"
         qs = {
             "visible": {
                 "type": "noul",

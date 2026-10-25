@@ -5,6 +5,7 @@
 import { css, getJson, q } from "./api";
 import type { Json } from "./api";
 import { onState } from "./bridge";
+import { R1_AIR_MESHES } from "./r1Meshes";
 import { createStore } from "./store";
 import { uiStore } from "./ui";
 
@@ -204,18 +205,130 @@ export function redrawMaps() {
   }
 }
 
-// --- the robot's upper body, front view (as if facing the robot): robot +y (its left) is on the viewer's right
-function drawBody(kp: Json) {
-  const c = canvases.body;
-  if (!c || !kp) return;
+// --- the robot's body: toggle between actual 3D Unitree R1 AIR CAD model ("3d") and full-body stickman with legs + arms ("stick")
+type Mat3 = number[][];
+type Vec3 = [number, number, number];
+
+// R1_AIR.urdf joint tree: [parent, xyz, rpy, axis]
+const R1_URDF_JOINTS: Record<string, [string | null, Vec3, Vec3, Vec3]> = {
+  left_shoulder_pitch: [null, [0.0325, 0.085687, 0.24648], [0.26187, 0, 0], [0, 1, 0]],
+  left_shoulder_roll: ["left_shoulder_pitch", [0.03445, 0.047132, -0.025693], [-0.261873, 0, 0], [1, 0, 0]],
+  left_shoulder_yaw: ["left_shoulder_roll", [-0.03445, 0.0043, -0.10835], [0, 0, 0], [0, 0, 1]],
+  left_elbow: ["left_shoulder_yaw", [0.016191, 0.026461, -0.082858], [0, 0, 0], [0, 1, 0]],
+  right_shoulder_pitch: [null, [0.0325, -0.085688, 0.246484], [-0.261873, 0, 0], [0, 1, 0]],
+  right_shoulder_roll: ["right_shoulder_pitch", [0.03445, -0.047132, -0.025693], [0.261873, 0, 0], [1, 0, 0]],
+  right_shoulder_yaw: ["right_shoulder_roll", [-0.03445, -0.0043, -0.10835], [0, 0, 0], [0, 0, 1]],
+  right_elbow: ["right_shoulder_yaw", [0.016191, -0.026461, -0.082858], [0, 0, 0], [0, 1, 0]],
+  left_hip_pitch: [null, [0.0325, 0.070467, -0.090235], [-0.436332, 0, 0], [0, 1, 0]],
+  left_hip_roll: ["left_hip_pitch", [0.0248, 0.045, -0.053], [0.436332, 0, 0], [1, 0, 0]],
+  left_hip_yaw: ["left_hip_roll", [-0.019451, -0.0006, -0.0618], [0, 0, 0], [0, 0, 1]],
+  left_knee: ["left_hip_yaw", [-0.02315, 0.01866, -0.159301], [0, 0, 0], [0, 1, 0]],
+  left_ankle_pitch: ["left_knee", [-0.016814, -0.020581, -0.309175], [0, 0, 0], [0, 1, 0]],
+  left_ankle_roll: ["left_ankle_pitch", [0, 0, 0], [0, 0, 0], [1, 0, 0]],
+  right_hip_pitch: [null, [0.0325, -0.070467, -0.090235], [0.436332, 0, 0], [0, 1, 0]],
+  right_hip_roll: ["right_hip_pitch", [0.0248, -0.045, -0.053], [-0.436332, 0, 0], [1, 0, 0]],
+  right_hip_yaw: ["right_hip_roll", [-0.019451, 0.0006, -0.0618], [0, 0, 0], [0, 0, 1]],
+  right_knee: ["right_hip_yaw", [-0.02315, -0.01866, -0.159301], [0, 0, 0], [0, 1, 0]],
+  right_ankle_pitch: ["right_knee", [-0.016814, 0.020581, -0.309175], [0, 0, 0], [0, 1, 0]],
+  right_ankle_roll: ["right_ankle_pitch", [0, 0, 0], [0, 0, 0], [1, 0, 0]],
+};
+
+function rotRpy(r: number, p: number, y: number): Mat3 {
+  const cr = Math.cos(r), sr = Math.sin(r), cp = Math.cos(p), sp = Math.sin(p), cy = Math.cos(y), sy = Math.sin(y);
+  return [
+    [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
+    [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
+    [-sp, cp * sr, cp * cr],
+  ];
+}
+function rotAxis(a: Vec3, q: number): Mat3 {
+  const c = Math.cos(q), s = Math.sin(q), t = 1 - c, [x, y, z] = a;
+  return [
+    [t * x * x + c, t * x * y - s * z, t * x * z + s * y],
+    [t * x * y + s * z, t * y * y + c, t * y * z - s * x],
+    [t * x * z - s * y, t * y * z + s * x, t * z * z + c],
+  ];
+}
+function mulM(A: Mat3, B: Mat3): Mat3 {
+  return [0, 1, 2].map((i) => [0, 1, 2].map((j) => A[i][0] * B[0][j] + A[i][1] * B[1][j] + A[i][2] * B[2][j]));
+}
+function mulV(R: Mat3, v: Vec3): Vec3 {
+  return [
+    R[0][0] * v[0] + R[0][1] * v[1] + R[0][2] * v[2],
+    R[1][0] * v[0] + R[1][1] * v[1] + R[1][2] * v[2],
+    R[2][0] * v[0] + R[2][1] * v[1] + R[2][2] * v[2],
+  ];
+}
+function addV(a: Vec3, b: Vec3): Vec3 { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
+
+let lastBodyState: { kp: Json; joints: Json; rpy: number[] } | null = null;
+let bodyOrbit = { yaw: 0.38, pitch: 0.14 }; // slight 3/4 front-left angle so depth & limbs read immediately
+
+export function attachBodyOrbit(c: HTMLCanvasElement) {
+  let drag: { x: number; y: number; yaw: number; pitch: number } | null = null;
+  const down = (e: PointerEvent) => {
+    if (uiStore.get().bodyMode !== "3d") return;
+    try { c.setPointerCapture(e.pointerId); } catch { /* ignore */ }
+    drag = { x: e.clientX, y: e.clientY, yaw: bodyOrbit.yaw, pitch: bodyOrbit.pitch };
+  };
+  const move = (e: PointerEvent) => {
+    if (!drag) return;
+    bodyOrbit.yaw = drag.yaw + (e.clientX - drag.x) * 0.012;
+    bodyOrbit.pitch = Math.max(-0.7, Math.min(0.85, drag.pitch + (e.clientY - drag.y) * 0.01));
+    redrawBody();
+  };
+  const up = () => { drag = null; };
+  const dbl = () => { bodyOrbit = { yaw: 0.38, pitch: 0.14 }; redrawBody(); };
+  c.addEventListener("pointerdown", down);
+  c.addEventListener("pointermove", move);
+  c.addEventListener("pointerup", up);
+  c.addEventListener("pointercancel", up);
+  c.addEventListener("dblclick", dbl);
+  return () => {
+    c.removeEventListener("pointerdown", down);
+    c.removeEventListener("pointermove", move);
+    c.removeEventListener("pointerup", up);
+    c.removeEventListener("pointercancel", up);
+    c.removeEventListener("dblclick", dbl);
+  };
+}
+
+function drawStickman(c: HTMLCanvasElement, kp: Json) {
   const g = c.getContext("2d")!;
   g.clearRect(0, 0, c.width, c.height);
-  const s = 300, P = (p: number[]) => [c.width / 2 + p[1] * s, c.height - 0.3 * s - p[2] * s];
+  // Full-body scale: head is around z=+0.40 m, feet around z=-0.63 m (total ~1.05 m span)
+  const s = 230, cy = c.height * 0.42;
+  const P = (p?: number[]): [number, number] => p ? [c.width / 2 + p[1] * s, cy - p[2] * s] : [c.width / 2, cy];
   const line = (a: string, b: string, w: number, col: string) => {
+    if (!kp[a] || !kp[b]) return;
     const [x0, y0] = P(kp[a]), [x1, y1] = P(kp[b]);
     g.strokeStyle = col; g.lineWidth = w; g.lineCap = "round"; g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
   };
-  const ink = css("--ink"), acc = css("--accent");
+  const dot = (a: string, r: number, col: string) => {
+    if (!kp[a]) return;
+    const [x, y] = P(kp[a]);
+    g.fillStyle = col; g.beginPath(); g.arc(x, y, r, 0, 7); g.fill();
+  };
+  const ink = css("--ink"), acc = css("--accent"), muted = css("--muted");
+  // Floor reference line beneath feet
+  const footZ = Math.min(kp.left_foot ? kp.left_foot[2] : -0.62, kp.right_foot ? kp.right_foot[2] : -0.62);
+  const floorY = cy - footZ * s + 4;
+  g.strokeStyle = css("--line"); g.lineWidth = 1.5; g.beginPath(); g.moveTo(c.width * 0.2, floorY); g.lineTo(c.width * 0.8, floorY); g.stroke();
+
+  // Legs (hip -> knee -> ankle -> foot)
+  if (kp.left_hip && kp.right_hip) {
+    line("left_hip", "right_hip", 6, ink);
+    for (const side of ["left", "right"]) {
+      line("pelvis", side + "_hip", 6, ink);
+      line(side + "_hip", side + "_knee", 7, ink);
+      line(side + "_knee", side + "_ankle", 6, ink);
+      line(side + "_ankle", side + "_foot", 5, acc);
+      dot(side + "_hip", 4, muted);
+      dot(side + "_knee", 4.5, acc);
+      dot(side + "_ankle", 3.5, muted);
+    }
+  }
+  // Torso, shoulders, neck, arms
   line("pelvis", "neck", 8, ink);
   line("left_shoulder", "right_shoulder", 8, ink);
   line("neck", "head", 6, ink);
@@ -223,12 +336,168 @@ function drawBody(kp: Json) {
     line(side + "_shoulder", side + "_elbow", 7, acc);
     line(side + "_elbow", side + "_wrist", 6, acc);
     line(side + "_wrist", side + "_hand", 5, acc);
+    dot(side + "_shoulder", 4, ink);
+    dot(side + "_elbow", 4, ink);
   }
-  const [hx, hy] = P(kp.head); g.fillStyle = ink; g.beginPath(); g.arc(hx, hy - 10, 16, 0, 7); g.fill();
-  // forward reach of each hand (the canvas is shown at about half size, so the text is drawn large)
-  g.fillStyle = css("--muted"); g.font = `600 22px ${css("--font-mono") || "monospace"}`;
-  g.fillText(`R ${kp.right_hand[0].toFixed(2)} m`, 8, 24);
-  g.textAlign = "right"; g.fillText(`L ${kp.left_hand[0].toFixed(2)} m`, c.width - 8, 24); g.textAlign = "left";
+  const [hx, hy] = P(kp.head);
+  g.fillStyle = ink; g.beginPath(); g.arc(hx, hy - 8, 13, 0, 7); g.fill();
+  // Visor slit on stickman head
+  g.strokeStyle = acc; g.lineWidth = 3; g.beginPath(); g.moveTo(hx - 8, hy - 8); g.lineTo(hx + 8, hy - 8); g.stroke();
+
+  g.fillStyle = muted; g.font = `600 20px ${css("--font-mono") || "monospace"}`;
+  if (kp.right_hand) g.fillText(`R ${kp.right_hand[0].toFixed(2)} m`, 8, 22);
+  if (kp.left_hand) { g.textAlign = "right"; g.fillText(`L ${kp.left_hand[0].toFixed(2)} m`, c.width - 8, 22); g.textAlign = "left"; }
+}
+
+function drawBody3D(c: HTMLCanvasElement, kp: Json, joints: Json, rpy: number[]) {
+  const g = c.getContext("2d")!;
+  const W = c.width, H = c.height;
+  g.clearRect(0, 0, W, H);
+
+  const q: Record<string, number> = {
+    left_shoulder_pitch: 0, left_shoulder_roll: 0.15, left_shoulder_yaw: 0, left_elbow: 1.2,
+    right_shoulder_pitch: 0, right_shoulder_roll: -0.15, right_shoulder_yaw: 0, right_elbow: 1.2,
+    left_hip_pitch: -0.312, left_hip_roll: 0.03, left_hip_yaw: 0, left_knee: 0.669, left_ankle_pitch: -0.363, left_ankle_roll: -0.03,
+    right_hip_pitch: -0.312, right_hip_roll: -0.03, right_hip_yaw: 0, right_knee: 0.669, right_ankle_pitch: -0.363, right_ankle_roll: 0.03,
+    ...(joints || {}),
+  };
+
+  // Base orientation from IMU roll/pitch (clamped so the visualization stays readable)
+  const roll = Math.max(-0.8, Math.min(0.8, rpy?.[0] || 0));
+  const pitch = Math.max(-0.8, Math.min(0.8, rpy?.[1] || 0));
+  const Rroot = rotRpy(roll, pitch, 0);
+  const frames: Record<string, { R: Mat3; p: Vec3 }> = { pelvis: { R: Rroot, p: [0, 0, 0] } };
+
+  for (const [name, [parent, xyz, jrpy, axis]] of Object.entries(R1_URDF_JOINTS)) {
+    const par = frames[parent || "pelvis"];
+    const Rfix = rotRpy(jrpy[0], jrpy[1], jrpy[2]);
+    const p = addV(par.p, mulV(par.R, xyz));
+    const R = mulM(mulM(par.R, Rfix), rotAxis(axis, +q[name] || 0));
+    frames[name] = { R, p };
+  }
+
+  // Camera orbit: robot faces +x; orbit yaw=0 looks straight at the front (+x towards viewer)
+  const cy = Math.cos(bodyOrbit.yaw), sy = Math.sin(bodyOrbit.yaw);
+  const cp = Math.cos(bodyOrbit.pitch), sp = Math.sin(bodyOrbit.pitch);
+  // View space: X right on screen, Y up on screen, Z depth towards camera
+  const toCam = (w: Vec3): Vec3 => {
+    const z0 = w[2] + 0.07; // center vertical origin slightly below pelvis
+    const x1 = w[0] * cy - w[1] * sy;
+    const y1 = w[0] * sy + w[1] * cy;
+    return [
+      y1,
+      z0 * cp - x1 * sp,
+      x1 * cp + z0 * sp,
+    ];
+  };
+  const fov = 440, dist = 1.65;
+  const proj = (v: Vec3): [number, number, number] => {
+    const d = Math.max(0.3, dist - v[2]);
+    const s = fov / d;
+    return [W / 2 + v[0] * s, H * 0.51 - v[1] * s, v[2]];
+  };
+
+  // Subtle 3D floor grid beneath the feet
+  const floorZ = -0.63;
+  g.strokeStyle = "rgba(255,255,255,0.08)";
+  g.lineWidth = 1;
+  for (let i = -3; i <= 3; i++) {
+    const d = i * 0.12;
+    const [x0, y0] = proj(toCam([-0.36, d, floorZ])), [x1, y1] = proj(toCam([0.36, d, floorZ]));
+    g.beginPath(); g.moveTo(x0, y0); g.lineTo(x1, y1); g.stroke();
+    const [x2, y2] = proj(toCam([d, -0.36, floorZ])), [x3, y3] = proj(toCam([d, 0.36, floorZ]));
+    g.beginPath(); g.moveTo(x2, y2); g.lineTo(x3, y3); g.stroke();
+  }
+
+  // Transform & collect triangles across all 19 R1 AIR STL meshes
+  type Tri = { x0: number; y0: number; x1: number; y1: number; x2: number; y2: number; z: number; col: string };
+  const tris: Tri[] = [];
+  // Two-tone Unitree R1 palette: silver-titanium armor shells + dark gunmetal joint actuators
+  const DARK_LINKS = new Set([
+    "left_shoulder_pitch", "right_shoulder_pitch", "left_shoulder_yaw", "right_shoulder_yaw",
+    "left_hip_pitch", "right_hip_pitch", "left_hip_roll", "right_hip_roll", "left_ankle_roll", "right_ankle_roll",
+  ]);
+
+  for (const [link, mesh] of Object.entries(R1_AIR_MESHES)) {
+    const tf = frames[link];
+    if (!tf) continue;
+    const { R, p } = tf;
+    const isDark = DARK_LINKS.has(link);
+    const baseR = isDark ? 68 : 192, baseG = isDark ? 74 : 198, baseB = isDark ? 82 : 206;
+    const camVerts: Vec3[] = new Array(mesh.v.length);
+    const scrVerts: [number, number, number][] = new Array(mesh.v.length);
+    for (let i = 0; i < mesh.v.length; i++) {
+      const mv = mesh.v[i];
+      const wx = p[0] + (R[0][0] * mv[0] + R[0][1] * mv[1] + R[0][2] * mv[2]) * 0.001;
+      const wy = p[1] + (R[1][0] * mv[0] + R[1][1] * mv[1] + R[1][2] * mv[2]) * 0.001;
+      const wz = p[2] + (R[2][0] * mv[0] + R[2][1] * mv[1] + R[2][2] * mv[2]) * 0.001;
+      const cv = toCam([wx, wy, wz]);
+      camVerts[i] = cv;
+      scrVerts[i] = proj(cv);
+    }
+    for (let i = 0; i < mesh.f.length; i++) {
+      const [a, b, cIdx] = mesh.f[i];
+      const va = camVerts[a], vb = camVerts[b], vc = camVerts[cIdx];
+      // Face normal in camera space
+      const ux = vb[0] - va[0], uy = vb[1] - va[1], uz = vb[2] - va[2];
+      const vx = vc[0] - va[0], vy = vc[1] - va[1], vz = vc[2] - va[2];
+      let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const len = Math.hypot(nx, ny, nz);
+      if (len < 1e-9) continue;
+      nx /= len; ny /= len; nz /= len;
+      if (nz < 0) { nx = -nx; ny = -ny; nz = -nz; } // double-sided for decimated shells
+      // Key light from top-left-front + rim light
+      const diff = Math.max(0, nx * -0.35 + ny * 0.55 + nz * 0.75);
+      const spec = Math.pow(Math.max(0, nz), 10) * (isDark ? 0.18 : 0.28);
+      const lum = 0.30 + 0.65 * diff + spec;
+      const r = Math.min(255, (baseR * lum) | 0);
+      const gr = Math.min(255, (baseG * lum) | 0);
+      const bl = Math.min(255, (baseB * lum) | 0);
+      const sa = scrVerts[a], sb = scrVerts[b], sc = scrVerts[cIdx];
+      tris.push({
+        x0: sa[0], y0: sa[1], x1: sb[0], y1: sb[1], x2: sc[0], y2: sc[1],
+        z: (va[2] + vb[2] + vc[2]) * 0.333333,
+        col: `rgb(${r},${gr},${bl})`,
+      });
+    }
+  }
+
+  tris.sort((a, b) => a.z - b.z);
+  for (let i = 0; i < tris.length; i++) {
+    const t = tris[i];
+    g.fillStyle = t.col;
+    g.beginPath();
+    g.moveTo(t.x0, t.y0);
+    g.lineTo(t.x1, t.y1);
+    g.lineTo(t.x2, t.y2);
+    g.closePath();
+    g.fill();
+  }
+
+  // Hand reach HUD + drag hint
+  const muted = css("--muted");
+  g.fillStyle = muted; g.font = `600 20px ${css("--font-mono") || "monospace"}`;
+  if (kp?.right_hand) g.fillText(`R ${kp.right_hand[0].toFixed(2)} m`, 8, 22);
+  if (kp?.left_hand) { g.textAlign = "right"; g.fillText(`L ${kp.left_hand[0].toFixed(2)} m`, W - 8, 22); g.textAlign = "left"; }
+  g.font = `500 16px ${css("--font-sans") || "system-ui"}`;
+  g.fillStyle = "rgba(255,255,255,0.4)";
+  g.fillText("drag to rotate · dbl-click reset", 8, H - 8);
+}
+
+export function redrawBody() {
+  const c = canvases.body;
+  if (!c || !lastBodyState) return;
+  if (uiStore.get().bodyMode === "stick") {
+    drawStickman(c, lastBodyState.kp);
+  } else {
+    drawBody3D(c, lastBodyState.kp, lastBodyState.joints, lastBodyState.rpy);
+  }
+}
+
+function drawBody(kp: Json, joints?: Json, rpy?: number[]) {
+  if (!kp) return;
+  lastBodyState = { kp, joints: joints || {}, rpy: rpy || [0, 0, 0] };
+  redrawBody();
 }
 
 // --- view and framing controls
@@ -335,6 +604,6 @@ export function startMaps() {
   }, 700);
   onState((s) => {
     if (s.robot.pose) { lastPose = s.robot.pose; if (world && view() === "sim") redrawMaps(); }
-    drawBody(s.keypoints);
+    drawBody(s.keypoints, s.robot.joints, s.robot.rpy);
   });
 }

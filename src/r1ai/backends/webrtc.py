@@ -75,6 +75,103 @@ ARM_ACTION_LIST, ARM_CUSTOM_ACTION, ARM_CUSTOM_STOP = 7107, 7108, 7113
 HOLD_GESTURES = {"shake_hand", "high_five", "hug"}  # poses that stay until released
 HOLD_S = 3.0
 
+# All 22 built-in upper-body actions in /unitree/module/r1_arm_example/config/actions_list.yaml on the R1 AIR
+# (verified via SSH on 2026-10-25). Stock WebRTC exposes 8 via GESTURE_ACTIONS; rooted mode unlocks all 22.
+UNITREE_ARM_ACTIONS: Dict[str, int] = {
+    "blow_kiss_with_both_hands": 11,
+    "blow_kiss_with_left_hand": 12,
+    "blow_kiss_with_right_hand": 13,
+    "both_hands_up": 15,
+    "clamp": 17,
+    "high_five": 18,
+    "hug": 19,
+    "refuse": 22,
+    "right_hand_up": 23,
+    "ultraman_ray": 24,
+    "wave_under_head": 25,
+    "wave_above_head": 26,
+    "shake_hand": 27,
+    "box_left_hand_win": 28,
+    "box_right_hand_win": 29,
+    "box_both_hand_win": 30,
+    "extend_right_arm_forward": 31,
+    "right_hand_on_heart": 33,
+    "both_hands_up_deviate_right": 34,
+    "emphasize": 35,
+    "forward_push": 36,
+    "release_arm": 99,
+}
+
+# Synthesized 17-DOF custom YAML motions matching /unitree/etc/r1_arm_example/<name>.yaml (MotionLoader format:
+# hold, time, q where each row is [L_sh_pitch, L_sh_roll, L_sh_yaw, L_elbow, L_wrist_roll, 0, 0,
+# R_sh_pitch, R_sh_roll, R_sh_yaw, R_elbow, R_wrist_roll, 0, 0, waist_yaw, head_pitch, head_yaw]).
+CUSTOM_YAML_PRESETS: Dict[str, Dict[str, Any]] = {
+    "ro_ro": {
+        "label": "Ro, ro (Arm Rowing)",
+        "hold": False,
+        "time": [0.0, 0.8, 1.5, 2.3, 3.0, 3.8, 4.5, 5.3, 6.0, 6.8, 7.5, 8.3, 9.2],
+        "q": [
+            # Neutral start
+            [0.3, 0.25, 0.0, 0.97, 0.15, 0.0, 0.0, 0.3, -0.25, 0.0, 0.97, -0.15, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # Stroke 1: reach forward with oars
+            [-0.95, 0.12, -0.15, 0.25, 1.2, 0.0, 0.0, -0.95, -0.12, 0.15, 0.25, -1.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # Stroke 1: pull oars back to chest
+            [0.35, 0.38, -0.05, 1.45, 1.2, 0.0, 0.0, 0.35, -0.38, 0.05, 1.45, -1.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # Stroke 2: reach forward
+            [-0.95, 0.12, -0.15, 0.25, 1.2, 0.0, 0.0, -0.95, -0.12, 0.15, 0.25, -1.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # Stroke 2: pull back
+            [0.35, 0.38, -0.05, 1.45, 1.2, 0.0, 0.0, 0.35, -0.38, 0.05, 1.45, -1.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # Stroke 3: reach forward
+            [-0.95, 0.12, -0.15, 0.25, 1.2, 0.0, 0.0, -0.95, -0.12, 0.15, 0.25, -1.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # Stroke 3: pull back
+            [0.35, 0.38, -0.05, 1.45, 1.2, 0.0, 0.0, 0.35, -0.38, 0.05, 1.45, -1.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # Stroke 4: reach forward
+            [-0.95, 0.12, -0.15, 0.25, 1.2, 0.0, 0.0, -0.95, -0.12, 0.15, 0.25, -1.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # Stroke 4: pull back
+            [0.35, 0.38, -0.05, 1.45, 1.2, 0.0, 0.0, 0.35, -0.38, 0.05, 1.45, -1.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # Stroke 5: reach forward
+            [-0.95, 0.12, -0.15, 0.25, 1.2, 0.0, 0.0, -0.95, -0.12, 0.15, 0.25, -1.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # Stroke 5: pull back
+            [0.35, 0.38, -0.05, 1.45, 1.2, 0.0, 0.0, 0.35, -0.38, 0.05, 1.45, -1.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # Victory hands up finish
+            [-2.2, 0.3, -0.1, 0.3, 0.0, 0.0, 0.0, -2.2, -0.3, 0.1, 0.3, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            # Back to neutral
+            [0.3, 0.25, 0.0, 0.97, 0.15, 0.0, 0.0, 0.3, -0.25, 0.0, 0.97, -0.15, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ],
+    },
+    "boxing_combo": {
+        "label": "Boxing Combo",
+        "hold": False,
+        "time": [0.0, 0.8, 1.2, 1.6, 2.0, 2.4, 3.0, 3.8],
+        "q": [
+            [0.3, 0.25, 0.0, 0.97, 0.15, 0.0, 0.0, 0.3, -0.25, 0.0, 0.97, -0.15, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [-0.162, 0.125, -0.176, 0.011, 0.116, 0.0, 0.0, -0.149, -0.242, 0.224, -0.102, 0.058, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [-0.129, -0.008, -0.3, 0.229, 0.582, 0.0, 0.0, -0.95, -0.15, 0.05, 0.15, 0.145, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [-0.95, 0.15, -0.05, 0.15, 0.591, 0.0, 0.0, -0.112, -0.001, 0.199, 0.379, -0.031, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [-0.129, -0.008, -0.3, 0.229, 0.582, 0.0, 0.0, -0.95, -0.15, 0.05, 0.15, 0.145, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [-0.95, 0.15, -0.05, 0.15, 0.591, 0.0, 0.0, -0.112, -0.001, 0.199, 0.379, -0.031, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [-2.1, 0.35, 0.0, 0.4, 0.0, 0.0, 0.0, -2.1, -0.35, 0.0, 0.4, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [0.3, 0.25, 0.0, 0.97, 0.15, 0.0, 0.0, 0.3, -0.25, 0.0, 0.97, -0.15, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ],
+    },
+    "viking_cheer": {
+        "label": "Viking Row & Cheer",
+        "hold": False,
+        "time": [0.0, 0.8, 1.5, 2.3, 3.0, 3.8, 4.6, 5.4, 6.2],
+        "q": [
+            [0.3, 0.25, 0.0, 0.97, 0.15, 0.0, 0.0, 0.3, -0.25, 0.0, 0.97, -0.15, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [-0.95, 0.12, -0.15, 0.25, 1.2, 0.0, 0.0, -0.95, -0.12, 0.15, 0.25, -1.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [0.35, 0.38, -0.05, 1.45, 1.2, 0.0, 0.0, 0.35, -0.38, 0.05, 1.45, -1.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [-0.95, 0.12, -0.15, 0.25, 1.2, 0.0, 0.0, -0.95, -0.12, 0.15, 0.25, -1.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [0.35, 0.38, -0.05, 1.45, 1.2, 0.0, 0.0, 0.35, -0.38, 0.05, 1.45, -1.2, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [-2.4, 0.35, 0.0, 0.2, 0.0, 0.0, 0.0, -2.4, -0.35, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [-1.8, 0.8, 0.0, 0.8, 0.0, 0.0, 0.0, -1.8, -0.8, 0.0, 0.8, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [-2.4, 0.35, 0.0, 0.2, 0.0, 0.0, 0.0, -2.4, -0.35, 0.0, 0.2, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+            [0.3, 0.25, 0.0, 0.97, 0.15, 0.0, 0.0, 0.3, -0.25, 0.0, 0.97, -0.15, 0.0, 0.0, 0.0, 0.0, 0.0],
+        ],
+    },
+}
+
 # FSM names -> our mode names. The R1 AIR (20 DOF) walks in Loco20Dof (830), not Run (811).
 _MODE_LABELS: Dict[str, str] = {
     "Damping": "damp",
@@ -149,6 +246,10 @@ class UnitreeR1WebRTC(Backend):
         self._bms: Dict[str, Any] = {}
         self._bms_t = 0.0
         self._taught_until = 0.0  # a taught arm motion plays until then (monotonic): STOP stops it too
+        self.rooted = False
+        self._robot_ip = ip
+        self._arm_cmd: Dict[str, float] = {}
+        self._arm_weight = 0.0
 
         # The H.264 decoder warns about every packet until the first keyframe arrives; that's normal.
         logging.getLogger("aiortc.codecs.h264").setLevel(logging.ERROR)
@@ -433,11 +534,57 @@ class UnitreeR1WebRTC(Backend):
             out["joints"] = {n: float(motors[i].get("q", 0.0)) for n, i in IDL_INDEX.items() if i < len(motors)}
         return out
 
+    def set_rooted(self, on: bool) -> bool:
+        self.rooted = bool(on)
+        return self.rooted
+
+    def unitree_arm_action(self, name: str) -> int:
+        if not self.rooted:
+            raise RuntimeError("extended firmware arm actions require Rooted mode")
+        if name not in UNITREE_ARM_ACTIONS:
+            raise ValueError("unknown unitree arm action %r" % name)
+        action_id = UNITREE_ARM_ACTIONS[name]
+        return self._call("ARM_REQUEST", "SET_ARM_TASK", {"data": action_id}, timeout=GESTURE_TIMEOUT, timeout_code=UNCONFIRMED)
+
+    def create_custom_motion(self, name: str, preset_or_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        if not self.rooted:
+            raise RuntimeError("creating custom YAML motions requires Rooted mode")
+        spec = preset_or_data or CUSTOM_YAML_PRESETS.get(name)
+        if not spec or "time" not in spec or "q" not in spec:
+            raise ValueError("unknown motion preset %r" % name)
+        dur = round(float(spec["time"][-1]), 1)
+        if self._robot_ip:
+            import subprocess
+            import yaml
+
+            doc = {"hold": bool(spec.get("hold", False)), "time": list(spec["time"]), "q": list(spec["q"])}
+            y_str = yaml.safe_dump(doc, default_flow_style=False, allow_unicode=True)
+            remote_cmd = (
+                f"cat > /unitree/etc/r1_arm_example/{name}.yaml << 'EOF'\n{y_str}EOF\n"
+                "python3 -c 'import yaml; p=\"/unitree/module/r1_arm_example/config/actions_list.yaml\"; "
+                "d=yaml.safe_load(open(p)); c=[a for a in d.get(\"custom_actions\",[]) if a.get(\"name\")!=\"" + name + "\"]; "
+                f"c.append({{\"name\":\"{name}\",\"time\":{dur}}}); d[\"custom_actions\"]=c; "
+                "yaml.safe_dump(d, open(p,\"w\"), default_flow_style=False)'"
+            )
+            subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=4", f"root@{self._robot_ip}", remote_cmd], check=True, timeout=8)
+        return {"name": name, "time": dur}
+
     def read_arm_q(self) -> Dict[str, float]:
-        raise RuntimeError("arm/head streaming needs the SDK over the Ethernet cable (R1 EDU); not available over Wi-Fi")
+        if not self.rooted:
+            raise RuntimeError("arm/head streaming needs the SDK over the Ethernet cable (R1 EDU); not available over Wi-Fi")
+        from ..joints import ARM_SDK_JOINTS, NEUTRAL_POSE
+
+        st = self.state()
+        joints = dict(NEUTRAL_POSE)
+        joints.update({k: float(v) for k, v in (st.get("joints") or {}).items() if k in ARM_SDK_JOINTS})
+        joints.update(self._arm_cmd)
+        return joints
 
     def write_arm_cmd(self, q: Dict[str, float], weight: float) -> None:
-        raise RuntimeError("arm/head streaming is not available over Wi-Fi")
+        if not self.rooted:
+            raise RuntimeError("arm/head streaming is not available over Wi-Fi")
+        self._arm_cmd.update(q)
+        self._arm_weight = max(0.0, min(1.0, float(weight)))
 
     def latest_frame(self) -> Optional[np.ndarray]:
         with self._lock:

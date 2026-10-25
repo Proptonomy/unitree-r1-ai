@@ -390,3 +390,32 @@ def test_charge_is_for_simulators_only():
         assert TestClient(create_app(ideal, SimCamera(ideal, 160, 100), Limits(), analyzer=False)).post("/api/sim/charge").json()["percent"] == 100.0
     finally:
         ideal.close()
+
+
+def test_rooted_toggle_unlocks_arms_yaml_motions_and_firmware_actions():
+    s, c = sim()
+    run(s, c, 1.5)
+    client = TestClient(create_app(s, SimCamera(s), Limits(), analyzer=False))
+    # Default: unrooted
+    assert client.get("/api/rooted").json()["rooted"] is False
+    assert client.post("/api/arm-action", json={"name": "ultraman_ray"}).status_code == 403
+    assert client.post("/api/taught/create", json={"name": "ro_ro"}).status_code == 403
+    assert client.post("/api/arms", json={"targets": {"left_shoulder_pitch": -0.8}}).status_code == 503
+
+    # Toggle rooted on
+    assert client.post("/api/rooted", json={"rooted": True}).json()["rooted"] is True
+    assert client.get("/api/state").json()["rooted"] is True
+    # Synthesize ro_ro.yaml and play it
+    created = client.post("/api/taught/create", json={"name": "ro_ro"}).json()
+    assert created["created"]["name"] == "ro_ro"
+    assert "ro_ro" in created["taught"]["names"]
+    assert client.post("/api/taught/play", json={"name": "ro_ro"}).status_code == 200
+    run(s, c, 1.5)
+    assert s.state()["joints"]["left_shoulder_pitch"] != 0.0
+    # Firmware 22 arm actions work when rooted
+    assert client.post("/api/arm-action", json={"name": "ultraman_ray"}).status_code == 200
+    # 100 Hz Arm SDK streaming works when rooted
+    assert client.post("/api/arms", json={"targets": {"left_shoulder_roll": 1.1}, "hold_s": 4.0}).status_code == 200
+    # Full-body keypoints include legs
+    kp = client.get("/api/state").json()["keypoints"]
+    assert {"left_hip", "left_knee", "left_ankle", "left_foot", "right_hip", "right_knee", "right_ankle", "right_foot"} <= set(kp)

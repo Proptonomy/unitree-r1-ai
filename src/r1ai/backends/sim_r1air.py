@@ -45,7 +45,43 @@ from ..performances import PERFORMANCES
 from ..simworld import render as rd
 from ..simworld import scene as sc
 from .base import Backend
-from .webrtc import GESTURE_ACTIONS, GESTURE_TIMEOUT, HOLD_GESTURES, STATE_FRESH_S, UNCONFIRMED, UnitreeR1WebRTC
+from .webrtc import (
+    CUSTOM_YAML_PRESETS,
+    GESTURE_ACTIONS,
+    GESTURE_TIMEOUT,
+    HOLD_GESTURES,
+    STATE_FRESH_S,
+    UNCONFIRMED,
+    UNITREE_ARM_ACTIONS,
+    UnitreeR1WebRTC,
+)
+
+# Order of the 17 joints in /unitree/etc/r1_arm_example/*.yaml (ArmJoints in r1_arm_controller.py)
+_YAML_JOINT_MAP: List[Tuple[int, str]] = [
+    (0, "left_shoulder_pitch"),
+    (1, "left_shoulder_roll"),
+    (2, "left_shoulder_yaw"),
+    (3, "left_elbow"),
+    (4, "left_wrist_roll"),
+    (7, "right_shoulder_pitch"),
+    (8, "right_shoulder_roll"),
+    (9, "right_shoulder_yaw"),
+    (10, "right_elbow"),
+    (11, "right_wrist_roll"),
+    (14, "waist_yaw"),
+    (15, "head_pitch"),
+    (16, "head_yaw"),
+]
+
+DEFAULT_TAUGHT_ACTIONS: List[Dict[str, Any]] = [
+    {"name": "2026-10-23_16:43:30", "time": 8.4},
+    {"name": "2026-10-23_16:44:33", "time": 9.1},
+    {"name": "2026-10-23_16:44:59", "time": 9.8},
+    {"name": "Wanker", "time": 26.4},
+    {"name": "2026-10-23_17:28:38", "time": 6.5},
+    {"name": "2026-10-23_17:28:51", "time": 12.3},
+    {"name": "2026-10-24_10:28:52", "time": 34.9},
+]
 
 ROBOT_RADIUS = 0.25
 
@@ -184,6 +220,12 @@ class R1AirSim(Backend):
         self._imu_bias = 0.0
         self._gesture: Optional[Tuple[str, float, float]] = None  # name, t0, duration
         self._performance: Optional[Tuple[str, float]] = None  # routine name, t0 (r1ai.performances)
+        self._taught: Optional[Tuple[str, float, float]] = None  # name, t0, duration
+        self._custom_motions: Dict[str, Dict[str, Any]] = {a["name"]: dict(a) for a in DEFAULT_TAUGHT_ACTIONS}
+        self._custom_trajs: Dict[str, Dict[str, Any]] = {k: dict(v) for k, v in CUSTOM_YAML_PRESETS.items()}
+        self.rooted: bool = False
+        self._arm_cmd: Dict[str, float] = dict(NEUTRAL_POSE)
+        self._arm_weight: float = 0.0
         self._walkers = [_Walker(p, p.pos[0], p.pos[1], p.facing, base_facing=p.facing,
                                  next_wave=now + float(self.rng.uniform(1.0, 4.0))) for p in self.scene.people]
         by_id = {w.p.id: w for w in self._walkers}
@@ -262,6 +304,8 @@ class R1AirSim(Backend):
             self._imu_bias += math.radians(0.05) * math.sqrt(dt) * float(self.rng.standard_normal())
             if self._gesture is not None and now - self._gesture[1] > self._gesture[2]:
                 self._gesture = None
+            if self._taught is not None and now - self._taught[1] > self._taught[2]:
+                self._taught = None
             if self._performance is not None and now - self._performance[1] > PERFORMANCES[self._performance[0]].sim_s:
                 self._performance, self.mode = None, "stance"  # a finished routine ends standing still
             self._move_people(dt, now)
@@ -386,32 +430,72 @@ class R1AirSim(Backend):
 
     def _joints(self, now: float) -> Dict[str, float]:
         q = dict(NEUTRAL_POSE)
+        # Leg joints (default standing crouch from basic.yaml, plus gait swing when walking or dancing)
+        for side, sgn in (("left", 1.0), ("right", -1.0)):
+            stride = math.sin(self._phase + (0.0 if sgn > 0 else math.pi)) if self._gait_on else 0.0
+            if self._performance is not None:
+                tp = now - self._performance[1]
+                stride = 0.8 * math.sin(2 * math.pi * 1.1 * tp + (0.0 if sgn > 0 else math.pi))
+            lift = max(0.0, stride)
+            q[side + "_hip_pitch"] = -0.312 - 0.35 * stride
+            q[side + "_hip_roll"] = 0.03 * sgn
+            q[side + "_hip_yaw"] = 0.0
+            q[side + "_knee"] = 0.669 + 0.45 * lift
+            q[side + "_ankle_pitch"] = -0.363 - 0.2 * lift + 0.15 * stride
+            q[side + "_ankle_roll"] = -0.03 * sgn
         if self._performance is not None:  # a stand-in for the routine: both arms swing in turn
             t = now - self._performance[1]
             for side, ph in (("left", 0.0), ("right", math.pi)):
                 q.update({side + "_shoulder_pitch": -0.9 + 0.8 * math.sin(2 * math.pi * 0.8 * t + ph), side + "_elbow": 0.6})
             return q
-        if self._gesture is None:
+        if self._taught is not None:
+            tname, t0, tdur = self._taught
+            t = max(0.0, min(now - t0, tdur))
+            spec = self._custom_trajs.get(tname)
+            if spec and "time" in spec and "q" in spec:
+                ts = np.asarray(spec["time"], dtype=float)
+                qs = np.asarray(spec["q"], dtype=float)
+                for idx, jname in _YAML_JOINT_MAP:
+                    if idx < qs.shape[1]:
+                        q[jname] = float(np.interp(t, ts, qs[:, idx]))
+            else:
+                env = math.sin(math.pi * min(t / max(tdur, 0.1), 1.0))
+                q.update(
+                    right_shoulder_pitch=-0.7 * env + 0.35 * math.sin(2 * math.pi * 1.6 * t),
+                    right_shoulder_roll=-0.35 * env,
+                    right_elbow=1.1 + 0.45 * math.cos(2 * math.pi * 1.6 * t),
+                    left_shoulder_pitch=-0.4 * env,
+                    left_elbow=1.1,
+                )
             return q
-        name, t0, dur = self._gesture
-        t = now - t0
-        env = math.sin(math.pi * min(max(t / dur, 0.0), 1.0))
-        osc = math.sin(2 * math.pi * 1.5 * t)
-        if name in ("wave", "face_wave", "right_hand_up"):
-            q.update(right_shoulder_pitch=-0.6 * env, right_shoulder_roll=-1.9 * env, right_elbow=1.2 - 1.6 * env,
-                     right_shoulder_yaw=0.5 * env * (osc if name != "right_hand_up" else 0.0))
-        elif name in ("shake_hand", "high_five"):
-            q.update(right_shoulder_pitch=-0.9 * env, right_elbow=1.2 - (0.4 if name == "shake_hand" else 1.4) * env)
-        elif name == "hands_up":
-            for side, sgn in (("left", 1), ("right", -1)):
-                q.update({side + "_shoulder_pitch": -2.6 * env, side + "_shoulder_roll": sgn * 0.3 * env, side + "_elbow": 1.2 - 1.1 * env})
-        elif name == "clap":
-            for side, sgn in (("left", 1), ("right", -1)):
-                q.update({side + "_shoulder_pitch": -0.8 * env, side + "_shoulder_roll": sgn * (0.15 + 0.2 * env * (1 + osc) / 2),
-                          side + "_shoulder_yaw": -sgn * 0.5 * env})
-        elif name == "hug":
-            for side, sgn in (("left", 1), ("right", -1)):
-                q.update({side + "_shoulder_pitch": -1.2 * env, side + "_shoulder_roll": sgn * 1.0 * env, side + "_elbow": 1.2 - 0.6 * env})
+        if self._gesture is not None:
+            name, t0, dur = self._gesture
+            t = now - t0
+            env = math.sin(math.pi * min(max(t / dur, 0.0), 1.0))
+            osc = math.sin(2 * math.pi * 1.5 * t)
+            if name in ("wave", "face_wave", "right_hand_up", "wave_under_head", "wave_above_head"):
+                q.update(right_shoulder_pitch=-0.6 * env, right_shoulder_roll=-1.9 * env, right_elbow=1.2 - 1.6 * env,
+                         right_shoulder_yaw=0.5 * env * (osc if name != "right_hand_up" else 0.0))
+            elif name in ("shake_hand", "high_five", "extend_right_arm_forward"):
+                q.update(right_shoulder_pitch=-0.9 * env, right_elbow=1.2 - (0.4 if name == "shake_hand" else 1.4) * env)
+            elif name in ("hands_up", "both_hands_up", "both_hands_up_deviate_right", "box_both_hand_win"):
+                for side, sgn in (("left", 1), ("right", -1)):
+                    q.update({side + "_shoulder_pitch": -2.6 * env, side + "_shoulder_roll": sgn * 0.3 * env, side + "_elbow": 1.2 - 1.1 * env})
+            elif name in ("clap", "clamp"):
+                for side, sgn in (("left", 1), ("right", -1)):
+                    q.update({side + "_shoulder_pitch": -0.8 * env, side + "_shoulder_roll": sgn * (0.15 + 0.2 * env * (1 + osc) / 2),
+                              side + "_shoulder_yaw": -sgn * 0.5 * env})
+            elif name in ("hug", "forward_push"):
+                for side, sgn in (("left", 1), ("right", -1)):
+                    q.update({side + "_shoulder_pitch": -1.2 * env, side + "_shoulder_roll": sgn * (1.0 if name == "hug" else 0.15) * env,
+                              side + "_elbow": 1.2 - 0.6 * env})
+            else:
+                q.update(right_shoulder_pitch=-0.8 * env, right_shoulder_roll=-0.5 * env, right_elbow=0.7 + 0.4 * osc * env,
+                         left_shoulder_pitch=-0.5 * env, left_elbow=0.9)
+        if self.rooted and self._arm_weight > 0.0:
+            w = self._arm_weight
+            for n in ARM_SDK_JOINTS:
+                q[n] = w * self._arm_cmd.get(n, q[n]) + (1.0 - w) * q[n]
         return q
 
     # -- Backend ---------------------------------------------------------------------
@@ -437,6 +521,9 @@ class R1AirSim(Backend):
     def stop(self) -> int:
         with self._lock:
             self._stick.update(lx=0.0, ly=0.0, rx=0.0, until=0.0)
+            if self._taught is not None:
+                self._taught = None
+                self._next_packet = min(self._next_packet, self.clock())
             if self._performance is not None:  # like the real bridge: STOP asks for Lock; the sim always accepts
                 self._performance, self.mode = None, "stance"
                 self._next_packet = min(self._next_packet, self.clock())
@@ -533,11 +620,73 @@ class R1AirSim(Backend):
             out["joints"] = snap["joints"]
         return out
 
+    def set_rooted(self, on: bool) -> bool:
+        with self._lock:
+            self.rooted = bool(on)
+            if not self.rooted:
+                self._arm_weight = 0.0
+            self._next_packet = min(self._next_packet, self.clock())
+        return self.rooted
+
+    def taught_actions(self) -> Tuple[int, Any]:
+        with self._lock:
+            unitree_list = [{"id": aid, "name": n} for n, aid in UNITREE_ARM_ACTIONS.items()]
+            custom_list = list(self._custom_motions.values())
+        return 0, [unitree_list, custom_list]
+
+    def play_taught(self, name: str, seconds: float = 60.0) -> int:
+        with self._lock:
+            if name not in self._custom_motions:
+                return 3204
+            dur = float(self._custom_motions[name].get("time") or seconds)
+            self._taught = (name, self.clock(), dur)
+            self._next_packet = min(self._next_packet, self.clock())
+        self._sleep(self.profile.ack_rtt_s)
+        return 0
+
+    def unitree_arm_action(self, name: str) -> int:
+        if not self.rooted:
+            raise RuntimeError("extended firmware arm actions require Rooted mode")
+        if name not in UNITREE_ARM_ACTIONS:
+            raise ValueError("unknown unitree arm action %r" % name)
+        with self._lock:
+            if name == "release_arm":
+                self._gesture = None
+                self._taught = None
+                self._arm_weight = 0.0
+            else:
+                self._gesture = (name, self.clock(), 4.5)
+            self._next_packet = min(self._next_packet, self.clock())
+        self._sleep(self.profile.ack_rtt_s)
+        return 0
+
+    def create_custom_motion(self, name: str, preset_or_data: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+        if not self.rooted:
+            raise RuntimeError("creating custom YAML motions requires Rooted mode")
+        spec = preset_or_data or CUSTOM_YAML_PRESETS.get(name)
+        if not spec or "time" not in spec or "q" not in spec:
+            raise ValueError("unknown motion preset %r" % name)
+        dur = round(float(spec["time"][-1]), 1)
+        entry = {"name": name, "time": dur}
+        with self._lock:
+            self._custom_motions[name] = entry
+            self._custom_trajs[name] = dict(spec)
+        return entry
+
     def read_arm_q(self) -> Dict[str, float]:
-        raise RuntimeError("arm/head streaming needs the SDK over the Ethernet cable (R1 EDU); not available over Wi-Fi")
+        if not self.rooted:
+            raise RuntimeError("arm/head streaming needs the SDK over the Ethernet cable (R1 EDU); not available over Wi-Fi")
+        with self._lock:
+            q = self._joints(self.clock())
+            return {n: float(q.get(n, NEUTRAL_POSE[n])) for n in ARM_SDK_JOINTS}
 
     def write_arm_cmd(self, q: Dict[str, float], weight: float) -> None:
-        raise RuntimeError("arm/head streaming is not available over Wi-Fi")
+        if not self.rooted:
+            raise RuntimeError("arm/head streaming is not available over Wi-Fi")
+        with self._lock:
+            self._arm_cmd.update(q)
+            self._arm_weight = max(0.0, min(1.0, float(weight)))
+            self._next_packet = min(self._next_packet, self.clock())
 
     def close(self) -> None:
         self._stop_evt.set()

@@ -10,6 +10,8 @@ export interface Ui {
   engine: "" | "jev" | "gemini";
   pilotMode: "walk" | "find";
   mapMode: { memory?: "whole" | "follow"; sim?: "whole" | "follow" };
+  bodyMode: "3d" | "stick";
+  rooted: boolean;
 }
 let saved: Partial<Ui> = {};
 try { saved = JSON.parse(localStorage.getItem(UI_KEY) || "null") || {}; } catch { /* private window */ }
@@ -20,6 +22,8 @@ export const uiStore = createStore<Ui & { bigMap: boolean }>({
   engine: saved.engine === "jev" || saved.engine === "gemini" ? saved.engine : "",
   pilotMode: saved.pilotMode === "find" ? "find" : "walk",
   mapMode: saved.mapMode && typeof saved.mapMode === "object" ? saved.mapMode : {},
+  bodyMode: saved.bodyMode === "stick" ? "stick" : "3d",
+  rooted: !!saved.rooted,
   bigMap: false,
 });
 uiStore.subscribe(() => {
@@ -30,3 +34,5 @@ uiStore.subscribe(() => {
 export function setClean(clean: boolean) { uiStore.set({ clean }); }
 export function setDrawer(open: boolean) { uiStore.set(open ? { drawer: true, clean: false } : { drawer: false }); }
 export function setFolded(name: string, folded: boolean) { uiStore.set((s) => ({ folded: { ...s.folded, [name]: folded } })); }
+export function setBodyMode(bodyMode: "3d" | "stick") { uiStore.set({ bodyMode }); }
+export function setRootedUi(rooted: boolean) { uiStore.set({ rooted }); }

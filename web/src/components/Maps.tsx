@@ -2,9 +2,9 @@
 import { Expand, Maximize, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { post, q } from "../lib/api";
-import { attachPanZoom, mapStore, redrawMaps, registerCanvas, setMapMode, setMapView, setMem, wheelZoom, zoomMap } from "../lib/maps";
+import { attachBodyOrbit, attachPanZoom, mapStore, redrawBody, redrawMaps, registerCanvas, setMapMode, setMapView, setMem, wheelZoom, zoomMap } from "../lib/maps";
 import { useStore } from "../lib/store";
-import { uiStore } from "../lib/ui";
+import { setBodyMode, uiStore } from "../lib/ui";
 import { Button, Card, IconButton, SegmentedControl } from "../ui";
 
 function useCanvas(name: Parameters<typeof registerCanvas>[0], wheel = true) {
@@ -75,11 +75,26 @@ export function RightColumn() {
   const memOk = useStore(mapStore, (m) => m.memOk), hasWorld = useStore(mapStore, (m) => m.hasWorld);
   const view = useStore(mapStore, (m) => m.view), mode = useStore(mapStore, (m) => m.mode);
   const bigMap = useStore(uiStore, (u) => u.bigMap && !u.clean);
+  const bodyMode = useStore(uiStore, (u) => u.bodyMode);
   const body = useCanvas("body", false), memMap = useCanvas("memMap"), map = useCanvas("map");
+  useEffect(() => attachBodyOrbit(body.current!), [body]);
+  useEffect(() => { requestAnimationFrame(redrawBody); }, [bodyMode]);
+  const bodyHead = (
+    <SegmentedControl
+      id="bodyViews"
+      label="Body view"
+      value={bodyMode}
+      onChange={(v) => setBodyMode(v)}
+      options={[
+        { value: "3d", label: "3D", title: "3D Unitree R1 model (drag to orbit, double-click to reset)" },
+        { value: "stick", label: "Stickman", title: "Full-body stickman with legs and arms" },
+      ]}
+    />
+  );
   return (
     <div className="col" id="colR">
-      <Card id="figPanel" fold="fig" title="Body" titleTip="Front view, as if facing the robot" className="tile" label="Body">
-        <canvas id="body" ref={body} width={400} height={320} aria-label="Stick figure of the robot's upper body, front view" />
+      <Card id="figPanel" fold="fig" title="Body" titleTip="Drag to rotate in 3D, or switch to full-body stickman" className="tile" head={bodyHead} label="Body">
+        <canvas id="body" ref={body} width={400} height={320} aria-label="3D model or full-body stick figure of the robot" />
       </Card>
       <Card id="mapPanel" fold="map" title="Map" className="tile" hidden={!(memOk || hasWorld)} head={<ViewSwitch id="mapViews" />} label="Map">
         <div className="relative">

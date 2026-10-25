@@ -106,6 +106,17 @@ class RecordReq(BaseModel):
     on: bool
 
 
+class RootedReq(BaseModel):
+    rooted: bool
+
+
+class CreateMotionReq(BaseModel):
+    name: str
+    hold: bool = False
+    time: Optional[List[float]] = None
+    q: Optional[List[List[float]]] = None
+
+
 class LandmarkReq(BaseModel):
     label: str
     bearing_deg: float  # left of the robot's heading is positive
@@ -279,10 +290,11 @@ def create_app(
     def state() -> Dict[str, object]:
         st = backend.state()
         joints = dict(NEUTRAL_POSE)
-        joints.update({k: v for k, v in (st.get("joints") or {}).items() if k in ARM_SDK_JOINTS})  # type: ignore[union-attr]
+        joints.update({k: v for k, v in (st.get("joints") or {}).items() if isinstance(v, (int, float))})  # type: ignore[union-attr]
         return {
             "robot": st,
             "fallen": fallen(st),
+            "rooted": bool(getattr(backend, "rooted", False)),
             "arms": arms.status(),
             "last_walk": dict(last_walk),
             "limits": limits.as_dict(),
@@ -454,9 +466,80 @@ def create_app(
     def taught() -> Dict[str, object]:
         """What the robot has saved. Read-only."""
         if not hasattr(backend, "taught_actions"):
-            return {"supported": False, "names": [], "raw": None}
+            return {"supported": False, "names": [], "custom": [], "unitree": [], "raw": None}
         code, data = backend.taught_actions()
-        return {"supported": True, "code": code, "names": taught_names(data), "raw": data}
+        unitree_list = data[0] if isinstance(data, list) and len(data) > 0 and isinstance(data[0], list) else []
+        custom_list = data[1] if isinstance(data, list) and len(data) > 1 and isinstance(data[1], list) else []
+        return {
+            "supported": True,
+            "code": code,
+            "names": taught_names(custom_list or data),
+            "custom": custom_list,
+            "unitree": unitree_list,
+            "raw": data,
+        }
+
+    @app.get("/api/rooted", dependencies=[Depends(auth)])
+    def get_rooted() -> Dict[str, object]:
+        from ..backends.webrtc import CUSTOM_YAML_PRESETS, UNITREE_ARM_ACTIONS
+
+        return {
+            "rooted": bool(getattr(backend, "rooted", False)),
+            "unitree_actions": [{"name": k, "id": v} for k, v in UNITREE_ARM_ACTIONS.items()],
+            "yaml_presets": [
+                {"name": k, "label": v.get("label", k), "duration": round(float(v["time"][-1]), 1)}
+                for k, v in CUSTOM_YAML_PRESETS.items()
+            ],
+        }
+
+    @app.post("/api/rooted", dependencies=[Depends(auth)])
+    def set_rooted(req: RootedReq) -> Dict[str, object]:
+        if hasattr(backend, "set_rooted"):
+            on = backend.set_rooted(req.rooted)
+        else:
+            setattr(backend, "rooted", bool(req.rooted))
+            on = bool(req.rooted)
+        if not on:
+            arms.release()
+        return {"rooted": on}
+
+    @app.post("/api/arm-action", dependencies=[Depends(auth)])
+    def run_arm_action(req: NameReq) -> Dict[str, object]:
+        """Rooted only: run any of the 22 firmware upper-body actions in actions_list.yaml."""
+        if not getattr(backend, "rooted", False):
+            raise HTTPException(403, "Rooted mode is off; toggle Rooted on first")
+        if not hasattr(backend, "unitree_arm_action"):
+            raise HTTPException(404, "backend does not support firmware arm actions")
+        stop_seen = stops[0]
+        with cmd_lock:
+            if stops[0] != stop_seen:
+                raise HTTPException(409, "dropped: a stop arrived while this was waiting")
+            check_can_move(backend.state(), "run an arm action")
+        try:
+            code = backend.unitree_arm_action(req.name)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except RuntimeError as e:
+            raise HTTPException(403, str(e))
+        if code not in (0, -2):
+            raise HTTPException(409, "robot refused the arm action (code %s)" % code)
+        return {"code": code, "confirmed": code == 0, "name": req.name}
+
+    @app.post("/api/taught/create", dependencies=[Depends(auth)])
+    def create_taught(req: CreateMotionReq) -> Dict[str, object]:
+        """Rooted only: synthesize and install a custom 17-DOF YAML motion into /unitree/etc/r1_arm_example/."""
+        if not getattr(backend, "rooted", False):
+            raise HTTPException(403, "Rooted mode is off; toggle Rooted on first")
+        if not hasattr(backend, "create_custom_motion"):
+            raise HTTPException(404, "backend does not support custom YAML motions")
+        custom_spec = {"hold": req.hold, "time": req.time, "q": req.q} if req.time and req.q else None
+        try:
+            created = backend.create_custom_motion(req.name, custom_spec)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except RuntimeError as e:
+            raise HTTPException(403, str(e))
+        return {"created": created, "taught": taught()}
 
     @app.post("/api/taught/play", dependencies=[Depends(auth)])
     def play_taught(req: NameReq) -> Dict[str, object]:

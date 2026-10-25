@@ -31,11 +31,24 @@ _JOINTS: Dict[str, Tuple[Optional[str], Tuple[float, ...], Tuple[float, ...], Op
     "head_pitch": ("waist_yaw", (-0.006, 0.03155, 0.255), (0, 0, 0), (0, 1, 0)),
     "head_yaw": ("head_pitch", (0.0010126, -0.03155, 0.1165), (0, 0, 0), (0, 0, 1)),
     "camera": ("head_yaw", (0.066971, 0, -0.021637), (0, 0.349066, 0), None),
+    "left_hip_pitch": (None, (0.0325, 0.070467, -0.090235), (-0.436332, 0, 0), (0, 1, 0)),
+    "left_hip_roll": ("left_hip_pitch", (0.0248, 0.045, -0.053), (0.436332, 0, 0), (1, 0, 0)),
+    "left_hip_yaw": ("left_hip_roll", (-0.019451, -0.0006, -0.0618), (0, 0, 0), (0, 0, 1)),
+    "left_knee": ("left_hip_yaw", (-0.02315, 0.01866, -0.159301), (0, 0, 0), (0, 1, 0)),
+    "left_ankle_pitch": ("left_knee", (-0.016814, -0.020581, -0.309175), (0, 0, 0), (0, 1, 0)),
+    "left_ankle_roll": ("left_ankle_pitch", (0, 0, 0), (0, 0, 0), (1, 0, 0)),
+    "right_hip_pitch": (None, (0.0325, -0.070467, -0.090235), (0.436332, 0, 0), (0, 1, 0)),
+    "right_hip_roll": ("right_hip_pitch", (0.0248, -0.045, -0.053), (-0.436332, 0, 0), (1, 0, 0)),
+    "right_hip_yaw": ("right_hip_roll", (-0.019451, 0.0006, -0.0618), (0, 0, 0), (0, 0, 1)),
+    "right_knee": ("right_hip_yaw", (-0.02315, -0.01866, -0.159301), (0, 0, 0), (0, 1, 0)),
+    "right_ankle_pitch": ("right_knee", (-0.016814, 0.020581, -0.309175), (0, 0, 0), (0, 1, 0)),
+    "right_ankle_roll": ("right_ankle_pitch", (0, 0, 0), (0, 0, 0), (1, 0, 0)),
 }
 
 # The URDF wrist roll link has no further child, so we add a short hand
 # segment along the forearm to get a usable "hand" point.
 _HAND_OFFSET = np.array([0.08, 0.0, 0.0])
+_FOOT_OFFSET = np.array([0.09, 0.0, -0.035])
 
 ARM_IK_JOINTS = ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow")
 
@@ -75,7 +88,7 @@ def frames(q: Dict[str, float]) -> Dict[str, Tuple[np.ndarray, np.ndarray]]:
 
 
 def keypoints(q: Dict[str, float]) -> Dict[str, List[float]]:
-    """Shoulder, elbow, wrist and hand positions for both arms, plus head and camera."""
+    """Shoulder, elbow, wrist and hand positions for both arms, hip/knee/ankle/foot for both legs, plus head and camera."""
     f = frames(q)
     pts: Dict[str, List[float]] = {}
     for side in ("left", "right"):
@@ -84,6 +97,11 @@ def keypoints(q: Dict[str, float]) -> Dict[str, List[float]]:
         r_w, p_w = f[side + "_wrist_roll"]
         pts[side + "_wrist"] = p_w.tolist()
         pts[side + "_hand"] = (p_w + r_w @ _HAND_OFFSET).tolist()
+        pts[side + "_hip"] = f[side + "_hip_roll"][1].tolist()
+        pts[side + "_knee"] = f[side + "_knee"][1].tolist()
+        r_a, p_a = f[side + "_ankle_roll"]
+        pts[side + "_ankle"] = p_a.tolist()
+        pts[side + "_foot"] = (p_a + r_a @ _FOOT_OFFSET).tolist()
     pts["neck"] = f["head_pitch"][1].tolist()
     pts["head"] = f["head_yaw"][1].tolist()
     pts["camera"] = f["camera"][1].tolist()

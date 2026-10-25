@@ -148,7 +148,7 @@ class UnitreeR1WebRTC(Backend):
         self._sport: Dict[str, Any] = {}
         self._bms: Dict[str, Any] = {}
         self._bms_t = 0.0
-        self._taught_playing = False  # a taught arm motion is playing: STOP stops it too
+        self._taught_until = 0.0  # a taught arm motion plays until then (monotonic): STOP stops it too
 
         # The H.264 decoder warns about every packet until the first keyframe arrives; that's normal.
         logging.getLogger("aiortc.codecs.h264").setLevel(logging.ERROR)
@@ -319,7 +319,8 @@ class UnitreeR1WebRTC(Backend):
             self._run(self._set_sticks(0.0, 0.0, 0.0, 0.0))
         except Exception:
             return -1
-        if self._taught_playing:
+        if time.monotonic() < self._taught_until:
+            self._taught_until = 0.0
             self.stop_taught()
         if self._fsm_id in BY_FSM_ID:
             # a routine is playing: ask for Lock (stand still). Untested mid-routine; a refusal makes the
@@ -360,13 +361,14 @@ class UnitreeR1WebRTC(Backend):
         except (asyncio.TimeoutError, TimeoutError, concurrent.futures.TimeoutError):
             return -1, None
 
-    def play_taught(self, name: str) -> int:
-        """Play a taught motion by its exact saved name. Like gestures, it may answer only when it has finished."""
-        self._taught_playing = True
-        try:
-            return self._custom(name)
-        finally:
-            self._taught_playing = False
+    def play_taught(self, name: str, seconds: float = 60.0) -> int:
+        """Play a taught motion by its exact saved name. The robot answers when it starts (measured 2026-10-25), so
+        STOP counts it as playing for `seconds` (its length from the robot's list)."""
+        self._taught_until = time.monotonic() + max(1.0, seconds) + 1.0
+        code = self._custom(name)
+        if code not in (0, UNCONFIRMED):
+            self._taught_until = 0.0
+        return code
 
     def _custom(self, name: str) -> int:
         try:

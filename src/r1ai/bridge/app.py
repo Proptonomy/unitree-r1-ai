@@ -475,7 +475,10 @@ def create_app(
                 raise HTTPException(409, "dropped: a stop arrived while this was waiting")
             check_can_move(backend.state(), "play a taught motion")
         # outside cmd_lock, like gestures: it may answer only when finished, and a STOP must not wait behind it
-        code = backend.play_taught(req.name)
+        lengths = {a.get("name"): a.get("time") for g in (data if isinstance(data, list) else []) if isinstance(g, list)
+                   for a in g if isinstance(a, dict)}
+        seconds = lengths.get(req.name)
+        code = backend.play_taught(req.name, float(seconds) if isinstance(seconds, (int, float)) else 60.0)
         if code not in (0, -2):
             raise HTTPException(409, "robot refused the taught motion (code %s)" % code)
         return {"code": code, "confirmed": code == 0}

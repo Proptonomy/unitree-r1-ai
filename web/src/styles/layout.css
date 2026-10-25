@@ -1,7 +1,7 @@
 /*
  * The viewer's layout: video first. The camera fills the window and everything else is a HUD on top of it,
  * in a grid that lets clicks through to the video wherever there is no control. The ids are a contract with
- * vision-overlay.js and vision-me.js (shared with the classic viewer): #cam, #camPanel, #videoOverlay, #popupLayer,
+ * vision-overlay.js and vision-me.js: #cam, #camPanel, #videoOverlay, #popupLayer,
  * #overlayTools, #topbar, #aiPanel, #mapPanel, #drivePanel, #pad, #stopWrap, #stop, body.clean, --hdr, --deck.
  * At 760 px and below it becomes a handheld controller; the overlay scripts switch at the same width.
  */

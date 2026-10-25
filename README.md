@@ -67,8 +67,7 @@ uv run r1ai bridge --backend webrtc --robot-ip <robot IP>    # or --serial <seri
 
 <http://127.0.0.1:8765>: the live camera fills the window, with the controls on top of it. It is a React app in
 [`web/`](web/) in the Proptonomy design system (dark theme, Manrope, the same component rules), built into
-`src/r1ai/bridge/static/next/` and committed, so the bridge needs no Node. The previous plain-HTML viewer, with the same
-features, stays at <http://127.0.0.1:8765/classic> for a while. Works on a phone too: the video and status on top, the pad and
+`src/r1ai/bridge/static/app/` and committed, so the bridge needs no Node. Works on a phone too: the video and status on top, the pad and
 STOP at the thumbs.
 
 ![Click a detected person: the viewer gives its direction and rough distance, with Look at, Walk to, Describe, Remember and Follow](docs/img/objects.jpg)
@@ -353,7 +352,7 @@ uv run pytest -q              # 139 tests (2026-10-24): simulator, stubbed robot
 ```
 
 The viewer (`web/`, Vite + React + TypeScript + Tailwind): `cd web && npm install && npm run build` rewrites the committed bundle in
-`src/r1ai/bridge/static/next/`; `npm run dev` serves it with hot reload on :5190 against a running bridge (`R1AI_BRIDGE_URL`,
+`src/r1ai/bridge/static/app/`; `npm run dev` serves it with hot reload on :5190 against a running bridge (`R1AI_BRIDGE_URL`,
 default :8765). Commit the rebuilt bundle with the source.
 
 CI runs the tests on Python 3.11 and 3.12 with the exact versions in `uv.lock`. After changing dependencies, run `uv lock` and commit `uv.lock`. Notes for coding agents: [AGENTS.md](AGENTS.md).

@@ -1,6 +1,6 @@
-"""The viewer's JavaScript: syntax of every static script (and the page's inline one), and node's unit tests in tests/js."""
+"""The viewer's JavaScript: syntax of every static vision script, and node's unit tests in tests/js. The React app
+in web/ is checked by its own build (tsc --noEmit)."""
 
-import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -16,15 +16,6 @@ pytestmark = pytest.mark.skipif(node is None, reason="node is not installed")
 @pytest.mark.parametrize("name", sorted(p.name for p in STATIC.glob("*.js")))
 def test_static_script_syntax(name):
     r = subprocess.run([node, "--check", str(STATIC / name)], capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
-
-
-def test_inline_viewer_script_syntax(tmp_path):
-    inline = re.findall(r"<script>(.*?)</script>", (STATIC / "index.html").read_text(), re.S)
-    assert inline
-    f = tmp_path / "inline.js"
-    f.write_text("\n".join(inline))
-    r = subprocess.run([node, "--check", str(f)], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
 
 

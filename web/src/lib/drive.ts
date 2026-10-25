@@ -1,4 +1,4 @@
-// Manual driving, ported from the classic viewer (index.html) without changing what it sends:
+// Manual driving, ported from the earlier plain-HTML viewer without changing what it sends:
 // - while a key is held, a 0.4 s /api/walk is sent every 200 ms; never a walk queued behind a slow one;
 // - letting go of the last key sends /api/stop; STOP (button, space) clears every held key and stops;
 // - keys never drive while typing in a text field; Cmd/Ctrl/Alt chords never drive (macOS swallows their keyup);
@@ -44,7 +44,7 @@ export function typingIn(el: EventTarget | null): boolean {
   return e.tagName === "INPUT" && !["checkbox", "radio", "button", "submit", "reset", "range"].includes((e as HTMLInputElement).type);
 }
 
-/** Keys the layout handles (Escape, M, H); they run after the typing check and before driving, as in the classic viewer. */
+/** Keys the layout handles (Escape, M, H); they run after the typing check and before driving, as in the earlier plain-HTML viewer. */
 export type UiKeys = (e: KeyboardEvent) => boolean;
 let uiKeys: UiKeys = () => false;
 export function setUiKeys(fn: UiKeys) { uiKeys = fn; }

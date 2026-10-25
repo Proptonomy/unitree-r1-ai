@@ -57,8 +57,8 @@ LOW_BATTERY_PILOT = 10  # percent: below this the AI pilot doesn't start or keep
 WEB_CACHE = Path(os.environ.get("R1AI_WEB_CACHE") or Path.home() / ".cache" / "r1ai" / "web")
 MEDIA_TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json",
                ".html": "text/html", ".woff2": "font/woff2", ".woff": "font/woff", ".svg": "image/svg+xml", ".png": "image/png"}
-# The React viewer (web/), built into static/next and committed so the bridge needs no Node. Served at / and /next.
-NEXT = STATIC / "next"
+# The viewer: a React app (web/), built into static/app and committed so the bridge needs no Node.
+APP = STATIC / "app"
 
 
 def _file_under(root: Path, rel: str) -> Optional[Path]:
@@ -242,18 +242,22 @@ def create_app(
             raise HTTPException(409, backend.refusal(code) or "robot refused the walk command (code %s, mode %s)" % (code, st.get("mode")))
         return cmd
 
-    # The viewer: the React one (web/, built into static/next) when it is built, else the classic page, which
-    # stays at /classic for a while (same features; plain HTML and JS).
+    # The viewer (web/, built into static/app). No token on the page and its bundle, like /static: the files
+    # are the viewer's own code; every API call from it carries the token.
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
-        f = _file_under(NEXT, "index.html")
+        f = _file_under(APP, "index.html")
         if f is None:
-            return FileResponse(STATIC / "index.html")
+            raise HTTPException(404, "the viewer is not built; run npm run build in web/")
         return FileResponse(f, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
-    @app.get("/classic", include_in_schema=False)
-    def classic() -> FileResponse:
-        return FileResponse(STATIC / "index.html")
+    @app.get("/assets/{path:path}", include_in_schema=False)
+    def app_asset(path: str) -> FileResponse:
+        f = _file_under(APP / "assets", path)
+        if f is None or f.suffix not in MEDIA_TYPES:
+            raise HTTPException(404, "not found")
+        # the file names carry a content hash, so they never change
+        return FileResponse(f, media_type=MEDIA_TYPES[f.suffix], headers={"Cache-Control": "public, max-age=31536000, immutable"})
 
     # No token on these two: the page loads them as module scripts and MediaPipe builds its wasm URLs itself,
     # so neither can carry a header. They hold only the viewer's own code and public libraries/models.
@@ -263,25 +267,6 @@ def create_app(
         if f is None or f.suffix not in (".js", ".css"):
             raise HTTPException(404, "not found")
         return FileResponse(f, media_type=MEDIA_TYPES[f.suffix], headers={"Cache-Control": "no-cache"})
-
-    # The React viewer: index at /next, its hashed bundle under /next/assets/. No token, like /static: the files
-    # are the viewer's own code; every API call from it carries the token.
-    @app.get("/next", include_in_schema=False)
-    @app.get("/next/", include_in_schema=False)
-    def next_index() -> FileResponse:
-        f = _file_under(NEXT, "index.html")
-        if f is None:
-            raise HTTPException(404, "the viewer is not built; run npm run build in web/")
-        return FileResponse(f, media_type="text/html", headers={"Cache-Control": "no-cache"})
-
-    @app.get("/next/{path:path}", include_in_schema=False)
-    def next_file(path: str) -> FileResponse:
-        f = _file_under(NEXT, path)
-        if f is None or f.suffix not in MEDIA_TYPES:
-            raise HTTPException(404, "not found")
-        # file names under assets/ carry a content hash, so they never change
-        cache = "public, max-age=31536000, immutable" if path.startswith("assets/") else "no-cache"
-        return FileResponse(f, media_type=MEDIA_TYPES[f.suffix], headers={"Cache-Control": cache})
 
     @app.api_route("/vendor/{path:path}", methods=["GET", "HEAD"], include_in_schema=False)  # HEAD: the page probes for a local copy
     def vendor(path: str) -> FileResponse:

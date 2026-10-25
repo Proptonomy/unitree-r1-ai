@@ -86,7 +86,7 @@
   --stop: #e0261f;
   --stop-collar: #f5c400;
 
-  /* The variables vision-overlay.js, vision-me.js and vision-overlay.css read (shared with the classic viewer).
+  /* The variables vision-overlay.js, vision-me.js and vision-overlay.css read.
      Boxes are teal, the hue the design system keeps for things its brand palette has no answer for; close
      people/animals are danger; the followed object and a wave are success. --accent must stay a 6-digit hex:
      the segmenter's outline parses it. */

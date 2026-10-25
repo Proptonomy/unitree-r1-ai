@@ -1,4 +1,4 @@
-// The maps and the body figure: canvases drawn from the state poll, outside React (ported from the classic viewer).
+// The maps and the body figure: canvases drawn from the state poll, outside React (ported from the earlier plain-HTML viewer).
 // - memory map: GET /api/memory about once a second (dead-reckoned path, landmarks); x forward is drawn up;
 // - sim map: the simulator's ground truth (/api/sim/world), refreshed while it is on screen;
 // - both in the card and in the large view (M), each with its own framing: follow the robot, whole, or free (pan/zoom).

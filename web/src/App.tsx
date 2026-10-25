@@ -16,7 +16,7 @@ import { BigMap, RightColumn, setBigMap } from "./components/Maps";
 import { TopBar } from "./components/TopBar";
 
 // Escape closes the large map, then the drawer; M toggles the large map; H hides or shows the HUD (lib/drive.ts
-// calls this after its typing check and before driving, as the classic viewer's one keydown handler did).
+// calls this after its typing check and before driving, as the earlier plain-HTML viewer's one keydown handler did).
 setUiKeys((e) => {
   const ui = uiStore.get();
   if (e.key === "Escape" && ui.bigMap) { setBigMap(false, true); return true; }

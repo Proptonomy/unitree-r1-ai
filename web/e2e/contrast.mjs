@@ -8,7 +8,7 @@ import { tmpdir } from "os";
 // Playwright is not a dependency of web/: point PLAYWRIGHT_DIR at any node_modules that has it (or install it there).
 const require = createRequire((process.env.PLAYWRIGHT_DIR || new URL("../node_modules/", import.meta.url).pathname).replace(/\/?$/, "/"));
 const { chromium } = require("playwright");
-const [, , base, path = "/next", W = "1440", H = "900", turns = "8"] = process.argv;
+const [, , base, path = "/", W = "1440", H = "900", turns = "8"] = process.argv;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const browser = await chromium.launch({ channel: "chrome", headless: true });
 const page = await browser.newPage({ viewport: { width: +W, height: +H } });

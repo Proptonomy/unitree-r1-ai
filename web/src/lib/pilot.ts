@@ -1,5 +1,5 @@
 // The AI view (advice only), the AI pilot (moves the robot) and sequences: their bridge calls and polls,
-// as in the classic viewer. Nothing here starts on its own; each run starts from a button a person pressed.
+// as in the earlier plain-HTML viewer. Nothing here starts on its own; each run starts from a button a person pressed.
 import { getJson, headers, post, q } from "./api";
 import type { Json } from "./api";
 import { bridgeStore, serverNow } from "./bridge";

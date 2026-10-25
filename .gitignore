@@ -8,5 +8,5 @@ build/
 .deps/
 autowalk-runs/
 
-# the viewer's build tools (web/); the built bundle in src/r1ai/bridge/static/next is committed
+# the viewer's build tools (web/); the built bundle in src/r1ai/bridge/static/app is committed
 web/node_modules/

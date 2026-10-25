@@ -1,4 +1,4 @@
-// Talking to the bridge: the same token handling and error line as the classic viewer (index.html).
+// Talking to the bridge: the same token handling and error line as the earlier plain-HTML viewer.
 import { createStore } from "./store";
 
 const params = new URLSearchParams(location.search);
@@ -14,7 +14,7 @@ export const errorStore = createStore({ text: "" });
 // biome-ignore lint: the bridge's replies are loosely typed JSON
 export type Json = any;
 
-/** POST with a 3 s timeout; a refusal or failure goes to the error line (as the classic viewer's post()). */
+/** POST with a 3 s timeout; a refusal or failure goes to the error line (as the earlier plain-HTML viewer's post()). */
 export async function post(path: string, body?: unknown): Promise<Json | undefined> {
   try {
     const r = await fetch(path, { method: "POST", headers, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(3000) });

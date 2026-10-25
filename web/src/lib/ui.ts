@@ -1,5 +1,5 @@
 // HUD layout state: hidden HUD (H), folded cards, the drawer, the large map, pilot engine and mode, map framing.
-// Remembered per browser under the classic viewer's key and schema, so both viewers agree while both exist.
+// Remembered per browser under the key and schema the earlier plain-HTML viewer used, so saved layouts carry over.
 import { createStore } from "./store";
 
 const UI_KEY = "r1ai.viewer.ui";

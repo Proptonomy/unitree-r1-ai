@@ -12,7 +12,7 @@ all under the BSD-3-Clause license (Copyright (c) Unitree Robotics):
 
 unitree_sdk2py itself is not bundled; it is imported at runtime on the robot.
 
-The browser viewer (web/, built into src/r1ai/bridge/static/next) bundles:
+The browser viewer (web/, built into src/r1ai/bridge/static/app) bundles:
 
 - Manrope (Copyright 2018 The Manrope Project Authors) and JetBrains Mono (Copyright 2020 The JetBrains Mono
   Project Authors), both under the SIL Open Font License 1.1, via Fontsource

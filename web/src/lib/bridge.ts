@@ -1,4 +1,4 @@
-// The bridge's state, polled as the classic viewer does: /api/state again 150 ms after each answer.
+// The bridge's state, polled as the earlier plain-HTML viewer does: /api/state again 150 ms after each answer.
 import { getJson, q } from "./api";
 import { createStore } from "./store";
 import type { Json } from "./api";

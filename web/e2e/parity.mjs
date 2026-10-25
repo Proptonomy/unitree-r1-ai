@@ -1,9 +1,9 @@
 // Behaviour check for the viewer: drives one page through every feature on a SPARE simulator bridge and records
-// every POST it sends, so the React viewer (/) and the classic one (/classic) can be compared request by request.
+// every POST it sends, so a run before a change and one after can be compared request by request.
 // Never point it at a bridge that drives a real robot, or at a sim someone is using (8765).
 //   HOME=$(mktemp -d) R1AI_WEB_CACHE=~/.cache/r1ai/web uv run r1ai bridge --backend sim --port 8790 --sim-seed 7 \
 //     --sim-battery 100 --allow-performances --allow-modes &
-//   node web/e2e/parity.mjs http://127.0.0.1:8790 / next;  node web/e2e/parity.mjs http://127.0.0.1:8790 /classic classic
+//   node web/e2e/parity.mjs http://127.0.0.1:8790 / before   (then again after the change, tag "after")
 // Prints a JSON report (checks: true/false or [ok, detail]); screenshots go to $SHOTS (default: the temp dir).
 import { createRequire } from "module";
 import { mkdirSync } from "fs";

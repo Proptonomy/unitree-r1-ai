@@ -1,6 +1,6 @@
 // The live head camera, filling the window. #videoOverlay is kept exactly over the visible picture (object-fit:
 // contain leaves a letterbox), so the detection overlay maps source pixels with scale = width / data-w; it fires
-// "r1:videorect" when that rectangle changes. Contract with vision-overlay.js (shared with the classic viewer).
+// "r1:videorect" when that rectangle changes. Contract with vision-overlay.js.
 import { useEffect, useRef, useState } from "react";
 import { q } from "../lib/api";
 import { bridgeStore } from "../lib/bridge";

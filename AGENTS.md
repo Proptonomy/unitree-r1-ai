@@ -21,12 +21,12 @@
   - gestures are sent outside cmd_lock (some are acknowledged only when finished), so a STOP never waits behind one;
   - the arm controller's self-collision filter (kinematics.clearance) runs on every step; don't bypass it;
   - streaming IK stays on its current branch (solve_arm with q_init never jumps configuration).
-- The viewer is a React app in `web/`, built into `src/r1ai/bridge/static/next/` (committed; the bridge serves it at `/`,
-  the classic page at `/classic`). After changing `web/src`, run `npm run build` in `web/` and commit the bundle with it.
+- The viewer is a React app in `web/`, built into `src/r1ai/bridge/static/app/` (committed; the bridge serves it at `/`
+  and its bundle at `/assets/`). After changing `web/src`, run `npm run build` in `web/` and commit the bundle with it.
   Its element ids (`#cam`, `#videoOverlay`, `#popupLayer`, `#overlayTools`, `#pilotGoal`/`#pilotGo`, `#stop`, `#pad`, ...),
-  `body.clean` and `window.r1` are a contract with `static/vision-overlay.js`/`vision-me.js`, which both viewers load:
+  `body.clean` and `window.r1` are a contract with `static/vision-overlay.js`/`vision-me.js`, which it loads:
   keep them, and keep those elements always mounted (Follow's stop conditions listen on them).
-  Driving keys and STOP live in `web/src/lib/drive.ts`, ported from the classic page (one addition: a hidden tab stops a walk).
-  Before committing a viewer change that touches behaviour, run `web/e2e/parity.mjs` against `/` and `/classic` on a spare
-  sim bridge (never 8765, never the real robot) and compare; `web/e2e/contrast.mjs` checks text over real frames.
+  Driving keys and STOP live in `web/src/lib/drive.ts`, ported from the earlier plain-HTML viewer (one addition: a hidden tab stops a walk).
+  Before committing a viewer change that touches behaviour, run `web/e2e/parity.mjs` on a spare sim bridge (never 8765,
+  never the real robot) before and after the change and compare the reports; `web/e2e/contrast.mjs` checks text over real frames.
 - Joint signs: elbow 0 = 90 degree bend (forearm forward); check new kinematics against `kinematics.frames()` in tests.

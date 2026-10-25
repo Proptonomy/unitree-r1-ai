@@ -33,6 +33,7 @@ from typing import Any, Dict, List, Optional, Tuple
 import numpy as np
 
 from ..camera import Camera
+from ..custom_motions import PROPTONOMY_MOTIONS
 from ..joints import IDL_INDEX
 from ..performances import BY_FSM_ID, PERFORMANCES
 from ..performances import refusal as performance_refusal
@@ -216,6 +217,9 @@ CUSTOM_YAML_PRESETS: Dict[str, Dict[str, Any]] = {
         ],
     },
 }
+
+# Shared by the real backend, simulator, and the viewer's /api/rooted catalog.
+CUSTOM_YAML_PRESETS.update(PROPTONOMY_MOTIONS)
 
 # FSM names -> our mode names. The R1 AIR (20 DOF) walks in Loco20Dof (830), not Run (811).
 _MODE_LABELS: Dict[str, str] = {

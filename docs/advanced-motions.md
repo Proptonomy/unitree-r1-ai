@@ -54,6 +54,16 @@ See `docs/robot.md` ("Root SSH access & on-robot architecture") for full details
 2. **Live 100 Hz arm streaming (`r1.pub.ArmSdk()`):**
    - A lightweight Python relay on the robot (`CYCLONEDDS_URI=/unitree/etc/cyclonedds_noshm.xml`) can receive target arm joint angles over SSH/UDP from the laptop (`r1ai mimic` webcam skeleton tracker) and write them at 100 Hz to `r1.pub.ArmSdk()`.
 
+### Proptonomy show presets
+
+Six additional AIR upper-body routines are available in **Rooted → Custom YAML motions**:
+Proptonomy Welcome, Disco Spotlight, Robot Ripple, Maestro, Victory Pulse, and Proptonomy Showtime.
+They use eased shoulder/elbow trajectories with a neutral start and finish. The viewer discovers
+them from the bridge catalog after the updated Python code is loaded. Clicking a preset installs
+and immediately plays it. See [`motions/proptonomy/`](../motions/proptonomy/README.md) for exported
+YAML, durations, regeneration, and validation limits. These routines have simulator and geometric
+checks; they have not been physically tested on the robot.
+
 ## Step 4: full-body custom RL choreography (legs + arms)
 
 For motions that also move the legs (custom dances, boxing footwork, acrobatics):

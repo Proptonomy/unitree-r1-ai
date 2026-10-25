@@ -35,6 +35,9 @@ OPEN_CLEAR_M, OPEN_PERSON_M = 2.5, 3.0
 # (2026-10-25), Gemini's "path_ahead_clear_m" >= 4 always had >= 2.9 m truly clear, and Jev's "free for 4 m"
 # >= 0.85 always >= 3.9 m, so a 1.5 m step leaves at least 1.4 m.
 FAR_CLEAR_M, FAR_STEP_M = 4.0, 1.5
+# Those numbers are from the sim's camera only, so on a real robot the bridge caps a step at
+# REAL_MAX_STEP_M (r1ai bridge --pilot-max-step) until the AI has been checked on real frames.
+REAL_MAX_STEP_M = 0.8
 CHUNK_M = 0.5  # one walk command; the bridge caps a command at max_vx * max_duration (0.6 m by default)
 STOP_SHORT_M = 0.7
 TURN_MIN, TURN_MAX = 10.0, 60.0
@@ -48,7 +51,7 @@ P_STOP_WHEN = 0.6
 REVERSE_DAMPING = 0.5
 
 
-def decide(a: Dict[str, Any], forward_left: float, scan_sign: float) -> Tuple[Optional[Dict[str, float]], str, bool]:
+def decide(a: Dict[str, Any], forward_left: float, scan_sign: float, max_step: float = FAR_STEP_M) -> Tuple[Optional[Dict[str, float]], str, bool]:
     """(move or None, why, finished). Pure function: the rules above, applied to one look."""
     action = a.get("action", "wait")
     near = a.get("nearest_person_m")
@@ -74,7 +77,7 @@ def decide(a: Dict[str, Any], forward_left: float, scan_sign: float) -> Tuple[Op
         else:
             open_ = clear >= OPEN_CLEAR_M and (near is None or near >= OPEN_PERSON_M)
         cap = (FAR_STEP_M if clear >= FAR_CLEAR_M else LONG_STEP_M) if open_ else STEP_M
-        step = min(cap, clear - STOP_SHORT_M, forward_left)
+        step = min(cap, max_step, clear - STOP_SHORT_M, forward_left)
         goal_d = a.get("goal_distance_m")
         if goal_d is not None:
             step = min(step, max(goal_d - STOP_SHORT_M, 0.0))
@@ -107,12 +110,14 @@ class PilotRunner:
         stop: Callable[[], None],
         ready: Callable[[], bool],
         settle_s: float = 0.5,  # camera latency is ~0.15 s on the sim, estimated 0.3-0.5 s on the robot
+        max_step_m: float = FAR_STEP_M,  # longest forward step per look
+        sense: Optional[Callable[[], Optional[Dict[str, Any]]]] = None,  # the robot's own readings, logged with each look
     ) -> None:
         self._look, self._move, self._stop, self._ready = look, move, stop, ready
-        self.settle_s = settle_s
+        self.settle_s, self.max_step_m, self._sense = settle_s, max_step_m, sense
         self._lock = threading.Lock()
         self._cancel = threading.Event()
-        self._status: Dict[str, Any] = {"running": False, "goal": None, "step": 0, "log": [], "result": None}
+        self._status: Dict[str, Any] = {"running": False, "goal": None, "step": 0, "log": [], "result": None, "max_step_m": max_step_m}
 
     def status(self) -> Dict[str, Any]:
         with self._lock:
@@ -138,7 +143,7 @@ class PilotRunner:
             if self._status["running"]:
                 raise ValueError("the pilot is already running; stop it first")
             self._cancel.clear()
-            self._status = {"running": True, "goal": goal, "step": 0, "log": [], "result": None, "engine": engine,
+            self._status = {"running": True, "goal": goal, "step": 0, "log": [], "result": None, "engine": engine, "max_step_m": self.max_step_m,
                             "mode": mode, "stop_when": stop_when or None, "phase": "starting", "phase_since": time.time()}
             self._mode, self._stop_when = mode, stop_when
             self._run_look = look or self._look
@@ -181,6 +186,14 @@ class PilotRunner:
                 return {"what": "AI pilot look", "model": self._status.get("engine") or "", "since": round(self._status["phase_since"], 2),
                         "step": self._status.get("step")}
         return None
+
+    def _sensors(self) -> Optional[Dict[str, Any]]:
+        if self._sense is None:
+            return None
+        try:
+            return self._sense()
+        except Exception:
+            return None
 
     def _log(self, entry: Dict[str, Any]) -> None:
         with self._lock:
@@ -240,7 +253,7 @@ class PilotRunner:
                         if scanned >= 360.0 - 1e-6:  # this turn would complete the circle: everything has been in view once
                             move, why, finished = None, "not found after a full turn", True
                 else:
-                    move, why, finished = decide(a, forward_left, scan_sign)
+                    move, why, finished = decide(a, forward_left, scan_sign, self.max_step_m)
                 turn = (move or {}).get("turn_deg", 0.0)
                 if turn and last_turn and turn * last_turn < 0:
                     reversals += 1
@@ -256,7 +269,8 @@ class PilotRunner:
                 self._log({"step": step, "at": look.get("at"), "seconds": look.get("seconds"), "summary": a.get("summary"),
                            "model": look.get("model"), "fallback": look.get("fallback"),
                            "probabilities": a.get("probabilities"),
-                           "goal": a.get("goal_bearing") if a.get("goal_distance_m") is None else "%s, %s m" % (a.get("goal_bearing"), a.get("goal_distance_m")), "decision": why, "move": move})
+                           "goal": a.get("goal_bearing") if a.get("goal_distance_m") is None else "%s, %s m" % (a.get("goal_bearing"), a.get("goal_distance_m")), "decision": why, "move": move,
+                           "sensors": self._sensors()})
                 history.append("%s -> %s" % (a.get("action"), why))
                 if finished:
                     result = why

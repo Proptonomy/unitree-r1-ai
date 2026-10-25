@@ -122,6 +122,30 @@ def test_a_far_step_is_sent_in_parts_and_stop_ends_it_between_them(sim):
     assert runner.status()["result"] == "stopped" and moves == [{"forward_m": 0.5}]
 
 
+def test_a_real_robot_caps_the_step_and_logs_its_own_readings(sim):
+    moves = []
+    runner = PilotRunner(lambda g, h: {"analysis": look("forward", path_ahead_clear_m=6.0)}, lambda m: moves.append(m) or 0.0,
+                         lambda: None, lambda: True, settle_s=0.0, max_step_m=0.8, sense=lambda: {"range_obstacle": [2.0, 9.0]})
+    runner.start("the far wall", max_steps=1, max_forward_m=3.0)
+    end = time.time() + 5
+    while runner.status()["running"] and time.time() < end:
+        time.sleep(0.02)
+    assert moves == [{"forward_m": 0.4}] * 2
+    assert runner.status()["log"][0]["sensors"] == {"range_obstacle": [2.0, 9.0]}
+    assert decide(look("forward", path_ahead_clear_m=6.0, goal_distance_m=None), 3.0, 1.0, max_step=0.8)[0] == {"forward_m": 0.8}
+    # the bridge: 1.5 m on the sim, 0.8 m on anything else unless asked for
+    assert TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=ScriptedAnalyzer([]))).get("/api/pilot").json()["max_step_m"] == 1.5
+    sim.name = "webrtc"
+    try:
+        assert TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=ScriptedAnalyzer([]))).get("/api/pilot").json()["max_step_m"] == 0.8
+        assert TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=ScriptedAnalyzer([]),
+                                     pilot_max_step_m=1.2)).get("/api/pilot").json()["max_step_m"] == 1.2
+        with pytest.raises(ValueError):
+            create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=ScriptedAnalyzer([]), pilot_max_step_m=3.0)
+    finally:
+        del sim.name
+
+
 def test_stop_during_a_slow_look_ends_the_run_at_once(sim):
     # a Gemini look takes 4-10 s; STOP must not leave the pilot "running" until it comes back
     an = ScriptedAnalyzer([look("forward")] * 5, delay=5.0)

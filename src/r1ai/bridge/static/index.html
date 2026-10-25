@@ -967,7 +967,14 @@ function setEngine(engine) {
 }
 document.querySelectorAll("[data-engine]").forEach((b) => { b.onclick = () => setEngine(b.dataset.engine); });
 setEngine(["jev", "gemini"].includes(ui.engine) ? ui.engine : "");
-fetch(q("/api/pilot")).then((r) => r.ok ? r.json() : null).then((st) => { if (st) { showPilot(st); if (st.running) pilotPoll(); } });
+fetch(q("/api/pilot")).then((r) => r.ok ? r.json() : null).then((st) => {
+  if (!st) return;
+  if (st.max_step_m) {  // the bridge's cap: 1.5 m on the sim, 0.8 m on a real robot unless --pilot-max-step says otherwise
+    PILOT_HINT.walk = PILOT_HINT.walk.replace("a small step", "a step of at most " + st.max_step_m + " m");
+    setPilotMode(ui.pilotMode === "find" ? "find" : "walk");
+  }
+  showPilot(st); if (st.running) pilotPoll();
+});
 fetch(q("/api/analysis")).then((r) => r.ok ? r.json() : null).then((d) => { if (d) { $("aiPanel").hidden = false; showAnalysis(d); } });
 
 // --- drawing

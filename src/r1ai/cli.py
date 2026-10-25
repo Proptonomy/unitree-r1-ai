@@ -40,7 +40,8 @@ def _bridge(args: argparse.Namespace) -> None:
     token = args.token or os.environ.get("R1AI_TOKEN")
     if args.host not in ("127.0.0.1", "localhost") and not token:
         print("WARNING: the bridge listens on %s without a token; anyone on this network can move the robot." % args.host)
-    app = create_app(backend, camera, limits, token=token, allow_modes=args.allow_modes)
+    app = create_app(backend, camera, limits, token=token, allow_modes=args.allow_modes,
+                     pilot_max_step_m=args.pilot_max_step, pilot_settle_s=args.pilot_settle)
     if hasattr(signal, "SIGUSR1"):  # `kill -USR1 <pid>` prints every thread's stack, for debugging hangs
         faulthandler.register(signal.SIGUSR1, all_threads=True)
     what = "%s (%s)" % (args.backend, args.sim_profile) if args.backend == "sim" else args.backend
@@ -105,6 +106,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     b.add_argument("--max-vy", type=float, default=0.2)
     b.add_argument("--max-wz", type=float, default=0.6)
     b.add_argument("--max-duration", type=float, default=2.0)
+    b.add_argument("--pilot-max-step", type=float, help="longest forward step per AI look, in m (default 1.5 on the sim, 0.8 on a real robot)")
+    b.add_argument("--pilot-settle", type=float, default=0.5, help="seconds the pilot waits after a move before it looks (cover the video delay)")
     b.set_defaults(func=_bridge)
 
     m = sub.add_parser("mcp", help="MCP server (stdio) for Claude Code / Codex")

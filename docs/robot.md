@@ -35,6 +35,28 @@ and the head camera (1280x720, fisheye) come through.
 - Joint state arrives about once a second over Wi-Fi, so "fresh" means under 2.5 s there.
 - The arm SDK is not implemented on the AIR (GET_ARM_SDK_STATUS -> 3203): arms only via built-in gestures.
 
+## Before the AI pilot walks it: `scripts/robot.sh walk-check`
+
+With the bridge running and the remote in hand, `scripts/robot.sh walk-check` goes through the numbers the
+code still guesses at, one step at a time, each after Enter:
+
+- what the robot reports about itself: its motion estimate and `range_obstacle`, if the AIR sends them;
+- whether `range_obstacle` sees a person at 2 m and 1 m (nothing moves);
+- one 0.5 m command, then three back to back (one 1.5 m pilot step): tape-measure both;
+- 90 deg left and back, against the IMU;
+- STOP mid-walk: how long until it stands still;
+- the video delay: the camera films a clock on the laptop screen, so frame time and clock can be compared.
+  The pilot waits `--pilot-settle` (0.5 s) after a move before it looks; raise it if the delay is longer.
+
+Results go to `~/.r1ai/robot-checks/<time>/`. Not covered: a lost connection mid-walk (do it by hand, see
+the script's last step).
+
+**Pilot steps on the real robot are capped at 0.8 m** (on the sim 1.5 m). The 1.5 m step relies on how far the AI
+says the floor is clear, and that was measured on the sim's camera only. Once real frames with a tape-measured
+clear distance agree, allow it: `scripts/robot.sh start <ip> --pilot-max-step 1.5`. The pilot log records the
+robot's own readings with every look (`sensors`), so they can be compared with what the AI said; nothing
+decides on them yet.
+
 ## Webcam poses -> gestures
 
 The AIR can't stream arm angles, so `r1ai mimic` doesn't work on it. `r1ai poses` instead watches you

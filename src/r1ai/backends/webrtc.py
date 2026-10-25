@@ -346,8 +346,8 @@ class UnitreeR1WebRTC(Backend):
                 "age_s": round(bms_age, 1),
             }
         if sport:
-            # the robot's own motion estimate; kept raw except for the bulky arrays we don't need
-            out["sport"] = {k: v for k, v in sport.items() if k not in ("foot_force", "foot_position_body", "foot_speed_body", "range_obstacle")}
+            # the robot's own motion estimate and obstacle ranges; kept raw except for the bulky arrays we don't need
+            out["sport"] = {k: v for k, v in sport.items() if k not in ("foot_force", "foot_position_body", "foot_speed_body")}
         if low:
             imu = low.get("imu_state") or {}
             if imu.get("rpy"):

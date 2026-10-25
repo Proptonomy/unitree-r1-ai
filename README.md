@@ -185,7 +185,7 @@ The rules:
 
 - a person within 1.5 m: no walking forward (only turning away or waiting);
 - forward only when at least 1.0 m ahead looks clear, and never closer than 0.7 m to what is ahead;
-- the step grows with the open space: 0.4 m normally, 0.8 m with about 2.5 m clear and nobody within 3 m, 1.5 m with 4 m or more clear and nobody within 3 m. A step over 0.5 m goes out as several commands, and STOP ends it between them;
+- the step grows with the open space: 0.4 m normally, 0.8 m with about 2.5 m clear and nobody within 3 m, 1.5 m with 4 m or more clear and nobody within 3 m (on a real robot capped at 0.8 m until checked there; `--pilot-max-step`, see docs/robot.md). A step over 0.5 m goes out as several commands, and STOP ends it between them;
 - never backwards; turns are 10-60°; if the goal isn't visible it scans 60° at a time;
 - it ends when the goal is reached, at the step budget (default 15, at most 40) or forward budget (default 3 m, at most 5 m), on STOP, on any refused command, or after two failed looks in a row. With Gemini, one Vertex server error or an answer that doesn't parse is retried with Flash-Lite.
 

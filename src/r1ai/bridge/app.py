@@ -32,7 +32,7 @@ from ..safety import Limits, clamp_walk, plan_move
 from ..jev import JevLooker
 from ..memory import Memory
 from ..recon.routes import mount_recon
-from ..pilot import PilotRunner
+from ..pilot import FAR_STEP_M, REAL_MAX_STEP_M, PilotRunner
 from ..sequence import SequenceError, SequenceRunner
 from ..sequence import validate as validate_sequence
 
@@ -149,6 +149,8 @@ def create_app(
     analyzer=None,
     jev_looker=None,
     web_cache: Optional[Path] = None,
+    pilot_max_step_m: Optional[float] = None,
+    pilot_settle_s: float = 0.5,
 ) -> FastAPI:
     limits = limits or Limits()
     web_cache = web_cache or WEB_CACHE
@@ -464,7 +466,18 @@ def create_app(
             raise RuntimeError("no camera, so no pilot")
         return analyzer.pilot_step(goal, history)
 
-    pilot = PilotRunner(pilot_look, seq_move, seq_stop, pilot_ready)
+    def pilot_sense() -> Optional[Dict[str, Any]]:
+        """The robot's own readings at look time (Wi-Fi robot: its motion estimate and obstacle ranges), so a
+        pilot log shows them next to what the AI said. Only logged for now: nothing decides on them yet."""
+        sport = backend.state().get("sport") or {}
+        out = {k: sport[k] for k in ("position", "velocity", "yaw_speed", "range_obstacle") if k in sport}
+        return out or None
+
+    if pilot_max_step_m is None:  # the long steps are measured on the sim's camera only
+        pilot_max_step_m = FAR_STEP_M if backend.name == "sim" else REAL_MAX_STEP_M
+    if not (0.1 <= pilot_max_step_m <= FAR_STEP_M) or not (0.0 <= pilot_settle_s <= 5.0):
+        raise ValueError("pilot max step 0.1-%.1f m, settle 0-5 s" % FAR_STEP_M)
+    pilot = PilotRunner(pilot_look, seq_move, seq_stop, pilot_ready, settle_s=pilot_settle_s, max_step_m=pilot_max_step_m, sense=pilot_sense)
     jev = jev_looker if jev_looker is not None else (JevLooker(camera) if camera is not None else None)
 
     @app.post("/api/pilot", dependencies=[Depends(auth)])

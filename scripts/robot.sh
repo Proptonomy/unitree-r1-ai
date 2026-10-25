@@ -3,7 +3,9 @@
 #
 #   scripts/robot.sh save-key <32-hex-key>   store the key (once)
 #   scripts/robot.sh check                   is the robot reachable, is the key there, is the app free?
-#   scripts/robot.sh start [robot-ip]        start the bridge and open the viewer
+#   scripts/robot.sh start [robot-ip] [bridge options]   start the bridge and open the viewer,
+#                                            e.g. start 172.20.10.4 --pilot-max-step 1.5
+#   scripts/robot.sh walk-check              guided first walk, turn, STOP and video-delay check (bridge running)
 #
 # Robot IP: argument, else $UNITREE_ROBOT_IP, else the last one that worked (172.20.10.4 on the hotspot).
 set -euo pipefail
@@ -50,10 +52,14 @@ case "${1:-}" in
     [ -n "${OPENROUTER_API_KEY:-}" ] || echo "note: no OpenRouter key, so the AI pilot uses Gemini (slower)"
     (sleep 6 && open "http://127.0.0.1:$PORT/") &
     cd "$ROOT"
-    UNITREE_AES_128_KEY="$k" exec .venv/bin/r1ai bridge --backend webrtc --robot-ip "$IP" --port "$PORT"
+    UNITREE_AES_128_KEY="$k" exec .venv/bin/r1ai bridge --backend webrtc --robot-ip "$IP" --port "$PORT" "${@:3}"
+    ;;
+  walk-check)
+    cd "$ROOT"
+    exec .venv/bin/python scripts/wifi_walk_check.py
     ;;
   *)
-    sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,10p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
     ;;
 esac

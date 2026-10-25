@@ -43,7 +43,9 @@ async function tick() {
   } catch {
     bridgeStore.set({ ms: null, lost: true, activity: [] });
   }
-  setTimeout(tick, 150);
+  const s = bridgeStore.get().state;
+  const active = s && (s.robot?.moving || s.robot?.performing || s.robot?.taught_playing || s.arms?.active || s.robot?.backend === "sim");
+  setTimeout(tick, active ? 45 : 120);
 }
 let started = false;
 export function startPolling() { if (!started) { started = true; tick(); } }

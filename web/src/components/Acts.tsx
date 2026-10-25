@@ -66,6 +66,7 @@ const ARM_POSE_PRESETS: { name: string; label: string; targets: Record<string, n
 
 function TaughtMotions({ refreshKey }: { refreshKey: number }) {
   const [list, setList] = useState<{ name: string; time?: number }[]>([]);
+  const taughtPlaying = useStore(bridgeStore, (b) => b.state?.robot?.taught_playing);
   useEffect(() => {
     getJson("/api/taught").then((d) => {
       if (!d || !d.supported) return;
@@ -79,22 +80,32 @@ function TaughtMotions({ refreshKey }: { refreshKey: number }) {
   if (!list.length) return null;
   return (
     <div id="taughtMotions" className="mt-2 border-t border-white/10 pt-2">
-      <div className="mb-1.5 text-xs">
-        <b>Taught motions</b> <span className="text-default-500">· saved on robot (STOP ends)</span>
+      <div className="mb-1.5 flex items-center justify-between text-xs">
+        <span>
+          <b>Recorded / Taught motions</b>{" "}
+          <span className="text-default-500">
+            {taughtPlaying
+              ? `· ▶ playing ${taughtPlaying.name} (${taughtPlaying.elapsed_s}s / ${taughtPlaying.duration_s}s)`
+              : "· click to play on 3D model (STOP ends)"}
+          </span>
+        </span>
       </div>
       <div className="flex flex-wrap gap-1.5" id="taughtBtns">
-        {list.map((m) => (
-          <button
-            key={m.name}
-            type="button"
-            className={chip}
-            data-taught={m.name}
-            title={m.time ? `${m.name} (${m.time} s)` : m.name}
-            onClick={() => post("/api/taught/play", { name: m.name })}
-          >
-            {m.name}{m.time ? ` · ${m.time}s` : ""}
-          </button>
-        ))}
+        {list.map((m) => {
+          const active = taughtPlaying && taughtPlaying.name === m.name;
+          return (
+            <button
+              key={m.name}
+              type="button"
+              className={chip + (active ? " primary" : "")}
+              data-taught={m.name}
+              title={m.time ? `Play ${m.name} (${m.time} s)` : `Play ${m.name}`}
+              onClick={() => post("/api/taught/play", { name: m.name })}
+            >
+              {active ? "▶ " : ""}{m.name}{m.time ? ` · ${m.time}s` : ""}
+            </button>
+          );
+        })}
       </div>
     </div>
   );
@@ -269,6 +280,7 @@ export function Acts() {
   const [names, setNames] = useState<string[] | null>(null);
   const [taughtRev, setTaughtRev] = useState(0);
   const rooted = useStore(uiStore, (u) => u.rooted);
+  const sshReady = useStore(bridgeStore, (b) => !!b.state?.robot?.ssh_ready);
 
   useEffect(() => {
     // Sync UI rooted preference to backend on mount
@@ -278,6 +290,10 @@ export function Acts() {
     return bridgeStore.subscribe(() => {
       const st = bridgeStore.get().state;
       if (st?.gestures) setNames((n) => n || st.gestures);
+      // Auto-enable Rooted in UI when the backend detects root SSH on the connected robot
+      if (st?.robot?.ssh_ready && st?.rooted && !uiStore.get().rooted) {
+        setRootedUi(true);
+      }
     });
   }, []);
 
@@ -307,7 +323,7 @@ export function Acts() {
               : "border-white/15 bg-white/5 text-default-400 hover:bg-white/10")
           }
         >
-          {rooted ? "🔓 Rooted: ON" : "🔒 Rooted: OFF"}
+          {rooted ? (sshReady ? "🔓 Rooted: ON (SSH)" : "🔓 Rooted: ON") : "🔒 Rooted: OFF"}
         </button>
       </div>
       <div id="gestures" className="flex flex-wrap gap-2">

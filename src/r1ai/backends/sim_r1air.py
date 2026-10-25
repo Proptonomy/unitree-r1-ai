@@ -74,10 +74,13 @@ _YAML_JOINT_MAP: List[Tuple[int, str]] = [
 ]
 
 DEFAULT_TAUGHT_ACTIONS: List[Dict[str, Any]] = [
+    {"name": "ro_ro", "time": 9.2},
+    {"name": "boxing_combo", "time": 3.8},
+    {"name": "viking_cheer", "time": 6.2},
+    {"name": "Wanker", "time": 26.4},
     {"name": "2026-10-23_16:43:30", "time": 8.4},
     {"name": "2026-10-23_16:44:33", "time": 9.1},
     {"name": "2026-10-23_16:44:59", "time": 9.8},
-    {"name": "Wanker", "time": 26.4},
     {"name": "2026-10-23_17:28:38", "time": 6.5},
     {"name": "2026-10-23_17:28:51", "time": 12.3},
     {"name": "2026-10-24_10:28:52", "time": 34.9},
@@ -600,6 +603,12 @@ class R1AirSim(Backend):
             moving = self._gait_on or any(abs(a) > 1e-3 for a in self.v)
             pose = {"x": round(self.x, 3), "y": round(self.y, 3), "heading_deg": round(math.degrees(self.heading), 1)}
             bumped = self.bumped
+            live_joints = self._joints(now)
+            taught_info = (
+                {"name": self._taught[0], "elapsed_s": round(now - self._taught[1], 1), "duration_s": round(self._taught[2], 1)}
+                if self._taught is not None
+                else None
+            )
         out: Dict[str, object] = {
             "backend": self.name,
             "profile": self.profile.name,
@@ -608,6 +617,7 @@ class R1AirSim(Backend):
             "connected": bool(snap) and age < STATE_FRESH_S,
             "gestures": self.gestures,
             "performing": snap.get("performing"),
+            "taught_playing": taught_info,
             "state_age_s": round(age, 3) if snap else None,
             # simulator truth (the real robot has no odometry): for tests and the viewer's map
             "pose": pose,
@@ -617,7 +627,7 @@ class R1AirSim(Backend):
         if snap:
             out["battery"] = {"percent": snap["soc"], "current_ma": snap["current_ma"], "voltage_v": None, "age_s": round(age, 1)}
             out["rpy"] = snap["rpy"]
-            out["joints"] = snap["joints"]
+            out["joints"] = live_joints
         return out
 
     def set_rooted(self, on: bool) -> bool:

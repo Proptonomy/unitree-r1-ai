@@ -263,7 +263,77 @@ function mulV(R: Mat3, v: Vec3): Vec3 {
 function addV(a: Vec3, b: Vec3): Vec3 { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
 
 let lastBodyState: { kp: Json; joints: Json; rpy: number[] } | null = null;
+let smoothJoints: Record<string, number> = {};
+let smoothKp: Record<string, [number, number, number]> = {};
+let smoothRpy: [number, number, number] = [0, 0, 0];
+let animFrame = 0;
+let lastAnimT = 0;
 let bodyOrbit = { yaw: 0.38, pitch: 0.14 }; // slight 3/4 front-left angle so depth & limbs read immediately
+
+function stepSmoothing(dt: number): boolean {
+  if (!lastBodyState) return false;
+  const alpha = Math.min(1, 1 - Math.exp(-dt * 22));
+  let moving = false;
+  const tgtJ = lastBodyState.joints || {};
+  for (const k of Object.keys(tgtJ)) {
+    const tv = +tgtJ[k] || 0;
+    const cv = smoothJoints[k];
+    if (cv === undefined) {
+      smoothJoints[k] = tv;
+    } else {
+      const diff = tv - cv;
+      if (Math.abs(diff) > 0.0008) {
+        smoothJoints[k] = cv + diff * alpha;
+        moving = true;
+      } else {
+        smoothJoints[k] = tv;
+      }
+    }
+  }
+  const tgtKp = lastBodyState.kp || {};
+  for (const k of Object.keys(tgtKp)) {
+    const tp = tgtKp[k];
+    if (!Array.isArray(tp) || tp.length < 3) continue;
+    const cp = smoothKp[k];
+    if (!cp) {
+      smoothKp[k] = [+tp[0], +tp[1], +tp[2]];
+    } else {
+      for (let i = 0; i < 3; i++) {
+        const diff = (+tp[i] || 0) - cp[i];
+        if (Math.abs(diff) > 0.0005) {
+          cp[i] += diff * alpha;
+          moving = true;
+        } else {
+          cp[i] = +tp[i] || 0;
+        }
+      }
+    }
+  }
+  const tr = lastBodyState.rpy || [0, 0, 0];
+  for (let i = 0; i < 3; i++) {
+    const diff = (+tr[i] || 0) - smoothRpy[i];
+    if (Math.abs(diff) > 0.0008) {
+      smoothRpy[i] += diff * alpha;
+      moving = true;
+    } else {
+      smoothRpy[i] = +tr[i] || 0;
+    }
+  }
+  return moving;
+}
+
+function animLoop(now: number) {
+  animFrame = 0;
+  const dt = lastAnimT ? Math.min(0.1, (now - lastAnimT) / 1000) : 0.016;
+  lastAnimT = now;
+  const stillMoving = stepSmoothing(dt);
+  renderBodyNow();
+  if (stillMoving) {
+    animFrame = requestAnimationFrame(animLoop);
+  } else {
+    lastAnimT = 0;
+  }
+}
 
 export function attachBodyOrbit(c: HTMLCanvasElement) {
   let drag: { x: number; y: number; yaw: number; pitch: number } | null = null;
@@ -295,8 +365,8 @@ export function attachBodyOrbit(c: HTMLCanvasElement) {
 }
 
 function sizeBodyCanvas(c: HTMLCanvasElement) {
-  const dpr = Math.max(2, devicePixelRatio || 1);
-  const wCss = c.clientWidth || 200, hCss = c.clientHeight || Math.round(wCss * 0.8);
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  const wCss = c.clientWidth || 230, hCss = c.clientHeight || 184;
   const W = Math.round(wCss * dpr), H = Math.round(hCss * dpr);
   if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
   return { W, H, sScale: Math.min(W / 400, H / 320) };
@@ -494,20 +564,30 @@ function drawBody3D(c: HTMLCanvasElement, kp: Json, joints: Json, rpy: number[])
   g.fillText("drag to rotate · dbl-click reset", 8 * sScale, H - 8 * sScale);
 }
 
-export function redrawBody() {
+function renderBodyNow() {
   const c = canvases.body;
-  if (!c || !lastBodyState) return;
+  if (!c || !lastBodyState || c.hidden || !c.clientWidth) return;
+  const kp = Object.keys(smoothKp).length ? smoothKp : lastBodyState.kp;
+  const joints = Object.keys(smoothJoints).length ? smoothJoints : lastBodyState.joints;
   if (uiStore.get().bodyMode === "stick") {
-    drawStickman(c, lastBodyState.kp);
+    drawStickman(c, kp);
   } else {
-    drawBody3D(c, lastBodyState.kp, lastBodyState.joints, lastBodyState.rpy);
+    drawBody3D(c, kp, joints, smoothRpy);
   }
+}
+
+export function redrawBody() {
+  if (!lastBodyState) return;
+  stepSmoothing(0.016);
+  renderBodyNow();
 }
 
 function drawBody(kp: Json, joints?: Json, rpy?: number[]) {
   if (!kp) return;
   lastBodyState = { kp, joints: joints || {}, rpy: rpy || [0, 0, 0] };
-  redrawBody();
+  if (!animFrame) {
+    animFrame = requestAnimationFrame(animLoop);
+  }
 }
 
 // --- view and framing controls

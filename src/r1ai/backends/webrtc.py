@@ -246,10 +246,14 @@ class UnitreeR1WebRTC(Backend):
         self._bms: Dict[str, Any] = {}
         self._bms_t = 0.0
         self._taught_until = 0.0  # a taught arm motion plays until then (monotonic): STOP stops it too
+        self._taught_active: Optional[Tuple[str, float, float]] = None
         self.rooted = False
+        self.ssh_ready = False
         self._robot_ip = ip
         self._arm_cmd: Dict[str, float] = {}
         self._arm_weight = 0.0
+        if ip:
+            threading.Thread(target=self._probe_ssh, name="r1-ssh-probe", daemon=True).start()
 
         # The H.264 decoder warns about every packet until the first keyframe arrives; that's normal.
         logging.getLogger("aiortc.codecs.h264").setLevel(logging.ERROR)
@@ -422,6 +426,7 @@ class UnitreeR1WebRTC(Backend):
             return -1
         if time.monotonic() < self._taught_until:
             self._taught_until = 0.0
+            self._taught_active = None
             self.stop_taught()
         if self._fsm_id in BY_FSM_ID:
             # a routine is playing: ask for Lock (stand still). Untested mid-routine; a refusal makes the
@@ -465,10 +470,14 @@ class UnitreeR1WebRTC(Backend):
     def play_taught(self, name: str, seconds: float = 60.0) -> int:
         """Play a taught motion by its exact saved name. The robot answers when it starts (measured 2026-10-25), so
         STOP counts it as playing for `seconds` (its length from the robot's list)."""
-        self._taught_until = time.monotonic() + max(1.0, seconds) + 1.0
+        dur = max(1.0, float(seconds))
+        now = time.monotonic()
+        self._taught_until = now + dur + 1.0
+        self._taught_active = (name, now, dur)
         code = self._custom(name)
         if code not in (0, UNCONFIRMED):
             self._taught_until = 0.0
+            self._taught_active = None
         return code
 
     def _custom(self, name: str) -> int:
@@ -531,11 +540,46 @@ class UnitreeR1WebRTC(Backend):
             if imu.get("rpy"):
                 out["rpy"] = [float(v) for v in imu["rpy"]]
             motors = low.get("motor_state") or []
-            out["joints"] = {n: float(motors[i].get("q", 0.0)) for n, i in IDL_INDEX.items() if i < len(motors)}
+            joints = {n: float(motors[i].get("q", 0.0)) for n, i in IDL_INDEX.items() if i < len(motors)}
+            if self.rooted and self._arm_weight > 0.0:
+                w = self._arm_weight
+                for k, v in self._arm_cmd.items():
+                    joints[k] = w * float(v) + (1.0 - w) * joints.get(k, 0.0)
+            out["joints"] = joints
+        now_m = time.monotonic()
+        if self._taught_active is not None:
+            tname, t0, tdur = self._taught_active
+            if now_m - t0 <= tdur:
+                out["taught_playing"] = {"name": tname, "elapsed_s": round(now_m - t0, 1), "duration_s": round(tdur, 1)}
+            else:
+                self._taught_active = None
+        out["ssh_ready"] = self.ssh_ready
         return out
+
+    def _probe_ssh(self) -> bool:
+        if not self._robot_ip:
+            return False
+        import subprocess
+
+        try:
+            r = subprocess.run(
+                ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=2", f"root@{self._robot_ip}", "test -d /unitree/etc/r1_arm_example"],
+                capture_output=True,
+                timeout=3,
+            )
+            if r.returncode == 0:
+                self.ssh_ready = True
+                self.rooted = True
+                return True
+        except Exception:
+            pass
+        self.ssh_ready = False
+        return False
 
     def set_rooted(self, on: bool) -> bool:
         self.rooted = bool(on)
+        if self.rooted and self._robot_ip and not self.ssh_ready:
+            threading.Thread(target=self._probe_ssh, name="r1-ssh-probe", daemon=True).start()
         return self.rooted
 
     def unitree_arm_action(self, name: str) -> int:

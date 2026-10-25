@@ -91,22 +91,84 @@ Thresholds were tuned on a guided real-webcam run (2026-10-24, laptop camera, st
 gesture fired on its prompt, and arms down, hand on head, arms crossed, left hand up and touching the chin
 fired nothing. Not yet tried against the real robot.
 
-## Root access: UniShell (not done yet)
+## Root SSH access & on-robot architecture (verified 2026-10-25)
 
-https://wiki.robolegion.com/en/r1/jailbreak/unishell (RoboLegion, read 2026-10-25). Our robot matches what it
-supports: **R1 AIR, firmware 1.4.2** (the page lists AIR and PRO on 1.4.2 only). It's one Python script,
-`unishell.py`, run from the laptop with the robot's IP. You press **L1 + L2 + Start** on the remote twice in a
-row, which starts a shell helper on the robot (via `vui_service`). The script then turns on root SSH:
-`PermitRootLogin yes`, the ssh service enabled on every boot, and a **published root password**
-(`robolegion`).
+SSH is enabled on the robot (`ssh root@172.20.10.3`, authenticated via `~/.ssh/id_ed25519.pub`).
+System: `Linux Unitree 5.10.176-rt86+ #143 SMP PREEMPT_RT aarch64` on the main Rockchip RK3588 SoC.
 
-If we do it:
-- change the root password right after the first login; until then anyone on the same Wi-Fi can log in as root;
-- it edits the robot's system files: expect a firmware update to undo or block it, and check whether it voids
-  the warranty first;
-- what root would give us is untested. Possibly Unitree's DDS topics on the robot itself (the Wi-Fi path has
-  no arm control and refuses `SET_VELOCITY`), but the arm SDK answered "not implemented" (3203) on the AIR, so
-  arm control may still not be there.
+### How the factory remote shortcut works (`vui_service` / `audio_detect.py`)
+Pressing **L1 + L2 + Start** twice in a row on the remote makes `/unitree/module/vui_service/bin/vui_service` announce audio-test mode in Chinese and spawn `/unitree/module/vui_service/bin/audio_detect.py` (which listens on TCP port `8888`). `unishell.py` (`~/.r1ai/tools/unishell.py`) used that helper once to enable `ssh` (`PermitRootLogin yes`) and add our SSH public key. Afterward, `pkill -f audio_detect.py` stops the audio test and closes port 8888.
+
+To keep `/unitree/var/data/deb_update/deb_update.sh` from resetting the root password on boot:
+```bash
+ssh root@172.20.10.3 "sed -i '/### RoboLegion: Enable SSH access on boot up/,+1d' /unitree/var/data/deb_update/deb_update.sh"
+```
+
+### Key services running on the R1 AIR (`/unitree/module/`)
+
+| Service / Path | Role |
+|---|---|
+| `/unitree/module/ai_sport/bin/r1_controller` | Main whole-body & locomotion controller (`config/real_eth0.yaml`), logs state transitions to `/unitree/module/ai_sport/build/humanoid.INFO` |
+| `/unitree/module/r1_arm_example/scripts/arm_server.py` | Upper-body arm action & teach-mode server (`r1.pub.ArmSdk()` at 100 Hz, Pinocchio gravity compensation with `assets/R1_AIR.urdf`) |
+| `/unitree/module/audio_hub/audio_player/audio_player_service.py` | WAV library (`/unitree/data/audio_hub/audiolib/audiofiles/*.wav`), SQLite DB (`audioLib.db`), megaphone streaming (`megaphone.py`), and `rt/api/voice/request` playback |
+| `/unitree/module/chat_go/service.py` | On-robot voice assistant (`play_audio.py`, `navigation.py`, cloud TTS adapters, `vui_module/vad.onnx`) |
+| `/unitree/module/vui_service/bin/vui_service` | 4-mic array, local voice commands, and system voice announcements |
+| `/unitree/module/video_hub/videohub high` + `videohub_rtsp_server` | Head camera capture + local RTSP server |
+| `/unitree/module/webrtc_bridge/bin/unitreeWebRTCClientMaster` | WebRTC signaling & media bridge (`src/webrtc_dds_bridge/multicast_responder.py` on UDP 10131/10134) |
+| `/unitree/module/ros_bridge/ros_bridge` | ROS 2 / CycloneDDS bridge (`ros_bridge.json`) |
+
+### CycloneDDS on the robot (no Ethernet hardware mod required over SSH)
+External DDS over a cable requires soldering a JST-GH 1.25 → RJ45 adapter into the empty LiDAR port on the mainboard and running `unitree_firmware_tools` because `/unitree/etc/cyclonedds_noshm.xml` binds to `eth0` and requires Unitree's DDS security certificates (`/unitree/etc/ds/*.crt` with `/unitree/lib/libdds_security_auth.so`).
+
+Because we have SSH on the robot over Wi-Fi, **any script run on the robot itself** with:
+```bash
+CYCLONEDDS_URI=/unitree/etc/cyclonedds_noshm.xml
+LD_LIBRARY_PATH=/unitree/module/r1_arm_example/lib
+PYTHONPATH=/unitree/module/r1_arm_example:/unitree/module/r1_arm_example/lib/python3.8/site-packages
+```
+automatically uses the robot's signed DDS certificates and talks to every internal DDS topic (`rt/arm_sdk`, `rt/lowstate`, `rt/api/voice/request`, `rt/api/audiohub/request`, `rt/arm_service_inbound`) over Wi-Fi with zero hardware modifications.
+
+### Upper-body arm control & teach-mode YAML format on the R1 AIR
+Although `GET_ARM_SDK_STATUS` over WebRTC returns `3203`, the R1 AIR **does** have full 100 Hz joint-level arm control on the robot via `r1.pub.ArmSdk()` (`rt/arm_sdk`).
+- Whenever `arm_server.py` sets `armsdk.weight = 1.0`, `r1_controller` automatically transitions from `Locomotion20Dofs` into `LocomotionArmsdk` (`r1air_armsdk_loco_new_alljoint.onnx`), which balances the lower body while `rt/arm_sdk` drives the upper body at 100 Hz (`kp = [50, 50, 40, 40, 30]`, `kd = [2, 2, 2, 2, 2]`). When `weight` ramps back to `0.0`, it transitions back to `Locomotion20Dofs`.
+- **22 built-in upper-body actions** live in `/unitree/module/r1_arm_example/config/motions/unitree/*.yaml` (indexed in `/unitree/module/r1_arm_example/config/actions_list.yaml`).
+- **Custom / taught actions** live in `/unitree/etc/r1_arm_example/<name>.yaml` (preserved across OTA updates). Each file is plain YAML linearly interpolated at 100 Hz by `MotionLoader` (`scipy.interpolate.interp1d`):
+  ```yaml
+  hold: false
+  time: [0.0, 0.8, 1.6]
+  q:
+    # 17 values per keyframe (radians):
+    # [0..4]   LeftShoulderPitch, LeftShoulderRoll, LeftShoulderYaw, LeftElbow, LeftWristRoll
+    # [5..6]   0.0, 0.0 (unused wrist pitch/yaw)
+    # [7..11]  RightShoulderPitch, RightShoulderRoll, RightShoulderYaw, RightElbow, RightWristRoll
+    # [12..13] 0.0, 0.0 (unused wrist pitch/yaw)
+    # [14..16] WaistYaw, HeadPitch, HeadYaw (0.0 on R1 AIR)
+    - [0.3, 0.25, 0.0, 0.97, 0.15, 0.0, 0.0, 0.3, -0.25, 0.0, 0.97, -0.15, 0.0, 0.0, 0.0, 0.0, 0.0]
+  ```
+- **URDF joint limits (`R1_AIR.urdf`):**
+  - Shoulder pitch: `[-3.1416, +2.0944]` rad (60 Nm, 18.8 rad/s)
+  - Left shoulder roll: `[-0.2269, +2.4784]` rad; Right shoulder roll: `[-2.4785, +0.2268]` rad
+  - Shoulder yaw: `[-1.9199, +1.9199]` rad (33 Nm, 33.4 rad/s)
+  - Elbow: `[-0.9756, +2.1852]` rad (33 Nm, 33.4 rad/s)
+- **Wireless YAML upload (`file_sync.py`):** `arm_server.py` runs `ArmFileSyncService` on DDS topics `rt/arm_service_inbound` / `rt/arm_service_outbound` (`API_ID_UPLOAD_HANDSHAKE = 1001`, `API_ID_DOWNLOAD_HANDSHAKE = 1002`, `API_ID_DOWNLOAD_SLICE = 1003`, 48 KB base64-encoded `.tar.gz` slices), which extracts `.yaml` files into `/unitree/etc/r1_arm_example/` and calls `runner.refresh_custom_actions()` live.
+- **Sitting mode caveat (`SitDown`):** When the robot is placed in sitting mode (`SitDown`), `LocoServer::GetFsmIdImpl` logs `FSM state name 'SitDown' not in white list, deny returning fsm_id` in `humanoid.INFO`, so `GET_FSM_ID` over WebRTC does not update and the bridge continues showing the previous `fsm_id` (`830`). Check the hip/knee angles (`left_knee ≈ 1.73 rad`, `rpy` pitch `≈ -0.42 rad`) to detect when the robot is sitting.
+
+### Audio & speaker playback on the robot
+- `audio_player_service.py` plays `.wav` files from `/unitree/data/audio_hub/audiolib/audiofiles/<uuid>.wav` via `rt/api/voice/request` (`VOICE_SERVICE_API_ID_PLAY_WAV_FILE = 1009`, `STOP_PLAYING = 1004`), and `megaphone.py` (`api_id` `4001` enter, `4002` exit, `4003` upload base64 WAV chunks) streams audio directly through `pyaudio` to the default ALSA output device.
+
+### Hardware & community notes from RoboLegion Discord & Wiki (2026-10-25)
+- **Mainboard & MCUs:**
+  - Main compute: Rockchip **RK3588** (`Linux 5.10.176-rt86+`). Has an onboard gigabit Ethernet switch IC and 4 unused internal USB 2.0 headers.
+  - Motor IO MCU: **HPMICRO HPM5361ICF1** (RISC-V) with 8 high-speed UARTs driving 6× RS485 motor bus channels at **6 Mbaud** (unencrypted CRC-framed command/response protocol; motor controller IC is MindMotion `MM32SPIN580C`).
+  - Sensor MCU: **GD32F303** handling IMU (**Bosch BMI270**, heated to 80 °C via a PCB resistor PID loop), BMS (RS485 battery protocol; board has a spare 3-pin `G A B` RS485 header for a secondary battery), and LEDs.
+  - Head module (PRO/EDU): **D-Robotics RDK X5** (Horizon BPU, `unitree_r1_x5_v2603`) connected to the RK3588 over internal Ethernet, running `multi_pipe_stereo_infer` (`GS130WI` stereo sensor).
+- **Power & expansion ports (top/rear under cover):**
+  - `XT30UPB-F 24V` (24 V / 3 A output — community members use this with a 5 V buck converter to power a Raspberry Pi 5 backpack) and `XT30UPB-F 36V` (36 V / 5 A).
+  - Go2 / R1 EDU Jetson Orin backpacks are interchangeable; the 40 TOPS Orin Nano backpack can be reconfigured to 67 TOPS (`legion1581/unitree-jetpack`, branch `go2-r1`).
+  - Empty 8-pin **JST-GH 1.25** LiDAR connector on the mainboard carries Gigabit Ethernet (`192.168.123.161`, T568B pinout in `unitree_firmware_tools/docs/R1_ETHERNET.md`; multiplexed, so only one Ethernet port can be plugged in at a time).
+- **3D models & CAD:**
+  - Community Fusion 360 assembly (`R1 Assembly.f3z`), replacement modular head shell STLs (`CameraBracket.stl`, `CameraSpacer.stl`, `HeadShellLeft/Right.stl` with M3 heat-set inserts), and rear RJ45/power panel KiCad PCB (`r1_panel.kicad_pcb`) are shared in `#r1-3d-models`.
+  - Rubber fists wear quickly during floor get-ups (`Qishen` / `Tangxia`) or acrobatics; 3D-printed TPU fists are recommended if running floor routines.
 
 ## How we connect
 

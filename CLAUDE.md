@@ -32,6 +32,7 @@ Measured facts: docs/robot.md.
 - No odometry: distances are estimates. Trust the image, not the numbers.
 - State arrives about once a second, so `get_state` right after a move can lag by a second.
 - `look_direction` does not work on the AIR (no head motors): scan by turning the body in small steps instead.
-- No direct arm control; arms only through `gesture` (the robot lists its gestures in `get_state`). Some gestures
+- No direct arm control over WebRTC alone; arms go through `gesture` (or custom/taught YAML motions in `/unitree/etc/r1_arm_example/`). Some gestures
   confirm only when finished, so "not confirmed yet" is normal.
+- Sitting mode (`SitDown`) is not in `LocoServer`'s `white_list.yaml`, so `fsm_id` over WebRTC stays at `830` even when sitting: check `joints` (`left_knee ≈ 1.73`, `left_hip_pitch ≈ -1.37`) and `rpy` pitch (`≈ -0.42`) if the robot may be seated.
 - The camera is a wide fisheye: things at the edges look further away than they are.

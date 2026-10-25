@@ -11,54 +11,57 @@ What people show online comes in three kinds, from cheapest to hardest:
 Our R1 AIR over Wi-Fi gets joystick walking, preset gestures and state about once a second. Tier 1 may work
 over Wi-Fi today; tiers 2 and 3 need joint-level control, which the AIR doesn't give us over Wi-Fi.
 
-## Step 1: the built-in routines (in the code, untested on the robot)
+## Step 1: the built-in routines (verified from `humanoid.INFO` on 2026-10-25)
 
-`unitree_webrtc_connect` lists these R1 motion states: Dance 1-3 (601-603), Twist (604), Kung fu (607) and
-Jeet Kune Do (608). The viewer's **Routines** panel starts them (`src/r1ai/performances.py`):
+`unitree_webrtc_connect` lists 6 R1 motion states (601–604, 607, 608), but inspecting
+`/unitree/module/ai_sport/build/humanoid.INFO` on our R1 AIR (firmware 1.4.2) shows that `r1_controller`
+(`ucontrol::FSM::loadDanceStates`) actually registers **3 whole-body routines** on the AIR:
 
-- off unless the bridge runs with `--allow-performances`: `scripts/robot.sh start <ip> --allow-performances --allow-modes`
-  (`--allow-modes` adds the Stand still / Walk mode buttons; without it, stand still with the remote, L2 + UP);
-- only from standing still (mode stance), battery 30 % or more, nothing else running, and after an on-screen
-  confirmation; walking is refused while one plays;
+| FSM ID | Internal name | Policy ONNX (`/unitree/module/ai_sport/net/motions/dances_air/`) | Time range | Duration |
+|---|---|---|---|---|
+| `602` | `dance1_subject2_segment2` (Dance 2) | `dance1_subject2/new_policy_30k.onnx` | `[48.56, 61.5]` | **12.9 s** |
+| `604` | `niuniuwu` (Twist) | `dance1_subject2_niuniuwu/air_urdf_40k.onnx` | `[0, 29.15]` | **29.15 s** |
+| `607` | `gongfu` (Kung fu) | `gongfu/new_policy_25k.onnx` | `[17.47, 25.54]` | **8.1 s** |
+
+Key facts from `humanoid.INFO`:
+- Trigger keys for `602`, `604`, and `607` are registered on **`Locomotion20Dofs` (FSM 830)** and `AmpLocomotion`, and when a routine finishes (`Dance finished: time out`) `r1_controller` automatically transitions back into **`Locomotion20Dofs` (FSM 830)**.
+- Other `.onnx` policies and trajectory CSVs exist on disk under `/unitree/module/ai_sport/net/motions/` and `/unitree/module/ai_sport/config/trajs/`:
+  - `dances_air/weibosite/` and `dances_air/jiequandao/` (ONNX policies present on disk, not loaded by default in `dances_air.yaml`, which is `FMX`-encrypted);
+  - `qishen/r1_air_tangqi_faceup.onnx` (`[0, 3.5]` s) and `r1_air_tangqi_facedown.onnx` (getting up from lying face-up or face-down);
+  - `tangxia/r1_tangxia_qili.onnx` (`[3.5, 9.7]` s, lying down / standing up);
+  - `sitdown/r1_sitdown.csv` (sitting down trajectory);
+  - `mimic_actor/` (3 mocap takes + `model.onnx`) and `mimic_punch/` (19 boxing mocap clips + `model.onnx` — present on disk, not in the default callable FSM list).
+
+The viewer's **Routines** panel starts them (`src/r1ai/performances.py`):
+
+- off unless the bridge runs with `--allow-performances`: `scripts/robot.sh start <ip> --allow-performances --allow-modes`;
+- requires battery 30 % or more, nothing else running, and an on-screen confirmation; walking is refused while one plays;
 - never in the MCP tools: a person next to the robot starts these, never Claude or the AI pilot;
-- STOP asks the robot back to Lock (stand still). Whether it accepts that in the middle of a routine is not known,
-  so the remote's emergency stop (L2 + B; the robot goes limp and sinks) is the real way out.
-
-The simulator plays a stand-in (arms swing) for 15-20 s, then stands still, so the panel can be tried without the robot.
-
-**Robot-day test** (a second person holds the remote):
-1. a 3 m empty circle, foam mats if you have them, the battery well charged;
-2. Stand still, then **Dance 1** first. Note what happens: the answer (0 = started, 1003 = this firmware doesn't
-   have it, 1001 = refused from this state), how long it lasts, and which state it ends in;
-3. try STOP once during a routine, to learn whether Lock is accepted mid-routine;
-4. then the others, one at a time, filming each.
+- the remote's emergency stop (`L2 + B`; the robot goes limp and sinks) is the guaranteed way out.
 
 ## Step 2: handstands and cartwheels
 
-Neither is in the library's R1 list, so we don't have an id for them. Unitree has shown such acrobatics on the R1,
-but whether the AIR's firmware ships them is unknown. Guessing ids over Wi-Fi is not an option: an unknown id
-can start any motion. The way to find out is root access (step 3): if the firmware has them, we add them to
-`performances.py` with the same gates, plus a gantry or harness and mats, and only after the dances behave.
+Inspection of `/unitree/module/ai_sport/net/motions/` on our R1 AIR (firmware 1.4.2) confirms there is **no cartwheel or handstand ONNX policy** in the AIR's `/unitree/module/ai_sport/net/motions/dances_air/` directory (only `dance1_subject2`, `dance1_subject2_niuniuwu`, `gongfu`, `jiequandao`, `weibosite`, `qishen`, and `tangxia`). Community reports in the RoboLegion `#r1-general` channel also note that floor acrobatics quickly tear the stock rubber fists (3D-printed TPU replacements are used for floor routines).
 
-## Step 3: root access (UniShell, not done)
+## Step 3: root SSH access & upper-body custom choreography (done 2026-10-25)
 
-docs/robot.md has the details: our robot (AIR, firmware 1.4.2) matches what it supports. After it:
-- change the published root password first;
-- then look around, changing nothing: which motions the firmware knows, how much compute the robot has, and
-  whether Unitree's joint-level control is reachable on the robot itself. That last point decides step 4.
+See `docs/robot.md` ("Root SSH access & on-robot architecture") for full details. With root SSH on `172.20.10.3`, we found that **upper-body custom choreography and 100 Hz joint control work out of the box on the R1 AIR** without training an RL policy:
 
-## Step 4: custom choreography (only if step 3 says joint-level control works)
+1. **Custom YAML keyframe motions (`/unitree/etc/r1_arm_example/<name>.yaml`):**
+   - `/unitree/module/r1_arm_example/scripts/arm_server.py` interpolates 17-DOF upper-body keyframes at 100 Hz (`MotionLoader`) and streams them to `r1.pub.ArmSdk()` (`rt/arm_sdk`).
+   - While an arm motion runs (`armsdk.weight = 1.0`), `r1_controller` automatically switches the lower body into `LocomotionArmsdk` (`r1air_armsdk_loco_new_alljoint.onnx`) to keep balance, or runs in place while the robot is sitting.
+   - New `.yaml` motions can be uploaded over DDS (`file_sync.py` on `rt/arm_service_inbound`) or copied via `scp` to `/unitree/etc/r1_arm_example/` and played by name through the bridge (`POST /api/taught`).
+2. **Live 100 Hz arm streaming (`r1.pub.ArmSdk()`):**
+   - A lightweight Python relay on the robot (`CYCLONEDDS_URI=/unitree/etc/cyclonedds_noshm.xml`) can receive target arm joint angles over SSH/UDP from the laptop (`r1ai mimic` webcam skeleton tracker) and write them at 100 Hz to `r1.pub.ArmSdk()`.
 
-1. **Capture** a person: phone video with a pose estimator, or a motion-capture suit.
-2. **Retarget** the motion onto the R1's body (open-source tools exist, e.g. GMR).
-3. **Train** a controller that tracks that motion while keeping balance, in Isaac Lab or MuJoCo, on a RunPod GPU.
-   Unitree publishes robot models and reinforcement-learning examples for its humanoids; check that the R1 is covered.
-4. **Check in a second simulator** (MuJoCo) before the real robot.
-5. **Deploy**: the controller has to command every joint 50 or more times a second, so it runs on the robot or over a
-   cable, not over Wi-Fi.
-6. **First runs on a gantry or harness**, then on mats.
+## Step 4: full-body custom RL choreography (legs + arms)
 
-Weeks of work per routine at first; falls can break parts, and the warranty question from step 3 applies.
+For motions that also move the legs (custom dances, boxing footwork, acrobatics):
+1. **Capture** a person (video pose estimator or BVH mocap, matching the 50–60 Hz CSVs in `/unitree/module/ai_sport/config/trajs/`).
+2. **Retarget** onto `/unitree/module/r1_arm_example/assets/R1_AIR.urdf` (20 DOF: 6 per leg + 4 per arm).
+3. **Train** an ONNX policy in Isaac Lab / MuJoCo on a RunPod GPU (`unitree_rl_lab`).
+4. **Check in MuJoCo** before running on the real robot (as community members in `#r1-showcase` and `#r1-general` have done for custom R1 walking/boxing policies).
+5. **Deploy** either on the robot's onboard RK3588 CPU (via `unitree_firmware_tools` secondary development unlock) or from an external SBC/PC over the JST-GH 1.25 Gigabit Ethernet port.
 
 **Ready-made material (checked 2026-10-25).** Nothing ready to run exists for the R1. Everything shared is for
 Unitree's bigger G1, whose body differs (29 joints against the AIR's 20), so the trained controllers don't carry

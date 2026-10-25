@@ -77,6 +77,27 @@ Runs so far:
 | same autowalk, started from the bridge (`POST /api/recon/run`); no A6000 free, fell back to an A40 | 11 | A40 secure | 115 s | 51 s incl. model load | 402 s | $0.066 | same result: 10/11, scale 1.16, 9 cm, 6.1° |
 | simulator walk 2026-10-24 18:40 (exact poses) | 22 | A6000 secure | 126 s | 5.2 s | 217 s | $0.035 | 22/22: scale 0.79, 65 cm, 18° — MapAnything fails on the flat-shaded raycast room |
 
+## RunPod: how runs are managed (decided 2026-10-25)
+
+- **Manual only.** A pod is rented only when someone asks for a metric model of a session: from the terminal
+  (`uv run python scripts/recon_session.py ~/.r1ai/sessions/<session>`) or with "Run on RunPod" on `/map3d`. The page
+  button only works when the bridge was started with `R1AI_ALLOW_RUNPOD=1`; otherwise it is refused, so a click can't
+  spend money. Nothing runs per keyframe or on a timer: the live laptop layer covers "while walking", and one run
+  after a walk worth keeping is enough.
+- **One pod per run, created and removed by the script**, also when the run fails or is stopped. `--keep-pod` and
+  `--pod <id>` are only for iterating by hand; a kept pod is yours to remove (`runpod rm <id> --yes`). Check
+  `runpod list` is empty afterwards.
+- **Key and balance:** `~/bin/runpod` on the team's RunPod account (see the team `runpod` skill). The build of this
+  feature spent $0.19 on 4 pods (balance $24.22 → $24.03, 2026-10-24).
+- **Cost per run:** $0.035-0.07 and 3.5-7 minutes of pod time. Most of it is waiting for the pod (0.5-4 min) and
+  installing MapAnything (~2 min); MapAnything itself takes under a minute.
+- **Not now: a ready-made Docker image** with MapAnything and its weights preinstalled. It would cut a run to about
+  1-2 minutes and roughly halve the cost, but it needs a container registry, which isn't decided (asked Mathias). It
+  would be built from `scripts/pod/setup_mapanything.sh`; `recon_session.py` would then take the image name and skip
+  the install step.
+- **Untested paths:** `--keep-pod` / `--pod` reuse, community cloud and the A5000 fallback (the A6000 → A40 fallback
+  has run), cleanup when the script is killed mid-run, and sessions with more than 200 keyframes (thinned evenly).
+
 ## Endpoints
 
 `GET /map3d`, `GET /api/recon/sessions`, `GET /api/recon/session?name=`, `GET /api/recon/frame?name=&file=`,
@@ -91,5 +112,6 @@ session (each `stepNN.jpg` is taken before step NN's move).
 ## Not done yet
 
 - SAM 3 labels on the keyframes (the team's vocabulary approach) → landmarks in 3D.
+- The ready-made pod image (above), once a registry is chosen.
 - The page loads three.js from cdnjs/jsDelivr, so it needs internet on the laptop.
 - The live layer doesn't correct poses (no ICP against the cloud); the fisheye constants are not calibrated.

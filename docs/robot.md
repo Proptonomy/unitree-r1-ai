@@ -8,7 +8,9 @@
 | Firmware | v1.4.2 (checked 2026-10-24; supported by unitree_webrtc_connect 2.2) |
 | Remote binding ID | `35R528` (app → Peripheral; to re-pair: change the ID, hold SELECT 3 s, restart the remote) |
 | Wi-Fi AES key | obtained 2026-10-24 from the app's traffic; stored in the macOS Keychain (service `unitree-r1-aes-key`, account = serial). Never commit it |
-| IP on the hotspot | `172.20.10.4` (seen 2026-10-24; WebRTC port 9991 answers, auth mode `data2=3` = AES key required) |
+| IP on the hotspot | `172.20.10.3` / `172.20.10.4` (WebRTC port 9991 answers, auth mode `data2=3` = AES key required; `unitree-wifi-autoconnect.service` auto-connects on boot) |
+| Weight | `26.68 kg` with battery (`R1_AIR.urdf`); **~24.5–25.0 kg without battery**; empty wheeled EPP foam case **~3.5 kg** (~28.5 kg robot + case without stand/charger/battery, under airline 32.0 kg heavy-bag limit) |
+| Battery pack | Model **`BT2-72`** (`33.12 V` nominal, `37.8 V` charge limit, `6000 mAh`, `199 Wh`, `9INR19/66-2`, `93.9 × 90.3 × 159 mm`, ~1.6 kg). Top recessed sticker slot measures **`60 × 65 mm` (`6.0 × 6.5 cm`)** — printable 1:1 A4 label sheet and live HTML editor in [`docs/unitree-battery-labels-60x65mm-A4.pdf`](unitree-battery-labels-60x65mm-A4.pdf) and [`docs/unitree-battery-label-editor.html`](unitree-battery-label-editor.html) |
 
 ## Start (one command)
 

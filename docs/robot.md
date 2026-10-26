@@ -9,8 +9,9 @@
 | Remote binding ID | `35R528` (app → Peripheral; to re-pair: change the ID, hold SELECT 3 s, restart the remote) |
 | Wi-Fi AES key | obtained 2026-10-24 from the app's traffic; stored in the macOS Keychain (service `unitree-r1-aes-key`, account = serial). Never commit it |
 | IP on the hotspot | `172.20.10.3` / `172.20.10.4` (WebRTC port 9991 answers, auth mode `data2=3` = AES key required; `unitree-wifi-autoconnect.service` auto-connects on boot) |
-| Weight | `26.68 kg` with battery (`R1_AIR.urdf`); **~24.5–25.0 kg without battery**; empty wheeled EPP foam case **~3.5 kg** (~28.5 kg robot + case without stand/charger/battery, under airline 32.0 kg heavy-bag limit) |
+| Weight | **`26.45 kg` measured without battery** (`26.68 kg` in `R1_AIR.urdf`); empty wheeled EPP foam case **`7.00 kg`** + **`0.38 kg`** loose inner foam insert (**`7.38 kg`** total case); charger **`0.84 kg`**; battery **`~1.6 kg`**. Robot + case with inner foam is **`33.83 kg`** — remove feet (`2 × 0.473 kg = 0.95 kg`) + forearms/elbow links (`2 × 0.655 kg = 1.31 kg`) or case wheel/handle hardware to get under the airline **`32.0 kg`** heavy-bag limit |
 | Battery pack | Model **`BT2-72`** (`33.12 V` nominal, `37.8 V` charge limit, `6000 mAh`, `199 Wh`, `9INR19/66-2`, `93.9 × 90.3 × 159 mm`, ~1.6 kg). Top recessed sticker slot measures **`60 × 65 mm` (`6.0 × 6.5 cm`)** — printable 1:1 A4 label sheet and live HTML editor in [`docs/unitree-battery-labels-60x65mm-A4.pdf`](unitree-battery-labels-60x65mm-A4.pdf) and [`docs/unitree-battery-label-editor.html`](unitree-battery-label-editor.html) |
+| Official Developer Docs | Complete mirror of `support.unitree.com/home/en/R1_developer/about_R1` (+ all 52 `R1_developer` pages, diagrams, M4 mounting hole CAD dimensions, joint table & video links) in [`docs/unitree-r1-developer.md`](unitree-r1-developer.md) |
 
 ## Start (one command)
 

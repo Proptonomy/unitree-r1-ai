@@ -130,6 +130,10 @@
 .tile .cardhead { min-height: 28px; padding-left: 4px; }
 .tile .cardbody { margin-top: 4px; }
 #mapPanel { width: 280px; }
+#mapPanel:not(.folded) { display: flex; flex-direction: column; }
+#mapPanel > .cardbody { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; }
+#mapPanel > .cardbody > .relative { display: flex; flex: 1 1 190px; flex-direction: column; min-height: 80px; }
+#mapPanel #memMap, #mapPanel #map { flex: 1; height: 100%; min-height: 80px; }
 #memMap, #map { height: 190px; background: var(--color-background); }
 #body { height: 184px; }
 canvas { width: 100%; display: block; border-radius: var(--radius-xl); }
@@ -192,6 +196,14 @@ button.stop:focus-visible { outline: 3px solid #fff; outline-offset: 9px; }
   padding: 12px 16px 16px; pointer-events: auto; }
 #mapBigCanvas { flex: 1; min-height: 0; width: 100%; border-radius: var(--radius-xl); background: var(--color-background); touch-action: none; cursor: grab; }
 #mapBigCanvas.dragging { cursor: grabbing; }
+#memMap, #map { cursor: pointer; }
+.map-actions { display: grid; gap: 8px; padding-top: 10px; }
+.map-actions.compact { flex-shrink: 0; padding: 0 0 6px; }
+.map-object-select { flex: 1; width: 100%; min-width: 0; min-height: 36px; }
+.map-target-summary { font-size: 12px; overflow-wrap: anywhere; }
+.map-target-summary span { color: var(--muted); }
+.map-actions.compact .map-target-summary { display: flex; align-items: center; justify-content: space-between; }
+.map-actions.compact .hint { font-size: 11px; }
 body:has(#drawer:not([hidden])) #aiPanel { visibility: hidden; }  /* the drawer covers it; don't let it bleed through the glass */
 
 /* --- HUD hidden (H): telemetry, the command readout and STOP stay */

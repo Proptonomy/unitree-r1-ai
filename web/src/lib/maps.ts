@@ -8,6 +8,8 @@ import { onState } from "./bridge";
 import { R1_AIR_MESHES } from "./r1Meshes";
 import { createStore } from "./store";
 import { uiStore } from "./ui";
+import { canvasToWorld, mapObjects, objectKey, pickObject } from "./map-targets";
+import type { MapObject } from "./map-targets";
 
 type View = "memory" | "sim";
 export const mapStore = createStore({
@@ -17,6 +19,9 @@ export const mapStore = createStore({
   /** follow / whole / free, for the view on screen */
   mode: "follow" as "follow" | "whole" | "free",
   mem: null as Json,
+  objects: [] as MapObject[],
+  selected: null as MapObject | null,
+  simPose: null as Json,
 });
 
 const canvases: { memMap?: HTMLCanvasElement; map?: HTMLCanvasElement; big?: HTMLCanvasElement; body?: HTMLCanvasElement } = {};
@@ -36,6 +41,52 @@ const mapFrame: Record<View, Frame> = { memory: { mode: "follow", span: MAP_SPAN
 for (const k of ["memory", "sim"] as View[]) if (uiStore.get().mapMode[k] === "whole") mapFrame[k].mode = "whole";
 type Xf = { s: number; cx: number; cy: number; W: number; H: number };
 const xfs = new WeakMap<HTMLCanvasElement, Xf>();
+
+function syncObjects() {
+  const objects = mapObjects(view(), view() === "memory" ? mem : world), selected = mapStore.get().selected;
+  const current = selected && objects.find((o) => objectKey(o) === objectKey(selected) && o.map_id === selected.map_id && o.label === selected.label);
+  mapStore.set({ objects, selected: current || null });
+}
+export function selectMapObject(object: MapObject | null) { mapStore.set({ selected: object }); redrawMaps(); }
+
+function drawSelection(g: CanvasRenderingContext2D, P: (x: number, y: number) => [number, number], s: number) {
+  const o = mapStore.get().selected;
+  if (!o || o.source !== view()) return;
+  const [x, y] = P(o.x, o.y);
+  g.save(); g.strokeStyle = css("--accent"); g.lineWidth = 2.5; g.setLineDash([]);
+  g.beginPath(); g.arc(x, y, Math.max(11, (o.radius || 0.25) * s + 5), 0, Math.PI * 2); g.stroke();
+  g.font = FONT(); g.textBaseline = "bottom"; g.lineWidth = 4; g.strokeStyle = css("--bg");
+  g.strokeText(o.label, x + 14, y - 12); g.fillStyle = css("--ink"); g.fillText(o.label, x + 14, y - 12); g.restore();
+}
+
+export function attachMapPicking(c: HTMLCanvasElement) {
+  let start: { id: number; x: number; y: number } | null = null, dragged = false;
+  const pointers = new Set<number>();
+  const at = (e: PointerEvent) => {
+    const xf = xfs.get(c), rect = c.getBoundingClientRect();
+    if (!xf || !rect.width || !rect.height) return null;
+    const [x, y] = canvasToWorld(view(), (e.clientX - rect.left) * xf.W / rect.width, (e.clientY - rect.top) * xf.H / rect.height, xf);
+    return pickObject(mapStore.get().objects, x, y, 12 / xf.s);
+  };
+  const down = (e: PointerEvent) => {
+    if (e.button !== 0) return;
+    if (!pointers.size) { start = { id: e.pointerId, x: e.clientX, y: e.clientY }; dragged = false; }
+    pointers.add(e.pointerId);
+    if (pointers.size > 1) dragged = true;
+  };
+  const move = (e: PointerEvent) => {
+    if (start && Math.hypot(e.clientX - start.x, e.clientY - start.y) >= 6) dragged = true;
+    if (!start) { const hit = at(e); c.title = hit ? hit.label : "Select a map object"; }
+  };
+  const up = (e: PointerEvent) => {
+    if (start?.id === e.pointerId && !dragged && e.type !== "pointercancel") selectMapObject(at(e));
+    pointers.delete(e.pointerId);
+    if (!pointers.size) start = null;
+  };
+  c.addEventListener("pointerdown", down); c.addEventListener("pointermove", move);
+  c.addEventListener("pointerup", up); c.addEventListener("pointercancel", up);
+  return () => { c.removeEventListener("pointerdown", down); c.removeEventListener("pointermove", move); c.removeEventListener("pointerup", up); c.removeEventListener("pointercancel", up); };
+}
 
 function mapTransform(kind: View, W: number, H: number, bounds: number[], focus: [number, number], minSpan: number) {
   const v = mapFrame[kind];
@@ -153,6 +204,7 @@ function drawSim(c: HTMLCanvasElement, pose: Json) {
   g.fillStyle = css("--ink"); g.beginPath(); g.arc(rx, ry, rr, 0, 7); g.fill();
   g.strokeStyle = bg; g.lineWidth = 2; g.beginPath(); g.moveTo(rx, ry); g.lineTo(rx + Math.cos(h) * rr * 0.9, ry - Math.sin(h) * rr * 0.9); g.stroke();
   drawScaleBar(g, H, s);
+  drawSelection(g, P, s);
 }
 
 // --- memory map: screen right = -y (robot's right), up = +x (forward at the session start)
@@ -193,6 +245,7 @@ function drawMem(c: HTMLCanvasElement) {
   g.lineTo(rx - dx * 7 - dy * 7, ry - dy * 7 + dx * 7);
   g.closePath(); g.stroke(); g.fill();
   drawScaleBar(g, H, s);
+  drawSelection(g, P, s);
 }
 
 export function redrawMaps() {
@@ -621,7 +674,8 @@ export function setMapView(v: View, chosen = false) {
   const st = mapStore.get();
   let next: View = world || v === "memory" ? v : "memory";
   if (!st.memOk) next = "sim";
-  mapStore.set({ view: next, mode: mapFrame[next].mode });
+  mapStore.set({ view: next, mode: mapFrame[next].mode, ...(next !== st.view ? { selected: null } : {}) });
+  syncObjects();
   requestAnimationFrame(redrawMaps);
 }
 export function setMapMode(mode: "follow" | "whole" | "free") {
@@ -646,10 +700,12 @@ export function zoomMap(factor: number) {
 /** drag to pan, two fingers to pinch, on the large map only (on a phone the card must still let the page scroll) */
 export function attachPanZoom(c: HTMLCanvasElement) {
   const pointers = new Map<number, [number, number]>();
+  let origin: [number, number] | null = null, dragged = false;
   let pinch: { d: number; span: number } | null = null;
   const down = (e: PointerEvent) => {
     try { c.setPointerCapture(e.pointerId); } catch { /* not capturable */ }
     pointers.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pointers.size === 1) { origin = [e.clientX, e.clientY]; dragged = false; }
     c.classList.add("dragging");
     if (pointers.size === 2) { const [a, b] = [...pointers.values()]; pinch = { d: Math.hypot(a[0] - b[0], a[1] - b[1]), span: mapFrame[view()].span }; }
   };
@@ -658,6 +714,10 @@ export function attachPanZoom(c: HTMLCanvasElement) {
     if (!prev) return;
     const v = mapFrame[view()], xf = xfs.get(c);
     if (!xf) return;
+    if (pointers.size === 1 && !dragged) {
+      if (origin && Math.hypot(e.clientX - origin[0], e.clientY - origin[1]) < 6) return;
+      dragged = true;
+    }
     pointers.set(e.pointerId, [e.clientX, e.clientY]);
     if (pointers.size >= 2 && pinch) {
       const [a, b] = [...pointers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]);
@@ -686,6 +746,7 @@ export function wheelZoom(e: WheelEvent) { e.preventDefault(); zoomMap(Math.exp(
 // --- data
 export function setMem(m: Json) {
   mem = m;
+  if (view() === "memory") syncObjects();
   const first = !mapStore.get().memOk;
   mapStore.set({ mem: m, memOk: true });
   if (first || !viewChosen) setMapView(viewChosen ? view() : "memory");
@@ -710,6 +771,7 @@ export function refreshWorld() {
       return;
     }
     mapStore.set({ hasWorld: true });
+    if (view() === "sim") syncObjects();
     if (!mapStore.get().memOk) setMapView("sim");
     redrawMaps();
   }).catch(() => {
@@ -727,11 +789,12 @@ export function startMaps() {
     const onScreen = (view() === "sim" && shown(canvases.map)) || (bigOpen() && view() === "sim");
     if (!world || !(world.people || world.animals) || worldBusy || document.hidden || !onScreen) return;
     worldBusy = true;
-    try { const r = await fetch(q("/api/sim/world"), { signal: AbortSignal.timeout(1500) }); if (r.ok) world = await r.json(); } catch { /* keep the last */ }
+    try { const r = await fetch(q("/api/sim/world"), { signal: AbortSignal.timeout(1500) }); if (r.ok) { world = await r.json(); if (view() === "sim") syncObjects(); } } catch { /* keep the last */ }
     finally { worldBusy = false; }
   }, 700);
   onState((s) => {
-    if (s.robot.pose) { lastPose = s.robot.pose; if (world && view() === "sim") redrawMaps(); }
+    if (s.robot.pose) { lastPose = s.robot.pose; mapStore.set({ simPose: lastPose }); if (world && view() === "sim") redrawMaps(); }
+    if (s.robot.backend !== "sim" && mapStore.get().selected?.source === "sim") selectMapObject(null);
     drawBody(s.keypoints, s.robot.joints, s.robot.rpy, s.robot.taught_playing);
   });
 }

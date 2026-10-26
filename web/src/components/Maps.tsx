@@ -1,8 +1,11 @@
 // The right column (body figure, map card) and the large map (M). Drawing lives in lib/maps.ts.
 import { Expand, Maximize, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
-import { post, q } from "../lib/api";
-import { attachBodyOrbit, attachPanZoom, mapStore, redrawBody, redrawMaps, registerCanvas, setMapMode, setMapView, setMem, wheelZoom, zoomMap } from "../lib/maps";
+import { errorStore, post, q } from "../lib/api";
+import { attachBodyOrbit, attachMapPicking, attachPanZoom, mapStore, redrawBody, redrawMaps, registerCanvas, selectMapObject, setMapMode, setMapView, setMem, wheelZoom, zoomMap } from "../lib/maps";
+import { objectKey, targetRef } from "../lib/map-targets";
+import { bridgeStore } from "../lib/bridge";
+import { pilotStore, seqStore } from "../lib/pilot";
 import { useStore } from "../lib/store";
 import { setBodyMode, uiStore } from "../lib/ui";
 import { Button, Card, IconButton, SegmentedControl } from "../ui";
@@ -15,7 +18,8 @@ function useCanvas(name: Parameters<typeof registerCanvas>[0], wheel = true) {
     const ro = new ResizeObserver(() => redrawMaps());
     ro.observe(c);
     if (wheel) c.addEventListener("wheel", wheelZoom, { passive: false });
-    return () => { registerCanvas(name, null); ro.disconnect(); c.removeEventListener("wheel", wheelZoom); };
+    const detachPick = name !== "body" ? attachMapPicking(c) : () => {};
+    return () => { detachPick(); registerCanvas(name, null); ro.disconnect(); c.removeEventListener("wheel", wheelZoom); };
   }, [name, wheel]);
   return ref;
 }
@@ -33,6 +37,60 @@ function ViewSwitch({ id }: { id: string }) {
   if (!(memOk && hasWorld)) return null;
   return <SegmentedControl id={id} label="Map view" value={view} onChange={(v) => setMapView(v, true)}
     options={[{ value: "memory", label: "Memory" }, { value: "sim", label: "Sim" }]} />;
+}
+
+function MapActions({ big = false }: { big?: boolean }) {
+  const objects = useStore(mapStore, (s) => s.objects), selected = useStore(mapStore, (s) => s.selected);
+  const memory = useStore(mapStore, (s) => s.mem), simPose = useStore(mapStore, (s) => s.simPose);
+  const state = useStore(bridgeStore, (s) => s.state), lost = useStore(bridgeStore, (s) => s.lost);
+  const pilot = useStore(pilotStore, (s) => s.st), starting = useStore(pilotStore, (s) => s.starting);
+  const sequence = useStore(seqStore, (s) => s.st), error = useStore(errorStore, (s) => s.text);
+  const [pending, setPending] = useState(false);
+  const pose = selected?.source === "sim" ? simPose : memory?.pose;
+  const distance = selected && pose ? Math.hypot(selected.x - pose.x, selected.y - pose.y) : null;
+  const ready = !!state?.robot?.connected && !lost && state.robot.mode === "locomotion" && !state.robot.performing
+    && !state.robot.taught_playing && !state.arms?.active && !pilot?.running && !sequence?.running
+    && (selected?.source !== "sim" || state.robot.backend === "sim");
+  const walk = () => {
+    if (!selected || !ready || starting || pending) return;
+    setPending(true);
+    errorStore.set({ text: "" });
+    uiStore.set((s) => ({ bigMap: false, clean: false, pilotMode: "walk", folded: { ...s.folded, ai: false } }));
+    // Use the same Go button as camera Walk to: Follow's takeover listener,
+    // engine selection, optional stop condition, status, and STOP stay shared.
+    requestAnimationFrame(() => {
+      const input = document.getElementById("pilotGoal") as HTMLInputElement | null;
+      const go = document.getElementById("pilotGo") as HTMLButtonElement | null;
+      if (input && go) {
+        input.value = selected.label.slice(0, 200);
+        delete input.dataset.targetBox;
+        input.dataset.mapTarget = JSON.stringify(targetRef(selected));
+        go.click();
+      } else errorStore.set({ text: "Pilot controls are unavailable." });
+      setPending(false);
+    });
+  };
+  const walkButton = <Button variant="primary" onClick={walk} disabled={!ready || starting || pending}
+    title="Start the AI pilot toward this object; up to 5 m per run">{starting || pending ? "Starting…" : "Walk to"}</Button>;
+  return (
+    <div className={"map-actions" + (big ? "" : " compact")} data-map-actions={big ? "big" : "card"}>
+      <label className="sr-only" htmlFor={big ? "mapBigObject" : "mapObject"}>Map object</label>
+      <div className="flex gap-2"><select id={big ? "mapBigObject" : "mapObject"} className="field map-object-select" aria-label="Map object"
+        value={selected ? objectKey(selected) : ""} onChange={(e) => selectMapObject(objects.find((o) => objectKey(o) === e.target.value) || null)}>
+        <option value="">Select an object…</option>
+        {objects.map((o) => <option key={objectKey(o)} value={objectKey(o)}>{o.label}</option>)}
+      </select>{!big && selected && <>{walkButton}<IconButton icon={X} label="Clear selection" onClick={() => selectMapObject(null)} /></>}</div>
+      {selected ? <>
+        {big && <div className="map-target-summary" role="status"><b>{selected.label}</b>{distance != null && <span> · ~{distance.toFixed(1)} m away</span>}</div>}
+        {big && <div className="flex gap-2">
+          {walkButton}
+          <Button onClick={() => selectMapObject(null)}>Clear</Button>
+        </div>}
+        {(big || !ready) && <p className="hint m-0">{pilot?.running ? "Pilot is running. Use Stop to end it." : !ready ? "Robot must be connected and ready to walk." : "Checks the camera before each short step. Up to 5 m per run."}</p>}
+        {error && <p role="alert" className="text-xs text-danger m-0">{error}</p>}
+      </> : big && <p className="hint m-0">Tap an object on the map, then choose Walk to.</p>}
+    </div>
+  );
 }
 
 function MemTools() {
@@ -97,6 +155,7 @@ export function RightColumn() {
         <canvas id="body" ref={body} width={400} height={320} aria-label="3D model or full-body stick figure of the robot" />
       </Card>
       <Card id="mapPanel" fold="map" title="Map" className="tile" hidden={!(memOk || hasWorld)} head={<ViewSwitch id="mapViews" />} label="Map">
+        {!bigMap && <MapActions />}
         <div className="relative">
           <canvas id="memMap" ref={memMap} hidden={view !== "memory"} aria-label="Map of where the robot has walked and what it noticed" />
           <canvas id="map" ref={map} hidden={view !== "sim"} aria-label="Top-down map of the simulator room" />
@@ -133,6 +192,7 @@ export function BigMap() {
         <IconButton id="mapBigClose" icon={X} label="Close map (Escape)" title="Close (Escape)" onClick={() => setBigMap(false, true)} />
       </div>
       <canvas id="mapBigCanvas" ref={ref} aria-label="Large map" />
+      <MapActions big />
       <p className="hint m-0">Scroll or pinch to zoom, drag to pan. M or Escape closes.</p>
     </section>
   );

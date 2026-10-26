@@ -25,6 +25,7 @@ import math
 import os
 import threading
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -56,6 +57,7 @@ class Memory:
     # -- lifecycle -------------------------------------------------------------
     def reset(self) -> None:
         with getattr(self, "_lock", threading.Lock()):
+            self.map_id = uuid.uuid4().hex
             self.x = self.y = self.yaw = 0.0
             self._yaw0: Optional[float] = None  # IMU yaw at session start
             self._last_imu: Optional[float] = None
@@ -211,6 +213,7 @@ class Memory:
         with self._lock:
             path = self.path[-path_points:]
             return {
+                "map_id": self.map_id,
                 "pose": {"x": round(self.x, 3), "y": round(self.y, 3), "yaw_deg": round(math.degrees(self.yaw), 1)},
                 "moving": self.clock() < self._until,
                 "path": path,

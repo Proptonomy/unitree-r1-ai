@@ -115,6 +115,11 @@ class BackendSwitchReq(BaseModel):
     robot_ip: str = ""
 
 
+class WifiConnectReq(BaseModel):
+    ssid: str
+    password: str = ""
+
+
 class CreateMotionReq(BaseModel):
     name: str
     hold: bool = False
@@ -510,6 +515,134 @@ def create_app(
                 for k, v in CUSTOM_YAML_PRESETS.items()
             ],
         }
+
+    def _find_robot_ssh_ip() -> Optional[str]:
+        import subprocess
+
+        ip = getattr(backend, "_robot_ip", None) or os.environ.get("UNITREE_ROBOT_IP") or "172.20.10.3"
+        for cand in dict.fromkeys([ip, "172.20.10.3", "172.20.10.4"]):
+            if not cand:
+                continue
+            r = subprocess.run(["nc", "-z", "-G", "1", cand, "22"], capture_output=True)
+            if r.returncode == 0:
+                return cand
+        return None
+
+    @app.get("/api/wifi", dependencies=[Depends(auth)])
+    def wifi_status() -> Dict[str, object]:
+        """Current robot Wi-Fi status, saved networks on the robot, and nearby scanned SSIDs."""
+        import re as _re
+        import subprocess
+
+        rip = _find_robot_ssh_ip()
+        out: Dict[str, object] = {
+            "robot_reachable": rip is not None,
+            "robot_ip": rip,
+            "ssid": None,
+            "signal_dbm": None,
+            "autoconnect_service": False,
+            "saved_networks": [],
+            "nearby_networks": [],
+        }
+        if rip:
+            script = r"""
+ip_addr=$(ip -4 -o addr show dev wlan0 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | head -1)
+ssid=$(iwgetid -r wlan0 2>/dev/null || iw dev wlan0 link 2>/dev/null | awk -F': ' '/SSID/{print $2}')
+sig=$(iw dev wlan0 link 2>/dev/null | awk '/signal:/{print $2}')
+svc=$(systemctl is-active unitree-wifi-autoconnect.service 2>/dev/null || echo inactive)
+echo "IP=$ip_addr"
+echo "SSID=$ssid"
+echo "SIG=$sig"
+echo "SVC=$svc"
+for f in /unitree/etc/wifi/wpa/wpa_*.conf; do
+  [ -f "$f" ] || continue
+  s=$(grep -E '^[[:space:]]*ssid=' "$f" | head -1 | sed -E 's/.*ssid="(.*)".*/\1/')
+  [ -n "$s" ] && echo "SAVED=$s"
+done
+"""
+            try:
+                res = subprocess.check_output(
+                    ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=2", f"root@{rip}", script],
+                    text=True,
+                    timeout=5,
+                )
+                saved = []
+                for line in res.splitlines():
+                    if line.startswith("IP=") and line[3:].strip():
+                        out["robot_ip"] = line[3:].strip()
+                    elif line.startswith("SSID=") and line[5:].strip():
+                        out["ssid"] = line[5:].strip()
+                    elif line.startswith("SIG=") and line[4:].strip():
+                        try:
+                            out["signal_dbm"] = int(float(line[4:].strip()))
+                        except ValueError:
+                            pass
+                    elif line.startswith("SVC="):
+                        out["autoconnect_service"] = line[4:].strip() == "active"
+                    elif line.startswith("SAVED="):
+                        s_name = line[6:].strip()
+                        if s_name and s_name not in saved:
+                            saved.append(s_name)
+                out["saved_networks"] = saved
+            except Exception:
+                pass
+        # Scan nearby Wi-Fi networks from macOS CoreWLAN so the user can pick an SSID
+        try:
+            swift_code = (
+                "import CoreWLAN\n"
+                "if let iface = CWWiFiClient.shared().interface(), let nets = try? iface.scanForNetworks(withName: nil) {\n"
+                "  for n in nets { if let s = n.ssid, !s.isEmpty { print(\"\\(s)\\t\\(n.rssiValue)\") } }\n"
+                "}"
+            )
+            scan_out = subprocess.check_output(["swift", "-e", swift_code], text=True, timeout=5, stderr=subprocess.DEVNULL)
+            seen_ssids: Dict[str, int] = {}
+            for line in scan_out.splitlines():
+                if "\t" in line:
+                    s_name, rssi_s = line.split("\t", 1)
+                    try:
+                        rssi = int(rssi_s.strip())
+                    except ValueError:
+                        rssi = -70
+                    if s_name not in seen_ssids or rssi > seen_ssids[s_name]:
+                        seen_ssids[s_name] = rssi
+            out["nearby_networks"] = [{"ssid": k, "rssi": v} for k, v in sorted(seen_ssids.items(), key=lambda x: -x[1])[:12]]
+        except Exception:
+            pass
+        return out
+
+    @app.post("/api/wifi/connect", dependencies=[Depends(auth)])
+    def wifi_connect(req: WifiConnectReq) -> Dict[str, object]:
+        """Connect the robot to a saved or new Wi-Fi network (runs wpa_connect.sh in the background so SSH doesn't hang)."""
+        import shlex
+        import subprocess
+
+        ssid = req.ssid.strip()
+        if not ssid:
+            raise HTTPException(400, "SSID is required")
+        rip = _find_robot_ssh_ip()
+        if not rip:
+            raise HTTPException(503, "Robot SSH is not reachable right now; make sure the robot is powered on")
+        q_ssid = shlex.quote(ssid)
+        q_pass = shlex.quote(req.password)
+        if req.password:
+            remote_cmd = (
+                f"nohup bash -c 'rm -f /unitree/module/network_manager/upper_bluetooth/wpa_connect/.wpa_connect.lock; "
+                f"/unitree/module/network_manager/upper_bluetooth/wpa_connect/wpa_connect.sh -i wlan0 -s {q_ssid} -p {q_pass} >/tmp/wifi_switch.log 2>&1; "
+                f"/unitree/sbin/mscli restart robot_state; /unitree/sbin/mscli restart webrtc_multicast_responder' >/dev/null 2>&1 &"
+            )
+        else:
+            # Switch to an already-saved wpa_*.conf matching this SSID
+            remote_cmd = (
+                f"nohup bash -c 'CONF=$(grep -lF {q_ssid} /unitree/etc/wifi/wpa/wpa_*.conf 2>/dev/null | head -1); "
+                f"if [ -n \"$CONF\" ]; then touch \"$CONF\"; rm -f /unitree/module/network_manager/upper_bluetooth/wpa_connect/.wpa_connect.lock; "
+                f"/unitree/module/network_manager/upper_bluetooth/wpa_connect/wpa_connect.sh -i wlan0 -r >/tmp/wifi_switch.log 2>&1; "
+                f"/unitree/sbin/mscli restart robot_state; /unitree/sbin/mscli restart webrtc_multicast_responder; fi' >/dev/null 2>&1 &"
+            )
+        try:
+            subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=3", f"root@{rip}", remote_cmd], check=True, timeout=6)
+        except Exception as e:
+            raise HTTPException(502, f"Failed to trigger Wi-Fi switch on robot: {e}")
+        return {"ok": True, "ssid": ssid, "note": f"Connecting robot to '{ssid}' (takes ~8–12 s)..."}
 
     @app.post("/api/rooted", dependencies=[Depends(auth)])
     def set_rooted(req: RootedReq) -> Dict[str, object]:

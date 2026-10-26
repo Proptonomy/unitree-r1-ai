@@ -1,14 +1,13 @@
-// Gestures (the robot's own list, from /api/state), taught motions (/api/taught), built-in routines
-// (/api/performances "allowed"), mode buttons (/api/state "allow_modes"), and — behind the Rooted toggle —
-// the unlocked R1 AIR capabilities: 22 firmware arm actions, custom 17-DOF YAML motion synthesis (Ro-Ro rowing,
-// boxing combo, Viking cheer), and direct 100 Hz arm pose control (/api/arms).
+// Gestures (the robot's own list, from /api/state), unified Motions (choreographed YAML presets + app-recorded
+// motions without duplication), 100 Hz Arm SDK, and Routines — organized in compact tabs so #actsPanel never
+// overflows over the Body/Map cards.
 import { useEffect, useRef, useState } from "react";
 import { getJson, post } from "../lib/api";
 import type { Json } from "../lib/api";
 import { bridgeStore } from "../lib/bridge";
 import { useStore } from "../lib/store";
 import { setRootedUi, uiStore } from "../lib/ui";
-import { Button, CardResizeHandles, useCardSizeStyle } from "../ui";
+import { Button, CardResizeHandles, SegmentedControl, useCardSizeStyle } from "../ui";
 
 const chip = "btn";
 const label = (n: string) => n.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
@@ -80,34 +79,82 @@ const ARM_POSE_PRESETS: { name: string; label: string; targets: Record<string, n
   },
 ];
 
-function TaughtMotions({ refreshKey }: { refreshKey: number }) {
-  const [list, setList] = useState<{ name: string; time?: number }[]>([]);
+function UnifiedMotions({ rooted, refreshKey, onCreated }: { rooted: boolean; refreshKey: number; onCreated: () => void }) {
+  const [taught, setTaught] = useState<{ name: string; time?: number }[]>([]);
+  const [presets, setPresets] = useState<{ name: string; label: string; duration: number }[]>([]);
+  const [showRawTimestamps, setShowRawTimestamps] = useState(false);
   const taughtPlaying = useStore(bridgeStore, (b) => b.state?.robot?.taught_playing);
+
   useEffect(() => {
     getJson("/api/taught").then((d) => {
       if (!d || !d.supported) return;
-      if (Array.isArray(d.custom) && d.custom.length) {
-        setList(d.custom);
-      } else if (Array.isArray(d.names)) {
-        setList(d.names.map((n: string) => ({ name: n })));
-      }
+      if (Array.isArray(d.custom) && d.custom.length) setTaught(d.custom);
+      else if (Array.isArray(d.names)) setTaught(d.names.map((n: string) => ({ name: n })));
     }).catch(() => {});
-  }, [refreshKey]);
-  if (!list.length) return null;
+    getJson("/api/rooted").then((d) => {
+      if (d && Array.isArray(d.yaml_presets)) setPresets(d.yaml_presets);
+    }).catch(() => {});
+  }, [refreshKey, rooted]);
+
+  const savedSet = new Set(taught.map((m) => m.name));
+  const presetMap = new Map(presets.map((p) => [p.name, p]));
+
+  // Deduplicated list:
+  // 1. Named recordings on robot that are NOT YAML presets and NOT unnamed timestamps (e.g. "Wanker")
+  const namedRecordings = taught.filter((m) => !presetMap.has(m.name) && !/^\d{4}-\d{2}-\d{2}_/.test(m.name));
+  // 2. Unnamed timestamp recordings ("2026-10-23_16:43:30", etc.) collapsed behind a toggle
+  const rawRecordings = taught.filter((m) => !presetMap.has(m.name) && /^\d{4}-\d{2}-\d{2}_/.test(m.name));
+  // 3. Choreographed YAML motions (shown once with their clean label; if rooted, even unsaved ones can be auto-created & played)
+  const visiblePresets = rooted ? presets : presets.filter((p) => savedSet.has(p.name));
+
+  const playMotion = async (name: string, isPreset: boolean) => {
+    if (isPreset && !savedSet.has(name) && rooted) {
+      await post("/api/taught/create", { name });
+      onCreated();
+    }
+    await post("/api/taught/play", { name });
+  };
+
+  if (!namedRecordings.length && !visiblePresets.length && !rawRecordings.length) return null;
+
   return (
     <div id="taughtMotions" className="mt-2 border-t border-white/10 pt-2">
       <div className="mb-1.5 flex items-center justify-between text-xs">
         <span>
-          <b>Recorded / Taught motions</b>{" "}
+          <b>Motions</b>{" "}
           <span className="text-default-500">
             {taughtPlaying
-              ? `· ▶ playing ${taughtPlaying.name} (${taughtPlaying.elapsed_s}s / ${taughtPlaying.duration_s}s)`
-              : "· click to play on 3D model (STOP ends)"}
+              ? `· ▶ ${taughtPlaying.name} (${taughtPlaying.elapsed_s}s / ${taughtPlaying.duration_s}s)`
+              : "· STOP ends"}
           </span>
         </span>
+        {rawRecordings.length > 0 && (
+          <button
+            type="button"
+            className="text-[11px] text-default-400 underline"
+            onClick={() => setShowRawTimestamps((v) => !v)}
+          >
+            {showRawTimestamps ? "Hide raw recordings" : `+${rawRecordings.length} raw recordings`}
+          </button>
+        )}
       </div>
       <div className="flex flex-wrap gap-1.5" id="taughtBtns">
-        {list.map((m) => {
+        {visiblePresets.map((p) => {
+          const active = taughtPlaying && taughtPlaying.name === p.name;
+          return (
+            <button
+              key={p.name}
+              type="button"
+              className={chip + (active ? " primary" : "")}
+              data-taught={p.name}
+              title={`${p.label} (${p.duration} s)`}
+              onClick={() => playMotion(p.name, true)}
+            >
+              {active ? "▶ " : "⚡ "}{p.label} · {p.duration}s
+            </button>
+          );
+        })}
+        {namedRecordings.map((m) => {
           const active = taughtPlaying && taughtPlaying.name === m.name;
           return (
             <button
@@ -115,10 +162,23 @@ function TaughtMotions({ refreshKey }: { refreshKey: number }) {
               type="button"
               className={chip + (active ? " primary" : "")}
               data-taught={m.name}
-              title={m.time ? `Play ${m.name} (${m.time} s)` : `Play ${m.name}`}
-              onClick={() => post("/api/taught/play", { name: m.name })}
+              onClick={() => playMotion(m.name, false)}
             >
               {active ? "▶ " : ""}{m.name}{m.time ? ` · ${m.time}s` : ""}
+            </button>
+          );
+        })}
+        {showRawTimestamps && rawRecordings.map((m) => {
+          const active = taughtPlaying && taughtPlaying.name === m.name;
+          return (
+            <button
+              key={m.name}
+              type="button"
+              className={chip + " !text-[11px] opacity-80" + (active ? " primary" : "")}
+              data-taught={m.name}
+              onClick={() => playMotion(m.name, false)}
+            >
+              {active ? "▶ " : ""}{m.name.replace(/^2026-/, "")}{m.time ? ` · ${m.time}s` : ""}
             </button>
           );
         })}
@@ -142,14 +202,14 @@ function Routines() {
   const note = playing ? `· playing ${playingLabel || playing}: STOP ends it` : still ? "· ready" : "· stand still first (Stand still, or L2 + UP on the remote)";
   return (
     <div id="routines" className="mt-2 border-t border-white/10 pt-2">
-      <div className="mb-2 text-xs"><b>Routines</b> <span id="routineNote" className="text-default-500">{note}</span></div>
-      <div className="flex flex-wrap gap-2" id="routineBtns">
+      <div className="mb-1.5 text-xs"><b>Routines</b> <span id="routineNote" className="text-default-500">{note}</span></div>
+      <div className="flex flex-wrap gap-1.5" id="routineBtns">
         {routines.routines.map((r: Json) => (
           <button key={r.name} type="button" className={chip} data-routine={r.name} disabled={!still} onClick={() => setPick(r)}>{r.label}</button>
         ))}
       </div>
       {s?.allow_modes && (
-        <div className="mt-2 flex flex-wrap gap-2" id="routineModes">
+        <div className="mt-1.5 flex flex-wrap gap-1.5" id="routineModes">
           <button type="button" className={chip} data-mode="stance" title="Stand still (Lock): routines start from here" onClick={() => post("/api/mode", { name: "stance" })}>Stand still</button>
           <button type="button" className={chip} data-mode="locomotion" title="Back to walking" onClick={() => post("/api/mode", { name: "locomotion" })}>Walk mode</button>
         </div>
@@ -163,7 +223,7 @@ function Routines() {
   );
 }
 
-function RootedCapabilities({ onCreated }: { onCreated: () => void }) {
+function ArmSdkPanel() {
   const [info, setInfo] = useState<Json>(null);
   const [showAllActions, setShowAllActions] = useState(false);
   const [lPitch, setLPitch] = useState(0.0);
@@ -174,11 +234,6 @@ function RootedCapabilities({ onCreated }: { onCreated: () => void }) {
     getJson("/api/rooted").then((d) => { if (d) setInfo(d); }).catch(() => {});
   }, []);
 
-  const presets: { name: string; label: string; duration: number }[] = info?.yaml_presets || [
-    { name: "ro_ro", label: "Ro, ro (Arm Rowing)", duration: 9.2 },
-    { name: "boxing_combo", label: "Boxing Combo", duration: 3.8 },
-    { name: "viking_cheer", label: "Viking Row & Cheer", duration: 6.2 },
-  ];
   const unitreeActions: { name: string; id: number }[] = info?.unitree_actions || [];
 
   const sendSymmetricPose = (lp: number, rp: number, el: number) => {
@@ -197,89 +252,63 @@ function RootedCapabilities({ onCreated }: { onCreated: () => void }) {
 
   return (
     <div id="rootedPanel" className="mt-2 border-t border-white/10 pt-2">
-      <div className="mb-1.5 text-xs">
-        <b>Custom YAML motions</b> <span className="text-default-500">· 17-DOF keyframes (/unitree/etc/r1_arm_example/)</span>
+      <div className="mb-1.5 flex items-center justify-between text-xs">
+        <span><b>100 Hz Arm SDK</b> <span className="text-default-500">· rt/arm_sdk (UDP 8891)</span></span>
+        <button
+          type="button"
+          className="text-[11px] font-semibold text-amber-300 underline"
+          onClick={() => post("/api/arms/release")}
+        >
+          Release arms now
+        </button>
       </div>
-      <div className="flex flex-wrap gap-1.5" id="yamlPresetBtns">
-        {presets.map((p) => (
+      <div className="flex flex-wrap gap-1.5" id="armPresetBtns">
+        {ARM_POSE_PRESETS.map((p) => (
           <button
             key={p.name}
             type="button"
             className={chip}
-            data-yaml-preset={p.name}
-            title={`Synthesize ${p.name}.yaml (${p.duration} s) and play`}
-            onClick={async () => {
-              const res = await post("/api/taught/create", { name: p.name });
-              if (res) {
-                onCreated();
-                await post("/api/taught/play", { name: p.name });
-              }
-            }}
+            data-arm-preset={p.name}
+            onClick={() => post("/api/arms", { targets: p.targets, hold_s: 3.0 })}
           >
-            ⚡ {p.label} ({p.duration}s)
+            {p.label}
           </button>
         ))}
       </div>
-
-      <div className="mt-2 border-t border-white/10 pt-2">
-        <div className="mb-1.5 flex items-center justify-between text-xs">
-          <span><b>100 Hz Arm SDK</b> <span className="text-default-500">· rt/arm_sdk direct poses (UDP 8891)</span></span>
-          <button
-            type="button"
-            className="text-[11px] font-semibold text-amber-300 underline"
-            onClick={() => post("/api/arms/release")}
-          >
-            Release arms now
-          </button>
-        </div>
-        <div className="flex flex-wrap gap-1.5" id="armPresetBtns">
-          {ARM_POSE_PRESETS.map((p) => (
-            <button
-              key={p.name}
-              type="button"
-              className={chip}
-              data-arm-preset={p.name}
-              onClick={() => post("/api/arms", { targets: p.targets, hold_s: 3.0 })}
-            >
-              {p.label}
-            </button>
-          ))}
-        </div>
-        <div className="mt-2 grid grid-cols-3 gap-2 text-[11px] text-default-400">
-          <label className="flex flex-col gap-0.5">
-            <span>L pitch ({lPitch.toFixed(1)})</span>
-            <input
-              type="range" min="-2.2" max="1.0" step="0.1" value={lPitch}
-              onChange={(e) => { const v = +e.target.value; setLPitch(v); sendSymmetricPose(v, rPitch, elbow); }}
-            />
-          </label>
-          <label className="flex flex-col gap-0.5">
-            <span>R pitch ({rPitch.toFixed(1)})</span>
-            <input
-              type="range" min="-2.2" max="1.0" step="0.1" value={rPitch}
-              onChange={(e) => { const v = +e.target.value; setRPitch(v); sendSymmetricPose(lPitch, v, elbow); }}
-            />
-          </label>
-          <label className="flex flex-col gap-0.5">
-            <span>Elbows ({elbow.toFixed(1)})</span>
-            <input
-              type="range" min="-0.4" max="1.6" step="0.1" value={elbow}
-              onChange={(e) => { const v = +e.target.value; setElbow(v); sendSymmetricPose(lPitch, rPitch, v); }}
-            />
-          </label>
-        </div>
+      <div className="mt-2 grid grid-cols-3 gap-2 text-[11px] text-default-400">
+        <label className="flex flex-col gap-0.5">
+          <span>L pitch ({lPitch.toFixed(1)})</span>
+          <input
+            type="range" min="-2.2" max="1.0" step="0.1" value={lPitch}
+            onChange={(e) => { const v = +e.target.value; setLPitch(v); sendSymmetricPose(v, rPitch, elbow); }}
+          />
+        </label>
+        <label className="flex flex-col gap-0.5">
+          <span>R pitch ({rPitch.toFixed(1)})</span>
+          <input
+            type="range" min="-2.2" max="1.0" step="0.1" value={rPitch}
+            onChange={(e) => { const v = +e.target.value; setRPitch(v); sendSymmetricPose(lPitch, v, elbow); }}
+          />
+        </label>
+        <label className="flex flex-col gap-0.5">
+          <span>Elbows ({elbow.toFixed(1)})</span>
+          <input
+            type="range" min="-0.4" max="1.6" step="0.1" value={elbow}
+            onChange={(e) => { const v = +e.target.value; setElbow(v); sendSymmetricPose(lPitch, rPitch, v); }}
+          />
+        </label>
       </div>
 
       {unitreeActions.length > 0 && (
         <div className="mt-2 border-t border-white/10 pt-2">
-          <div className="mb-1.5 flex items-center justify-between text-xs">
-            <span><b>22 Firmware Arm Actions</b> <span className="text-default-500">· actions_list.yaml</span></span>
+          <div className="mb-1 flex items-center justify-between text-xs">
+            <span><b>22 Firmware Arm Actions</b></span>
             <button type="button" className="text-[11px] underline text-default-400" onClick={() => setShowAllActions((v) => !v)}>
               {showAllActions ? "Hide" : `Show all (${unitreeActions.length})`}
             </button>
           </div>
           {showAllActions && (
-            <div className="flex max-h-[120px] flex-wrap gap-1.5 overflow-y-auto" id="unitreeActionBtns">
+            <div className="flex max-h-[100px] flex-wrap gap-1.5 overflow-y-auto" id="unitreeActionBtns">
               {unitreeActions.map((a) => (
                 <button
                   key={a.name}
@@ -302,18 +331,17 @@ function RootedCapabilities({ onCreated }: { onCreated: () => void }) {
 export function Acts() {
   const [names, setNames] = useState<string[] | null>(null);
   const [taughtRev, setTaughtRev] = useState(0);
+  const [tab, setTab] = useState<"main" | "arms">("main");
   const rooted = useStore(uiStore, (u) => u.rooted);
   const sshReady = useStore(bridgeStore, (b) => !!b.state?.robot?.ssh_ready);
 
   useEffect(() => {
-    // Sync UI rooted preference to backend on mount
     if (uiStore.get().rooted) {
       post("/api/rooted", { rooted: true }).catch(() => {});
     }
     return bridgeStore.subscribe(() => {
       const st = bridgeStore.get().state;
       if (st?.gestures) setNames((n) => n || st.gestures);
-      // Auto-enable Rooted in UI when the backend detects root SSH on the connected robot
       if (st?.robot?.ssh_ready && st?.rooted && !uiStore.get().rooted) {
         setRootedUi(true);
       }
@@ -323,6 +351,7 @@ export function Acts() {
   const toggleRooted = async () => {
     const next = !rooted;
     setRootedUi(next);
+    if (!next) setTab("main");
     await post("/api/rooted", { rooted: next });
   };
 
@@ -331,31 +360,46 @@ export function Acts() {
   return (
     <section style={sizeStyle} className={"card glass" + (sizeStyle?.height ? " resized-h" : "")} id="actsPanel" aria-label="Gestures">
       <CardResizeHandles id="actsPanel" />
-      <div className="mb-2 flex items-center justify-between text-xs">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 text-xs">
         <b>Gestures &amp; Actions</b>
-        <button
-          id="rootedToggle"
-          type="button"
-          aria-pressed={rooted}
-          title="Unlock Rooted R1 capabilities (100 Hz Arm SDK, custom YAML motion synthesis, all 22 firmware arm actions)"
-          onClick={toggleRooted}
-          className={
-            "rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition " +
-            (rooted
-              ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-300"
-              : "border-white/15 bg-white/5 text-default-400 hover:bg-white/10")
-          }
-        >
-          {rooted ? (sshReady ? "🔓 Rooted: ON (SSH)" : "🔓 Rooted: ON") : "🔒 Rooted: OFF"}
-        </button>
+        <div className="flex items-center gap-1.5">
+          {rooted && (
+            <SegmentedControl
+              label="Actions view"
+              value={tab}
+              onChange={(v) => setTab(v)}
+              options={[
+                { value: "main", label: "Motions" },
+                { value: "arms", label: "Arm SDK" },
+              ]}
+            />
+          )}
+          <button
+            id="rootedToggle"
+            type="button"
+            aria-pressed={rooted}
+            title="Unlock Rooted R1 capabilities (100 Hz Arm SDK, custom YAML motion synthesis, all 22 firmware arm actions)"
+            onClick={toggleRooted}
+            className={
+              "rounded-full border px-2 py-0.5 text-[11px] font-medium transition " +
+              (rooted
+                ? "border-emerald-400/50 bg-emerald-500/20 text-emerald-300"
+                : "border-white/15 bg-white/5 text-default-400 hover:bg-white/10")
+            }
+          >
+            {rooted ? (sshReady ? "🔓 Rooted (SSH)" : "🔓 Rooted") : "🔒 Rooted: OFF"}
+          </button>
+        </div>
       </div>
-      <div id="gestures" className="flex flex-wrap gap-2">
-        {(names || []).map((n) => <button key={n} type="button" className={chip} onClick={() => post("/api/gesture", { name: n })}>{label(n)}</button>)}
-        <button id="release" type="button" className={chip + " !text-default-500"} onClick={() => post("/api/arms/release")}>Release arms</button>
+      <div hidden={rooted && tab !== "main"}>
+        <div id="gestures" className="flex flex-wrap gap-1.5">
+          {(names || []).map((n) => <button key={n} type="button" className={chip} onClick={() => post("/api/gesture", { name: n })}>{label(n)}</button>)}
+          <button id="release" type="button" className={chip + " !text-default-500"} onClick={() => post("/api/arms/release")}>Release arms</button>
+        </div>
+        <UnifiedMotions rooted={rooted} refreshKey={taughtRev} onCreated={() => setTaughtRev((r) => r + 1)} />
+        <Routines />
       </div>
-      <TaughtMotions refreshKey={taughtRev} />
-      {rooted && <RootedCapabilities onCreated={() => setTaughtRev((r) => r + 1)} />}
-      <Routines />
+      {rooted && tab === "arms" && <ArmSdkPanel />}
     </section>
   );
 }

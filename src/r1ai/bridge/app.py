@@ -144,6 +144,7 @@ class PilotReq(BaseModel):
     mode: str = "walk"  # "walk" toward the goal, or "find": turn only until the goal is straight ahead
     stop_when: str = ""  # optional yes/no question Jev answers on every look; the run ends when it is true
     target_box: Optional[Dict[str, Any]] = None  # optional {x, y, w, h, label, bearing_deg, distance_m} of clicked object
+    map_target: Optional[Dict[str, Any]] = None  # server-resolved map object identity, never a movement command
 
 
 class LocateTargetReq(BaseModel):
@@ -919,6 +920,8 @@ done
             raise HTTPException(404, "no camera, so no pilot")
         if sequences.status()["running"]:
             raise HTTPException(409, "a sequence is running; stop it first")
+        if pilot.status()["running"]:
+            raise HTTPException(409, "the pilot is already running; stop it first")
         _finite(max_forward_m=body.max_forward_m)
         engine = body.engine or ("jev" if jev is not None and jev.available() else "gemini")
         if engine == "jev":
@@ -932,6 +935,22 @@ done
         try:
             if body.stop_when.strip() and engine != "jev":
                 raise ValueError("stop_when needs the Jev engine (fast yes/no answers)")
+            scan = body.scan
+            if body.map_target is not None:
+                from ..map_targets import target_hint
+
+                if body.target_box is not None:
+                    raise ValueError("select either a map object or a camera box")
+                initial = target_hint(body.map_target, backend, memory)
+                scan = "left" if initial["bearing_deg"] >= 0 else "right"
+                base_look = look or pilot_look
+
+                def map_look(goal, history, stop_when=""):
+                    current = target_hint(body.map_target, backend, memory)
+                    augmented = goal + "\n" + current["hint"]
+                    return base_look(augmented, history, stop_when=stop_when) if stop_when else base_look(augmented, history)
+
+                look = map_look
             # If the user clicked a specific bounding box, crop it as a visual reference for the AI model
             # and record its initial estimated waypoint on the memory map.
             tb = body.target_box
@@ -950,7 +969,7 @@ done
                             memory.add_landmark(str(tb.get("label") or body.goal)[:32], b_deg, d_m, "pilot-target", "walk-to target")
                         except Exception:
                             pass
-            pilot.start(body.goal, body.max_steps, body.max_forward_m, look=look, engine=engine, scan=body.scan,
+            pilot.start(body.goal, body.max_steps, body.max_forward_m, look=look, engine=engine, scan=scan,
                         mode=body.mode, stop_when=body.stop_when)
         except ValueError as e:
             raise HTTPException(400, str(e))

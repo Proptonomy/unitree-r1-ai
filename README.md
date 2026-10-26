@@ -248,6 +248,13 @@ uv run python scripts/autowalk.py --steps 12 --max-forward 2.0
 
 Every step's frame and decision is saved in `autowalk-runs/`. Run it only with the remote in hand and space around the robot.
 
+You can also select an object directly on the **Memory** or **Sim** map, then press **Walk to**.
+This works in the small map and the enlarged view (**M**); the object dropdown provides keyboard selection.
+Selecting alone never moves the robot. Walk to starts the existing AI pilot, which checks the camera
+before each bounded move and uses the selected object's current map bearing and distance as hints.
+STOP ends the run. Each run allows up to 5 m of forward travel; a longer route may need another run.
+Resetting memory or changing map views clears the selected target.
+
 ## 3D map
 
 ![The 3D map page on a recorded simulator walk: a rough point cloud from monocular depth, the path and the keyframe cameras](docs/img/map3d.jpg)

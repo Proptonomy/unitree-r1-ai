@@ -1,13 +1,13 @@
 // The AI view (advice only), the AI pilot (moves the robot) and sequences: their bridge calls and polls,
 // as in the earlier plain-HTML viewer. Nothing here starts on its own; each run starts from a button a person pressed.
-import { getJson, headers, post, q } from "./api";
+import { errorStore, getJson, headers, post, q } from "./api";
 import type { Json } from "./api";
 import { bridgeStore, serverNow } from "./bridge";
 import { stopAll } from "./drive";
 import { createStore } from "./store";
 
 // --- AI pilot
-export const pilotStore = createStore({ st: null as Json, pill: "" as string, maxStep: null as number | null });
+export const pilotStore = createStore({ st: null as Json, pill: "" as string, maxStep: null as number | null, starting: false });
 const eng = (st: Json) => (st.engine === "jev" ? "fast" : st.engine === "gemini" ? "thinking" : "");
 function pillText(st: Json) {
   if (!st || !st.running) return "";
@@ -53,9 +53,13 @@ export async function pilotPoll() {
 bridgeStore.subscribe(() => { const st = pilotStore.get().st; if (st && st.running) pilotStore.set({ pill: pillText(st) }); });
 
 export async function startPilot(body: Json): Promise<string | null> {
-  const d = await post("/api/pilot", body);
-  if (d && d.running) { pilotPoll(); return null; }
-  return d && d.detail ? String(d.detail) : null;
+  if (pilotStore.get().starting) return "The pilot is already starting.";
+  pilotStore.set({ starting: true });
+  try {
+    const d = await post("/api/pilot", body);
+    if (d && d.running) { pilotPoll(); return null; }
+    return d?.detail ? String(d.detail) : errorStore.get().text || "Could not start the pilot.";
+  } finally { pilotStore.set({ starting: false }); }
 }
 export function stopPilot() { stopAll(); setTimeout(pilotPoll, 300); }
 export function initPilot() {

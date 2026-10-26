@@ -1,5 +1,7 @@
 # Notes for coding agents
 
+- For PR creation, readiness, or screenshot repairs, use [the Unitree PR skill](.claude/skills/unitree-pr/SKILL.md).
+  Upload review screenshots as GitHub attachments; private-repository raw image URLs do not work reliably in PRs.
 - Python package in `src/r1ai`. Tests: `uv run pytest` (simulator and stubbed robot libraries; no robot needed).
 - Python 3.11+ (`requires-python` in pyproject.toml; CI runs 3.11 and 3.12 on the exact versions in `uv.lock`).
   Everything runs on the laptop; nothing is installed on the robot. After changing dependencies: `uv lock` and commit `uv.lock`.

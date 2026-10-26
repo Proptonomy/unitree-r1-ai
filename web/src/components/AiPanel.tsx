@@ -154,11 +154,16 @@ function Pilot() {
       } catch { /* ignore */ }
       delete goalRef.current!.dataset.targetBox;
     }
+    const rawMap = goalRef.current?.dataset.mapTarget;
+    if (rawMap) {
+      try { body.map_target = JSON.parse(rawMap); body.mode = "walk"; body.max_forward_m = 5; body.max_steps = 40; }
+      catch { setNote({ text: "Select the map object again.", bad: true }); return; }
+      delete goalRef.current!.dataset.mapTarget;
+    }
     const err = await startPilot(body);
     if (err) setNote({ text: err, bad: true });
   };
   const onEnter = (e: React.KeyboardEvent) => {
-    if (e.key !== "Enter" && goalRef.current) delete goalRef.current.dataset.targetBox;
     if (e.key === "Enter") document.getElementById("pilotGo")?.click();
   };
   const hint = mode === "find" ? FIND_HINT : maxStep ? WALK_HINT.replace("a small step", "a step of at most " + maxStep + " m") : WALK_HINT;
@@ -181,7 +186,8 @@ function Pilot() {
       </div>
       <div className="mt-2 flex gap-2">
         <input ref={goalRef} id="pilotGoal" className="field flex-1" type="text" maxLength={200} aria-label="Pilot goal" enterKeyHint="go"
-          placeholder={mode === "find" ? "Find… e.g. a person" : "Walk to… e.g. the glass door"} onKeyDown={onEnter} />
+          placeholder={mode === "find" ? "Find… e.g. a person" : "Walk to… e.g. the glass door"} onKeyDown={onEnter}
+          onInput={() => { if (goalRef.current) { delete goalRef.current.dataset.targetBox; delete goalRef.current.dataset.mapTarget; } }} />
         <Button id="pilotGo" variant="primary" onClick={go}>Go</Button>
         <Button id="pilotStop" onClick={() => { setNote(null); stopPilot(); }}>Stop</Button>
       </div>

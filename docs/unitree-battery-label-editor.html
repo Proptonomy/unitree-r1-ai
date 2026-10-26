@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<title>Unitree OEM Battery Stickers (A101-BT01 90.72Wh + R1 Travel Pack BT2-71 96.05Wh) — A4 1:1 Scale</title>
+<style>
+  @page {
+    size: 210mm 297mm;
+    margin: 0mm;
+  }
+  * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+  body {
+    margin: 0;
+    font-family: Arial, "Helvetica Neue", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    background: #18181b;
+    color: #f4f4f5;
+  }
+  .toolbar {
+    max-width: 210mm;
+    margin: 12px auto;
+    padding: 14px 18px;
+    background: #27272a;
+    border: 1px solid #3f3f46;
+    border-radius: 10px;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.4);
+  }
+  .toolbar h1 { margin: 0 0 4px; font-size: 15px; font-weight: 700; }
+  .toolbar p { margin: 0 0 10px; font-size: 12px; color: #a1a1aa; }
+  .btn {
+    background: #2563eb; color: #fff; border: 1px solid #3b82f6;
+    padding: 7px 14px; border-radius: 6px; font-size: 12px; font-weight: 700; cursor: pointer;
+  }
+  .btn:hover { background: #1d4ed8; }
+  .controls-split {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 14px;
+    margin-top: 8px;
+  }
+  .col-box {
+    background: #1f1f23;
+    border: 1px solid #3f3f46;
+    border-radius: 8px;
+    padding: 10px 12px;
+  }
+  .col-box h2 { margin: 0 0 8px; font-size: 12.5px; color: #60a5fa; }
+  .controls-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6px 10px;
+    font-size: 11px;
+  }
+  .controls-grid label { display: flex; flex-direction: column; gap: 2px; color: #d4d4d8; }
+  .controls-grid input {
+    background: #18181b; color: #fff; border: 1px solid #52525b;
+    border-radius: 4px; padding: 4px 6px; font-size: 11.5px;
+  }
+
+  /* A4 Sheet */
+  .sheet {
+    width: 210mm;
+    min-height: 297mm;
+    margin: 0 auto 24px;
+    padding: 8mm 12mm;
+    background: #ffffff;
+    color: #000000;
+    box-shadow: 0 12px 40px rgba(0,0,0,0.5);
+  }
+  .sheet-header {
+    font-size: 8pt;
+    color: #444;
+    border-bottom: 1px dashed #bbb;
+    padding-bottom: 2mm;
+    margin-bottom: 4mm;
+    display: flex;
+    justify-content: space-between;
+  }
+  .labels-grid {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 6mm 12mm;
+    justify-items: center;
+    align-items: start;
+  }
+  .label-wrap {
+    position: relative;
+    padding: 1.5mm;
+    border: 0.2mm dashed #aaa;
+  }
+  .size-caption {
+    font-size: 6pt;
+    color: #555;
+    margin-bottom: 1mm;
+    font-family: monospace;
+    text-align: center;
+  }
+
+  /* Exact Factory Sticker Typography & Proportions (matched to 60x65mm physical measurement) */
+  .oem-sticker {
+    width: var(--w, 60mm);
+    height: var(--h, 65mm);
+    background: #22262a;
+    color: #e6e8ec;
+    border-radius: 3.2mm;
+    padding: 3.0mm 3.1mm 2.6mm;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    overflow: hidden;
+    position: relative;
+  }
+  .st-model {
+    font-size: 9.6pt;
+    font-weight: 700;
+    letter-spacing: 0.015em;
+    color: #ffffff;
+    line-height: 1.05;
+  }
+  .st-cn-title {
+    font-size: 5.3pt;
+    font-weight: 600;
+    margin-top: 0.3mm;
+    line-height: 1.18;
+    color: #eceef2;
+  }
+  .st-en-title {
+    font-size: 5.9pt;
+    font-weight: 700;
+    color: #ffffff;
+    line-height: 1.18;
+    margin-bottom: 0.2mm;
+  }
+  .st-specs {
+    font-size: 4.35pt;
+    line-height: 1.35;
+    color: #e2e4e8;
+  }
+  .st-row {
+    display: flex;
+    justify-content: space-between;
+    gap: 1.0mm;
+    white-space: nowrap;
+  }
+  .st-warn-hdr {
+    font-size: 4.9pt;
+    font-weight: 700;
+    margin: 0.25mm 0 0.15mm;
+    display: flex;
+    align-items: center;
+    gap: 1.2mm;
+    color: #ffffff;
+  }
+  .st-warn-lines {
+    font-size: 3.68pt;
+    line-height: 1.28;
+    color: #dcdfe4;
+  }
+  .st-addr {
+    font-size: 3.52pt;
+    line-height: 1.26;
+    margin-top: 0.2mm;
+    color: #dcdfe4;
+  }
+  .st-logos {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 3.0mm;
+    margin-top: 0.35mm;
+    padding-top: 0.1mm;
+  }
+
+  @media print {
+    html, body { width: 210mm; height: 297mm; margin: 0; padding: 0; background: #fff; }
+    .toolbar, .sheet-header, .size-caption { display: none !important; }
+    .sheet { box-shadow: none; margin: 0; padding: 12mm 18mm; width: 210mm; min-height: 297mm; }
+  }
+</style>
+</head>
+<body>
+
+<div class="toolbar">
+  <div style="display:flex;justify-content:space-between;align-items:center;">
+    <div>
+      <h1>Unitree Factory Battery Stickers (&lt;100 Wh) — A4 1:1 Print Sheet</h1>
+      <p>Both columns now use the <b>exact dense bilingual R1 factory layout</b> from your macro photo. Left = <b>Official A101-BT01 (90.72Wh)</b> · Right = <b>R1 Travel Pack (BT2-71 · 96.05Wh)</b>.</p>
+    </div>
+    <button class="btn" onclick="window.print()">🖨️ Print / Save PDF (100% Scale)</button>
+  </div>
+
+  <div class="controls-split">
+    <div class="col-box">
+      <h2>Left Column: Official A101-BT01 (90.72 Wh · 21.6V)</h2>
+      <div class="controls-grid">
+        <label>Model Header
+          <input id="lModel" value="A101-BT01" oninput="syncAll()" />
+        </label>
+        <label>Subtitle (English)
+          <input id="lSubEn" value="Rechargeable Lithium-ion Battery" oninput="syncAll()" />
+        </label>
+        <label>Rated Capacity &amp; Wh
+          <input id="lCap" value="4200mAh, 90.72Wh" oninput="syncAll()" />
+        </label>
+        <label>Rated Voltage (标称电压)
+          <input id="lVolt" value="DC21.6V" oninput="syncAll()" />
+        </label>
+        <label>Limited Charge Voltage
+          <input id="lCharge" value="DC25.2V" oninput="syncAll()" />
+        </label>
+        <label>IEC Designation
+          <input id="lDesig" value="6INR19/66-2" oninput="syncAll()" />
+        </label>
+      </div>
+    </div>
+
+    <div class="col-box">
+      <h2>Right Column: R1 Travel Pack (BT2-71 · 96.05 Wh · 33.12V)</h2>
+      <div class="controls-grid">
+        <label>Model Header
+          <input id="rModel" value="BT2-71 (R1 Travel Pack)" oninput="syncAll()" />
+        </label>
+        <label>Subtitle (English)
+          <input id="rSubEn" value="Rechargeable Lithium-ion Battery" oninput="syncAll()" />
+        </label>
+        <label>Rated Capacity &amp; Wh
+          <input id="rCap" value="2900mAh, 96.05Wh" oninput="syncAll()" />
+        </label>
+        <label>Rated Voltage (标称电压)
+          <input id="rVolt" value="DC33.12V" oninput="syncAll()" />
+        </label>
+        <label>Limited Charge Voltage
+          <input id="rCharge" value="DC37.8V" oninput="syncAll()" />
+        </label>
+        <label>IEC Designation
+          <input id="rDesig" value="9INR19/66-1" oninput="syncAll()" />
+        </label>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="sheet">
+  <div class="sheet-header">
+    <span>Unitree Factory Battery Stickers (&lt;100 Wh Cabin Compliant) — Print at <b>100% / Actual Size</b> on Self-Adhesive A4</span>
+    <span>Left: <b>A101-BT01 (4200mAh, 90.72Wh)</b> · Right: <b>BT2-71 R1 Travel Pack (2900mAh, 96.05Wh)</b> · Exact <b>60×65 mm</b> (6,0 × 6,5 cm)</span>
+  </div>
+
+  <div class="labels-grid" id="labelsGrid"></div>
+</div>
+
+<script>
+const ROWS = [
+  { w: "60mm", h: "65mm", desc: "60 × 65 mm (6,0 × 6,5 cm — Exact Measured Original)" },
+  { w: "59mm", h: "64.5mm", desc: "59 × 64,5 mm (1 mm Narrower)" },
+  { w: "58mm", h: "64mm", desc: "58 × 64 mm (2 mm Narrower)" },
+];
+
+function factoryLogosSvg() {
+  return `
+    <!-- CE -->
+    <svg width="24" height="17" viewBox="0 0 36 26" fill="none" stroke="currentColor" stroke-width="2.9">
+      <path d="M15 4.5A8.5 8.5 0 1 0 15 21.5" stroke-linecap="butt"/>
+      <path d="M33 4.5A8.5 8.5 0 1 0 33 21.5" stroke-linecap="butt"/>
+      <line x1="21.5" y1="13" x2="30" y2="13"/>
+    </svg>
+    <!-- PSE circle -->
+    <svg width="19" height="19" viewBox="0 0 28 28" fill="none" stroke="currentColor" stroke-width="1.8">
+      <circle cx="14" cy="14" r="12"/>
+      <text x="14" y="12.5" text-anchor="middle" fill="currentColor" stroke="none" font-size="8.2" font-weight="800" font-family="Arial">PS</text>
+      <text x="14" y="21.5" text-anchor="middle" fill="currentColor" stroke="none" font-size="8.2" font-weight="800" font-family="Arial">E</text>
+    </svg>
+    <!-- RoHS COMPLIANT box -->
+    <svg width="44" height="18" viewBox="0 0 68 26" fill="none" stroke="currentColor" stroke-width="1.8">
+      <rect x="1" y="1" width="66" height="24" rx="2"/>
+      <text x="34" y="15.5" text-anchor="middle" fill="currentColor" stroke="none" font-size="13.5" font-weight="800" font-family="Arial">RoHS</text>
+      <text x="34" y="22.5" text-anchor="middle" fill="currentColor" stroke="none" font-size="5.2" font-weight="700" letter-spacing="0.5" font-family="Arial">COMPLIANT</text>
+    </svg>
+    <!-- Li-ion recycle box -->
+    <svg width="20" height="22" viewBox="0 0 30 34" fill="none" stroke="currentColor" stroke-width="1.6">
+      <rect x="3" y="1" width="24" height="23" rx="2.5"/>
+      <path d="M15 5L19 11H11L15 5Z"/>
+      <path d="M8 19L12 13L15 19H8Z"/>
+      <path d="M22 19L18 13L15 19H22Z"/>
+      <text x="15" y="32" text-anchor="middle" fill="currentColor" stroke="none" font-size="7.2" font-weight="800" font-family="Arial">Li-ion</text>
+    </svg>
+    <!-- Crossed-out wheeled bin -->
+    <svg width="20" height="21" viewBox="0 0 30 32" fill="none" stroke="currentColor" stroke-width="1.8">
+      <path d="M8 8H22L20.5 25H9.5L8 8Z"/>
+      <line x1="6" y1="8" x2="24" y2="8"/>
+      <rect x="12" y="5" width="6" height="3"/>
+      <circle cx="19" cy="25.5" r="2" fill="currentColor"/>
+      <line x1="3" y1="3" x2="27" y2="27"/>
+      <line x1="27" y1="3" x2="3" y2="27"/>
+      <line x1="7" y1="29.5" x2="23" y2="29.5" stroke-width="2.4"/>
+    </svg>
+  `;
+}
+
+function buildStickerCard(sz, prefix) {
+  return `
+    <div class="oem-sticker" style="--w:${sz.w};--h:${sz.h}" contenteditable="true" spellcheck="false">
+      <div>
+        <div class="st-model f-${prefix}-model"></div>
+        <div class="st-cn-title">可充电锂离子电池</div>
+        <div class="st-en-title f-${prefix}-suben"></div>
+      </div>
+
+      <div class="st-specs">
+        <div>Limited Charge Voltage/充电限制电压: <span class="f-${prefix}-charge"></span></div>
+        <div>Rated Capacity/额定容量: <span class="f-${prefix}-cap"></span></div>
+        <div class="st-row">
+          <span>Rated Voltage/标称电压: <span class="f-${prefix}-volt"></span></span>
+          <span>Designation: <span class="f-${prefix}-desig"></span></span>
+        </div>
+        <div class="st-row">
+          <span>Date/日期: 2026/04</span>
+          <span>A/S: 400-626-6518</span>
+          <span>Made in China/中国制造</span>
+        </div>
+      </div>
+
+      <div>
+        <div class="st-warn-hdr">
+          <svg width="9.5" height="8.5" viewBox="0 0 16 14" fill="none" stroke="currentColor" stroke-width="1.8">
+            <path d="M8 1L15 13H1L8 1Z"/>
+            <line x1="8" y1="5" x2="8" y2="9"/>
+            <circle cx="8" cy="11" r="0.6" fill="currentColor"/>
+          </svg>
+          <span>WARNING 警告</span>
+        </div>
+        <div class="st-warn-lines">
+          Only use Unitree approved charging devices ! 必须使用 Unitree 专用充电设备！<br/>
+          Never disassemble,puncture,shock,crash,short-circuit or put the battery into<br/>
+          a fire ! 严禁拆解、刺穿、撞击、碾压、短路及燃烧电池！<br/>
+          Do not use in high-temperature environments ! 请勿置于高温环境中使用！<br/>
+          Do not use water-damaged batteries ! 电池浸水后禁止使用！<br/>
+          Handle the battery with care.Make sure the battery is powered off before<br/>
+          inserting or removing it !<br/>
+          插拔电池前务必关闭电池，轻拿轻放，否则将影响连接器寿命！
+        </div>
+      </div>
+
+      <div class="st-addr">
+        Address/地址: 506 Room, Building 1, 88 Dongliu Rd, XiXing Street,Binjiang District,<br/>
+        Hangzhou,ZheJiang,China &nbsp;&nbsp; 浙江省杭州市滨江区西兴街道东流路88号1幢506室<br/>
+        YuShu Technology Co., Ltd. &nbsp;&nbsp; 宇树科技股份有限公司
+      </div>
+
+      <div class="st-logos">
+        ${factoryLogosSvg()}
+      </div>
+    </div>
+  `;
+}
+
+function buildGrid() {
+  const grid = document.getElementById("labelsGrid");
+  grid.innerHTML = "";
+  ROWS.forEach((sz) => {
+    const leftWrap = document.createElement("div");
+    leftWrap.className = "label-wrap";
+    leftWrap.innerHTML = `
+      <div class="size-caption">Official A101-BT01 (90.72Wh) · ${sz.desc}</div>
+      ${buildStickerCard(sz, "l")}
+    `;
+    grid.appendChild(leftWrap);
+
+    const rightWrap = document.createElement("div");
+    rightWrap.className = "label-wrap";
+    rightWrap.innerHTML = `
+      <div class="size-caption">R1 Travel Pack (BT2-71 · 96.05Wh) · ${sz.desc}</div>
+      ${buildStickerCard(sz, "r")}
+    `;
+    grid.appendChild(rightWrap);
+  });
+  syncAll();
+}
+
+function syncAll() {
+  const map = {
+    ".f-l-model": document.getElementById("lModel").value,
+    ".f-l-suben": document.getElementById("lSubEn").value,
+    ".f-l-cap": document.getElementById("lCap").value,
+    ".f-l-volt": document.getElementById("lVolt").value,
+    ".f-l-charge": document.getElementById("lCharge").value,
+    ".f-l-desig": document.getElementById("lDesig").value,
+    ".f-r-model": document.getElementById("rModel").value,
+    ".f-r-suben": document.getElementById("rSubEn").value,
+    ".f-r-cap": document.getElementById("rCap").value,
+    ".f-r-volt": document.getElementById("rVolt").value,
+    ".f-r-charge": document.getElementById("rCharge").value,
+    ".f-r-desig": document.getElementById("rDesig").value,
+  };
+  for (const [sel, val] of Object.entries(map)) {
+    document.querySelectorAll(sel).forEach((el) => { el.textContent = val; });
+  }
+}
+
+buildGrid();
+</script>
+</body>
+</html>

@@ -41,7 +41,7 @@ The R1 is divided into an upper body and a lower body:
 | **Dimensions (Standing)** | `1230 × 357 × 190 mm` | `1230 × 357 × 190 mm` | `1230 × 357 × 190 mm` |
 | **Dimensions (Folded)** | `690 × 450 × 300 mm` | `690 × 450 × 300 mm` | `690 × 450 × 300 mm` |
 | **Weight (Official Spec)** | Approx. `27 kg` | Approx. `29 kg` | Approx. `29 kg` |
-| **Measured Weight (Ours)** | **`26.45 kg` without battery** (`26.68 kg` in `R1_AIR.urdf`); single arm **`3.00 kg`** (has an inline cable connector inside the shoulder/upper-arm shell under the black tape — front chest cover `0.32 kg` does not need to be removed); battery `BT2-72` `~1.6 kg`; charger `0.84 kg`; EPP case `7.00 kg` + `0.38 kg` inner foam (`7.38 kg`). Packed robot + case with 1 arm removed = **`30.83 kg`** (`< 32.0 kg` airline limit) | — | — |
+| **Measured Weight (Ours)** | **`26.45 kg` without battery** (`26.68 kg` in `R1_AIR.urdf`); single arm **`3.00 kg`** (has a cable connector mounted directly on the shoulder/arm part itself, not the body side — front chest cover `0.32 kg` does not need to be removed); battery `BT2-72` `~1.6 kg`; charger `0.84 kg`; EPP case `7.00 kg` + `0.38 kg` inner foam (`7.38 kg`). Packed robot + case with 1 arm removed = **`30.83 kg`**, both arms removed = **`27.83 kg`** (`< 32.0 kg` airline limit) | — | — |
 | **Total DOF** | `20` | `26` | `26` |
 | **Single Leg DOF** | `6` | `6` | `6` |
 | **Waist DOF** | `0` | `2` | `2` |

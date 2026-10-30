@@ -195,6 +195,32 @@ function AiBusy() {
   return <span id="aiBusy" className={"pill busy" + (t >= 5 ? " warn" : "")} title={title}><span className="txt">{text}</span><i className="shim" /></span>;
 }
 
+// The simulator's map: pick another scene file (simworld/scenes). Switching loads a fresh sim there (battery full,
+// robot at the scene's start) and clears the robot's memory, since a map of the old scene means nothing in the new one.
+function SceneSelect() {
+  const [scenes, setScenes] = useState<{ name: string; title: string }[]>([]);
+  const [current, setCurrent] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    getJson("/api/sim/scenes").then((r) => { if (r) { setScenes(r.scenes || []); setCurrent(r.current); } }).catch(() => {});
+  }, []);
+  if (!scenes.length) return null;
+  const change = async (name: string) => {
+    setBusy(true);
+    try {
+      const r = await post("/api/sim/scene", { name });
+      if (r?.switched) { setCurrent(name); refreshWorld(); }
+    } finally { setBusy(false); }
+  };
+  return (
+    <select id="simScene" className="pill" value={current ?? ""} disabled={busy} title="Simulator map: switching resets the robot's memory"
+      aria-label="Simulator map" onChange={(e) => change(e.target.value)}>
+      {current == null ? <option value="">map…</option> : null}
+      {scenes.map((x) => <option key={x.name} value={x.name}>{x.title}</option>)}
+    </select>
+  );
+}
+
 const Chips = memo(function Chips() {
   const s = useStore(bridgeStore, (b) => b.state);
   const ms = useStore(bridgeStore, (b) => b.ms);
@@ -232,6 +258,7 @@ const Chips = memo(function Chips() {
       >
         {switching ? "switching…" : isSim ? "⇄ Switch to Robot" : "⇄ Switch to Sim"}
       </button>
+      {isSim ? <SceneSelect /> : null}
       <Chip id="conn" text={lost ? "bridge not responding" : s.fallen ? "TIPPED" : r.connected ? "connected" : "no state"}
         cls={lost || s.fallen || !r.connected ? "bad" : "ok"} />
       <Battery id="battery" />

@@ -112,9 +112,17 @@
 
     <div class="sec">
       <h2>Live rough 3D (laptop)</h2>
-      <div class="row"><button id="b-live">Start</button><span class="note" id="s-live"></span></div>
-      <p class="note">Depth Anything V2 Small on each keyframe, scale from the floor (camera 1.05 m up), placed with the
-        dead-reckoned pose. Rough: scale and position can be off by 10-30 %, glass shows up as holes or ghosts.</p>
+      <div class="row">
+        <select id="live-model" aria-label="Depth model">
+          <option value="relative">DA2 Relative Small (floor-anchored)</option>
+          <option value="moge">MoGe-2 ViT-S (600 tok, 110° FOV)</option>
+          <option value="metric">DA2 Metric Indoor Small</option>
+        </select>
+        <button id="b-live">Start</button>
+      </div>
+      <div class="row"><span class="note" id="s-live"></span></div>
+      <p class="note">Single-camera depth on each keyframe, scale from the floor (camera 1.05 m up), placed with the
+        dead-reckoned pose.</p>
     </div>
 
     <div class="sec">
@@ -482,7 +490,8 @@ $("toggle").addEventListener("click", () => {
 $("b-live").addEventListener("click", async () => {
   if (!S) return;
   try {
-    await api("/api/recon/live", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: S.name, on: !S.live_active }) });
+    const model = $("live-model") ? $("live-model").value : "metric";
+    await api("/api/recon/live", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: S.name, on: !S.live_active, model }) });
     await loadSession(S.name, false);
   } catch (e) { $("s-live").className = "note err"; $("s-live").textContent = e.message; liveErrorUntil = Date.now() + 8000; }
 });

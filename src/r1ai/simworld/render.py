@@ -434,6 +434,11 @@ class Renderer:
             return _wood_stone(u, z, 0.95, foot)
         if name == "stone_wall":
             return _sample_wrap(tx.stone(), u, z, tx.STONE_M, foot)
+        if name == "painted":  # painted indoor drywall with an 8 cm skirting board at the floor (scanned office scenes)
+            out = np.empty((len(u), 3), np.float32)
+            out[:] = (0.91, 0.89, 0.85)
+            out[z < 0.08] = (0.76, 0.74, 0.70)
+            return out
         if name == "stone_clad":
             out = _sample_wrap(tx.stone_clad(), u, z, tx.STONE_CLAD_M, foot)
             low = z < 0.3

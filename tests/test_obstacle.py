@@ -8,19 +8,23 @@ from r1ai.backends.sim import SimRobot
 from r1ai.bridge.app import create_app
 from r1ai.camera import SimCamera
 from r1ai.obstacle import (
+    MAX_SCAN_M,
     N_BINS,
-     MAX_SCAN_M,
+    DenseVoxelGrid,
+    MogeHost,
     ObstacleScanner,
     OccupancyGrid,
     PolarScan,
     azimuth_centers,
     build_polar_scan,
+    head_depth,
     inflate_ranges,
+    locate_box_3d,
     plan_avoidance,
     robust_floor_scale,
 )
-from r1ai.pilot import decide
-from r1ai.recon.geometry import floor_depth, make_pinhole
+from r1ai.pilot import PilotRunner, decide, parse_compound_goal
+from r1ai.recon.geometry import camera_to_map, floor_depth, make_pinhole
 from r1ai.safety import Limits
 
 
@@ -187,3 +191,84 @@ def test_bridge_obstacle_endpoint_updates_occupancy_grid():
         assert mem["obstacle_scan"] is not None and len(mem["obstacles"]) > 0
     finally:
         sr.close()
+
+
+def test_moge_head_depth_and_dense_voxel_grid_and_locate_box_3d():
+    pin = make_pinhole(518, 336, 110.0)
+    # 1. Synthetic MoGe head output: z_aff = 1.5, x = a * z, y = b * z with shift s = 0.5 and scale = 1.0 -> true depth = 2.0 m
+    h_net, w_net = 70, 105
+    fx, fy = pin.f * w_net / 518, pin.f * h_net / 336
+    v, u = np.mgrid[0:h_net, 0:w_net]
+    a = ((u + 0.5) - w_net / 2.0) / fx
+    b = ((v + 0.5) - h_net / 2.0) / fy
+    z_aff = np.full((h_net, w_net), 1.5, dtype=np.float32)
+    z_true = z_aff + 0.5
+    head = np.stack([a * (z_true / z_aff), b * (z_true / z_aff), np.log(z_aff)], axis=0)
+    d_rec = head_depth(head, np.array([1.0], dtype=np.float32), pin.f, 518, 336)
+    assert np.allclose(d_rec, 2.0, atol=1e-3)
+
+    # 2. DenseVoxelGrid integrates a floor + obstacle at 1.8 m ahead and projects to 2D costmap
+    fd = floor_depth(pin)
+    depth = np.where(np.isfinite(fd) & (fd < 4.5), fd, 4.5).astype(np.float32)
+    # Add an obstacle box in the middle of the image at 1.6 m depth
+    depth[110:210, 220:290] = 1.60
+    valid = np.ones_like(depth, dtype=bool)
+    vg = DenseVoxelGrid(vox_m=0.10)
+    n_rays = vg.integrate_depth(depth, valid, pin, camera_to_map(0.0, 0.0, 0.0), stride=3)
+    assert n_rays > 500
+    cells = vg.costmap_2d()
+    assert any(1.2 <= c["x"] <= 2.0 and abs(c["y"]) <= 0.6 for c in cells)
+
+    # 3. locate_box_3d recovers 3D distance, bearing and height from depth map
+    rgb_dummy = np.zeros((336, 518, 3), dtype=np.uint8)
+    loc = locate_box_3d({"x": 0.44, "y": 0.35, "w": 0.12, "h": 0.25}, rgb_dummy, depth_map=depth)
+    assert 1.35 <= loc["distance_m"] <= 1.75
+    assert abs(loc["bearing_deg"]) <= 6.0
+
+
+def test_framdrift_3etg_lidar_scene_loads_and_renders():
+    from r1ai.backends.sim_r1air import R1AirSim
+    from r1ai.simworld import scene as sc
+
+    loaded = sc.load("framdrift_3etg")
+    assert len(loaded.walls) >= 50 and len(loaded.solids) >= 300
+    r1 = R1AirSim(scene=loaded, seed=1, start_thread=False)
+    frame = r1.render()
+    assert frame.shape == (720, 1280, 3) and frame.mean() > 20.0
+
+
+def test_compound_goal_walk_then_find_and_take_photo():
+    w_goal, f_goal, photo = parse_compound_goal("go to the thing in the corner and take a photo of the coffee machine")
+    assert w_goal == "the thing in the corner"
+    assert f_goal == "the coffee machine"
+    assert photo is True
+
+    sr = SimRobot(start_thread=False)
+    try:
+        from test_pilot import ScriptedAnalyzer, look, seen, wait_done
+
+        looks = [
+            look("forward", path_ahead_clear_m=2.0),
+            look("done", goal_reached=True),  # reaches 'the thing in the corner' -> switches to find 'the coffee machine'
+            dict(seen("left", 25.0), action="turn_left"),
+            dict(seen("ahead", 0.0), action="forward"),  # faces 'the coffee machine' -> snaps photo!
+        ]
+        an = ScriptedAnalyzer(looks)
+        app = create_app(sr, SimCamera(sr, 320, 200), Limits(), analyzer=an, start_threads=False, pilot_settle_s=0.0)
+        client = TestClient(app)
+        resp = client.post("/api/pilot", json={"goal": "go to the thing in the corner and take a photo of the coffee machine", "engine": "gemini"})
+        assert resp.status_code == 200
+        st = wait_done(client, timeout=8)
+        assert "found: facing it; photo saved" == st["result"]
+        assert st["photo"] is not None and st["photo"]["target"] == "the coffee machine"
+        assert [c[0] for c in an.calls] == [
+            "the thing in the corner",
+            "the thing in the corner",
+            "the coffee machine",
+            "the coffee machine",
+        ]
+        ph_resp = client.get("/api/pilot/photo.jpg")
+        assert ph_resp.status_code == 200 and ph_resp.headers["content-type"] == "image/jpeg" and len(ph_resp.content) > 500
+    finally:
+        sr.close()
+

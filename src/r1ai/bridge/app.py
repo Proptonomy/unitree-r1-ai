@@ -116,6 +116,10 @@ class BackendSwitchReq(BaseModel):
     robot_ip: str = ""
 
 
+class SceneReq(BaseModel):
+    name: str  # a scene file in simworld/scenes, without .json
+
+
 class WifiConnectReq(BaseModel):
     ssid: str
     password: str = ""
@@ -661,6 +665,28 @@ done
             arms.release()
         return {"rooted": on}
 
+    def swap_backend(new_be: Backend, new_cam: Optional[Camera]) -> None:
+        """Put a new backend and camera in place under the command lock, then close the old ones."""
+        nonlocal backend, camera
+        old_be, old_cam = backend, camera
+        with cmd_lock:
+            backend, camera = new_be, new_cam
+            app.state.backend, app.state.camera = new_be, new_cam
+            arms.backend = new_be
+            memory.backend = new_be
+            memory.camera = new_cam
+            if analyzer is not None and hasattr(analyzer, "camera"):
+                analyzer.camera = new_cam
+            if jev is not None and hasattr(jev, "camera"):
+                jev.camera = new_cam
+        try:
+            old_be.stop()
+            if old_cam is not None:
+                old_cam.close()
+            old_be.close()
+        except Exception:
+            pass
+
     @app.post("/api/backend", dependencies=[Depends(auth)])
     def switch_backend(req: BackendSwitchReq) -> Dict[str, object]:
         """Hot-swap the bridge between the simulator ('sim') and the real robot over Wi-Fi ('webrtc')."""
@@ -723,25 +749,49 @@ done
             except BaseException as e:
                 raise HTTPException(503, f"Could not connect to robot at {chosen_ip}: {e}")
 
-        old_be, old_cam = backend, camera
-        with cmd_lock:
-            backend, camera = new_be, new_cam
-            app.state.backend, app.state.camera = new_be, new_cam
-            arms.backend = new_be
-            memory.backend = new_be
-            memory.camera = new_cam
-            if analyzer is not None and hasattr(analyzer, "camera"):
-                analyzer.camera = new_cam
-            if jev is not None and hasattr(jev, "camera"):
-                jev.camera = new_cam
-        try:
-            old_be.stop()
-            if old_cam is not None:
-                old_cam.close()
-            old_be.close()
-        except Exception:
-            pass
+        swap_backend(new_be, new_cam)
         return {"backend": backend.name, "switched": True}
+
+    @app.get("/api/sim/scenes", dependencies=[Depends(auth)])
+    def sim_scenes() -> Dict[str, object]:
+        """The simulator's maps (simworld/scenes/*.json) and which one is loaded."""
+        from ..simworld.scene import SCENES
+
+        loaded = getattr(getattr(backend, "scene", None), "name", None)
+        out, current = [], None
+        for p in sorted(SCENES.glob("*.json")):
+            try:
+                d = json.loads(p.read_text())
+            except (OSError, ValueError):
+                continue
+            title = d.get("name") or p.stem
+            out.append({"name": p.stem, "title": title})
+            if title == loaded:
+                current = p.stem
+        return {"scenes": out, "current": current, "sim": backend.name == "sim"}
+
+    @app.post("/api/sim/scene", dependencies=[Depends(auth)])
+    def sim_scene(req: SceneReq) -> Dict[str, object]:
+        """Load another map into the simulator: a fresh sim on that scene (battery full), the robot at its start pose.
+        The robot's memory is reset too: a map of the old scene is meaningless in the new one."""
+        from ..backends.sim import make_sim
+        from ..camera import SimCamera
+        from ..simworld.scene import SCENES
+
+        name = req.name.strip()
+        if not name.replace("_", "").replace("-", "").isalnum() or not (SCENES / (name + ".json")).exists():
+            raise HTTPException(404, "no such scene: %r" % req.name)
+        if backend.name != "sim":
+            raise HTTPException(409, "the bridge is driving the real robot; switch to the simulator first")
+        stops[0] += 1
+        sequences.cancel()
+        pilot.cancel()
+        arms.release()
+        new_be = make_sim("r1air", battery_pct=100.0, scene=name)
+        swap_backend(new_be, SimCamera(new_be))  # type: ignore[arg-type]
+        app.state.sim_scene = getattr(new_be, "scene", None)
+        memory.reset()
+        return {"scene": name, "title": getattr(app.state.sim_scene, "name", name), "switched": True}
 
     @app.post("/api/arm-action", dependencies=[Depends(auth)])
     def run_arm_action(req: NameReq) -> Dict[str, object]:

@@ -5,7 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { errorStore, getJson, post, q } from "../lib/api";
 import { bridgeStore } from "../lib/bridge";
 import { useStore } from "../lib/store";
-import { setView, uiStore } from "../lib/ui";
+import { Box, Crosshair, Map as MapIcon, Palette, Play, Square, Video } from "lucide-react";
+import { setView, setW3d, uiStore } from "../lib/ui";
 import type { WorldStats } from "../lib/world3d";
 import { Battery } from "./TopBar";
 
@@ -73,7 +74,8 @@ function World3D() {
   const view = useStore(uiStore, (u) => u.view);
   const noCamera = useStore(bridgeStore, (b) => b.noCamera);
   const host = useRef<HTMLDivElement>(null), pip = useRef<HTMLCanvasElement>(null);
-  const world = useRef<{ dispose: () => void; resetView: () => void } | null>(null);
+  const world = useRef<{ dispose: () => void; resetView: () => void; setColor: (m: "distance" | "height" | "photo") => void; setCam: (m: "chase" | "top") => void } | null>(null);
+  const color = useStore(uiStore, (u) => u.w3dColor), cam = useStore(uiStore, (u) => u.w3dCam);
   const [stats, setStats] = useState<WorldStats | null>(null);
   const [live, setLive] = useState<{ active: boolean; text: string; last: number | null }>({ active: false, text: "", last: null });
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -82,10 +84,14 @@ function World3D() {
     if (!on) return;
     let alive = true;
     import("../lib/world3d").then((m) => {
-      if (alive && host.current && pip.current) world.current = m.createWorld(host.current, pip.current, setStats);
+      if (!alive || !host.current || !pip.current) return;
+      world.current = m.createWorld(host.current, pip.current, setStats);
+      const u = uiStore.get(); world.current.setColor(u.w3dColor); world.current.setCam(u.w3dCam);
     }).catch((e) => setLoadErr(String(e)));
     return () => { alive = false; world.current?.dispose(); world.current = null; };
   }, [on]);
+  useEffect(() => { world.current?.setColor(color); }, [color]);
+  useEffect(() => { world.current?.setCam(cam); }, [cam]);
   // the live depth worker's state, for the status line
   useEffect(() => {
     if (!on || !stats?.session) { setLive({ active: false, text: "", last: null }); return; }
@@ -96,9 +102,9 @@ function World3D() {
       const L = r.live;
       const withDepth = (r.keyframes || []).filter((k: { depth?: boolean }) => k.depth);
       setLive({ active: !!r.live_active, last: withDepth.length ? withDepth[withDepth.length - 1].i : null,
-        text: L ? [L.state === "waiting for keyframes" ? "waiting for the robot to move" : L.state,
-          L.fused_frames ? `${L.fused_frames} views fused` : "",
-          L.skipped_still ? `${L.skipped_still} still frames skipped` : "",
+        text: L ? [L.state === "waiting for keyframes" ? "idle until it moves" : L.state,
+          L.fused_frames ? `${L.fused_frames} views` : "",
+          L.skipped_still ? `${L.skipped_still} still skipped` : "",
           L.ms_per_frame ? `${Math.round(L.ms_per_frame.total_ms)} ms/view` : ""].filter(Boolean).join(" · ") : "" });
     };
     tick();
@@ -126,30 +132,41 @@ function World3D() {
   const building = !!stats?.recording && live.active;
   return (
     <div id="world3d" ref={host}>
-      <div className="w3dDock">
-        <div className="w3dBar">
-          <span className="w3dStat">
+      <div className="w3dBar">
+          <Box size={14} strokeWidth={1.75} aria-hidden className="w3dIcon" />
+          <span className="w3dStat" title={live.text || undefined}>
             {loadErr ? "Could not load the 3D view: " + loadErr
-              : building ? `Building 3D · ${stats!.points.toLocaleString()} points${live.text ? " · " + live.text : ""}`
+              : building ? `${stats!.points.toLocaleString()} pts${live.text ? " · " + live.text : ""}`
               : stats?.points ? `${stats.points.toLocaleString()} points in the map`
-              : "No 3D yet. Build 3D live records keyframes (about one a second while walking) and turns each into points."}
+              : "No 3D yet: Build 3D, then drive"}
           </span>
           {building
-            ? <button type="button" className="tool" id="w3dStop" onClick={stop}>Stop building</button>
-            : <button type="button" className="tool" id="w3dBuild" onClick={build}>Build 3D live</button>}
-          <button type="button" className="tool" id="w3dReset" onClick={() => world.current?.resetView()} title="Back behind the robot">Behind robot</button>
-          <button type="button" className="tool" id="w3dPov" onClick={() => setView("pov")} title="Back to the camera (V)">POV</button>
-        </div>
+            ? <button type="button" className="tool w3dBtn" id="w3dStop" onClick={stop} title="Stop recording and building the 3D map">
+                <Square size={13} strokeWidth={2} aria-hidden /><span>Stop</span></button>
+            : <button type="button" className="tool w3dBtn" id="w3dBuild" onClick={build} title="Record keyframes and build the 3D map as the robot walks">
+                <Play size={13} strokeWidth={2} aria-hidden /><span>Build 3D</span></button>}
+          <button type="button" className="tool w3dBtn" id="w3dColor" title="Colour the map by distance from the robot, by height, or as the camera saw it"
+            onClick={() => setW3d({ w3dColor: color === "distance" ? "height" : color === "height" ? "photo" : "distance" })}>
+            <Palette size={13} strokeWidth={1.75} aria-hidden /><span>{color === "distance" ? "Distance" : color === "height" ? "Height" : "Photo"}</span></button>
+          <button type="button" className="tool w3dBtn" id="w3dCam" aria-pressed={cam === "top"} title="Chase camera behind the robot, or straight down like a floor plan"
+            onClick={() => setW3d({ w3dCam: cam === "top" ? "chase" : "top" })}>
+            <MapIcon size={13} strokeWidth={1.75} aria-hidden /><span>{cam === "top" ? "Top" : "Chase"}</span></button>
+          <button type="button" className="tool w3dBtn" id="w3dReset" onClick={() => world.current?.resetView()} title="Camera back behind the robot" aria-label="Behind robot">
+            <Crosshair size={14} strokeWidth={1.75} aria-hidden /></button>
+          <button type="button" className="tool w3dBtn" id="w3dPov" onClick={() => setView("pov")} title="Back to the camera (V)" aria-label="POV">
+            <Video size={14} strokeWidth={1.75} aria-hidden /></button>
+      </div>
+      <div className="w3dDock">
         <div className="w3dViews">
-          <figure className="w3dView">
+          <figure className="w3dView cam">
             <canvas id="w3dPip" ref={pip} width={480} height={270} aria-label="Live head camera" />
-            <figcaption>Camera, live</figcaption>
+            <figcaption>Live</figcaption>
           </figure>
           {live.last != null && stats?.session ? (
-            <figure className="w3dView">
+            <figure className="w3dView depth">
               <img id="w3dDepth" alt={`Depth map of keyframe ${live.last}`}
                 src={q(`/api/recon/live/depth?name=${encodeURIComponent(stats.session)}&i=${live.last}`)} />
-              <figcaption>Depth, keyframe {live.last} <i className="w3dRamp" aria-hidden /> 0.4 → 8 m</figcaption>
+              <figcaption title="Depth, 0.4 m red to 8 m blue">Depth #{live.last}</figcaption>
             </figure>
           ) : null}
         </div>

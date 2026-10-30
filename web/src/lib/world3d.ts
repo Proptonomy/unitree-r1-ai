@@ -13,8 +13,23 @@ import { q } from "./api";
 import { mapStore } from "./maps";
 
 const CAM_HEIGHT = 1.05, CAM_PITCH = (20 * Math.PI) / 180;  // head camera, as in r1ai.recon.geometry
-const RINGS: [number, number][] = [[1, 0xe9b44c], [2, 0xffffff]];
+const RINGS: [number, number][] = [[1, 0xe9b44c], [2, 0xffffff], [3, 0x9aa7a3], [5, 0x6f7c78]];
 const CELL = 0.12;  // obstacle grid cell (obstacle.OccupancyGrid.cell_m)
+
+function textSprite(text: string, x: number, y: number) {
+  const c = document.createElement("canvas"); c.width = 128; c.height = 56;
+  const g = c.getContext("2d")!;
+  g.fillStyle = "rgba(0,0,0,0.55)"; g.beginPath(); g.roundRect(8, 8, 112, 40, 8); g.fill();
+  g.fillStyle = "#ffffff"; g.font = "600 26px system-ui, sans-serif"; g.textAlign = "center"; g.textBaseline = "middle";
+  g.fillText(text, 64, 29);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
+  sp.scale.set(0.42, 0.18, 1); sp.position.set(x, y, 0.06); sp.renderOrder = 8;
+  return sp;
+}
+
+export type ColorMode = "photo" | "distance" | "height";
+export type CamMode = "chase" | "top";
 
 export interface WorldStats { points: number; chunks: number; session: string | null; recording: boolean }
 
@@ -57,6 +72,8 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
     const pts = Array.from({ length: 129 }, (_, i) => new THREE.Vector3(r * Math.cos((i / 128) * 2 * Math.PI), r * Math.sin((i / 128) * 2 * Math.PI), 0.012));
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: col, dashSize: 0.12, gapSize: 0.09 }));
     line.computeLineDistances(); robot.add(line);
+    const a = (-62 * Math.PI) / 180;  // front right, clear of the camera cone (+-55 deg)
+    robot.add(textSprite(`${r} m`, r * Math.cos(a), r * Math.sin(a)));
   }
   // frustum: optical axis pitched down, image plane 0.75 m out, 110 degrees wide (the rectified view), 16:9 picture
   const fwd = new THREE.Vector3(Math.cos(CAM_PITCH), 0, -Math.sin(CAM_PITCH)), up = new THREE.Vector3(Math.sin(CAM_PITCH), 0, Math.cos(CAM_PITCH));
@@ -89,17 +106,38 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
   // so the robot is never buried in its own map.
   const MAX_Z = 2.2;
   const cloud = new THREE.Group(); scene.add(cloud);
+  const BG = new THREE.Color(0x0d1110);
   const ptMat = new THREE.ShaderMaterial({
-    uniforms: { uCam: { value: new THREE.Vector3() }, uCut: { value: 0 }, uMaxZ: { value: MAX_Z }, uSize: { value: 0.035 }, uScale: { value: 500 } },
+    uniforms: {
+      uCam: { value: new THREE.Vector3() }, uCut: { value: 0 }, uMaxZ: { value: MAX_Z }, uSize: { value: 0.03 }, uScale: { value: 500 },
+      uMode: { value: 1 }, uRobot: { value: new THREE.Vector2() }, uBg: { value: new THREE.Vector3(BG.r, BG.g, BG.b) },
+    },
     vertexShader: `
       attribute vec3 rgb; varying vec3 vC;
       uniform vec3 uCam; uniform float uCut; uniform float uMaxZ; uniform float uSize; uniform float uScale;
+      uniform float uMode; uniform vec2 uRobot; uniform vec3 uBg;
+      vec3 turbo(float x) {  // Google Turbo, as on the depth maps
+        x = clamp(x, 0.0, 1.0); vec4 v4 = vec4(1.0, x, x * x, x * x * x); vec2 v2 = v4.zw * v4.z;
+        return vec3(dot(v4, vec4(0.13572138, 4.61539260, -42.66032258, 132.13108234)) + dot(v2, vec2(-152.94239396, 59.28637943)),
+                    dot(v4, vec4(0.09140261, 2.19418839, 4.84296658, -14.18503333)) + dot(v2, vec2(4.27729857, 2.82956604)),
+                    dot(v4, vec4(0.10667330, 12.64194608, -60.58204836, 110.36276771)) + dot(v2, vec2(-89.90310912, 27.34824973)));
+      }
       void main() {
-        vC = rgb;
         vec4 mv = modelViewMatrix * vec4(position, 1.0);
         gl_Position = projectionMatrix * mv;
+        vec3 c = rgb;
+        if (uMode > 0.5 && uMode < 1.5) {  // distance from the robot: red 0.4 m ... blue 8 m, log scale like the depth maps
+          float d = clamp(distance(position.xy, uRobot), 0.4, 8.0);
+          c = turbo(0.92 - 0.84 * log(d / 0.4) / log(20.0));
+        } else if (uMode > 1.5) {          // height above the floor: dark blue floor ... red 2 m
+          c = turbo(0.12 + 0.8 * clamp(position.z / 2.0, 0.0, 1.0));
+        }
+        bool floorPt = position.z < 0.08;
+        if (floorPt) c = mix(c, uBg, 0.6);                                   // the floor recedes, things standing on it pop
+        c = mix(c, uBg, 0.85 * smoothstep(5.0, 18.0, -mv.z));               // fog: far is faint
+        vC = c;
         float show = (position.z > uMaxZ || distance(position, uCam) < uCut) ? 0.0 : 1.0;
-        gl_PointSize = show * uSize * uScale / max(0.2, -mv.z);
+        gl_PointSize = show * (floorPt ? 0.7 : 1.0) * uSize * uScale / max(0.2, -mv.z);
       }`,
     fragmentShader: `
       varying vec3 vC;
@@ -176,7 +214,9 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
 
   // chase camera: keep the user's orbit offset in the robot's frame, so it follows and turns with the robot
   const HOME = new THREE.Vector3(-2.6, 0.0, 3.3);  // behind and well above, so walls behind the robot don't hide it
+  const TOP = new THREE.Vector3(-0.8, 0.0, 9.0);   // almost straight down, forward up on screen: reads like a floor plan
   const offset = HOME.clone();
+  let camMode: CamMode = "chase";
   let dragging = false;
   controls.addEventListener("start", () => { dragging = true; });
   controls.addEventListener("end", () => {
@@ -217,6 +257,7 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
     }
     follow();
     ptMat.uniforms.uCam.value.copy(camera.position);
+    ptMat.uniforms.uRobot.value.set(shown.x, shown.y);
     ptMat.uniforms.uCut.value = Math.max(0, camera.position.distanceTo(robot.position) - 0.9);
     renderer.render(scene, camera);
     raf = requestAnimationFrame(frameLoop);
@@ -231,7 +272,9 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
   raf = requestAnimationFrame(frameLoop);
 
   return {
-    resetView() { offset.copy(HOME); },
+    resetView() { offset.copy(camMode === "top" ? TOP : HOME); },
+    setColor(m: ColorMode) { ptMat.uniforms.uMode.value = m === "photo" ? 0 : m === "distance" ? 1 : 2; },
+    setCam(m: CamMode) { camMode = m; offset.copy(m === "top" ? TOP : HOME); },
     dispose() {
       cancelAnimationFrame(raf); clearInterval(cloudTimer); unsub(); ro.disconnect(); controls.dispose();
       clearCloud(); ptMat.dispose();

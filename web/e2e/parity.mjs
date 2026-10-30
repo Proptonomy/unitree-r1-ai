@@ -39,7 +39,7 @@ await sleep(6000);  // camera, detector, first state polls
 await shot("start");
 
 // --- status pills
-for (const id of ["conn", "mode", "lat", "battery", "armsPill", "att"]) ok("pill:" + id, await visible("#" + id), (await page.locator("#" + id).textContent().catch(() => "")).trim());
+for (const id of ["conn", "mode", "battery", "armsPill", "att"]) ok("pill:" + id, await visible("#" + id), (await page.locator("#" + id).textContent().catch(() => "")).trim());
 
 // --- driving: hold W, release, the readout
 await page.locator("body").click({ position: { x: 720, y: 600 } }).catch(() => {});

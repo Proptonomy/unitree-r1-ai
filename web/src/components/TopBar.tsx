@@ -1,14 +1,15 @@
 // The status bar: telemetry chips on the left (link, battery, mode, tilt, what is driving the robot right now),
 // tools on the right. vision-overlay.js adds its own tools (Objects, Skeletons, Wave back, Me) into #overlayTools.
-import { Box, CircleDashed, Code2, Eye, EyeOff, Video, Wifi } from "lucide-react";
-import { memo, useEffect, useState } from "react";
+// Settings that are set once (floor rings, hide HUD, Wi-Fi) live behind the gear, not on the bar.
+import { ArrowLeftRight, Box, Code2, Settings, Video } from "lucide-react";
+import { memo, useEffect, useRef, useState } from "react";
 import { getJson, post } from "../lib/api";
 import type { Json } from "../lib/api";
 import { bridgeStore, serverNow } from "../lib/bridge";
 import { mapStore, refreshWorld } from "../lib/maps";
 import { pilotStore, seqStore } from "../lib/pilot";
 import { useStore } from "../lib/store";
-import { setClean, setDrawer, setRings, setView, uiStore } from "../lib/ui";
+import { setClean, setDrawer, setRings, setView, setW3d, uiStore } from "../lib/ui";
 
 function Chip({ id, text, cls, title, hidden }: { id: string; text: string; cls?: string; title?: string; hidden?: boolean }) {
   return <span id={id} className={"pill" + (cls ? " " + cls : "")} title={title} hidden={hidden}>{text}</span>;
@@ -245,41 +246,81 @@ const Chips = memo(function Chips() {
       setSwitching(false);
     }
   };
+  // the link's round trip rides on the connection chip; numbers keep a fixed width so the chips don't jump
+  const connBad = lost || s.fallen || !r.connected || ms == null || ms > 800;
+  const deg = (v: number) => <span className="num" style={{ minWidth: "3ch" }}>{(v * 57.3).toFixed(0)}°</span>;
   return (
     <>
-      <Chip id="backend" text={r.backend || "…"} />
-      <button
-        id="backendSwitch"
-        type="button"
-        className="pill cursor-pointer border border-white/15 hover:bg-white/15"
-        disabled={switching}
-        title={isSim ? "Switch from simulator to real R1 robot over Wi-Fi" : "Switch from real robot to simulator"}
-        onClick={toggleBackend}
-      >
-        {switching ? "switching…" : isSim ? "⇄ Switch to Robot" : "⇄ Switch to Sim"}
+      <button id="backendSwitch" type="button" className="pill" disabled={switching} onClick={toggleBackend}
+        title={isSim ? "Running the simulator. Click to switch to the real R1 robot over Wi-Fi" : "Running the real robot. Click to switch to the simulator"}>
+        {switching ? "switching…" : r.backend || "…"}<ArrowLeftRight size={12} strokeWidth={2} aria-hidden />
       </button>
       {isSim ? <SceneSelect /> : null}
-      <Chip id="conn" text={lost ? "bridge not responding" : s.fallen ? "TIPPED" : r.connected ? "connected" : "no state"}
-        cls={lost || s.fallen || !r.connected ? "bad" : "ok"} />
+      <span id="conn" className={"pill " + (connBad ? "bad" : (ms ?? 0) > 250 ? "warn" : "ok")} title={ms == null ? "No round trip to the bridge" : `Round trip to the bridge: ${ms} ms`}>
+        {lost ? "bridge not responding" : s.fallen ? "TIPPED" : !r.connected ? "no state" : ms == null ? "link lost"
+          : <>connected · <span className="num" style={{ minWidth: "3ch" }}>{ms}</span> ms</>}
+      </span>
       <Battery id="battery" />
       <Chip id="mode" text={"mode " + (r.mode ?? r.fsm_id ?? "?")} cls={r.mode === "locomotion" ? "ok" : ""} />
       <Chip id="armsPill" text={lost ? "arms: unknown" : arms.blocked_by ? `arms stopped: ${arms.blocked_by} too close` : arms.active ? `arms: bridge ${(arms.weight * 100) | 0}%` : "arms: robot"}
         cls={lost || arms.blocked_by ? "bad" : arms.active ? "ok" : ""} />
-      <Chip id="att" title="Body roll and pitch" text={`roll ${(rpy[0] * 57.3).toFixed(0)}° pitch ${(rpy[1] * 57.3).toFixed(0)}°`}
-        cls={tilt > maxTilt ? "bad" : tilt > maxTilt * 0.6 ? "warn" : ""} />
-      <Chip id="lat" title="Round trip to the bridge" text={ms == null ? "link lost" : `link ${ms} ms`} cls={ms == null || ms > 800 ? "bad" : ms > 250 ? "warn" : "ok"} />
+      <span id="att" title="Body roll and pitch" className={"pill" + (tilt > maxTilt ? " bad" : tilt > maxTilt * 0.6 ? " warn" : "")}>
+        roll {deg(rpy[0])} pitch {deg(rpy[1])}
+      </span>
       <Chip id="seqPill" hidden={!seq?.running} text={seq?.running ? `sequence step ${seq.step}/${seq.total}` : ""} cls="ok" />
       <Chip id="pilotPill" hidden={!pilot} text={pilot || ""} />
-      <Chip id="recPill" hidden={!mem?.recording} text={`REC · ${mem?.frames || 0} frames`} />
+      <span id="recPill" className="pill" hidden={!mem?.recording}>REC · <span className="num" style={{ minWidth: "4ch" }}>{mem?.frames || 0}</span> frames</span>
       <AiBusy />
     </>
   );
 });
 
+/** The gear: floor rings, hide HUD (also H), the 3D view's point size and the robot's Wi-Fi. Closes on a click outside or Escape. */
+function SettingsMenu({ onWifi }: { onWifi: () => void }) {
+  const clean = useStore(uiStore, (u) => u.clean);
+  const rings = useStore(uiStore, (u) => u.rings);
+  const size = useStore(uiStore, (u) => u.w3dSize);
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLSpanElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    addEventListener("pointerdown", away);
+    addEventListener("keydown", esc);
+    return () => { removeEventListener("pointerdown", away); removeEventListener("keydown", esc); };
+  }, [open]);
+  return (
+    <span id="settingsWrap" ref={root}>
+      <button id="settingsToggle" type="button" className="tool" aria-expanded={open} aria-haspopup="menu" aria-label="Settings" title="Settings"
+        onClick={() => setOpen(!open)}>
+        <Settings size={16} strokeWidth={1.75} aria-hidden />
+      </button>
+      {open ? (
+        <div id="settingsMenu" className="glass" role="menu">
+          <button type="button" role="menuitemcheckbox" aria-checked={rings} id="ringsToggle" onClick={() => setRings(!rings)}>
+            <span className="check" aria-hidden>{rings ? "✓" : ""}</span>Floor rings at 1 m and 2 m
+          </button>
+          <button type="button" role="menuitemcheckbox" aria-checked={clean} id="hideToggle" onClick={() => setClean(!clean)}>
+            <span className="check" aria-hidden>{clean ? "✓" : ""}</span>Hide HUD<kbd>H</kbd>
+          </button>
+          <label className="row" id="w3dSizeRow">
+            <span className="check" aria-hidden />3D point size
+            <input type="range" id="w3dSize" min={1} max={8} step={0.5} value={size} aria-label="3D view point size"
+              onChange={(e) => setW3d({ w3dSize: Number(e.target.value) })} />
+          </label>
+          <button type="button" role="menuitem" id="wifiToggle" onClick={() => { setOpen(false); onWifi(); }}>
+            <span className="check" aria-hidden />Robot Wi-Fi…
+          </button>
+        </div>
+      ) : null}
+    </span>
+  );
+}
+
 export function TopBar() {
   const clean = useStore(uiStore, (u) => u.clean);
   const drawer = useStore(uiStore, (u) => u.drawer);
-  const rings = useStore(uiStore, (u) => u.rings);
   const view = useStore(uiStore, (u) => u.view);
   const [wifiOpen, setWifiOpen] = useState(false);
   return (
@@ -304,23 +345,11 @@ export function TopBar() {
           {view === "third" ? <Box size={16} strokeWidth={1.75} aria-hidden /> : <Video size={16} strokeWidth={1.75} aria-hidden />}
           <span className="lbl">{view === "third" ? "3rd person" : "POV"}</span><kbd>V</kbd>
         </button>
-        <button id="ringsToggle" type="button" className="tool" aria-pressed={rings} title="Show where the floor is 1 m and 2 m from the robot"
-          onClick={() => setRings(!rings)}>
-          <CircleDashed size={16} strokeWidth={1.75} aria-hidden /><span className="lbl">1 m / 2 m</span>
-        </button>
-        <button id="wifiToggle" type="button" className="tool" aria-expanded={wifiOpen} title="Robot Wi-Fi Manager (switch networks, auto-connect on boot)"
-          onClick={() => setWifiOpen((v) => !v)}>
-          <Wifi size={16} strokeWidth={1.75} aria-hidden /><span className="lbl">Wi-Fi</span>
-        </button>
         <button id="drawerToggle" type="button" className="tool" aria-expanded={drawer && !clean} aria-controls="drawer" aria-label="Sequence and state"
           onClick={() => setDrawer(!drawer || clean)}>
           <Code2 size={16} strokeWidth={1.75} aria-hidden /><span className="lbl">Sequence</span>
         </button>
-        <button id="hideToggle" type="button" className="tool" aria-pressed={clean} aria-label="Hide or show the HUD (H)" title="Hide or show the HUD (H)"
-          onClick={() => setClean(!clean)}>
-          {clean ? <EyeOff size={16} strokeWidth={1.75} aria-hidden /> : <Eye size={16} strokeWidth={1.75} aria-hidden />}
-          <span className="lbl" id="hideLabel">{clean ? "Show HUD" : "Hide HUD"}</span><kbd>H</kbd>
-        </button>
+        <SettingsMenu onWifi={() => setWifiOpen(true)} />
       </div>
       <WifiManager open={wifiOpen} onClose={() => setWifiOpen(false)} />
     </header>

@@ -92,8 +92,21 @@
 #topbar .pill.ok::before { background: var(--color-success-700); }
 #topbar .pill.warn::before { background: var(--color-warning); }
 #topbar .pill.bad::before { background: var(--color-danger-foreground); }
-#topbar #backend::before, #topbar #battery::before { display: none; }
-#backend { letter-spacing: 0.075em; text-transform: uppercase; font-size: 11px; }
+#topbar #backendSwitch::before, #topbar #battery::before { display: none; }
+#backendSwitch { letter-spacing: 0.075em; text-transform: uppercase; font-size: 11px; cursor: pointer; border: 0; }
+@media (hover: hover) and (pointer: fine) { #backendSwitch:not(:disabled):hover { background: rgba(58, 57, 55, 0.92); } }
+/* live numbers in the chips: fixed-width digits and a reserved minimum, so a chip doesn't change width as they tick */
+#topbar .num { display: inline-block; font-variant-numeric: tabular-nums; text-align: right; }
+/* the gear's menu: settings that are set once and don't need a button on the bar */
+#settingsWrap { position: relative; display: inline-flex; }
+#settingsMenu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; min-width: 230px; padding: 6px; display: grid; gap: 2px; }
+#settingsMenu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-lg);
+  background: transparent; color: var(--color-foreground); font: 600 12px/1 var(--font-sans); text-align: left; cursor: pointer; }
+#settingsMenu button kbd { margin-left: auto; }
+#settingsMenu .row { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 10px; font: 600 12px/1 var(--font-sans); }
+#settingsMenu .row input { margin-left: auto; width: 90px; accent-color: var(--color-foreground); }
+#settingsMenu .check { width: 12px; flex: none; }
+@media (hover: hover) and (pointer: fine) { #settingsMenu button:hover { background: var(--raise-hover); } }
 #pilotPill { background: var(--color-warning); color: var(--color-warning-foreground); box-shadow: none; }
 #topbar #pilotPill::before { background: var(--color-warning-foreground); }
 #recPill { background: var(--stop); color: #fff; box-shadow: none; }
@@ -246,7 +259,7 @@ body.clean .card, body.clean #drawer, body.clean #mapBig { display: none !import
   button.stop { width: 88px; height: 88px; font-size: 16px; }
   .tile { width: 160px; }
   #alarm { top: 52px; }
-  .brand, #backend, #att:not(.warn):not(.bad) { display: none; }
+  .brand, #att:not(.warn):not(.bad) { display: none; }
   #mapPanel { display: none !important; }
   .tool .lbl { display: none; }
   /* the gesture panel scrolls inside the space between the status bar and the deck instead of growing over the bar */
@@ -264,7 +277,7 @@ body.clean .card, body.clean #drawer, body.clean #mapBig { display: none !import
     gap: 8px; flex-direction: column-reverse; align-items: stretch; }  /* tools on their own row: 44 px targets don't fit beside the chips */
   #topbar .tools { justify-content: flex-end; flex-wrap: wrap; }
   #topbar .chips { min-height: 0; }
-  .brand, #backend, #att:not(.warn):not(.bad) { display: none; }
+  .brand, #att:not(.warn):not(.bad) { display: none; }
   #battery { display: none !important; }  /* the bar is above the video on a phone: the battery goes on the picture */
   .vbatt:not([hidden]) { display: inline-flex; }
   .tool .lbl, .tool kbd { display: none; }

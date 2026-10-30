@@ -52,10 +52,12 @@ canvas.setAttribute("aria-label", "Objects detected on the camera view");
 overlay.append(canvas);
 const toggle = document.createElement("button");
 toggle.id = "objToggle"; toggle.className = "tool"; toggle.title = "Show or hide detected objects (O). The number is how many are in view.";
-toggle.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="11" height="9" rx="1.5"/><rect x="10" y="10" width="11" height="9" rx="1.5"/></svg><span class="lbl">Objects</span><span class="objcount" id="objCount" aria-label="objects in view"></span>';
+toggle.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><rect x="3" y="5" width="11" height="9" rx="1.5"/><rect x="10" y="10" width="11" height="9" rx="1.5"/></svg><span class="lbl">Objects</span><span class="objstat" id="objStat"></span><span class="objcount" id="objCount" aria-label="objects in view"></span>';
 // the shortcut lives in the title: a <kbd>O</kbd> badge read as a zero object count
-const statPill = document.createElement("span");
-statPill.id = "objStat"; statPill.className = "pill"; statPill.hidden = true;
+// the detector's state (loading, fps, failed) rides on the button, not in a pill of its own
+const statPill = toggle.querySelector("#objStat");
+const TOGGLE_TITLE = toggle.title;
+let statDetail = "";
 const skelToggle = document.createElement("button");
 skelToggle.id = "skelToggle"; skelToggle.className = "tool"; skelToggle.title = "Show skeletons on the people in view (K)";
 skelToggle.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><circle cx="12" cy="4.5" r="2"/><path d="M12 7v7M7 10l5-2 5 2M9 21l3-7 3 7"/></svg><kbd>K</kbd>';
@@ -65,7 +67,7 @@ waveToggle.id = "waveToggle"; waveToggle.className = "tool";
 waveToggle.title = "Wave back: when someone in view waves at the robot, it plays its wave gesture (then waits 10 s). Gestures only, never walking. Off after a reload.";
 waveToggle.innerHTML = '<svg class="ico" viewBox="0 0 24 24"><path d="M7 11V6a1.5 1.5 0 0 1 3 0v4M10 10V4.5a1.5 1.5 0 0 1 3 0V10M13 10V5.5a1.5 1.5 0 0 1 3 0V12M16 9.5a1.5 1.5 0 0 1 3 0V14a7 7 0 0 1-12 4l-3-4.5a1.5 1.5 0 0 1 2.5-1.6L7 13"/></svg>';
 waveToggle.setAttribute("aria-label", "Wave back");  // icon only: the status bar is full; the title explains it
-$("overlayTools").append(statPill, waveToggle, skelToggle, toggle);
+$("overlayTools").append(waveToggle, skelToggle, toggle);
 
 const stats = { fps: 0, ms: 0, delegate: null, model: null, from: null, skipped: [], error: null, frames: 0 };
 let objectsOn = true;
@@ -226,7 +228,9 @@ addEventListener("r1:videorect", draw);
 
 // --- detector worker
 function setStat(text, bad) {
-  statPill.hidden = false; statPill.textContent = text; statPill.className = "pill" + (bad ? " bad" : "");
+  // "objects 4 fps" -> "4 fps" on the button; the whole status goes in its tooltip
+  statPill.textContent = text.replace(/^objects:?\s*/, ""); statPill.classList.toggle("bad", !!bad);
+  toggle.title = TOGGLE_TITLE + "\nStatus: " + text + (statDetail ? "\n" + statDetail : "");
 }
 function startWorker() {
   if (worker) return;
@@ -245,7 +249,7 @@ function onWorker(ev) {
   if (m.type === "ready") {
     ready = true; Object.assign(stats, { delegate: m.delegate, model: m.model, from: m.from, skipped: m.skipped || [], error: null });
     setStat(`objects ${m.delegate}`);
-    statPill.title = `EfficientDet-${m.model} on the ${m.delegate}, loaded from ${m.from === "local" ? "the bridge" : "the internet"}` + (stats.skipped.length ? ` (${stats.skipped.join("; ")})` : "");
+    statDetail = `EfficientDet-${m.model} on the ${m.delegate}, loaded from ${m.from === "local" ? "the bridge" : "the internet"}` + (stats.skipped.length ? ` (${stats.skipped.join("; ")})` : "");
     pump(); return;
   }
   if (m.type === "det") {
@@ -514,7 +518,7 @@ P("objWalk").onclick = () => {
   const dM = F.estimateDistanceM(sel.label || name, b);
   const goal = `the ${name} ${F.whereWords(b)}`;
   endFollow("Walk to");
-  if (document.body.classList.contains("clean")) $("hideToggle").click();  // show the HUD: the pilot log is in the AI card
+  if (document.body.classList.contains("clean")) dispatchEvent(new CustomEvent("r1:showhud"));  // show the HUD: the pilot log is in the AI card
   const card = $("aiPanel");
   if (card.classList.contains("folded")) card.querySelector(".fold").click();
   const walkMode = document.querySelector('[data-pmode="walk"]');

@@ -74,8 +74,8 @@ function World3D() {
   const view = useStore(uiStore, (u) => u.view);
   const noCamera = useStore(bridgeStore, (b) => b.noCamera);
   const host = useRef<HTMLDivElement>(null), pip = useRef<HTMLCanvasElement>(null);
-  const world = useRef<{ dispose: () => void; resetView: () => void; setColor: (m: "distance" | "height" | "photo") => void; setCam: (m: "chase" | "top") => void } | null>(null);
-  const color = useStore(uiStore, (u) => u.w3dColor), cam = useStore(uiStore, (u) => u.w3dCam);
+  const world = useRef<{ dispose: () => void; resetView: () => void; setColor: (m: "distance" | "height" | "photo") => void; setCam: (m: "chase" | "top") => void; setSize: (cm: number) => void } | null>(null);
+  const color = useStore(uiStore, (u) => u.w3dColor), cam = useStore(uiStore, (u) => u.w3dCam), size = useStore(uiStore, (u) => u.w3dSize);
   const [stats, setStats] = useState<WorldStats | null>(null);
   const [live, setLive] = useState<{ active: boolean; text: string; last: number | null }>({ active: false, text: "", last: null });
   const [loadErr, setLoadErr] = useState<string | null>(null);
@@ -86,12 +86,13 @@ function World3D() {
     import("../lib/world3d").then((m) => {
       if (!alive || !host.current || !pip.current) return;
       world.current = m.createWorld(host.current, pip.current, setStats);
-      const u = uiStore.get(); world.current.setColor(u.w3dColor); world.current.setCam(u.w3dCam);
+      const u = uiStore.get(); world.current.setColor(u.w3dColor); world.current.setCam(u.w3dCam); world.current.setSize(u.w3dSize);
     }).catch((e) => setLoadErr(String(e)));
     return () => { alive = false; world.current?.dispose(); world.current = null; };
   }, [on]);
   useEffect(() => { world.current?.setColor(color); }, [color]);
   useEffect(() => { world.current?.setCam(cam); }, [cam]);
+  useEffect(() => { world.current?.setSize(size); }, [size]);
   // the live depth worker's state, for the status line
   useEffect(() => {
     if (!on || !stats?.session) { setLive({ active: false, text: "", last: null }); return; }

@@ -378,11 +378,6 @@ def plan_to_target(
     # line of sight from (rx, ry); aiming past `path[1]` would cut the corner through the obstacle at `path[1]`.
     cx, cy = path[1] if len(path) >= 2 else path[-1]
     seg1_len = math.hypot(cx - rx, cy - ry)
-    if seg1_len < 0.25 and len(path) >= 3:
-        # path[1] is the corner the robot is already standing on (within a cell and a half): aiming at it only
-        # dithers the heading by +-10 deg forever without a step; aim at the next one
-        cx, cy = path[2]
-        seg1_len = math.hypot(cx - rx, cy - ry)
     c_bear = _wrap_deg(math.degrees(math.atan2(cy - ry, cx - rx)) - yaw_deg)
     # Path distance remaining along the polyline
     path_len = sum(math.hypot(path[k + 1][0] - path[k][0], path[k + 1][1] - path[k][1]) for k in range(len(path) - 1))

@@ -1,12 +1,13 @@
 // Gestures (the robot's own list, from /api/state), unified Motions (choreographed YAML presets + app-recorded
 // motions without duplication), 100 Hz Arm SDK, and Routines — organized in compact tabs so #actsPanel never
 // overflows over the Body/Map cards.
+import { ChevronDown } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { getJson, post } from "../lib/api";
 import type { Json } from "../lib/api";
 import { bridgeStore } from "../lib/bridge";
 import { useStore } from "../lib/store";
-import { setRootedUi, uiStore } from "../lib/ui";
+import { setFolded, setRootedUi, uiStore } from "../lib/ui";
 import { Button, CardResizeHandles, SegmentedControl, useCardSizeStyle } from "../ui";
 
 const chip = "btn";
@@ -355,14 +356,20 @@ export function Acts() {
     await post("/api/rooted", { rooted: next });
   };
 
-  const sizeStyle = useCardSizeStyle("actsPanel");
+  // folded unless someone opened it: the panel is long and covers the picture
+  const folded = useStore(uiStore, (u) => u.folded.acts !== false);
+  const sizeStyle = useCardSizeStyle("actsPanel", folded);
 
   return (
-    <section style={sizeStyle} className={"card glass" + (sizeStyle?.height ? " resized-h" : "")} id="actsPanel" aria-label="Gestures">
+    <section style={sizeStyle} className={"card glass" + (folded ? " folded" : "") + (sizeStyle?.height && !folded ? " resized-h" : "")} id="actsPanel" aria-label="Gestures">
       <CardResizeHandles id="actsPanel" />
-      <div className="mb-2 flex flex-wrap items-center justify-between gap-1.5 text-xs">
-        <b>Gestures &amp; Actions</b>
-        <div className="flex items-center gap-1.5">
+      <div className={"flex flex-wrap items-center justify-between gap-1.5 text-xs" + (folded ? "" : " mb-2")}>
+        <button type="button" id="actsFold" className="flex items-center gap-1.5 font-bold" aria-expanded={!folded} aria-controls="actsBody"
+          onClick={() => setFolded("acts", !folded)} title={folded ? "Show gestures and actions" : "Hide gestures and actions"}>
+          Gestures &amp; Actions
+          <ChevronDown size={14} strokeWidth={1.75} aria-hidden className={"transition-transform" + (folded ? " -rotate-90" : "")} />
+        </button>
+        <div className="flex items-center gap-1.5" hidden={folded}>
           {rooted && (
             <SegmentedControl
               label="Actions view"
@@ -391,7 +398,7 @@ export function Acts() {
           </button>
         </div>
       </div>
-      <div hidden={rooted && tab !== "main"}>
+      <div id="actsBody" hidden={folded || (rooted && tab !== "main")}>
         <div id="gestures" className="flex flex-wrap gap-1.5">
           {(names || []).map((n) => <button key={n} type="button" className={chip} onClick={() => post("/api/gesture", { name: n })}>{label(n)}</button>)}
           <button id="release" type="button" className={chip + " !text-default-500"} onClick={() => post("/api/arms/release")}>Release arms</button>
@@ -399,7 +406,7 @@ export function Acts() {
         <UnifiedMotions rooted={rooted} refreshKey={taughtRev} onCreated={() => setTaughtRev((r) => r + 1)} />
         <Routines />
       </div>
-      {rooted && tab === "arms" && <ArmSdkPanel />}
+      {rooted && tab === "arms" && !folded && <ArmSdkPanel />}
     </section>
   );
 }

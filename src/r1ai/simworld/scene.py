@@ -2,12 +2,12 @@
 
 Primitives (all vertical extrusions, which is what a ground robot's world mostly is):
 - walls: vertical segments with a material ("wood_wall", "glass", "glass_door", "dark_door", "curtain",
-  "stone_wall", indoors also "painted", "dark_wood" and "window" (a window in a painted wall), outdoors "stone_clad", "office_facade", "shopfront", "bar_front"; "clear_glass" is
+  "stone_wall", outdoors "stone_clad", "office_facade", "shopfront", "bar_front"; "clear_glass" is
   see-through, "door_open" is an open doorway with only its frame above 2.25 m); `z` = [z0, z1] limits a
   wall's height (default: floor to sky), so upper floors can overhang an arcade; a wall entry can repeat a
   `pattern` of materials along its length;
 - regions: rectangles with their own ceiling (a height with downlights, an arcade soffit, or none = sky),
-  floor ("marble", "granite", "wood") and light ("indoor", "shade", "sun"); the scene's `default_region` covers
+  floor ("marble", "granite") and light ("indoor", "shade", "sun"); the scene's `default_region` covers
   the rest. Daylight is several times brighter than the lobby, so the camera's auto exposure has to adapt
   at the door, as on the robot;
 - solids: a circle or rotated rectangle footprint extruded from z0 to z1 (pillars, table tops, posts,
@@ -150,7 +150,7 @@ class Scene:
             "boxes": [
                 {"name": s.name or s.mat, "pos": [s.cx, s.cy], "size": [2 * s.hw, 2 * s.hd], "yaw_deg": round(math.degrees(s.yaw), 1),
                  "h": s.z1, "rgb": _map_rgb(s.mat)}
-                for s in self.solids if s.kind == "rect" and s.obstacle and s.z1 > 0.05 and s.z0 < 1.25  # what the robot can touch
+                for s in self.solids if s.kind == "rect" and s.obstacle and s.z1 > 0.05
             ],
         }
 

@@ -67,7 +67,7 @@ function FloorRings() {
   );
 }
 
-// 3rd person: the 3D world the robot has built, a chase camera behind it, and the live feed as a picture-in-picture
+// 3rd person: the 3D world the robot has built, a chase camera behind it, and the live feed on the camera frustum
 // (lib/world3d.ts, loaded on demand). Covers #cam without unmounting it: the feed keeps streaming and is the source
 // of the PiP and of the picture on the camera frustum.
 function World3D() {
@@ -160,21 +160,15 @@ function World3D() {
           <button type="button" className="tool w3dBtn" id="w3dPov" onClick={() => setView("pov")} title="Back to the camera (V)" aria-label="POV">
             <Video size={14} strokeWidth={1.75} aria-hidden /></button>
       </div>
-      <div className="w3dDock">
-        <div className="w3dViews">
-          <figure className="w3dView cam">
-            <canvas id="w3dPip" ref={pip} width={480} height={270} aria-label="Live head camera" />
-            <figcaption>Live</figcaption>
-          </figure>
-          {live.last != null && stats?.session ? (
-            <figure className="w3dView depth">
-              <img id="w3dDepth" alt={`Depth map of keyframe ${live.last}`}
-                src={q(`/api/recon/live/depth?name=${encodeURIComponent(stats.session)}&i=${live.last}`)} />
-              <figcaption title="Depth, 0.4 m red to 8 m blue">Depth #{live.last}</figcaption>
-            </figure>
-          ) : null}
-        </div>
-      </div>
+      {/* the live feed's copy for the picture on the camera frustum; not shown on its own (the frustum shows it) */}
+      <canvas id="w3dPip" ref={pip} width={480} height={270} hidden />
+      {live.last != null && stats?.session ? (
+        <figure className="w3dDock">
+          <img id="w3dDepth" alt={`Depth map of keyframe ${live.last}`}
+            src={q(`/api/recon/live/depth?name=${encodeURIComponent(stats.session)}&i=${live.last}`)} />
+          <figcaption title="Depth, 0.4 m red to 8 m blue">Depth #{live.last}</figcaption>
+        </figure>
+      ) : null}
     </div>
   );
 }

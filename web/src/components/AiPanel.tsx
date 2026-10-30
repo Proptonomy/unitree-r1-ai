@@ -1,34 +1,16 @@
-// The AI card: the AI view (advice only, never moves the robot) and, set apart below it, the AI pilot (moves the
-// robot: one look and a small step at a time). Ids are a contract with vision-overlay.js, whose "Walk to" fills
-// #pilotGoal and clicks #pilotGo, and whose Follow ends when #pilotGo or #pilotStop is clicked. The goal fields are
-// uncontrolled for that reason: Go reads what is in the field, however it got there.
-import { useEffect, useRef, useState } from "react";
+// The AI chat, bottom left in the deck: one composer that sends a goal to the AI pilot (moves the robot: one look and
+// a small step at a time) or asks the AI view what it sees (advice only, never moves the robot), and a short thread
+// above it with the answers. Ids are a contract with vision-overlay.js and Maps.tsx, whose "Walk to" fills #pilotGoal
+// and clicks #pilotGo, and with vision-overlay.js's Follow, which ends when #pilotGo or #pilotStop is clicked (it
+// attaches to them once, so both stay mounted). The goal field is uncontrolled for that reason: Go reads what is in
+// the field, however it got there.
+import { ArrowUp, ChevronDown, Eye, Square, X } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { bridgeStore, serverNow } from "../lib/bridge";
 import { aiStore, analyze, pilotLine, pilotStore, startPilot, stopPilot } from "../lib/pilot";
-import { useStore } from "../lib/store";
+import { createStore, useStore } from "../lib/store";
 import { uiStore } from "../lib/ui";
-import { Button, Card, SegmentedControl } from "../ui";
 import type { Json } from "../lib/api";
-
-function AnalyzeButton() {
-  const busy = useStore(aiStore, (a) => a.busy);
-  const t0 = useStore(aiStore, (a) => a.t0);
-  const server = useStore(bridgeStore, (b) => b.activity.find((x) => x.what === "AI view"));
-  const [, tickle] = useState(0);
-  useEffect(() => { if (!busy) return; const t = setInterval(() => tickle((n) => n + 1), 100); return () => clearInterval(t); }, [busy]);
-  const t = busy ? (performance.now() - t0) / 1000 : server ? Math.max(0, serverNow() - server.since) : null;
-  if (t == null) return <Button id="analyze" onClick={() => analyze("manual")}>Analyze now</Button>;
-  return (
-    <Button id="analyze" className={"busy" + (t >= 5 ? " warn" : "")} aria-busy="true" onClick={() => analyze("manual")} style={{ minWidth: 136, position: "relative", overflow: "hidden" }}>
-      {(t >= 10 ? "Slow response… " : "Analyzing… ") + t.toFixed(1) + " s"}<i className={"shim" + (t >= 5 ? " warn" : "")} />
-    </Button>
-  );
-}
-
-function Fact({ text, tone }: { text: string; tone?: "go" | "hold" | "bad" }) {
-  const cls = tone === "go" ? "bg-success text-success-foreground" : tone === "hold" ? "bg-danger text-danger-foreground" : tone === "bad" ? "bg-danger-50 text-danger-700 ring-1 ring-danger-300" : "bg-white/6 text-foreground ring-1 ring-white/10";
-  return <span className={"inline-flex h-6 items-center rounded-lg px-2 text-xs font-semibold " + cls}>{text}</span>;
-}
 
 /** The verdict of an analysis: someone within 1.5 m overrides a "go" suggestion. */
 export function verdict(a: Json) {
@@ -39,171 +21,316 @@ export function verdict(a: Json) {
   return { hold, close, text };
 }
 
-function Analysis() {
-  const d = useStore(aiStore, (a) => a.data);
-  const r = d?.result;
-  if (!r) return <p className="m-0 text-xs text-default-500">No analysis yet.</p>;
-  const a = r.analysis, v = verdict(a);
-  return (
-    <div className="grid gap-3">
-      <div className="text-[15px] leading-snug font-medium text-pretty">{a.summary}</div>
-      <div className="flex flex-wrap gap-2">
-        <Fact text={`${a.people_count} people` + (a.nearest_person_m != null ? `, nearest ~${a.nearest_person_m} m` : "")} tone={v.close ? "bad" : undefined} />
-        <Fact text={`clear ahead ~${a.path_ahead_clear_m} m`} />
-      </div>
-      <div className="text-default-500">{a.reason}</div>
-      {a.hazards?.length > 0 && <ul className="m-0 grid gap-0.5 pl-4">{a.hazards.map((h: string, i: number) => <li key={i} className="font-semibold text-danger">{h}</li>)}</ul>}
-      {a.obstacles?.length > 0 && <ul className="m-0 grid gap-0.5 pl-4 text-default-500">{a.obstacles.map((o: string, i: number) => <li key={i}>{o}</li>)}</ul>}
-      <div className="text-xs text-default-400">{`${r.model} · ${r.seconds} s · ${r.at}`}</div>
-    </div>
-  );
+// --- the thread: what was asked, and the answers. Lives for the page; Clear empties it.
+type Msg =
+  | { id: number; kind: "you"; text: string; tag?: string }
+  | { id: number; kind: "pilot"; note?: { text: string; bad?: boolean }; final?: { st: Json } }
+  | { id: number; kind: "look"; data: Json; auto?: boolean };
+const chat = createStore({ msgs: [] as Msg[], lookPending: null as number | null });  // lookPending: the question waiting for its answer
+let nextId = 1;
+type DistOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
+function push(m: DistOmit<Msg, "id">) {
+  const msg = { ...m, id: nextId++ } as Msg;
+  chat.set((c) => ({ msgs: [...c.msgs, msg].slice(-40) }));
+  return msg.id;
 }
+/** a new run: the previous run's message keeps its last state instead of following the live one */
+function freezePilot() {
+  const st = pilotStore.get().st;
+  chat.set((c) => ({ msgs: c.msgs.map((m) => (m.kind === "pilot" && !m.final ? { ...m, final: { st } } : m)) }));
+}
+// answers from the AI view: a look someone asked for gets its own message; auto looks update one message in place
+let lastKey = "";
+aiStore.subscribe(() => {
+  const d = aiStore.get().data, r = d?.result;
+  if (!r) return;
+  const key = `${r.at}|${r.model}|${r.seconds}`;
+  if (key === lastKey) return;
+  const first = !lastKey;
+  lastKey = key;
+  const { lookPending, msgs } = chat.get();
+  if (lookPending != null) {  // the answer goes right under its question, even if a pilot run started meanwhile
+    const at = msgs.findIndex((m) => m.id === lookPending);
+    const msg: Msg = { id: nextId++, kind: "look", data: d };
+    chat.set({ lookPending: null, msgs: at < 0 ? [...msgs, msg] : [...msgs.slice(0, at + 1), msg, ...msgs.slice(at + 1)] });
+    return;
+  }
+  if (first || !aiStore.get().auto) return;  // the last analysis from before this page loaded
+  const last = msgs[msgs.length - 1];
+  if (last?.kind === "look" && last.auto) chat.set({ msgs: [...msgs.slice(0, -1), { ...last, data: d }] });
+  else push({ kind: "look", data: d, auto: true });
+});
+
+const MODES = [
+  { value: "walk", label: "Walk to", title: "Walk toward the target, one look and a small step at a time, never closer than 1.5 m to people",
+    ph: "Where should R1 walk? e.g. the glass door" },
+  { value: "find", label: "Find", title: "Only turn on the spot until the target is straight ahead; gives up after one full turn, never steps forward",
+    ph: "What should R1 look for? e.g. a person" },
+  { value: "roam", label: "Explore", title: "Plan 5-10 s ahead on the depth map and walk around rooms and corridors without hitting objects",
+    ph: "Send to explore, or name a goal" },
+] as const;
+const ENGINES = [
+  { value: "", label: "Auto", title: "The bridge picks: Fast when it has an OpenRouter key" },
+  { value: "jev", label: "Fast", title: "Jev: about 0.5-1 s per look; can stop on a condition" },
+  { value: "gemini", label: "Thinking", title: "Gemini: slower, richer reasoning" },
+] as const;
 
 function Prob({ label, v, tone }: { label: string; v: number; tone?: "bad" | "good" }) {
   const x = Math.max(0, Math.min(1, +v || 0));
-  return (
-    <span title={`${label}: ${x.toFixed(2)}`} className={"inline-flex h-5 items-center gap-1 rounded-sm px-1.5 text-[11px] font-semibold " + (tone === "bad" ? "bg-danger-50 text-danger-700" : "bg-white/6 text-default-500")}>
-      {label}
-      <i className="block h-[3px] w-[18px] overflow-hidden rounded-sm bg-white/15"><b className={"block h-full " + (tone === "bad" ? "bg-danger" : tone === "good" ? "bg-success-700" : "bg-default-500")} style={{ width: Math.round(x * 100) + "%" }} /></i>
-      {Math.round(x * 100) + "%"}
-    </span>
-  );
+  return <span title={`${label}: ${x.toFixed(2)}`} className={"prob" + (tone ? " " + tone : "")}>{label} {Math.round(x * 100)}%</span>;
 }
 
-function PilotLog() {
-  const st = useStore(pilotStore, (p) => p.st);
+function Steps({ st, live }: { st: Json; live: boolean }) {
+  const [open, setOpen] = useState(false);
   const log = [...(st?.log || [])].reverse().slice(0, 12);
-  if (!log.length) return <ol id="pilotLog" hidden />;
+  if (!log.length) return live ? <ol id="pilotLog" hidden /> : null;
   return (
-    <ol id="pilotLog" reversed className="mt-2 mb-0 grid max-h-[10em] gap-1 overflow-auto pl-6 text-xs text-default-500">
-      {log.map((e: Json, i: number) => {
-        const p = e.probabilities;
-        return (
-          <li key={e.step + ":" + i} value={e.step}>
-            {e.error ? <span className="font-semibold text-danger">{e.error}</span> : (
-              <>
-                <span className="font-semibold text-foreground">{String(e.decision || "").replace(/_/g, " ")}</span>
-                {` · ${e.summary || ""}` + (e.goal ? ` (goal: ${e.goal})` : "")}
-                {p && (
-                  <span className="ml-1.5 inline-flex flex-wrap gap-1 align-[1px]">
-                    {p.person_close != null && <Prob label="person" v={p.person_close} tone={p.person_close >= 0.5 ? "bad" : undefined} />}
-                    {/* Jev only: an animal within 1.5 m, or something low within 1 m ahead; the pilot waits at these */}
-                    {p.animal_close != null && <Prob label="animal ≤1.5 m" v={p.animal_close} tone={p.animal_close >= 0.5 ? "bad" : undefined} />}
-                    {p.low_close != null && <Prob label="low/dog ≤1 m" v={p.low_close} tone={p.low_close >= 0.4 ? "bad" : undefined} />}
-                    {p.path_clear != null && <Prob label="path" v={p.path_clear} tone={p.path_clear >= 0.5 ? "good" : undefined} />}
-                    {p.stop_when != null && <Prob label="stop" v={p.stop_when} tone={p.stop_when >= 0.6 ? "good" : undefined} />}
-                  </span>
+    <>
+      <button type="button" className="disclose" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? "Hide steps" : `${st.log.length} step${st.log.length === 1 ? "" : "s"}`}<ChevronDown size={12} strokeWidth={2} aria-hidden />
+      </button>
+      {open ? (
+        <ol id={live ? "pilotLog" : undefined} reversed className="steps">
+          {log.map((e: Json, i: number) => {
+            const p = e.probabilities;
+            return (
+              <li key={e.step + ":" + i} value={e.step}>
+                {e.error ? <span className="bad">{e.error}</span> : (
+                  <>
+                    <b>{String(e.decision || "").replace(/_/g, " ")}</b>{e.summary ? ` · ${e.summary}` : ""}
+                    {p && (
+                      <span className="probs">
+                        {p.person_close != null && <Prob label="person" v={p.person_close} tone={p.person_close >= 0.5 ? "bad" : undefined} />}
+                        {/* Jev only: an animal within 1.5 m, or something low within 1 m ahead; the pilot waits at these */}
+                        {p.animal_close != null && <Prob label="animal" v={p.animal_close} tone={p.animal_close >= 0.5 ? "bad" : undefined} />}
+                        {p.low_close != null && <Prob label="low" v={p.low_close} tone={p.low_close >= 0.4 ? "bad" : undefined} />}
+                        {p.path_clear != null && <Prob label="path" v={p.path_clear} tone={p.path_clear >= 0.5 ? "good" : undefined} />}
+                        {p.stop_when != null && <Prob label="stop" v={p.stop_when} tone={p.stop_when >= 0.6 ? "good" : undefined} />}
+                      </span>
+                    )}
+                  </>
                 )}
-              </>
-            )}
-          </li>
-        );
-      })}
-    </ol>
+              </li>
+            );
+          })}
+        </ol>
+      ) : null}
+    </>
   );
 }
 
-const RESULT_CLS: Record<string, string> = {
-  ok: "bg-success-50 text-success-700 ring-1 ring-success", warn: "bg-warning-50 text-warning-700 ring-1 ring-warning",
-  bad: "bg-danger-50 text-danger-700 ring-1 ring-danger-300", muted: "bg-white/6 text-default-500",
-};
-const PHASE_DOT: Record<string, string> = { looking: "bg-[var(--accent)] phase-looking", moving: "bg-success-700", waiting: "bg-warning", starting: "bg-default-400" };
-
-function PilotStatus({ note }: { note: { text: string; bad?: boolean } | null }) {
-  const st = useStore(pilotStore, (p) => p.st);
+/** One pilot run: live while it is the newest run, frozen at its last state once another starts. */
+function PilotMsg({ m }: { m: Extract<Msg, { kind: "pilot" }> }) {
+  const liveSt = useStore(pilotStore, (p) => p.st);
   useStore(bridgeStore, (b) => b.state);  // re-render with each state poll while running: elapsed seconds
-  const line = note || pilotLine(st);
-  if (!line.text) return <div id="pilotStatus" role="status" hidden />;
-  const result = "result" in line ? line.result : note?.bad ? "bad" : undefined;
-  const phase = "phase" in line ? line.phase : undefined, slow = "slow" in line && line.slow;
+  const live = !m.final, st = live ? liveSt : m.final!.st;
+  const line = m.note && live ? null : pilotLine(st);
+  const result = m.note ? (m.note.bad ? "bad" : "muted") : line?.result;
+  const phase = line?.phase, slow = !!line?.slow;
+  let text = m.note?.text || "";
+  if (!m.note && st) {
+    if (st.running) {
+      const t = st.phase_since ? Math.max(0, serverNow() - st.phase_since) : null;
+      const what = phase === "looking" ? `Looking…${t != null ? ` ${t.toFixed(1)} s` : ""}` : phase === "moving" ? "Moving"
+        : phase === "waiting" ? "Waiting" + (() => { const d = (st.log || []).filter((x: Json) => x.decision).pop(); return d ? ` (${String(d.decision).replace(/_/g, " ")})` : ""; })()
+        : "Starting…";
+      text = `${what} · step ${st.step}` + (st.stop_when ? ` · until “${st.stop_when}”` : "");
+    } else if (st.result) text = String(st.result).charAt(0).toUpperCase() + String(st.result).slice(1) + ` · ${st.step} step${st.step === 1 ? "" : "s"}`;
+  }
+  if (!text) text = "Starting…";
   return (
-    <div id="pilotStatus" role="status" data-result={result} data-phase={phase}
-      className={"mt-2 text-xs [overflow-wrap:anywhere] " + (result ? "rounded-xl px-3 py-2 font-semibold " + RESULT_CLS[result] : slow ? "text-warning" : "text-default-500")}>
-      {phase && <span className={"mr-2 inline-block size-[7px] rounded-full align-[1px] " + (slow ? "bg-warning" : PHASE_DOT[phase] || "bg-default-400")} />}
-      {line.text}
+    <div className="msg ai">
+      <div id={live ? "pilotStatus" : undefined} role={live ? "status" : undefined} data-result={result} data-phase={phase} className={"line" + (result ? " r-" + result : "")}>
+        <span className={"dot" + (phase ? " p-" + phase : "") + (slow ? " slow" : "")} aria-hidden />
+        <span>{text}</span>
+      </div>
+      {st && !m.note ? <Steps st={st} live={live} /> : live ? <ol id="pilotLog" hidden /> : null}
     </div>
   );
 }
 
-const WALK_HINT = "This one moves the robot: one look and a small step at a time, never closer than 1.5 m to people. STOP ends it.";
-const FIND_HINT = "This one turns the robot on the spot until the target is straight ahead, and gives up after one full turn. It never steps forward. STOP ends it.";
-const ROAM_HINT = "Plans 5-10 seconds ahead on the incoming depth map and walks around rooms and corridors without crashing into objects. STOP ends it.";
+function LookMsg({ m, latest }: { m: Extract<Msg, { kind: "look" }>; latest: boolean }) {
+  const r = m.data.result, a = r.analysis, v = verdict(a);
+  const [open, setOpen] = useState(false);
+  return (
+    <div className="msg ai" id={latest ? "aiResult" : undefined}>
+      {m.auto ? <div className="meta">Looking every 5 s</div> : null}
+      <p className="summary">{a.summary}</p>
+      <div className="facts">
+        <span id={latest ? "aiBadge" : undefined} className={"verdict " + (v.hold ? "hold" : "go")}>{v.text}</span>
+        <span className={v.close ? "bad" : ""}>{`${a.people_count} ${a.people_count === 1 ? "person" : "people"}` + (a.nearest_person_m != null ? `, nearest ~${a.nearest_person_m} m` : "")}</span>
+        <span>{`clear ahead ~${a.path_ahead_clear_m} m`}</span>
+      </div>
+      {a.hazards?.length > 0 && <ul className="hazards">{a.hazards.map((h: string, i: number) => <li key={i}>{h}</li>)}</ul>}
+      <button type="button" className="disclose" aria-expanded={open} onClick={() => setOpen(!open)}>
+        {open ? "Less" : "Why"}<ChevronDown size={12} strokeWidth={2} aria-hidden />
+      </button>
+      {open ? (
+        <div className="details">
+          <p>{a.reason}</p>
+          {a.obstacles?.length > 0 && <ul>{a.obstacles.map((o: string, i: number) => <li key={i}>{o}</li>)}</ul>}
+          <div className="meta">{`${r.model} · ${r.seconds} s · ${r.at} · advice only, nothing here moves the robot`}</div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
 
-function Pilot() {
-  const engine = useStore(uiStore, (u) => u.engine);
-  const mode = useStore(uiStore, (u) => u.pilotMode);
-  const maxStep = useStore(pilotStore, (p) => p.maxStep);
+/** "Looking…" while the AI view works on a frame, timed from the press (or from the server for someone else's). */
+function Looking() {
+  const busy = useStore(aiStore, (a) => a.busy), t0 = useStore(aiStore, (a) => a.t0);
+  const server = useStore(bridgeStore, (b) => b.activity.find((x) => x.what === "AI view"));
+  const [, tickle] = useState(0);
+  useEffect(() => { if (!busy && !server) return; const t = setInterval(() => tickle((n) => n + 1), 100); return () => clearInterval(t); }, [busy, server]);
+  const t = busy ? (performance.now() - t0) / 1000 : server ? Math.max(0, serverNow() - server.since) : null;
+  if (t == null) return null;
+  return <div className="msg ai"><div className={"line thinking" + (t >= 5 ? " slow" : "")}><span className="dot p-looking" aria-hidden /><span>{(t >= 10 ? "Slow response… " : "Looking… ") + t.toFixed(1) + " s"}</span></div></div>;
+}
+
+function Thread() {
+  const msgs = useStore(chat, (c) => c.msgs);
+  const status = useStore(aiStore, (a) => a.status), statusBad = useStore(aiStore, (a) => a.statusBad);
+  const busy = useStore(aiStore, (a) => a.busy);
+  const pilotSt = useStore(pilotStore, (p) => p.st);
+  const box = useRef<HTMLDivElement>(null);
+  // a run that started elsewhere (another tab, the MCP server) shows up as a message of its own
+  const orphan = pilotSt?.running && !msgs.some((m) => m.kind === "pilot" && !m.final);
+  useLayoutEffect(() => { const el = box.current; if (el) el.scrollTop = el.scrollHeight; });
+  const lastLook = [...msgs].reverse().find((m) => m.kind === "look")?.id;
+  const empty = !msgs.length && !orphan && !busy && !status;
+  return (
+    <div className="thread" ref={box} hidden={empty} aria-live="polite">
+      {msgs.map((m) => m.kind === "you"
+        ? <div key={m.id} className="msg you">{m.tag ? <span className="tag">{m.tag}</span> : null}{m.text}</div>
+        : m.kind === "pilot" ? <PilotMsg key={m.id} m={m} />
+        : <LookMsg key={m.id} m={m} latest={m.id === lastLook} />)}
+      {orphan ? <PilotMsg m={{ id: 0, kind: "pilot" }} /> : null}
+      <Looking />
+      <div id="aiStatus" role="status" hidden={!status || busy} className={"msg ai line" + (statusBad ? " r-bad" : " r-muted")}>{status}</div>
+    </div>
+  );
+}
+
+function Options() {
+  const engine = useStore(uiStore, (u) => u.engine), auto = useStore(aiStore, (a) => a.auto);
+  const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!open) return;
+    const away = (e: PointerEvent) => { if (!root.current?.contains(e.target as Node)) setOpen(false); };
+    const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setOpen(false); };
+    addEventListener("pointerdown", away); addEventListener("keydown", esc);
+    return () => { removeEventListener("pointerdown", away); removeEventListener("keydown", esc); };
+  }, [open]);
+  return (
+    <div className="opts" ref={root}>
+      <button type="button" className="chip" id="engineMenu" aria-expanded={open} aria-haspopup="menu" title="Pilot engine and automatic looks" onClick={() => setOpen(!open)}>
+        {ENGINES.find((e) => e.value === engine)?.label || "Auto"}{auto ? " · auto look" : ""}<ChevronDown size={12} strokeWidth={2} aria-hidden />
+      </button>
+      {open ? (
+        <div className="menu glass" role="menu">
+          <div className="mh">Pilot engine</div>
+          {ENGINES.map((e) => (
+            <button key={e.value} type="button" role="menuitemradio" aria-checked={engine === e.value} data-engine={e.value} title={e.title}
+              onClick={() => uiStore.set({ engine: e.value })}>
+              <span className="ck" aria-hidden>{engine === e.value ? "✓" : ""}</span>{e.label}<span className="sub">{e.title.split(":")[1]?.trim() || e.title}</span>
+            </button>
+          ))}
+          <div className="sep" />
+          <label className="row"><input type="checkbox" id="autoAi" checked={auto} onChange={(e) => aiStore.set({ auto: e.target.checked })} />Look every 5 s<span className="sub">advice only</span></label>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function Composer() {
+  const engine = useStore(uiStore, (u) => u.engine), mode = useStore(uiStore, (u) => u.pilotMode);
+  const running = useStore(pilotStore, (p) => !!p.st?.running), starting = useStore(pilotStore, (p) => p.starting);
   const goalRef = useRef<HTMLInputElement>(null), whenRef = useRef<HTMLInputElement>(null);
-  const [note, setNote] = useState<{ text: string; bad?: boolean } | null>(null);
+  const [hasText, setHasText] = useState(false), [until, setUntil] = useState(false);
+  const hasMsgs = useStore(chat, (c) => c.msgs.length > 0);
   const gem = engine === "gemini";
-  useEffect(() => pilotStore.subscribe(() => setNote(null)), []);  // a new state of the pilot replaces a note
   const go = async () => {
-    const rawGoal = (goalRef.current?.value || "").trim();
-    const goal = rawGoal || (mode === "roam" ? "walk around" : "");
-    if (!goal) { setNote({ text: "type a goal first" }); return; }
-    setNote(null);
+    const m = uiStore.get().pilotMode, eng = uiStore.get().engine;  // read now: Walk to sets the mode, then clicks Go
+    const field = goalRef.current!;
+    const rawGoal = (field.value || "").trim();
+    const goal = rawGoal || (m === "roam" ? "walk around" : "");
+    if (!goal) { field.focus(); return; }
     const body: Json = { goal };
-    if (engine) body.engine = engine;  // empty: the bridge picks
-    if (mode === "find") body.mode = "find";  // walk is the default, so old bridges get the old request
-    if (mode === "roam") { body.mode = "roam"; body.max_forward_m = 30; body.max_steps = 80; }
-    const until = (whenRef.current?.value || "").trim();
-    if (until && !gem) body.stop_when = until;
-    const rawBox = goalRef.current?.dataset.targetBox;
+    if (eng) body.engine = eng;  // empty: the bridge picks
+    if (m === "find") body.mode = "find";  // walk is the default, so old bridges get the old request
+    if (m === "roam") { body.mode = "roam"; body.max_forward_m = 30; body.max_steps = 80; }
+    const stopWhen = (whenRef.current?.value || "").trim();
+    if (stopWhen && eng !== "gemini") body.stop_when = stopWhen;
+    const rawBox = field.dataset.targetBox;
     if (rawBox) {
       try {
         const tb = JSON.parse(rawBox);
         body.target_box = tb;
         if (typeof tb.bearing_deg === "number") body.scan = tb.bearing_deg >= 0 ? "left" : "right";
       } catch { /* ignore */ }
-      delete goalRef.current!.dataset.targetBox;
+      delete field.dataset.targetBox;
     }
-    const rawMap = goalRef.current?.dataset.mapTarget;
+    let mapBad = false;
+    const rawMap = field.dataset.mapTarget;
     if (rawMap) {
-      try { body.map_target = JSON.parse(rawMap); body.mode = "walk"; body.max_forward_m = 25; body.max_steps = 60; }
-      catch { setNote({ text: "Select the map object again.", bad: true }); return; }
-      delete goalRef.current!.dataset.mapTarget;
+      try { body.map_target = JSON.parse(rawMap); body.mode = "walk"; body.max_forward_m = 25; body.max_steps = 60; } catch { mapBad = true; }
+      delete field.dataset.mapTarget;
     }
+    field.value = ""; setHasText(false);
+    freezePilot();
+    push({ kind: "you", text: goal + (body.stop_when ? ` — until ${body.stop_when}` : ""), tag: MODES.find((x) => x.value === (body.mode || m))?.label });
+    const id = push({ kind: "pilot" });
+    const note = (n: { text: string; bad?: boolean }) => chat.set((c) => ({ msgs: c.msgs.map((x) => (x.id === id ? { ...x, note: n } : x)) }));
+    if (mapBad) { note({ text: "Select the map object again.", bad: true }); return; }
     const err = await startPilot(body);
-    if (err) setNote({ text: err, bad: true });
+    if (err) note({ text: err, bad: true });
   };
-  const onEnter = (e: React.KeyboardEvent) => {
-    if (e.key === "Enter") document.getElementById("pilotGo")?.click();
+  const look = () => {
+    if (aiStore.get().busy) return;
+    chat.set({ lookPending: push({ kind: "you", text: "What do you see?" }) });
+    analyze("manual");
   };
-  const hint = mode === "find" ? FIND_HINT : mode === "roam" ? ROAM_HINT : maxStep ? WALK_HINT.replace("a small step", "a step of at most " + maxStep + " m") : WALK_HINT;
+  const cur = MODES.find((x) => x.value === mode) || MODES[0];
+  const canSend = hasText || mode === "roam";
   return (
-    <div className="mt-4 border-t border-white/10 pt-3">
-      <div className="cardhead">
-        <h3 className="eyebrow m-0 !text-warning">AI pilot</h3>
+    <div className="composer">
+      {until && !gem ? (
+        <div className="until">
+          <span className="lbl">Stop when</span>
+          <input ref={whenRef} id="pilotStopWhen" type="text" maxLength={200} enterKeyHint="go" aria-label="Stop when (optional yes/no condition)"
+            placeholder="e.g. the person waves" title="A yes/no condition the Fast engine checks on every look; the run ends when it is true"
+            onKeyDown={(e) => { if (e.key === "Enter") document.getElementById("pilotGo")?.click(); }} />
+          <button type="button" className="x" aria-label="Remove the stop condition" onClick={() => setUntil(false)}><X size={14} strokeWidth={2} aria-hidden /></button>
+        </div>
+      ) : null}
+      <input ref={goalRef} id="pilotGoal" type="text" maxLength={200} aria-label="Pilot goal" enterKeyHint="go" autoComplete="off" placeholder={cur.ph}
+        onKeyDown={(e) => { if (e.key === "Enter") document.getElementById("pilotGo")?.click(); }}
+        onInput={() => { const f = goalRef.current!; setHasText(!!f.value.trim()); delete f.dataset.targetBox; delete f.dataset.mapTarget; }} />
+      <div className="bar">
+        <div className="modes" role="group" aria-label="Pilot mode">
+          {MODES.map((x) => (
+            <button key={x.value} type="button" className="chip" data-pmode={x.value} aria-pressed={mode === x.value} title={x.title}
+              onClick={() => uiStore.set({ pilotMode: x.value })}>{x.label}</button>
+          ))}
+        </div>
+        {!gem && !until ? <button type="button" className="chip ghost" onClick={() => setUntil(true)} title="Stop the run when a yes/no condition becomes true (Fast engine)">+ Until</button> : null}
         <span className="grow" />
-        <SegmentedControl label="Pilot engine" value={engine} onChange={(v) => uiStore.set({ engine: v })} options={[
-          { value: "", label: "Auto", title: "The bridge picks: Fast when it has an OpenRouter key", attrs: { "data-engine": "" } },
-          { value: "jev", label: "Fast", title: "Jev: about 0.5-1 s per look", attrs: { "data-engine": "jev" } },
-          { value: "gemini", label: "Thinking", title: "Gemini: slower, richer reasoning", attrs: { "data-engine": "gemini" } },
-        ]} />
+        {hasMsgs ? <button type="button" className="chip ghost" id="chatClear" onClick={() => chat.set({ msgs: [] })} title="Clear the conversation">Clear</button> : null}
+        <Options />
+        <button type="button" id="analyze" className="round ghost" onClick={look} aria-label="What do you see?" title="What do you see? Advice only, nothing moves">
+          <Eye size={17} strokeWidth={1.75} aria-hidden />
+        </button>
+        <button type="button" id="pilotGo" className="round send" hidden={running} disabled={starting} data-ready={canSend || undefined}
+          aria-label={cur.label} title={cur.label + " (Enter)"} onClick={go}>
+          <ArrowUp size={18} strokeWidth={2.25} aria-hidden />
+        </button>
+        <button type="button" id="pilotStop" className="round send" hidden={!running} aria-label="Stop the pilot" title="Stop the pilot"
+          onClick={() => stopPilot()}>
+          <Square size={13} strokeWidth={0} fill="currentColor" aria-hidden />
+        </button>
       </div>
-      <div className="mt-2">
-        <SegmentedControl label="Pilot mode" value={mode} onChange={(v) => uiStore.set({ pilotMode: v })} options={[
-          { value: "walk", label: "Walk to", title: "Walk toward the target, a small step at a time", attrs: { "data-pmode": "walk" } },
-          { value: "find", label: "Find", title: "Only turn on the spot until the target is straight ahead", attrs: { "data-pmode": "find" } },
-          { value: "roam", label: "Walk around", title: "Plan 5-10s ahead from the depth map and walk around without hitting objects", attrs: { "data-pmode": "roam" } },
-        ]} />
-      </div>
-      <div className="mt-2 flex gap-2">
-        <input ref={goalRef} id="pilotGoal" className="field flex-1" type="text" maxLength={200} aria-label="Pilot goal" enterKeyHint="go"
-          placeholder={mode === "find" ? "Find… e.g. a person" : mode === "roam" ? "Walk around (or type a goal)…" : "Walk to… e.g. obstacle 121 or glass door"} onKeyDown={onEnter}
-          onInput={() => { if (goalRef.current) { delete goalRef.current.dataset.targetBox; delete goalRef.current.dataset.mapTarget; } }} />
-        <Button id="pilotGo" variant="primary" onClick={go}>Go</Button>
-        <Button id="pilotStop" onClick={() => { setNote(null); stopPilot(); }}>Stop</Button>
-      </div>
-      <div className="mt-2 flex">
-        <input ref={whenRef} id="pilotStopWhen" className="field flex-1" type="text" maxLength={200} enterKeyHint="go" disabled={gem}
-          aria-label="Stop when (optional yes/no condition)" onKeyDown={onEnter}
-          placeholder={gem ? "Stop when… needs Fast or Auto (Jev)" : "Stop when… (optional) e.g. the person waves"}
-          title={gem ? "Only the Fast engine (Jev) answers stop conditions" : "A yes/no condition Jev checks on every look; the run ends when it is true"} />
-      </div>
-      <PilotStatus note={note} />
-      <PilotLog />
-      <p className="hint" id="pilotHint">{hint}</p>
     </div>
   );
 }
@@ -211,21 +338,13 @@ function Pilot() {
 export function AiPanel() {
   const available = useStore(aiStore, (a) => a.available);
   const data = useStore(aiStore, (a) => a.data);
-  const status = useStore(aiStore, (a) => a.status);
-  const statusBad = useStore(aiStore, (a) => a.statusBad);
-  const auto = useStore(aiStore, (a) => a.auto);
   const v = data?.result ? verdict(data.result.analysis) : null;
   return (
-    <Card id="aiPanel" fold="ai" title="AI view" hidden={!available} className={v?.close ? "danger" : ""}
-      head={v && <span id="aiBadge" className={"inline-flex h-5 items-center rounded-lg px-2 text-[11px] font-bold uppercase tracking-[0.06em] " + (v.hold ? "bg-danger text-danger-foreground" : "bg-success text-success-foreground")}>{v.text}</span>}>
-      <div className="flex flex-wrap items-center gap-3">
-        <AnalyzeButton />
-        <label className="check"><input type="checkbox" id="autoAi" checked={auto} onChange={(e) => aiStore.set({ auto: e.target.checked })} /> Auto every 5 s</label>
-      </div>
-      <div id="aiStatus" role="status" hidden={!status} className={"mt-2 max-h-[6.5em] overflow-auto text-xs [overflow-wrap:anywhere] " + (statusBad ? "text-danger" : "text-default-500")}>{status}</div>
-      <div id="aiResult" className="mt-3"><Analysis /></div>
-      <p className="hint">Advice only. Nothing here moves the robot.</p>
-      <Pilot />
-    </Card>
+    <div id="chatDock">
+      <section id="aiPanel" aria-label="AI pilot and view" hidden={!available} className={v?.close ? "danger" : ""}>
+        <Thread />
+        <Composer />
+      </section>
+    </div>
   );
 }

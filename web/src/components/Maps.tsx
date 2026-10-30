@@ -2,15 +2,15 @@
 import { Expand, Maximize, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { errorStore, post, q } from "../lib/api";
-import { attachBodyOrbit, attachMapPicking, attachPanZoom, mapStore, redrawBody, redrawMaps, registerCanvas, selectMapObject, setMapMode, setMapView, setMem, wheelZoom, zoomMap } from "../lib/maps";
+import { attachMapPicking, attachPanZoom, mapStore, redrawMaps, registerCanvas, selectMapObject, setMapMode, setMapView, setMem, wheelZoom, zoomMap } from "../lib/maps";
 import { objectKey, targetRef } from "../lib/map-targets";
 import { bridgeStore } from "../lib/bridge";
 import { pilotStore, seqStore } from "../lib/pilot";
 import { useStore } from "../lib/store";
-import { setBodyMode, uiStore } from "../lib/ui";
+import { uiStore } from "../lib/ui";
 import { Button, Card, IconButton, SegmentedControl } from "../ui";
 
-function useCanvas(name: Parameters<typeof registerCanvas>[0], wheel = true) {
+export function useCanvas(name: Parameters<typeof registerCanvas>[0], wheel = true) {
   const ref = useRef<HTMLCanvasElement>(null);
   useEffect(() => {
     const c = ref.current!;
@@ -133,27 +133,9 @@ export function RightColumn() {
   const memOk = useStore(mapStore, (m) => m.memOk), hasWorld = useStore(mapStore, (m) => m.hasWorld);
   const view = useStore(mapStore, (m) => m.view), mode = useStore(mapStore, (m) => m.mode);
   const bigMap = useStore(uiStore, (u) => u.bigMap && !u.clean);
-  const bodyMode = useStore(uiStore, (u) => u.bodyMode);
-  const body = useCanvas("body", false), memMap = useCanvas("memMap"), map = useCanvas("map");
-  useEffect(() => attachBodyOrbit(body.current!), [body]);
-  useEffect(() => { requestAnimationFrame(redrawBody); }, [bodyMode]);
-  const bodyHead = (
-    <SegmentedControl
-      id="bodyViews"
-      label="Body view"
-      value={bodyMode}
-      onChange={(v) => setBodyMode(v)}
-      options={[
-        { value: "3d", label: "3D", title: "3D Unitree R1 model (drag to orbit, double-click to reset)" },
-        { value: "stick", label: "Stickman", title: "Full-body stickman with legs and arms" },
-      ]}
-    />
-  );
+  const memMap = useCanvas("memMap"), map = useCanvas("map");
   return (
     <div className="col" id="colR">
-      <Card id="figPanel" fold="fig" title="Body" titleTip="Drag to rotate in 3D, or switch to full-body stickman" className="tile" head={bodyHead} label="Body">
-        <canvas id="body" ref={body} width={400} height={320} aria-label="3D model or full-body stick figure of the robot" />
-      </Card>
       <Card id="mapPanel" fold="map" title="Map" className="tile" hidden={!(memOk || hasWorld)} head={<ViewSwitch id="mapViews" />} label="Map">
         {!bigMap && <MapActions />}
         <div className="relative">

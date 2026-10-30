@@ -37,6 +37,10 @@ await page.goto(base + path);
 await page.waitForSelector("#stop");
 await sleep(6000);  // camera, detector, first state polls
 await shot("start");
+// gestures and the drive pad are folded by default; 3rd person is the default view, and the checks below need the camera
+if (await page.locator("#viewToggle[aria-pressed=true]").count()) await page.locator("#viewToggle").click();
+if (await page.locator("#actsFold[aria-expanded=false]").count()) await page.locator("#actsFold").click();
+if (await page.locator("#driveFold[aria-expanded=false]").count()) await page.locator("#driveFold").click();
 
 // --- status pills
 for (const id of ["conn", "mode", "battery", "armsPill", "att"]) ok("pill:" + id, await visible("#" + id), (await page.locator("#" + id).textContent().catch(() => "")).trim());
@@ -218,7 +222,7 @@ ok("pilot:go posts find", pilotBody && JSON.parse(pilotBody).mode === "find" && 
 ok("pilot:status", true, (await page.locator("#pilotStatus").textContent().catch(() => "")).trim().slice(0, 140));
 await shot("pilot");
 t0 = Date.now();
-await page.locator("#pilotStop").click(); await sleep(1200);
+await page.locator("#pilotStop").dispatchEvent("click"); await sleep(1200);  // hidden once the run has ended
 ok("pilot:stop", since(t0, "/api/stop").length >= 1, (await page.locator("#pilotStatus").textContent().catch(() => "")).trim().slice(0, 140));
 await page.locator('[data-pmode="walk"]').click();
 await page.locator("#pilotGoal").fill("");

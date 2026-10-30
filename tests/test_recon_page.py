@@ -313,37 +313,3 @@ def test_live_auto_model_prefers_moge_when_installed(recon_client, monkeypatch):
     monkeypatch.setattr(recon_routes, "moge_missing", lambda: recon_routes.MOGE_INSTALL)
     assert c.post("/api/recon/live", json={"on": True, "model": "auto"}).json()["started"]
     assert launched[-1][0][launched[-1][0].index("--model") + 1] == "metric"  # falls back instead of failing
-
-
-def test_bridge_builds_3d_by_default_and_after_a_reset(tmp_path, monkeypatch):
-    monkeypatch.setenv("R1AI_SESSIONS_DIR", str(tmp_path))
-    monkeypatch.setattr(recon_routes, "moge_missing", lambda: None)
-    sim = SimRobot()
-    launched = []
-    try:
-        app = create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=False, build_3d=True)
-        app.state.recon.launch = lambda cmd, log: launched.append(cmd) or FakeProc()
-        app.state.recon.live_check = lambda: None
-        with TestClient(app) as c:  # the lifespan starts it
-            snap = c.get("/api/memory").json()
-            assert snap["recording"] and snap["session"]
-            assert len(launched) == 1 and launched[0][launched[0].index("--model") + 1] == "moge"
-            assert launched[0][launched[0].index("--idle-exit") + 1] == "0"  # waits out standstills
-            assert Path(snap["session"]).name in launched[0][3]
-            c.post("/api/memory/reset")
-            assert c.get("/api/memory").json()["recording"] and len(launched) == 2
-    finally:
-        sim.close()
-
-
-def test_bridge_does_not_build_3d_without_the_depth_extra(tmp_path, monkeypatch):
-    monkeypatch.setenv("R1AI_SESSIONS_DIR", str(tmp_path))
-    sim = SimRobot()
-    try:
-        app = create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=False, build_3d=True)
-        app.state.recon.launch = lambda cmd, log: pytest.fail("no worker without torch")
-        app.state.recon.live_check = lambda: "live 3D needs torch: uv sync --extra depth"
-        with TestClient(app) as c:
-            assert not c.get("/api/memory").json()["recording"]  # no frames nobody turns into 3D
-    finally:
-        sim.close()

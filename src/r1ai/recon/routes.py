@@ -100,13 +100,11 @@ class ReconProcesses:
     def _alive(p: Any) -> bool:
         return p is not None and p.poll() is None
 
-    def start_live(self, session: Session, model: str, idle_exit_s: float = 900) -> bool:
-        """idle_exit_s=0: run until stopped (the bridge's build-3D-by-default worker waits out long standstills)."""
+    def start_live(self, session: Session, model: str) -> bool:
         with self._lock:
             if self._alive(self.live.get(session.name)):
                 return False
-            cmd = [sys.executable, "-m", "r1ai.recon.live", str(session.path), "--follow", "--model", model,
-                   "--idle-exit", "%g" % idle_exit_s]
+            cmd = [sys.executable, "-m", "r1ai.recon.live", str(session.path), "--follow", "--model", model, "--idle-exit", "900"]
             self.live[session.name] = self.launch(cmd, session.path / "live" / "worker.log")
             return True
 

@@ -1,5 +1,5 @@
 // HUD layout state: hidden HUD (H), folded cards, the drawer, the large map, pilot engine and mode, map framing,
-// the 1 m / 2 m floor rings on the camera feed, and POV vs 3rd-person view (V).
+// the 1 m / 2 m floor rings on the camera feed, and POV vs 3rd-person view (V; 3rd person until someone picks).
 // Remembered per browser under the key and schema the earlier plain-HTML viewer used, so saved layouts carry over.
 import { createStore } from "./store";
 
@@ -17,6 +17,7 @@ export interface Ui {
   rooted: boolean;
   rings: boolean;
   view: "pov" | "third";
+  viewChosen?: boolean;  // someone pressed POV/3rd person: the 3rd-person default no longer applies
   w3dColor: "distance" | "height" | "photo";
   w3dCam: "chase" | "top";
   w3dSize: number;  // 3rd-person point diameter, cm
@@ -34,7 +35,8 @@ export const uiStore = createStore<Ui & { bigMap: boolean }>({
   bodyMode: saved.bodyMode === "stick" ? "stick" : "3d",
   rooted: !!saved.rooted,
   rings: saved.rings !== false,
-  view: saved.view === "third" ? "third" : "pov",
+  view: saved.view === "pov" && saved.viewChosen ? "pov" : "third",
+  viewChosen: !!saved.viewChosen,
   w3dColor: saved.w3dColor === "height" || saved.w3dColor === "photo" ? saved.w3dColor : "distance",
   w3dCam: saved.w3dCam === "top" ? "top" : "chase",
   w3dSize: typeof saved.w3dSize === "number" && saved.w3dSize >= 1 && saved.w3dSize <= 8 ? saved.w3dSize : 3,
@@ -61,5 +63,5 @@ export function setCardSize(id: string, size: CardSize | null) {
 export function setBodyMode(bodyMode: "3d" | "stick") { uiStore.set({ bodyMode }); }
 export function setRootedUi(rooted: boolean) { uiStore.set({ rooted }); }
 export function setRings(rings: boolean) { uiStore.set({ rings }); }
-export function setView(view: "pov" | "third") { uiStore.set({ view }); }
+export function setView(view: "pov" | "third") { uiStore.set({ view, viewChosen: true }); }
 export function setW3d(p: { w3dColor?: Ui["w3dColor"]; w3dCam?: Ui["w3dCam"]; w3dSize?: number }) { uiStore.set(p); }

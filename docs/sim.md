@@ -15,7 +15,9 @@ uv run r1ai bridge --sim-scene lobby                 # the lobby alone (default:
 uv run r1ai bridge --sim-scene my_lobby.json         # another scene (format below)
 ```
 
-`state()["pose"]` (and the MCP `look` summary) carries the simulator's true pose; the real robot has no odometry.
+`state()["pose"]` (and the MCP `look` summary) carries the simulator's true pose. `state()["odom"]` is the robot's own
+estimate as the Wi-Fi backend reports it from `rt/lf/odommodestate` (~17 Hz, own frame, a few % scale error, slow yaw
+drift, the odd short gap; a blocked robot's odometry stands still), so the memory map takes the same code path as on the robot.
 
 ## Behaviour (`backends/sim_r1air.py`, `R1AirProfile`)
 

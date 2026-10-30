@@ -1,7 +1,7 @@
 """Reading a recorded session folder (written by memory.py):
 
     <session>/frames/000001.jpg ...   keyframes
-    <session>/poses.jsonl             {"i", "t", "file", "x", "y", "yaw", "moving"} per keyframe
+    <session>/poses.jsonl             {"i", "t", "file", "x", "y", "yaw", "moving", "odom"} per keyframe
     <session>/landmarks.json          [{"id", "label", "x", "y", "seen", ...}]
     <session>/session.json            optional: {"backend": "sim" | "webrtc" | ...}, picks the camera model
     <session>/recon/                  MapAnything result (points.ply, cameras.json, meta.json)

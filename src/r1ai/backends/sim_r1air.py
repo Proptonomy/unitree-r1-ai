@@ -23,8 +23,13 @@ What is modelled, and where the numbers come from (all overridable in R1AirProfi
   ack timeout returns -2 (unconfirmed) for one that runs longer;
 - modes: walks only in locomotion (FSM 830, Loco20Dof on the AIR). Like the real stick path, a walk in
   another mode is accepted (code 0) and the robot just doesn't move;
-- no arm/head streaming (the AIR has no arm SDK): read_arm_q/write_arm_cmd raise like webrtc.py.
-The true pose stays available in state()["pose"] (the real robot has no odometry).
+- no arm/head streaming (the AIR has no arm SDK): read_arm_q/write_arm_cmd raise like webrtc.py;
+- odometry like rt/lf/odommodestate (the robot's state_estimator_service: leg kinematics + IMU), in
+  state()["odom"] as the Wi-Fi backend reports it: ~17 Hz, in its own frame (an arbitrary origin and heading),
+  following what the body really did (a blocked robot's odometry stands still) with a per-session scale error
+  of a few %, a little sideways creep and a slow yaw drift, and the odd short gap. How accurate the real one is
+  while walking is not measured yet (docs/robot.md): these errors are guesses on the pessimistic side.
+The true pose stays available in state()["pose"], for tests and the viewer.
 """
 
 from __future__ import annotations
@@ -50,6 +55,7 @@ from .webrtc import (
     GESTURE_ACTIONS,
     GESTURE_TIMEOUT,
     HOLD_GESTURES,
+    ODOM_STALE_S,
     STATE_FRESH_S,
     UNCONFIRMED,
     UNITREE_ARM_ACTIONS,
@@ -120,6 +126,16 @@ class R1AirProfile:
     state_gap_prob: float = 0.01
     state_gap_s: Tuple[float, float] = (1.5, 3.0)
     imu_noise_rad: float = 0.004
+    # odometry (rt/lf/odommodestate over Wi-Fi). Accuracy while walking is unmeasured: guesses
+    odom: bool = True
+    odom_period_s: float = 1.0 / 17.0
+    odom_jitter_s: float = 0.01
+    odom_gap_prob: float = 0.002  # per reading: a short gap (memory falls back to dead reckoning for it)
+    odom_gap_s: Tuple[float, float] = (0.6, 1.5)
+    odom_scale_sigma: float = 0.03  # per session: distance off by a few %
+    odom_lateral_sigma: float = 0.02  # per session: sideways creep as a fraction of the distance walked
+    odom_yaw_drift_deg: float = 0.15  # random walk per sqrt(second) while the gait runs
+    odom_pos_noise_m: float = 0.002  # per reading
     # video
     video_fps: float = 15.0
     video_latency_s: float = 0.15
@@ -251,6 +267,15 @@ class R1AirSim(Backend):
         self._want_t = 0.0
         self._render_s = 0.09
         self._stop_evt = threading.Event()
+        # odometry: its own generator, so the seeded sequence everything else draws from is unchanged
+        orng = np.random.default_rng(None if seed is None else seed + 104729)
+        self._orng = orng
+        self._odom_k = 1.0 + profile.odom_scale_sigma * float(orng.standard_normal())
+        self._odom_lat = profile.odom_lateral_sigma * float(orng.standard_normal())
+        self._odom_pose = [float(orng.uniform(-5, 5)), float(orng.uniform(-5, 5)), float(orng.uniform(-math.pi, math.pi))]
+        self._odom_snap: Optional[Dict[str, float]] = None
+        self._odom_snap_t = -1e9
+        self._next_odom = now + float(orng.uniform(0.0, profile.odom_period_s))
         self._record(now)
         if start_thread:
             self._dt = 1.0 / rate_hz
@@ -294,6 +319,7 @@ class R1AirSim(Backend):
             c, s = math.cos(self.heading), math.sin(self.heading)
             nx = self.x + (c * vx - s * vy) * dt
             ny = self.y + (s * vx + c * vy) * dt
+            x0, y0, h0 = self.x, self.y, self.heading
             self.heading = (self.heading + wz_eff * dt + math.pi) % (2 * math.pi) - math.pi
             if (vx or vy) and sc.collides(self.scene, nx, ny, ROBOT_RADIUS, [(w.x, w.y) for w in self._walkers],
                                           animals_xy=[(g.x, g.y, DOG_RADIUS) for g in self._dogs]):
@@ -301,6 +327,8 @@ class R1AirSim(Backend):
                 self.v[0] = self.v[1] = 0.0
             else:
                 self.x, self.y = nx, ny
+            if pr.odom:
+                self._odom_step(self.x - x0, self.y - y0, h0, wz_eff * dt, dt, now)
             # battery
             rate = pr.drain_walk_pct_min if (self._gait_on or self._performance) else pr.drain_idle_pct_min
             self.soc = max(0.0, self.soc - rate * dt / 60.0)
@@ -317,6 +345,33 @@ class R1AirSim(Backend):
             self._record(now)
             if now >= self._next_packet:
                 self._packet(now)
+
+    def _odom_step(self, dx: float, dy: float, h0: float, dyaw: float, dt: float, now: float) -> None:
+        """Integrate the odometry estimate from what the body really did this step (under the lock)."""
+        pr, o = self.profile, self._odom_pose
+        c, s = math.cos(h0), math.sin(h0)
+        fwd, side = c * dx + s * dy, -s * dx + c * dy  # true body-frame displacement
+        dist = math.hypot(fwd, side)
+        bx, by = self._odom_k * fwd, self._odom_k * side + self._odom_lat * dist
+        if self._gait_on:
+            dyaw += math.radians(pr.odom_yaw_drift_deg) * math.sqrt(dt) * float(self._orng.standard_normal())
+        co, so = math.cos(o[2]), math.sin(o[2])
+        o[0] += co * bx - so * by
+        o[1] += so * bx + co * by
+        o[2] = (o[2] + dyaw + math.pi) % (2 * math.pi) - math.pi
+        if now >= self._next_odom:
+            n = self._orng.normal(0, pr.odom_pos_noise_m, 2)
+            v = self.v
+            k = self._odom_k
+            self._odom_snap = {
+                "x": o[0] + float(n[0]), "y": o[1] + float(n[1]), "yaw": o[2],
+                # velocity in the odometry frame (the real frame isn't known; memory only uses its size)
+                "vx": k * (co * v[0] - so * v[1]), "vy": k * (so * v[0] + co * v[1]), "wz": v[2],
+            }
+            self._odom_snap_t = now
+            gap = float(self._orng.uniform(*pr.odom_gap_s)) if self._orng.random() < pr.odom_gap_prob else 0.0
+            base = self._next_odom if now - self._next_odom < pr.odom_period_s else now  # keep ~17 Hz on a 50 Hz sim step
+            self._next_odom = base + max(0.01, pr.odom_period_s + float(self._orng.normal(0, pr.odom_jitter_s))) + gap
 
     def _targets(self, now: float) -> Tuple[float, float, float]:
         """The robot's own velocity targets from the sticks it currently receives."""
@@ -614,6 +669,7 @@ class R1AirSim(Backend):
             moving = self._gait_on or any(abs(a) > 1e-3 for a in self.v)
             pose = {"x": round(self.x, 3), "y": round(self.y, 3), "heading_deg": round(math.degrees(self.heading), 1)}
             bumped = self.bumped
+            odom, odom_age = self._odom_snap, now - self._odom_snap_t
             live_joints = self._joints(now)
             taught_info = (
                 {"name": self._taught[0], "elapsed_s": round(now - self._taught[1], 1), "duration_s": round(self._taught[2], 1)}
@@ -630,7 +686,7 @@ class R1AirSim(Backend):
             "performing": snap.get("performing"),
             "taught_playing": taught_info,
             "state_age_s": round(age, 3) if snap else None,
-            # simulator truth (the real robot has no odometry): for tests and the viewer's map
+            # simulator truth: for tests and the viewer's map (the robot's own estimate is "odom")
             "pose": pose,
             "moving": moving,
             "bumped": bumped,
@@ -639,6 +695,8 @@ class R1AirSim(Backend):
             out["battery"] = {"percent": snap["soc"], "current_ma": snap["current_ma"], "voltage_v": None, "age_s": round(age, 1)}
             out["rpy"] = snap["rpy"]
             out["joints"] = live_joints
+        if odom is not None and odom_age < ODOM_STALE_S:
+            out["odom"] = dict({k: round(v, 4) for k, v in odom.items()}, age_s=round(odom_age, 3), source="odommodestate")
         return out
 
     def set_rooted(self, on: bool) -> bool:

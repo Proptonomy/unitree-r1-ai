@@ -1,14 +1,20 @@
 """The robot's memory of a walk: where it went (estimated), what it saw, and keyframes for 3D.
 
-- Pose: dead reckoning. Heading comes from the IMU yaw whenever a fresh one is available (about once a
-  second over Wi-Fi) and is integrated from the commanded turn rate in between; position is integrated
-  from the commanded velocity of each executed walk. Our calibration makes commanded distance and
-  turned angle match reality to roughly 10-30 %, so the map drifts over a long walk; the 3D
-  reconstruction (MapAnything on the keyframes) is what fixes geometry properly.
+- Pose: the robot's own odometry (state()["odom"]: rt/odommodestate, leg kinematics + IMU) whenever a
+  reading younger than ODOM_FRESH_S is there. Odometry is an absolute pose in the robot's own frame; the
+  map takes it through a fixed 2D transform chosen when odometry (re)appears so that the map pose doesn't
+  jump (at session start that makes the start the origin with yaw 0). It follows what the legs actually
+  did, so a robot that is blocked doesn't move the map.
+  Fallback without odometry: dead reckoning. Heading comes from the IMU yaw whenever a fresh one is
+  available (about once a second over Wi-Fi) and is integrated from the commanded turn rate in between;
+  position is integrated from the commanded velocity of each executed walk. Our calibration makes
+  commanded distance and turned angle match reality to roughly 10-30 %, so that drifts over a long walk.
+  Switching either way carries on from the current map pose. The 3D reconstruction (MapAnything on the
+  keyframes) is what fixes geometry properly.
 - Keyframes: while recording, the current camera frame plus pose and time is saved about once a second
   while moving (every few seconds when standing still) to ~/.r1ai/sessions/<session>/:
       frames/000001.jpg ...           camera images
-      poses.jsonl                     one line per frame: {"i", "t", "file", "x", "y", "yaw", "moving"}
+      poses.jsonl                     one line per frame: {"i", "t", "file", "x", "y", "yaw", "moving", "odom"}
       landmarks.json                  the landmark list (rewritten on change)
       session.json                    {"backend", "profile"}: which camera took the frames
   Nothing leaves the laptop from here; the 3D step decides what to upload.
@@ -42,10 +48,32 @@ MERGE_PERSON_M = 2.5
 MAX_LANDMARKS = 400
 LIVE_TRACK_S = 10.0  # a keyed landmark updated this recently belongs to a live track (the viewer updates every ~4 s)
 MAX_PATH = 5000
+ODOM_FRESH_S = 0.5  # an odometry reading older than this is not used: dead reckoning takes over
+ODOM_MOVING_MPS = 0.05  # odometry speed above this counts as moving
+ODOM_MOVING_RADPS = 0.1
+ODOM_JUMP_M = 0.5  # odometry moving further than this plus ODOM_JUMP_MPS * elapsed is an estimator reset, not a walk
+ODOM_JUMP_MPS = 1.5
 
 
 def _wrap(a: float) -> float:
     return (a + math.pi) % (2 * math.pi) - math.pi
+
+
+def _finite(*v: Any) -> bool:
+    try:
+        return all(math.isfinite(float(a)) for a in v)
+    except (TypeError, ValueError):
+        return False
+
+
+def _fresh_odom(st: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """state()["odom"] if it is recent enough and every number in it is finite, else None."""
+    od = st.get("odom")
+    if not isinstance(od, dict) or not _finite(od.get("x"), od.get("y"), od.get("yaw"), od.get("age_s")):
+        return None
+    if not 0.0 <= float(od["age_s"]) <= ODOM_FRESH_S:
+        return None
+    return od
 
 
 class Memory:
@@ -64,8 +92,13 @@ class Memory:
         with getattr(self, "_lock", threading.Lock()):
             self.map_id = uuid.uuid4().hex
             self.x = self.y = self.yaw = 0.0
-            self._yaw0: Optional[float] = None  # IMU yaw at session start
+            self._yaw0: Optional[float] = None  # IMU yaw minus map yaw (set from the first IMU reading, and again after odometry)
             self._last_imu: Optional[float] = None
+            self._odom_T: Optional[tuple] = None  # map pose = rotate(dyaw) * odom pose + (tx, ty), while odometry is used
+            self._odom_src: Optional[str] = None
+            self._odom_t = 0.0
+            self.pose_source = "dead_reckoning"
+            self._moving = False
             self._cmd = (0.0, 0.0, 0.0)
             self._until = 0.0
             self._t = self.clock()
@@ -111,43 +144,87 @@ class Memory:
             self.last_scan = scan.as_dict()
 
     def moving(self) -> bool:
-        return self.clock() < self._until and any(abs(v) > 1e-6 for v in self._cmd)
+        """As of the last tick: from odometry's velocity when that is used, else from the command being executed."""
+        return self._moving
 
     # -- the 10 Hz update --------------------------------------------------------
     def tick(self) -> None:
         now = self.clock()
         imu_yaw = None
+        odom = None
         try:
             st = self.backend.state()
             rpy = st.get("rpy") if st.get("connected", True) else None
-            if rpy:
+            if rpy and _finite(rpy[2]):
                 imu_yaw = float(rpy[2])
+            odom = _fresh_odom(st)
         except Exception:
             pass
         with self._lock:
             dt = min(max(now - self._t, 0.0), 0.5)
             self._t = now
             vx, vy, wz = self._cmd if now < self._until else (0.0, 0.0, 0.0)
-            if imu_yaw is not None and imu_yaw != self._last_imu:
-                if self._yaw0 is None:
-                    self._yaw0 = imu_yaw
-                self.yaw = _wrap(imu_yaw - self._yaw0)
-                self._last_imu = imu_yaw
+            if odom is not None:
+                self._from_odom(odom, now)
+                self._moving = self._odom_moving(odom, bool(vx or vy or wz))
+                self._last_imu = imu_yaw  # dead reckoning re-anchors on the next new IMU reading after odometry
             else:
-                self.yaw = _wrap(self.yaw + wz * dt)
-            c, s = math.cos(self.yaw), math.sin(self.yaw)
-            self.x += (c * vx - s * vy) * dt
-            self.y += (s * vx + c * vy) * dt
+                if self._odom_T is not None:  # odometry just went away: carry on from where it left the map pose
+                    self._odom_T = None
+                    self._yaw0 = None
+                self.pose_source = "dead_reckoning"
+                if imu_yaw is not None and imu_yaw != self._last_imu:
+                    if self._yaw0 is None:
+                        self._yaw0 = _wrap(imu_yaw - self.yaw)
+                    self.yaw = _wrap(imu_yaw - self._yaw0)
+                    self._last_imu = imu_yaw
+                else:
+                    self.yaw = _wrap(self.yaw + wz * dt)
+                c, s = math.cos(self.yaw), math.sin(self.yaw)
+                self.x += (c * vx - s * vy) * dt
+                self.y += (s * vx + c * vy) * dt
+                self._moving = bool(vx or vy or wz)
             px, py, pyaw = self.path[-1]
             if math.hypot(self.x - px, self.y - py) >= PATH_STEP_M or abs(_wrap(self.yaw - pyaw)) >= PATH_STEP_RAD:
                 self.path.append([round(self.x, 3), round(self.y, 3), round(self.yaw, 3)])
                 if len(self.path) > MAX_PATH:
                     self.path = self.path[::2]
-            due = KEYFRAME_MOVING_S if (vx or vy or wz) else KEYFRAME_IDLE_S
+            due = KEYFRAME_MOVING_S if self._moving else KEYFRAME_IDLE_S
             take = self.recording and now - self._last_kf >= due
-            pose = (self.x, self.y, self.yaw, bool(vx or vy or wz))
+            pose = (self.x, self.y, self.yaw, self._moving, self.pose_source == "odom")
         if take:
             self._keyframe(now, pose)
+
+    def _from_odom(self, od: Dict[str, Any], now: float) -> None:
+        """Map pose from an odometry reading (under the lock). The transform is chosen afresh whenever odometry
+        (re)appears, its source changes, or it jumps further than the robot can walk (the estimator restarted), so
+        that the map pose carries on from where it is."""
+        ox, oy, oyaw = float(od["x"]), float(od["y"]), float(od["yaw"])
+        src = str(od.get("source") or "")
+        for _ in range(2):
+            if self._odom_T is None or src != self._odom_src:
+                dyaw = _wrap(self.yaw - oyaw)
+                c, s = math.cos(dyaw), math.sin(dyaw)
+                self._odom_T = (dyaw, self.x - (c * ox - s * oy), self.y - (s * ox + c * oy))
+                self._odom_src = src
+            dyaw, tx, ty = self._odom_T
+            c, s = math.cos(dyaw), math.sin(dyaw)
+            x, y = c * ox - s * oy + tx, s * ox + c * oy + ty
+            if self.pose_source == "odom" and math.hypot(x - self.x, y - self.y) > ODOM_JUMP_M + ODOM_JUMP_MPS * max(now - self._odom_t, 0.0):
+                self._odom_T = None  # re-anchor once
+                continue
+            break
+        self.x, self.y, self.yaw = x, y, _wrap(oyaw + dyaw)
+        self._odom_t = now
+        self.pose_source = "odom"
+
+    @staticmethod
+    def _odom_moving(od: Dict[str, Any], commanded: bool) -> bool:
+        has_v, has_w = _finite(od.get("vx"), od.get("vy")), _finite(od.get("wz"))
+        if not (has_v or has_w):
+            return commanded  # odometry without velocities: the command is all there is
+        speed = math.hypot(float(od["vx"]), float(od["vy"])) if has_v else 0.0
+        return speed > ODOM_MOVING_MPS or (has_w and abs(float(od["wz"])) > ODOM_MOVING_RADPS)
 
     def _keyframe(self, now: float, pose) -> None:
         if self.camera is None or self.session is None:
@@ -161,8 +238,9 @@ class Memory:
             self._last_kf = now
         name = "frames/%06d.jpg" % i
         (self.session / name).write_bytes(jpeg)
-        x, y, yaw, moving = pose
-        line = {"i": i, "t": round(time.time(), 3), "file": name, "x": round(x, 3), "y": round(y, 3), "yaw": round(yaw, 4), "moving": moving}
+        x, y, yaw, moving, from_odom = pose
+        line = {"i": i, "t": round(time.time(), 3), "file": name, "x": round(x, 3), "y": round(y, 3), "yaw": round(yaw, 4), "moving": moving,
+                "odom": from_odom}
         with open(self.session / "poses.jsonl", "a") as f:
             f.write(json.dumps(line) + "\n")
 
@@ -258,7 +336,8 @@ class Memory:
             return {
                 "map_id": self.map_id,
                 "pose": {"x": round(self.x, 3), "y": round(self.y, 3), "yaw_deg": round(math.degrees(self.yaw), 1)},
-                "moving": self.clock() < self._until,
+                "moving": self._moving,
+                "pose_source": self.pose_source,
                 "path": path,
                 "landmarks": list(self.landmarks),
                 "obstacles": self.occupancy.occupied_cells(),

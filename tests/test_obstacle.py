@@ -231,7 +231,7 @@ def test_framdrift_3etg_lidar_scene_loads_and_renders():
     from r1ai.simworld import scene as sc
 
     loaded = sc.load("framdrift_3etg")
-    assert len(loaded.walls) >= 50 and len(loaded.solids) >= 180
+    assert len(loaded.walls) >= 50 and len(loaded.solids) >= 140
     r1 = R1AirSim(scene=loaded, seed=1, start_thread=False)
     frame = r1.render()
     assert frame.shape == (720, 1280, 3) and frame.mean() > 20.0

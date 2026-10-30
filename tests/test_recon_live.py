@@ -54,3 +54,36 @@ def test_live_cloud_saves_one_depth_png_per_keyframe(tmp_path):
     p = s.path / "live" / "depth" / "000003.png"
     assert p.exists() and Image.open(p).size == (6, 4)
     assert not list((s.path / "live" / "depth").glob("*.tmp*"))
+
+
+def test_moved_enough_skips_keyframes_from_the_same_spot():
+    from r1ai.recon.live import moved_enough
+    a = {"x": 1.0, "y": 2.0, "yaw": 3.13}
+    assert moved_enough(None, a)
+    assert not moved_enough(a, {"x": 1.02, "y": 2.0, "yaw": -3.13})  # 2 cm, and the yaw wraps: 0.7 deg
+    assert moved_enough(a, {"x": 1.1, "y": 2.0, "yaw": 3.13})
+    assert moved_enough(a, {"x": 1.0, "y": 2.0, "yaw": 3.13 - 0.1})  # 5.7 deg turn on the spot
+
+
+def test_fused_map_carves_noise_and_keeps_the_wall(tmp_path):
+    from r1ai.recon.geometry import camera_to_map, make_pinhole, unpack_points
+    from r1ai.recon.live import FusedMap
+    s = make_session(tmp_path)
+    (s.path / "live").mkdir(exist_ok=True)
+    pin = make_pinhole(259, 168, 110)
+    fd = floor_depth(pin)
+    wall = np.where(np.isfinite(fd), np.minimum(fd, 3.0), 3.0)  # a wall 3 m ahead, floor in front of it
+    rgb = np.full((pin.height, pin.width, 3), 200, np.uint8)
+    valid = np.ones_like(wall, bool)
+    f = FusedMap(s)
+    T = camera_to_map(0.0, 0.0, 0.0, pin.pitch_deg, pin.height_m)
+    noisy = wall.copy()
+    noisy[40:60, 100:140] = 1.2  # one frame sees a phantom 1.2 m away
+    f.integrate(noisy, valid, rgb, pin, T)
+    for _ in range(3):
+        f.integrate(wall, valid, rgb, pin, T)  # three clean looks carve through the phantom
+    n = f.snapshot()
+    pts, cols = unpack_points((s.path / "live" / "fused.bin").read_bytes())
+    assert n == len(pts) > 100 and cols.shape == (n, 3) and (cols == 200).all()
+    ahead = pts[(np.abs(pts[:, 1]) < 0.5) & (pts[:, 2] > 0.3)]
+    assert len(ahead) and ahead[:, 0].min() > 2.0  # nothing left of the phantom at ~1.1 m

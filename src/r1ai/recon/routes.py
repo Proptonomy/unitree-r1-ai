@@ -7,6 +7,7 @@
     GET  /api/recon/points.ply?name=          the MapAnything cloud (map frame)
     GET  /api/recon/live/points?name=&since=  live cloud chunks after keyframe `since` (geometry.pack_points, concatenated)
     GET  /api/recon/live/depth?name=&i=       keyframe i's depth map from the live worker (live/depth/<i>.png)
+    GET  /api/recon/live/fused?name=&have=    the live fused map (log-odds voxels, live/fused.bin); 204 if `have` is current
     POST /api/recon/live {name?, on}          start/stop the live depth worker (default: the session being recorded)
     POST /api/recon/run {name}                start scripts/recon_session.py (spends money: needs R1AI_ALLOW_RUNPOD=1)
     GET  /api/recon/run?name=                 its status (recon/status.json)
@@ -235,6 +236,18 @@ def mount_recon(app: FastAPI, memory, auth, procs: Optional[ReconProcesses] = No
             body += data
             last = i
         return Response(bytes(body), media_type="application/octet-stream", headers={"X-Last-Chunk": str(last), "Cache-Control": "no-store"})
+
+    @app.get("/api/recon/live/fused", dependencies=[Depends(auth)])
+    def live_fused(name: str, have: str = "") -> Response:
+        """The live worker's fused map (log-odds voxels, live/fused.bin). `have` is the version the page already has:
+        204 when nothing changed, so polling costs nothing while the robot stands still."""
+        p = session_or_404(name).path / "live" / "fused.bin"
+        if not p.exists():
+            raise HTTPException(404, "no fused map for this session yet")
+        version = str(p.stat().st_mtime_ns)
+        if have == version:
+            return Response(status_code=204, headers={"X-Fused-Version": version})
+        return Response(p.read_bytes(), media_type="application/octet-stream", headers={"X-Fused-Version": version, "Cache-Control": "no-store"})
 
     @app.get("/api/recon/live/depth", dependencies=[Depends(auth)])
     def live_depth(name: str, i: int) -> FileResponse:

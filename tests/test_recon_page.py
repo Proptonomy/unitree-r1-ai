@@ -184,6 +184,19 @@ def test_live_depth_maps_are_served_per_keyframe(recon_client):
     assert c.get("/api/recon/live/depth", params={"name": s.name, "i": "../x"}).status_code == 422
 
 
+def test_live_fused_map_is_served_once_per_version(recon_client):
+    c, s, _ = recon_client
+    assert c.get("/api/recon/live/fused", params={"name": s.name}).status_code == 404
+    (s.path / "live").mkdir(parents=True, exist_ok=True)
+    (s.path / "live" / "fused.bin").write_bytes(pack_points(np.array([[1, 2, 0.5]], np.float32), np.full((1, 3), 9, np.uint8)))
+    r = c.get("/api/recon/live/fused", params={"name": s.name})
+    v = r.headers["X-Fused-Version"]
+    p, col = unpack_points(r.content)
+    assert r.status_code == 200 and p.tolist() == [[1.0, 2.0, 0.5]] and col.tolist() == [[9, 9, 9]]
+    r = c.get("/api/recon/live/fused", params={"name": s.name, "have": v})
+    assert r.status_code == 204 and r.content == b""
+
+
 def test_live_points_stream_in_order(recon_client):
     c, s, _ = recon_client
     (s.path / "live" / "chunks").mkdir(parents=True)

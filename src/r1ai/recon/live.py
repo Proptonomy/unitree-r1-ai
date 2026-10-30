@@ -365,21 +365,23 @@ class LiveCloud:
             shutil.rmtree(self.dir)
         (self.dir / "chunks").mkdir(parents=True, exist_ok=True)
         self.voxel = voxel
-        self.keys: set = set()
+        self.keys = np.zeros(0, np.int64)  # sorted: the voxels some chunk already filled
         self.done: set = set()
         self.points = 0
         for f in sorted((self.dir / "chunks").glob("*.bin")):
             pts, _ = unpack_points(f.read_bytes())
-            self.keys.update(voxel_keys(pts, voxel).tolist())
+            self.keys = np.union1d(self.keys, voxel_keys(pts, voxel))
             self.done.add(int(f.stem))
             self.points += len(pts)
 
     def add(self, i: int, pts: np.ndarray, cols: np.ndarray) -> int:
         if len(pts):
             k = voxel_keys(pts, self.voxel)
-            _, first = np.unique(k, return_index=True)
-            new = np.array([j for j in first if int(k[j]) not in self.keys], dtype=np.int64)
-            self.keys.update(int(k[j]) for j in new)
+            uk, first = np.unique(k, return_index=True)  # sorted, one point per voxel
+            at = np.searchsorted(self.keys, uk)
+            seen = (at < len(self.keys)) & (self.keys[np.minimum(at, len(self.keys) - 1)] == uk) if len(self.keys) else np.zeros(len(uk), bool)
+            self.keys = np.insert(self.keys, at[~seen], uk[~seen])
+            new = first[~seen]
             pts, cols = pts[new], cols[new]
         tmp = self.dir / "chunks" / ("%06d.tmp" % i)
         tmp.write_bytes(pack_points(pts, cols))
@@ -419,8 +421,10 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
     prev_pose: Optional[Dict[str, float]] = None
     skipped = 0
     last_snap = 0.0
+    last_idle_status = 0.0
     while True:
-        todo = [k for k in session.keyframes() if k["i"] not in cloud.done]
+        frames = session.keyframes()
+        todo = [k for k in frames if k["i"] not in cloud.done]
         for j, k in enumerate(todo):
             if not moved_enough(prev_pose, k):  # standing still: nothing new to see
                 cloud.add(k["i"], np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint8))
@@ -437,14 +441,16 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
             t3 = time.time()
             got: Dict[str, Any] = {}
             pts, cols, info = frame_points(rgb, valid, pred, rect.pinhole, kind, k, max_range, out=got)
-            if "depth" in got:
+            # what the viewer shows (depth thumbnail, fused map, top-down, status) is written for the newest frame, and
+            # at most once a second while catching up: each file costs about as much as fusing a frame
+            out_now = j == len(todo) - 1 or time.time() - last_snap >= 1.0
+            if "depth" in got and out_now:
                 cloud.save_depth(k["i"], got["depth"], valid)
             n = cloud.add(k["i"], pts, cols)
             t4 = time.time()
             if "depth" in got:
                 fused.integrate(got["depth"], valid, rgb, rect.pinhole, camera_to_map(k["x"], k["y"], k["yaw"], rect.pinhole.pitch_deg, rect.pinhole.height_m))
-                # writing the map out costs about as much as fusing a frame: when catching up, once a second is enough
-                if j == len(todo) - 1 or time.time() - last_snap >= 1.0:
+                if out_now:
                     infos_fused, last_snap = fused.snapshot(), time.time()
                 else:
                     infos_fused = None
@@ -455,13 +461,16 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
                           "fuse_ms": (t5 - t4) * 1e3, "total_ms": (t5 - t1) * 1e3})
             infos = dict(info, i=k["i"], new_points=n, fused_points=infos_fused)
             last_new = time.time()
-            avg = {key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]}
-            cloud.status(**base, state="running", last=infos, ms_per_frame=avg, frames_total=len(session.keyframes()),
-                         skipped_still=skipped, fused_frames=fused.frames)
+            if out_now:
+                avg = {key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]}
+                cloud.status(**base, state="running", last=infos, ms_per_frame=avg, frames_total=len(frames),
+                             skipped_still=skipped, fused_frames=fused.frames)
         if not follow or (idle_exit_s and time.time() - last_new > idle_exit_s):
             break
-        cloud.status(**base, state="waiting for keyframes", last=infos, skipped_still=skipped, fused_frames=fused.frames,
-                     ms_per_frame={key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]} if times else None)
+        if todo or time.time() - last_idle_status >= 5.0:  # idle: the status changes little, so every 5 s
+            cloud.status(**base, state="waiting for keyframes", last=infos, skipped_still=skipped, fused_frames=fused.frames,
+                         ms_per_frame={key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]} if times else None)
+            last_idle_status = time.time()
         time.sleep(0.5)
     summary = dict(base, running=False, state="done", last=infos,
                    ms_per_frame={key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]} if times else None)

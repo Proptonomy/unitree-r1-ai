@@ -33,7 +33,8 @@ const SHOW_MIN = 0.35;
 const HOLD_MS = 1100;  // keep a person box that flickered out during a turn for up to ~1.1 s so Follow doesn't drop track
 const DETECT_W = 480;       // click-to-segment frames
 const GRAB_W = 960;         // detection frames: the worker makes a whole picture and a 2x centre crop from these
-const MIN_PERIOD_MS = 66;   // at most ~15 detections a second
+const MIN_PERIOD_MS = 66;   // at most ~15 detections a second while Follow, skeletons or Wave back need them fast...
+const IDLE_PERIOD_MS = 250; // ...otherwise ~4: the boxes are only to look at then
 const OBJ_KEY = "r1ai.viewer.objects";
 // A person this tall in the frame (fraction of its height) is about 3 m away on the robot's fisheye (photos from
 // 2026-10-24: 0.40 ~ 3.5 m, 0.50 ~ 2.5-3 m, 0.63 ~ 2 m, 0.8-1.0 within 1.5 m). A dog or cat counts as close from
@@ -71,11 +72,14 @@ let objectsOn = true;
 try { objectsOn = localStorage.getItem(OBJ_KEY) !== "off"; } catch (e) {}
 let worker = null, ready = false, busy = false, busySince = 0, lastSent = 0;
 let dets = [], detAt = -1e9, frameAt = -1e9, lastSig = null;
+let view = [];  // what is drawn: F.smoothView tracks over the detections (dets stays raw for Follow)
 // read-only view for the viewer tests and for debugging in the console
-window.r1vision = { stats, get dets() { return dets; }, get detAt() { return detAt; }, get frameAt() { return frameAt; }, get following() { return follow ? follow.st : null; } };
+window.r1vision = { stats, get dets() { return dets; }, get view() { return view; }, get detAt() { return detAt; }, get frameAt() { return frameAt; }, get following() { return follow ? follow.st : null; } };
 
 const pct = (v) => Math.round(v * 100) + "%";
-const shown = (d) => d.score >= (MIN_SCORE[d.label] ?? SHOW_MIN);
+const need = (d) => MIN_SCORE[d.label] ?? SHOW_MIN;
+const shown = (d) => d.score >= need(d);
+const period = () => follow || skeletonsOn || waveBackOn ? MIN_PERIOD_MS : IDLE_PERIOD_MS;
 const personClose = (d) => d.label === "person" && d.score >= MIN_SCORE.person && d.box.h >= CLOSE_PERSON_H;
 let sel = null;  // the clicked object: {id, label, score, box, clickBox, name, maskCanvas}
 let follow = null;  // {st, timer}: a running Follow (see below)
@@ -166,8 +170,8 @@ function draw() {
   if (skeletonsOn) drawSkeletons(g, r);  // under the boxes
   const target = follow ? follow.st.box : null, ok = css("--ok") || "#34c759";
   const selBox = sel && sel.label ? sel.box : null;
-  for (const d of dets) {
-    if (!shown(d)) continue;
+  for (const d of view) {
+    if (!d.on) continue;
     const x = d.box.x * r.w, y = d.box.y * r.h, w = d.box.w * r.w, h = d.box.h * r.h, close = personClose(d) || F.animalClose(d);
     const isTarget = target && F.iou(d.box, target) > 0.5;
     const isSelected = selBox && (d.box === selBox || F.iou(d.box, selBox) > 0.5);
@@ -248,6 +252,7 @@ function onWorker(ev) {
     busy = false;
     if (!objectsOn) return;
     dets = withHeld(dedupe(m.dets.filter(shown)), m.t); detAt = m.t; stats.frames++;
+    view = F.smoothView(view, dedupe(m.dets), m.t, need);
     onPoses(m.poses, m.t);
     if (m.sig !== lastSig) { lastSig = m.sig; frameAt = m.t; }
     msHist.push(m.ms); if (msHist.length > 30) msHist.shift();
@@ -270,10 +275,10 @@ function onWorker(ev) {
       }
     }
     draw();
-    const n = dets.filter(shown).length;
+    const n = view.filter((k) => k.on).length;
     $("objCount").textContent = n ? String(n) : "";
     dispatchEvent(new CustomEvent("r1:detections", { detail: { dets, t: m.t } }));
-    setTimeout(pump, Math.max(0, MIN_PERIOD_MS - (performance.now() - m.t)));
+    setTimeout(pump, Math.max(0, period() - (performance.now() - m.t)));
     return;
   }
   if (m.type === "seg") { onSegment(m); return; }
@@ -292,7 +297,7 @@ async function pump() {
   const now = performance.now();
   if (busy && now - busySince > 3000) busy = false;  // a lost reply must not stop detection for good
   if (!objectsOn || !ready || busy || document.hidden || $("camPanel").hidden || !cam.naturalWidth) return;
-  if (now - lastSent < MIN_PERIOD_MS) { setTimeout(pump, MIN_PERIOD_MS - (now - lastSent) + 1); return; }  // timers can fire a bit early
+  if (now - lastSent < period()) { setTimeout(pump, period() - (now - lastSent) + 1); return; }  // timers can fire a bit early
   busy = true; busySince = lastSent = now;
   try {
     const bitmap = await grab(GRAB_W);
@@ -323,7 +328,7 @@ function setObjects(on) {
   try { localStorage.setItem(OBJ_KEY, on ? "on" : "off"); } catch (e) {}
   toggle.setAttribute("aria-pressed", String(on));
   document.body.classList.toggle("objects-on", on);
-  if (!on) { dets = []; people = []; $("objCount").textContent = ""; endFollow("objects switched off"); closePop(); setStat("objects off"); dispatchEvent(new CustomEvent("r1:objectsoff")); }
+  if (!on) { dets = []; view = []; people = []; $("objCount").textContent = ""; endFollow("objects switched off"); closePop(); setStat("objects off"); dispatchEvent(new CustomEvent("r1:objectsoff")); }
   else { startWorker(); if (ready) setStat(`objects ${stats.delegate}`); pump(); }
   draw();
 }
@@ -361,8 +366,8 @@ let segSeq = 0;
 function pickBoxAt(u, v) {
   let hit = null;
   // 1. Exact hit inside a detected bounding box (prefer people first, then smallest box)
-  for (const d of dets) {
-    if (!shown(d)) continue;
+  for (const d of view) {
+    if (!d.on) continue;
     const b = d.box;
     if (u >= b.x && u <= b.x + b.w && v >= b.y && v <= b.y + b.h) {
       if (!hit || (d.label === "person" && hit.label !== "person") || (d.label === hit.label && b.w * b.h < hit.box.w * hit.box.h)) {
@@ -373,8 +378,8 @@ function pickBoxAt(u, v) {
   if (hit) return hit;
   // 2. Generous snap margin (6% of frame) around moving bounding boxes so clicking near a walking person still grabs their box
   let bestDist = 0.08;
-  for (const d of dets) {
-    if (!shown(d)) continue;
+  for (const d of view) {
+    if (!d.on) continue;
     const b = d.box;
     const dx = u < b.x ? b.x - u : u > b.x + b.w ? u - (b.x + b.w) : 0;
     const dy = v < b.y ? b.y - v : v > b.y + b.h ? v - (b.y + b.h) : 0;

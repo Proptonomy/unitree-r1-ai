@@ -332,7 +332,43 @@
     return out;
   }
 
-  const api = { FOLLOW, overlap, mergePasses, bearingDeg, lookTurnDeg, whereWords, roughDistance, estimateDistanceM, sigSimilarity, buildPathPlan, iou, partOfTarget, match, personClose, animalClose, startFollow, followStep };
+  /**
+   * What the overlay draws: detections turned into steady tracks. Raw boxes shift a few pixels and their scores
+   * wobble around the threshold every frame (and the centre pass finds some only now and then), so drawn as they come
+   * they blink and jump. A detection that overlaps last frame's track of the same class moves that track part of the
+   * way (a little for jitter, most of the way for a real move) and its score is averaged. A new track shows after
+   * SHOW_AFTER frames in a row (at once from SHOW_AT), stays while its averaged score is above KEEP_FRAC of its
+   * threshold, and is kept, marked held, for KEEP_MS after it was last seen. need(d) is the class's threshold.
+   * Only for drawing: Follow and the "close" checks use the raw detections.
+   */
+  const VIEW = { SHOW_AFTER: 2, SHOW_AT: 0.6, KEEP_FRAC: 0.8, KEEP_MS: 800, MATCH_IOU: 0.3, JITTER_IOU: 0.75 };
+  const lerpBox = (b, n, a) => ({ x: b.x + (n.x - b.x) * a, y: b.y + (n.y - b.y) * a, w: b.w + (n.w - b.w) * a, h: b.h + (n.h - b.h) * a });
+  function smoothView(tracks, dets, t, need) {
+    const free = new Set(tracks), next = [];
+    const cands = dets.filter((d) => d.score >= VIEW.KEEP_FRAC * need(d)).sort((a, b) => b.score - a.score);
+    for (const d of cands) {
+      let best = null, bestIou = VIEW.MATCH_IOU;
+      for (const k of free) {
+        const o = k.label === d.label ? iou(k.box, d.box) : 0;
+        if (o > bestIou) { best = k; bestIou = o; }
+      }
+      if (best) {
+        free.delete(best);
+        const a = bestIou >= VIEW.JITTER_IOU ? 0.3 : 0.75;
+        next.push(Object.assign({}, best, { box: lerpBox(best.box, d.box, a), score: best.score + (d.score - best.score) * 0.5, hits: best.hits + 1, seenAt: t, held: false }));
+      } else if (d.score >= need(d)) {
+        next.push({ label: d.label, score: d.score, box: Object.assign({}, d.box), hits: 1, seenAt: t, on: false, held: false });
+      }
+    }
+    for (const k of free) if (k.on && t - k.seenAt <= VIEW.KEEP_MS) next.push(Object.assign({}, k, { held: true }));
+    for (const k of next) {
+      if (!k.on && (k.hits >= VIEW.SHOW_AFTER || k.score >= VIEW.SHOW_AT)) k.on = true;
+      else if (k.on && k.score < VIEW.KEEP_FRAC * need(k)) k.on = false;
+    }
+    return next.filter((k) => k.on || !k.held);
+  }
+
+  const api = { FOLLOW, VIEW, smoothView, overlap, mergePasses, bearingDeg, lookTurnDeg, whereWords, roughDistance, estimateDistanceM, sigSimilarity, buildPathPlan, iou, partOfTarget, match, personClose, animalClose, startFollow, followStep };
   if (typeof module === "object" && module.exports) module.exports = api;
   else root.R1Follow = api;
 })(typeof self !== "undefined" ? self : this);

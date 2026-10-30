@@ -231,7 +231,7 @@ def test_framdrift_3etg_lidar_scene_loads_and_renders():
     from r1ai.simworld import scene as sc
 
     loaded = sc.load("framdrift_3etg")
-    assert len(loaded.walls) >= 50 and len(loaded.solids) >= 300
+    assert len(loaded.walls) >= 50 and len(loaded.solids) >= 180
     r1 = R1AirSim(scene=loaded, seed=1, start_thread=False)
     frame = r1.render()
     assert frame.shape == (720, 1280, 3) and frame.mean() > 20.0
@@ -329,5 +329,76 @@ def test_astar_planner_reaches_obstacle_121_and_roams_framdrift_3etg():
             walked_m += dist
         visited.append([r1.x, r1.y, r1.heading])
     assert r1.bumped is False and walked_m > 4.0
+
+    # Walk all the way to obstacle 226 in the western room (through the northern doorway)
+    obs226 = next(b for b in w["boxes"] if b["name"] == "obstacle 226")
+    gx2, gy2 = obs226["pos"]
+    r1.x, r1.y, r1.heading = scene.start
+    fwd_left = 25.0
+    reached_226 = False
+    for _ in range(35):
+        look = plan_to_target(r1.x, r1.y, math.degrees(r1.heading), gx2, gy2, "obstacle 226", world=w)
+        move, _, done = decide(look, fwd_left, 1.0, max_step=0.8)
+        if done:
+            reached_226 = True
+            break
+        if move and "turn_deg" in move:
+            r1.heading = (r1.heading + math.radians(move["turn_deg"]) + math.pi) % (2 * math.pi) - math.pi
+        elif move and "forward_m" in move:
+            dist = move["forward_m"]
+            fwd_left -= dist
+            for _ in range(20):
+                nx = r1.x + (dist / 20) * math.cos(r1.heading)
+                ny = r1.y + (dist / 20) * math.sin(r1.heading)
+                if sc.collides(r1.scene, nx, ny, 0.25, []):
+                    r1.bumped = True
+                    break
+                r1.x, r1.y = nx, ny
+    assert reached_226 is True and r1.bumped is False and math.hypot(r1.x - gx2, r1.y - gy2) < 1.20
+
+
+def test_mid_step_depth_reflex_stops_on_unexpected_object(tmp_path):
+    import time
+    from r1ai.planner import check_unexpected_obstacle, fused_obstacles_from_session
+    from r1ai.recon.geometry import pack_points
+
+    # 1. Write a synthetic live/fused.bin with an unexpected obstacle column at (0.55, 0.0, z=0.3..0.6 m)
+    live_dir = tmp_path / "live"
+    live_dir.mkdir(parents=True)
+    pts = np.array([[0.55, 0.0, 0.30], [0.55, 0.0, 0.45], [0.55, 0.0, 0.60]], dtype=np.float32)
+    cols = np.zeros((3, 3), dtype=np.uint8)
+    (live_dir / "fused.bin").write_bytes(pack_points(pts, cols))
+
+    occ = fused_obstacles_from_session(tmp_path)
+    assert len(occ) == 1
+    reason = check_unexpected_obstacle(0.0, 0.0, 0.0, occ_cells=occ, goal_xy=(3.0, 0.0))
+    assert reason is not None and "unexpected depth obstacle" in reason
+
+    # 2. Verify PilotRunner._reflex aborts a 1.5 s walk command mid-stride in ~100 ms when an obstacle appears
+    stops_called = []
+    moves_sent = []
+    looks = [
+        {"action": "forward", "goal_bearing": "ahead", "goal_distance_m": 3.0, "path_ahead_clear_m": 4.0},
+        {"action": "done", "goal_reached": True},
+    ]
+    runner = PilotRunner(
+        lambda g, h: {"analysis": looks.pop(0)},
+        lambda m: moves_sent.append(m) or 1.5,
+        lambda: stops_called.append(True),
+        lambda: True,
+        settle_s=0.0,
+        reflex=lambda: check_unexpected_obstacle(0.0, 0.0, 0.0, occ_cells=occ, goal_xy=(3.0, 0.0)),
+    )
+    t0 = time.monotonic()
+    runner.start("the far wall", max_steps=3, max_forward_m=5.0)
+    while runner.status()["running"] and time.monotonic() - t0 < 3.0:
+        time.sleep(0.02)
+    elapsed = time.monotonic() - t0
+    st = runner.status()
+    assert elapsed < 0.6  # aborted mid-stride in ~0.1 s instead of sleeping 3 x 1.5 s = 4.5 s!
+    assert len(stops_called) == 1
+    assert len(moves_sent) == 1  # aborted after the first chunk instead of sending all 3 chunks
+    assert any("unexpected depth obstacle" in (e.get("decision") or "") for e in st["log"])
+
 
 

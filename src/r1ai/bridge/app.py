@@ -1005,7 +1005,13 @@ done
         else:
             raise HTTPException(400, "engine must be 'jev' or 'gemini'")
         try:
-            from ..planner import PolarScan as _PScan, plan_to_target, plan_walk_around
+            from ..planner import (
+                PolarScan as _PScan,
+                check_unexpected_obstacle,
+                fused_obstacles_from_session,
+                plan_to_target,
+                plan_walk_around,
+            )
             from ..vision import SceneAnalyzer
 
             is_real_analyzer = isinstance(analyzer, SceneAnalyzer)
@@ -1040,6 +1046,19 @@ done
                 memory.on_scan(sc_obj)
                 return sc_obj
 
+            def _depth_occ(has_world: bool = False) -> List[Dict[str, float]]:
+                fused = fused_obstacles_from_session(memory.session)
+                if has_world:
+                    return fused
+                return fused + memory.occupancy.occupied_cells()
+
+            active_goal_xy: List[Optional[Tuple[float, float]]] = [None]
+
+            def _mid_step_reflex() -> Optional[str]:
+                rx, ry, yaw_deg, w_map = _pose_and_world()
+                occ = _depth_occ(w_map is not None)
+                return check_unexpected_obstacle(rx, ry, yaw_deg, world=w_map, occ_cells=occ, goal_xy=active_goal_xy[0])
+
             # Resolve typed object name on the map if map_target was not explicitly attached (e.g. typing "obstacle 121")
             resolved_xy: Optional[Tuple[float, float, str]] = None
             if is_real_analyzer and body.map_target is None and mode_val == "walk":
@@ -1071,9 +1090,10 @@ done
                     t0 = time.time()
                     rx, ry, yaw_deg, w_map = _pose_and_world()
                     sc_obj = _fresh_polar_scan(w_map is not None)
-                    occ = memory.occupancy.occupied_cells() if w_map is None else None
+                    occ = _depth_occ(w_map is not None)
                     analysis, new_fr = plan_walk_around(rx, ry, yaw_deg, memory.path, roam_state[0], world=w_map, occ_cells=occ, scan=sc_obj)
                     roam_state[0] = new_fr
+                    active_goal_xy[0] = new_fr
                     memory.planned_path = analysis.get("planned_path") or []
                     return {"analysis": analysis, "model": "depth-roam-5-10s", "at": time.strftime("%H:%M:%S"), "seconds": round(time.time() - t0, 3)}
 
@@ -1091,13 +1111,15 @@ done
                     using_astar_planner = True
                     max_steps = max(max_steps, 60)
                     max_forward_m = max(max_forward_m, 25.0)
+                    active_goal_xy[0] = (initial["x"], initial["y"])
 
                     def astar_map_look(goal, history, stop_when=""):
                         t0 = time.time()
                         current = target_hint(body.map_target, backend, memory)
+                        active_goal_xy[0] = (current["x"], current["y"])
                         rx, ry, yaw_deg, w_map = _pose_and_world()
                         sc_obj = _fresh_polar_scan(w_map is not None)
-                        occ = memory.occupancy.occupied_cells() if w_map is None else None
+                        occ = _depth_occ(w_map is not None)
                         analysis = plan_to_target(rx, ry, yaw_deg, current["x"], current["y"], label=current["label"],
                                                   world=w_map, occ_cells=occ, scan=sc_obj)
                         memory.planned_path = analysis.get("planned_path") or []
@@ -1114,6 +1136,7 @@ done
             elif resolved_xy is not None:
                 using_astar_planner = True
                 gx, gy, glabel = resolved_xy
+                active_goal_xy[0] = (gx, gy)
                 max_steps = max(max_steps, 60)
                 max_forward_m = max(max_forward_m, 25.0)
 
@@ -1121,7 +1144,7 @@ done
                     t0 = time.time()
                     rx, ry, yaw_deg, w_map = _pose_and_world()
                     sc_obj = _fresh_polar_scan(w_map is not None)
-                    occ = memory.occupancy.occupied_cells() if w_map is None else None
+                    occ = _depth_occ(w_map is not None)
                     analysis = plan_to_target(rx, ry, yaw_deg, gx, gy, label=glabel, world=w_map, occ_cells=occ, scan=sc_obj)
                     memory.planned_path = analysis.get("planned_path") or []
                     return {"analysis": analysis, "model": "depth-astar", "at": time.strftime("%H:%M:%S"), "seconds": round(time.time() - t0, 3)}
@@ -1147,6 +1170,7 @@ done
                             memory.add_landmark(str(tb.get("label") or body.goal)[:32], b_deg, d_m, "pilot-target", "walk-to target")
                         except Exception:
                             pass
+            pilot._reflex = _mid_step_reflex if (is_real_analyzer or body.avoid_obstacles is True) else None
             if using_astar_planner:
                 pilot._scanner = None
             elif body.avoid_obstacles is True:

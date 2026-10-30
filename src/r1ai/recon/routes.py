@@ -41,7 +41,7 @@ MAX_LIVE_BYTES = 32 << 20
 class LiveReq(BaseModel):
     on: bool
     name: Optional[str] = None
-    model: str = "metric"
+    model: str = "auto"  # auto: MoGe-2 ViT-S when installed (the best and, at 300 tokens, still fast), else DA2 metric
 
 
 class RunReq(BaseModel):
@@ -68,7 +68,8 @@ def live_available() -> Optional[str]:
 
 
 MOGE_INSTALL = ("MoGe-2 is not installed (its own dependencies don't lock with ours, so it is not in the depth extra): "
-                "uv pip install --no-deps git+https://github.com/microsoft/MoGe.git git+https://github.com/EasternJournalist/utils3d.git")
+                "uv pip install scipy && uv pip install --no-deps git+https://github.com/microsoft/MoGe.git "
+                "git+https://github.com/EasternJournalist/utils3d.git")
 
 
 def moge_missing() -> Optional[str]:
@@ -258,8 +259,10 @@ def mount_recon(app: FastAPI, memory, auth, procs: Optional[ReconProcesses] = No
 
     @app.post("/api/recon/live", dependencies=[Depends(auth)])
     def live_toggle(body: LiveReq) -> Dict[str, Any]:
-        if body.model not in ("metric", "relative", "moge"):
-            raise HTTPException(400, "model must be metric, relative or moge")
+        if body.model not in ("auto", "metric", "relative", "moge"):
+            raise HTTPException(400, "model must be auto, metric, relative or moge")
+        if body.model == "auto":
+            body.model = "moge" if moge_missing() is None else "metric"
         s = session_or_404(body.name)
         if body.on:
             why = procs.live_check() or (moge_missing() if body.model == "moge" else None)

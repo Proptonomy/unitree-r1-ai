@@ -2,7 +2,7 @@
 // contain leaves a letterbox), so the detection overlay maps source pixels with scale = width / data-w; it fires
 // "r1:videorect" when that rectangle changes. Contract with vision-overlay.js.
 import { useEffect, useRef, useState } from "react";
-import { getJson, post, q } from "../lib/api";
+import { errorStore, getJson, post, q } from "../lib/api";
 import { bridgeStore } from "../lib/bridge";
 import { useStore } from "../lib/store";
 import { Box, Crosshair, Map as MapIcon, Palette, Play, Square, Video } from "lucide-react";
@@ -120,7 +120,14 @@ function World3D() {
       name = r?.session ? String(r.session).split("/").pop() || null : null;
       if (!name) return;
     }
-    await post("/api/recon/live", { on: true, name, model: "auto" });  // MoGe-2 when installed, else Depth Anything V2
+    // auto = MoGe-2 when installed, else Depth Anything V2. An older bridge rejects "auto" (400) or lacks MoGe-2 (501):
+    // fall back step by step rather than leave the user with an error.
+    for (const model of ["auto", "moge", "metric"]) {
+      const r = await post("/api/recon/live", { on: true, name, model });
+      const why = String(r?.detail || "");
+      if (!why.startsWith("model must be") && !why.includes("MoGe")) break;
+      errorStore.set({ text: "" });
+    }
   };
   const stop = async () => {
     if (stats?.session) await post("/api/recon/live", { on: false, name: stats.session });

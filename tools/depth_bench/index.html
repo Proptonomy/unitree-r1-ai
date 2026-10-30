@@ -130,6 +130,8 @@ td.vd { text-align: left; white-space: normal; min-width: 15rem; }
 td.vd.good::before, td.vd.mid::before, td.vd.poor::before { font-weight: 700; margin-right: 6px; }
 td.vd.good::before { content: "✓"; color: var(--accent); } td.vd.mid::before { content: "–"; color: var(--warn); } td.vd.poor::before { content: "✕"; color: var(--bad); }
 tr.extra td { color: var(--muted); }
+tr.pick td { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+tr.pick td:first-child { font-weight: 600; }
 @media (max-width: 640px) { .cmprow { grid-template-columns: 1fr 1fr; } .cmplabel { grid-column: 1 / -1; } }
 .ringwrap { position: relative; }
 .ringwrap img { display: block; }
@@ -177,6 +179,18 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
       <tbody id="saTable"></tbody>
     </table></div>
     <p class="note">Error is AbsRel after one scale per frame (shape), on pixels whose LiDAR ray lands on the floor or a wall of the map (52 % of the image). The rest of the image holds the glass wall the LiDAR saw through and chairs moved since the scan, where every model scores 11-14 %. "Raw metres" shows how far the model's own scale is off (1.125 = 12.5 % too far), a fixed factor a one-time calibration removes. Mac times are network only, on a busy M1 Max; robot times are the network on the NPU. One frame, one room: treat close scores as ties.</p>
+
+    <h3 class="sub">Which model runs live: MoGe-2 ViT-S at 300 tokens</h3>
+    <p class="note">Speed first, but the distance to things matters too. Fewer tokens make MoGe-2 faster; past a point it loses detail. The live 3D layer and Build 3D now use 300 tokens: faster than 600 and the most accurate on both checks.</p>
+    <div class="tablebox"><table>
+      <thead><tr><th>MoGe-2 ViT-S tokens</th><th>Network input</th><th>Mac GPU</th><th>Error vs MapAnything<br>(lobby walk)</th><th>Error vs LiDAR<br>(floor + walls)</th></tr></thead>
+      <tbody id="tokTable"></tbody>
+    </table></div>
+    <div class="tablebox"><table>
+      <thead><tr><th>Distance after floor scaling<br>(median error, metres as the robot sees them)</th><th>Objects &lt; 3 m</th><th>0.3–1 m</th><th>1–2 m</th><th>2–3 m</th><th>Bias</th></tr></thead>
+      <tbody id="distTable"></tbody>
+    </table></div>
+    <p class="note">Distances are what the robot actually uses: the model's depth rescaled by the live layer from the floor (camera height known), compared with the LiDAR on the same frame. Every model reads objects about 10–12 % too far here (the bias column), so obstacle margins should allow for it until a walking test settles it. Depth Anything V2 is about 20 ms faster per frame, but at about one keyframe a second that buys little, and its distance error close by is twice MoGe-2's.</p>
   </section>
 
   <section aria-labelledby="h3d">
@@ -360,10 +374,21 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
     });
   })();
 
+  // the live-model choice: token sweep and distance after floor scaling
+  const lc = await (await fetch("viz/live_choice.json")).json();
+  const tokBest = Object.entries(lc.tokens).reduce((b, [k, v]) => (!b || v.lidar_static_absrel + v.lobby_absrel < b[1].lidar_static_absrel + b[1].lobby_absrel ? [k, v] : b), null)[0];
+  $("tokTable").innerHTML = Object.entries(lc.tokens).map(([k, v]) => `<tr${k === tokBest ? ' class="pick"' : ""}><td>${k}${k === tokBest ? ' <span class="pill">live</span>' : ""}</td>
+    <td>${v.net_input[0]} × ${v.net_input[1]}</td><td>${Math.round(v.ms)} ms</td>
+    <td class="${cls(v.lobby_absrel, 0.035, 0.05)}">${(100 * v.lobby_absrel).toFixed(1)} %</td><td class="${cls(v.lidar_static_absrel, 0.04, 0.055)}">${(100 * v.lidar_static_absrel).toFixed(1)} %</td></tr>`).join("");
+  const dLabel = { moge_s_200: "MoGe-2 ViT-S, 200 tokens", moge_s_300: "MoGe-2 ViT-S, 300 tokens", moge_s_600: "MoGe-2 ViT-S, 600 tokens", da2_metric: "Depth Anything V2 Small" };
+  $("distTable").innerHTML = Object.entries(lc.distance).map(([k, v]) => `<tr${k === "moge_s_300" ? ' class="pick"' : ""}><td>${dLabel[k] || k}</td>
+    <td class="${cls(v.obstacles_3m.median_cm, 20, 28)}">${Math.round(v.obstacles_3m.median_cm)} cm</td><td>${Math.round(v["0.3-1.0 m median_cm"])} cm</td>
+    <td>${Math.round(v["1.0-2.0 m median_cm"])} cm</td><td>${Math.round(v["2.0-3.0 m median_cm"])} cm</td><td>+${v.obstacles_3m.bias_pct.toFixed(0)} %</td></tr>`).join("");
+
   // the scoreboard: speed and accuracy side by side, best accuracy first
   const verdict = {
     npu_fp16: ["good", "Use on the robot: the best score here, about 3.5 views/s on the NPU"],
-    mac600: ["good", "Use on the laptop: same network, same score, 14 views/s"],
+    mac600: ["good", "Same network on the laptop, same score; the live layer now runs it at 300 tokens (55 ms, see below)"],
     moge_s: ["mid", "Sharpest floor (1.7 %) but 5× slower than 600 tokens, no better overall"],
     moge_b: ["mid", "Slower and no more accurate on this frame"],
     moge_l: ["mid", "Slower and no more accurate on this frame"],

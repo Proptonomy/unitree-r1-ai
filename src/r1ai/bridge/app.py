@@ -921,6 +921,7 @@ done
         gesture(NameReq(name=name))
 
     def seq_stop() -> None:
+        memory.on_stop()  # the map must stop with the robot, or a stopped walk still counts its whole distance
         with cmd_lock:
             backend.stop()
 
@@ -1001,6 +1002,7 @@ done
         raise ValueError("pilot max step 0.1-%.1f m, settle 0-5 s" % FAR_STEP_M)
     pilot = PilotRunner(pilot_look, seq_move, seq_stop, pilot_ready, settle_s=pilot_settle_s, max_step_m=pilot_max_step_m,
                         sense=pilot_sense, snap=pilot_snap)
+    app.state.pilot = pilot
     jev = jev_looker if jev_looker is not None else (JevLooker(camera) if camera is not None else None)
     obs_fast = ObstacleScanner(mode="fast")
     obs_auto = ObstacleScanner(mode="auto")

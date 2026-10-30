@@ -39,6 +39,18 @@ def test_dead_reckoning_follows_the_robot(c):
     assert len(m["path"]) > 5
 
 
+def test_a_stop_from_the_pilot_stops_the_map_too(c):
+    # the pilot's emergency stop (person stepped in front) ends the walk early; the map must not walk on
+    client, sim, _ = c
+    x0 = sim.x
+    client.post("/api/move", json={"forward_m": 1.0})
+    time.sleep(0.5)
+    client.app.state.pilot._stop()
+    m = settle(client, 2.0)
+    assert sim.x - x0 < 0.5
+    assert m["pose"]["x"] == pytest.approx(sim.x - x0, abs=0.08)
+
+
 def test_recording_writes_keyframes_with_poses(c):
     client, sim, root = c
     r = client.post("/api/memory/record", json={"on": True}).json()

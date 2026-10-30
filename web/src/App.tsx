@@ -6,7 +6,7 @@ import { held, setUiKeys, stopAll } from "./lib/drive";
 import { startMaps } from "./lib/maps";
 import { initAi, initPilot, initSequences } from "./lib/pilot";
 import { useStore } from "./lib/store";
-import { setClean, setDrawer, uiStore } from "./lib/ui";
+import { setClean, setDrawer, setView, uiStore } from "./lib/ui";
 import { AiPanel } from "./components/AiPanel";
 import { Acts } from "./components/Acts";
 import { Camera } from "./components/Camera";
@@ -15,7 +15,8 @@ import { Drawer } from "./components/Drawer";
 import { BigMap, RightColumn, setBigMap } from "./components/Maps";
 import { TopBar } from "./components/TopBar";
 
-// Escape closes the large map, then the drawer; M toggles the large map; H hides or shows the HUD (lib/drive.ts
+// Escape closes the large map, then the drawer; M toggles the large map; H hides or shows the HUD; V switches between
+// the camera (POV) and the 3rd-person 3D view (lib/drive.ts
 // calls this after its typing check and before driving, as the earlier plain-HTML viewer's one keydown handler did).
 setUiKeys((e) => {
   const ui = uiStore.get();
@@ -24,6 +25,7 @@ setUiKeys((e) => {
   const plain = !e.metaKey && !e.ctrlKey && !e.altKey;
   if ((e.key === "m" || e.key === "M") && plain) { if (!e.repeat) setBigMap(!(ui.bigMap && !ui.clean), true); return true; }
   if ((e.key === "h" || e.key === "H") && plain) { if (!e.repeat) setClean(!ui.clean); return true; }
+  if ((e.key === "v" || e.key === "V") && plain) { if (!e.repeat) setView(ui.view === "third" ? "pov" : "third"); return true; }
   return false;
 });
 

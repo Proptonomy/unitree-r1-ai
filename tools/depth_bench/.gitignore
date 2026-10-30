@@ -12,3 +12,4 @@ rknn/*.log
 rknn/calib*/
 rknn/dataset*.txt
 rknn/taps.txt
+*.pt

@@ -58,3 +58,56 @@ What this means:
   uint8 RGB. Files: `moge2_vits_600_fp16.rknn` (85 MB), `_i8` (44 MB); DA2 Small fp16/i8 as well.
 - Next on the robot: `rknn-toolkit-lite2` 2.3.2 (cp38 aarch64) in a separate folder under `/root`, frames from `videohub` (api 1001),
   time FP16 on 1 vs 3 NPU cores. Note the repo rule "nothing installed on the robot": this experiment would break it, so decide first.
+
+## Closed glass wall vs. multi-view stereo (frames 1–7 of the lobby walk)
+
+In frames `000001.jpg`–`000007.jpg` of `autowalk-20261024-171834`, the robot walks straight toward a closed floor-to-ceiling
+glass window/door with a metal floor sill while the bright courtyard is visible through the glass:
+
+| Frame | True sill distance (from floor-ray row of metal sill) | MapAnything multi-view (`conf_keep`) | Single-camera floor-anchored depth + stixel (`r1ai.obstacle`) |
+| --- | ---: | ---: | ---: |
+| `000001.jpg` | `3.12 m` | `3.96 m` (sees courtyard through glass) | **`2.99 m`** (`-0.13 m`) |
+| `000002.jpg` | `2.63 m` | `3.24 m` (through glass) | **`2.47 m`** (`-0.16 m`) |
+| `000003.jpg` | `2.36 m` | `2.89 m` (through glass) | **`2.22 m`** (`-0.14 m`) |
+| `000004.jpg` | `2.08 m` | `2.63 m` (through glass) | **`2.02 m`** (`-0.06 m`) |
+| `000005.jpg` | `1.88 m` | `2.41 m` (through glass) | **`1.84 m`** (`-0.04 m`) |
+| `000006.jpg` | `1.72 m` | `2.15 m` (center `4.5 m` through glass) | **`1.72 m`** (**`0.00 m`**) |
+| `000007.jpg` | `1.53 m` | `4.50 m` (glass pane dropped) | **`1.55 m`** (**`+0.02 m`**) |
+
+Because multi-view stereo triangulates high-contrast background features through the glass and masks out the low-texture glass pane,
+it reports 4.5 m of free space straight through the closed window in frame 7. The single-camera floor-anchored depth + baseboard
+stixel scanner (`src/r1ai/obstacle.py`) anchors on the sill/mullion contact with the floor plane and tracks the barrier to within
+0–16 cm across all 7 frames.
+
+## Closed-loop obstacle avoidance in `src/r1ai` (`obstacle.py`, `pilot.py`, `recon/live.py`)
+
+`src/r1ai/obstacle.py` turns each rectified camera frame (`518×336`, 110°) into a 21-bin polar clearance scan (`-50°..+50°`),
+updates a 2D log-odds occupancy grid (`Memory.occupancy`, exposed on `GET /api/obstacle` and `GET /api/memory`), and feeds
+a VFH+ / Tangent-Bug local avoidance planner in `pilot.decide()`:
+
+1. **Perception (`ObstacleScanner`):**
+   - `mode="auto"` / `"depth"`: fuses floor-plane-relative 3D point-cloud obstacle ranges (`0.12 m < z - z_floor < 1.30 m`,
+     `depth < 0.86 * floor_depth`) with vertical depth-gradient baseboard stixels (`stixel_depth_scan`), plus a 1-parameter
+     near-toe floor scale fallback (`robust_floor_scale`) when a close wall occludes the mid-field floor.
+   - `mode="fast"`: pure-NumPy ground-plane chromaticity/luma stixel scanner (~3 ms/frame, no PyTorch required).
+   - `src/r1ai/recon/live.py` and `POST /api/recon/live` now also accept `model="moge"` (`Ruicheng/moge-2-vits-normal`).
+2. **Robot-envelope inflation (`inflate_ranges`):**
+   - Each obstacle at `(r, az)` casts an angular shadow of `arcsin(0.38 m / r)` across neighbouring azimuth bins (`0.25 m` body
+     radius + `0.13 m` clearance margin) to produce `safe_ranges_m`.
+3. **Zero-oscillation tangent gap planner (`plan_avoidance`):**
+   - **Hard collision veto:** caps forward steps by `scan.forward_clear_m - 0.70 m` even when a VLM reports open floor ahead.
+   - **Early tangent steering:** when an intermediate obstacle lies within `1.60 m` on the line to a farther goal and an open
+     corridor (`>= 2.0 m`) exists to the side, selects the passable azimuth gap closest to the goal with side-commitment
+     hysteresis (`avoid_side`).
+   - **Anti-oscillation tangent rule:** after rotating to face an open tangent gap, forces at least one forward translation step
+     along the tangent (and caps re-acquisition turns to the verified scan sector) before turning back toward the goal.
+
+![Closed-loop obstacle avoidance simulation](img/r1-obstacle-avoidance-sim.png)
+
+Reproduce the 4-scenario closed-loop benchmark (`R1AirSim` fisheye lobby with `Depth Anything V2 + Stixel` and `SimRobot`
+room with `Camera Stixel`, 4/4 goals reached with 0 collisions vs. 0/4 for the baseline VLM pilot):
+
+```bash
+uv run --extra depth python scripts/sim_obstacle_avoidance.py
+```
+

@@ -224,8 +224,8 @@ def mount_recon(app: FastAPI, memory, auth, procs: Optional[ReconProcesses] = No
 
     @app.post("/api/recon/live", dependencies=[Depends(auth)])
     def live_toggle(body: LiveReq) -> Dict[str, Any]:
-        if body.model not in ("metric", "relative"):
-            raise HTTPException(400, "model must be metric or relative")
+        if body.model not in ("metric", "relative", "moge"):
+            raise HTTPException(400, "model must be metric, relative or moge")
         s = session_or_404(body.name)
         if body.on:
             why = procs.live_check()

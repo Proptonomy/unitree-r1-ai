@@ -206,6 +206,7 @@ class FusedMap:
         self.g = DenseVoxelGrid(vox, lo, size)
         self.col = np.zeros(self.g.shape + (3,), np.uint8)
         self.frames = 0
+        self.box: Optional[list] = None  # [x0, x1, y0, y1] grid indices any view has touched: snapshots only look there
 
     def integrate(self, depth: np.ndarray, valid: np.ndarray, rgb: np.ndarray, pin: Pinhole, c2w: np.ndarray,
                   stride: int = 4, max_range: float = 5.0) -> int:
@@ -236,8 +237,13 @@ class FusedMap:
                 h = float(nrm @ c)
                 to_map = lambda X: np.c_[(X @ c2w[:3, :3].T + c2w[:3, 3])[:, :2], h - X @ nrm]  # noqa: E731
         hits = np.floor(to_map(Pc) / g.vox).astype(np.int64)
-        g.update_keys(np.floor(to_map(Fc) / g.vox).astype(np.int64), -0.40)
+        free = np.floor(to_map(Fc) / g.vox).astype(np.int64)
+        g.update_keys(free, -0.40)
         g.update_keys(hits, 0.85)
+        both = np.concatenate([hits[:, :2], free[:, :2]]) - g.lo[:2]
+        lo2, hi2 = np.clip(both.min(0), 0, None), np.minimum(both.max(0) + 1, g.shape[:2])
+        b = [int(lo2[0]), int(hi2[0]), int(lo2[1]), int(hi2[1])]
+        self.box = b if self.box is None else [min(self.box[0], b[0]), max(self.box[1], b[1]), min(self.box[2], b[2]), max(self.box[3], b[3])]
         k = hits - g.lo
         inb = np.all((k >= 0) & (k < g.shape), axis=1)
         self.col[tuple(k[inb].T)] = cols[inb]
@@ -247,15 +253,57 @@ class FusedMap:
     def snapshot(self, threshold: float = 0.5, max_points: int = 400_000) -> int:
         """Write the occupied voxels (log-odds above threshold) to live/fused.bin; returns how many."""
         g = self.g
-        idx = np.nonzero(g.grid > threshold)
+        if self.box is None:
+            return 0
+        x0, x1, y0, y1 = self.box
+        sub = g.grid[x0:x1, y0:y1]
+        idx = np.nonzero(sub > threshold)
         if len(idx[0]) > max_points:  # keep the most certain ones
-            keep = np.argsort(g.grid[idx])[-max_points:]
+            keep = np.argsort(sub[idx])[-max_points:]
             idx = tuple(a[keep] for a in idx)
+        idx = (idx[0] + x0, idx[1] + y0, idx[2])
         pts = ((np.stack(idx, 1) + g.lo + 0.5) * g.vox).astype(np.float32)
         tmp = self.dir / "fused.tmp"
         tmp.write_bytes(pack_points(pts, self.col[idx]))
         tmp.replace(self.dir / "fused.bin")
+        self.topdown(threshold)
         return len(pts)
+
+    def topdown(self, threshold: float = 0.5, band: Tuple[float, float] = (0.10, 1.60)) -> Optional[Dict[str, Any]]:
+        """The fused map seen from above, for the viewer's 2D memory map: live/topdown.png + live/topdown.json.
+
+        Obstacles: at least two occupied voxels 0.10-1.60 m above the floor (what the robot would walk into). Seen floor: floor
+        hits or carved free space below that. Unknown stays transparent. The image is already in the memory map's screen
+        orientation (map -y to the right, map +x up) and cropped to what was seen; the JSON says where its top-left
+        corner is in map metres and how big a pixel is."""
+        g = self.g
+        if self.box is None:
+            return None
+        bx0, bx1, by0, by1 = self.box
+        z = (np.arange(g.shape[2]) + g.lo[2] + 0.5) * g.vox
+        zb0, zb1 = int(np.searchsorted(z, band[0])), int(np.searchsorted(z, band[1], side="right"))
+        sub = g.grid[bx0:bx1, by0:by1]  # views and slices only: no copies of the big grid
+        occ = (sub[:, :, zb0:zb1] > threshold).sum(axis=2) >= 2  # 2+ voxels (10 cm) tall: stray single hits are depth noise
+        seen = (sub[:, :, :zb0] > threshold).any(axis=2) | (sub[:, :, :zb1] < -0.3).any(axis=2)
+        known = occ | seen
+        if not known.any():
+            return None
+        ix, iy = np.nonzero(known)
+        x0, x1, y0, y1 = ix.min(), ix.max() + 1, iy.min(), iy.max() + 1
+        rgba = np.zeros((x1 - x0, y1 - y0, 4), np.uint8)
+        rgba[seen[x0:x1, y0:y1]] = (110, 170, 150, 70)    # seen floor: faint
+        rgba[occ[x0:x1, y0:y1]] = (240, 210, 150, 240)    # obstacles: bright sand
+        img = rgba[::-1, ::-1]  # rows: x descending (up), columns: y descending (screen right = map -y)
+        meta = {"top_x": round(float((x1 + bx0 + g.lo[0]) * g.vox), 3), "left_y": round(float((y1 + by0 + g.lo[1]) * g.vox), 3),
+                "res": g.vox, "w": int(img.shape[1]), "h": int(img.shape[0]), "frames": self.frames,
+                "obstacle_cells": int(occ.sum()), "band_m": list(band)}
+        tmp = self.dir / "topdown.tmp.png"
+        Image.fromarray(img, "RGBA").save(tmp)
+        tmp.replace(self.dir / "topdown.png")
+        tj = self.dir / "topdown.tmp"
+        tj.write_text(json.dumps(meta))
+        tj.replace(self.dir / "topdown.json")
+        return meta
 
 
 def moved_enough(prev: Optional[Dict[str, float]], k: Dict[str, float], min_m: float = 0.05, min_deg: float = 3.0) -> bool:

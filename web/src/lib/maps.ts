@@ -235,11 +235,36 @@ function drawSim(c: HTMLCanvasElement, pose: Json) {
 }
 
 // --- memory map: screen right = -y (robot's right), up = +x (forward at the session start)
+// What the live depth worker has mapped, seen from above (GET /api/recon/live/topdown[.png]): obstacles 0.10-1.60 m
+// above the floor in sand, seen floor faint, unknown left clear. The image is already in this map's screen orientation;
+// its JSON gives the top-left corner in map metres. Polled every 2 s while a session is recorded; drawn under the path.
+let topdown: { meta: Json; img: HTMLImageElement; session: string } | null = null;
+async function topdownPoll() {
+  const sess = mem?.session ? String(mem.session).split("/").pop() || null : null;
+  try {
+    if (!sess) topdown = null;
+    else if (!document.hidden) {
+      const meta = await getJson("/api/recon/live/topdown?name=" + encodeURIComponent(sess)).catch(() => null);
+      if (meta && (!topdown || topdown.session !== sess || topdown.meta.version !== meta.version)) {
+        const img = new Image();
+        img.src = q("/api/recon/live/topdown.png?name=" + encodeURIComponent(sess) + "&v=" + meta.version);
+        await img.decode();
+        topdown = { meta, img, session: sess };
+        if (view() === "memory") redrawMaps();
+      }
+    }
+  } catch { /* next time */ }
+  setTimeout(topdownPoll, 2000);
+}
+
 function drawMem(c: HTMLCanvasElement) {
   const cv = sizeCanvas(c);
   if (!cv || !mem) return;
   const { g, W, H } = cv;
-  const pts: [number, number][] = [[0, 0], ...(mem.path || []).map((p: number[]) => [p[0], p[1]]), ...(mem.landmarks || []).map((l: Json) => [l.x, l.y]), [mem.pose.x, mem.pose.y]];
+  const sess = mem.session ? String(mem.session).split("/").pop() : null;
+  const td = topdown && topdown.session === sess ? topdown : null;
+  const tdCorners: [number, number][] = td ? [[td.meta.top_x, td.meta.left_y], [td.meta.top_x - td.meta.h * td.meta.res, td.meta.left_y - td.meta.w * td.meta.res]] : [];
+  const pts: [number, number][] = [[0, 0], ...(mem.path || []).map((p: number[]) => [p[0], p[1]]), ...(mem.landmarks || []).map((l: Json) => [l.x, l.y]), [mem.pose.x, mem.pose.y], ...tdCorners];
   let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
   for (const [x, y] of pts) { const sx = -y, sy = x; x0 = Math.min(x0, sx); x1 = Math.max(x1, sx); y0 = Math.min(y0, sy); y1 = Math.max(y1, sy); }
   const t = mapTransform("memory", W, H, [x0, x1, y0, y1], [-mem.pose.y, mem.pose.x], 3), { s, cx, cy } = t;
@@ -247,6 +272,12 @@ function drawMem(c: HTMLCanvasElement) {
   const P = (x: number, y: number): [number, number] => [W / 2 + (-y - cx) * s, H / 2 - (x - cy) * s];
   g.fillStyle = css("--bg"); g.fillRect(0, 0, W, H);
   drawGrid(g, W, H, s, cx, cy);
+  if (td) {  // the depth worker's map under everything else
+    const [tx, ty] = P(td.meta.top_x, td.meta.left_y);
+    g.imageSmoothingEnabled = false;
+    g.drawImage(td.img, tx, ty, td.meta.w * td.meta.res * s, td.meta.h * td.meta.res * s);
+    g.imageSmoothingEnabled = true;
+  }
   const [ox, oy] = P(0, 0);
   g.strokeStyle = css("--muted"); g.lineWidth = 1.5; g.beginPath(); g.arc(ox, oy, 4, 0, 7); g.stroke();  // start: a ring
   const path = mem.path || [];
@@ -812,6 +843,7 @@ export function refreshWorld() {
 export function startMaps() {
   refreshWorld();
   memPoll();
+  topdownPoll();
   // people and animals move: refresh the world while the sim map is on screen
   setInterval(async () => {
     const onScreen = (view() === "sim" && shown(canvases.map)) || (bigOpen() && view() === "sim");

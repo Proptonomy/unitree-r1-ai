@@ -257,6 +257,7 @@ function onWorker(ev) {
     if (!objectsOn) return;
     dets = withHeld(dedupe(m.dets.filter(shown)), m.t); detAt = m.t; stats.frames++;
     view = F.smoothView(view, dedupe(m.dets), m.t, need);
+    autoRemember(view, m.t);
     onPoses(m.poses, m.t);
     if (m.sig !== lastSig) { lastSig = m.sig; frameAt = m.t; }
     msHist.push(m.ms); if (msHist.length > 30) msHist.shift();
@@ -566,6 +567,29 @@ P("objRemember").onclick = async () => {
   if (r && r.detail) info(r.detail, "bad");
   else if (r) info(`On the map: ${label}, ~${d.distance_m} m ${Math.abs(Math.round(d.bearing_deg))}° ${d.bearing_deg >= 0 ? "left" : "right"}${r.seen > 1 ? ` (seen ${r.seen}×)` : ""}.`, "ok");
 };
+// 3rd person: what the detector tracks steadily goes on the memory map by itself (and so into the 3D view and the
+// chat's answers). One key per track, so a person seen for a minute is one landmark that follows them, not sixty.
+// Distance: the bridge measures it along the bearing in the live depth map; this floor-contact guess (too far for
+// things on a desk) is the fallback, and people keep their box-height estimate (the map has no walking people).
+const AUTO = { MIN_HITS: 3, PERSON_HITS: 5, EVERY_MS: 4000, MIN_SCORE: 0.5 };
+const autoPage = Math.random().toString(36).slice(2, 7);
+let autoSeq = 0;
+function autoRemember(tracks, t) {
+  if (!$("world3d")) return;
+  for (const k of tracks) {
+    const person = k.label === "person";
+    if (!k.on || k.held || k.hits < (person ? AUTO.PERSON_HITS : AUTO.MIN_HITS) || (!person && k.score < AUTO.MIN_SCORE)) continue;
+    if (k.lmAt && t - k.lmAt < AUTO.EVERY_MS) continue;
+    k.lmKey = k.lmKey || `${autoPage}-${++autoSeq}`; k.lmAt = t;  // tracks are copied frame to frame, so both carry over
+    const body = {
+      label: k.label, key: k.lmKey, source: "detector-auto", note: "tracked by the object detector", snap: !person,
+      bearing_deg: Math.round(F.bearingDeg(k.box.x + k.box.w / 2) * 10) / 10,
+      distance_m: Math.round(F.estimateDistanceM(k.label, k.box) * 10) / 10,
+    };
+    // not window.r1.post: a background write must not clear or raise the viewer's error line
+    fetch(q("/api/memory/landmark"), { method: "POST", headers, body: JSON.stringify(body), signal: AbortSignal.timeout(3000) }).catch(() => {});
+  }
+}
 function rememberBody(label, detLabel, box) {
   const dist = F.roughDistance(detLabel || "", box);
   return { label, bearing_deg: Math.round(F.bearingDeg(box.x + box.w / 2) * 10) / 10, distance_m: dist.m, source: "detector", note: dist.how };

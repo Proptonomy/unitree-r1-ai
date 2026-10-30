@@ -7,6 +7,7 @@
 import { ArrowUp, ChevronDown, Eye, Square, X } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { bridgeStore, serverNow } from "../lib/bridge";
+import { errorStore, post } from "../lib/api";
 import { aiStore, analyze, pilotLine, pilotStore, startPilot, stopPilot } from "../lib/pilot";
 import { createStore, useStore } from "../lib/store";
 import { uiStore } from "../lib/ui";
@@ -25,7 +26,8 @@ export function verdict(a: Json) {
 type Msg =
   | { id: number; kind: "you"; text: string; tag?: string }
   | { id: number; kind: "pilot"; note?: { text: string; bad?: boolean }; final?: { st: Json } }
-  | { id: number; kind: "look"; data: Json; auto?: boolean };
+  | { id: number; kind: "look"; data: Json; auto?: boolean }
+  | { id: number; kind: "answer"; text: string; meta?: string; pending?: boolean };
 const chat = createStore({ msgs: [] as Msg[], lookPending: null as number | null });  // lookPending: the question waiting for its answer
 let nextId = 1;
 type DistOmit<T, K extends keyof T> = T extends unknown ? Omit<T, K> : never;
@@ -61,6 +63,7 @@ aiStore.subscribe(() => {
   else push({ kind: "look", data: d, auto: true });
 });
 
+const STOP_WORDS = /^\s*(stop|halt|cancel|freeze|stand still)\b/i;
 const MODES = [
   { value: "walk", label: "Walk to", title: "Walk toward the target, one look and a small step at a time, never closer than 1.5 m to people",
     ph: "Where should R1 walk? e.g. the glass door" },
@@ -176,6 +179,17 @@ function LookMsg({ m, latest }: { m: Extract<Msg, { kind: "look" }>; latest: boo
   );
 }
 
+/** The answer to a question in the chat; a run that is going keeps going. */
+function AnswerMsg({ m }: { m: Extract<Msg, { kind: "answer" }> }) {
+  if (m.pending) return <div className="msg ai"><div className="line thinking"><span className="dot p-looking" aria-hidden /><span>Thinking…</span></div></div>;
+  return (
+    <div className="msg ai answer">
+      <p className="summary">{m.text}</p>
+      {m.meta ? <div className="meta">{m.meta}</div> : null}
+    </div>
+  );
+}
+
 /** "Looking…" while the AI view works on a frame, timed from the press (or from the server for someone else's). */
 function Looking() {
   const busy = useStore(aiStore, (a) => a.busy), t0 = useStore(aiStore, (a) => a.t0);
@@ -203,6 +217,7 @@ function Thread() {
       {msgs.map((m) => m.kind === "you"
         ? <div key={m.id} className="msg you">{m.tag ? <span className="tag">{m.tag}</span> : null}{m.text}</div>
         : m.kind === "pilot" ? <PilotMsg key={m.id} m={m} />
+        : m.kind === "answer" ? <AnswerMsg key={m.id} m={m} />
         : <LookMsg key={m.id} m={m} latest={m.id === lastLook} />)}
       {orphan ? <PilotMsg m={{ id: 0, kind: "pilot" }} /> : null}
       <Looking />
@@ -279,8 +294,24 @@ function Composer() {
       delete field.dataset.mapTarget;
     }
     field.value = ""; setHasText(false);
+    const tag = MODES.find((x) => x.value === (body.mode || m))?.label;
+    const you = push({ kind: "you", text: goal + (body.stop_when ? ` — until ${body.stop_when}` : ""), tag });
+    // typed text (not a map pick or a clicked object) may be a question: answer it and let a run carry on.
+    // A command takes over: it stops a run that is going and starts the new one.
+    if (rawGoal && !rawBox && !rawMap) {
+      const wait = push({ kind: "answer", text: "", pending: true });
+      const set = (fn: (x: Msg) => Msg | null) => chat.set((c) => ({ msgs: c.msgs.flatMap((x) => { const y = x.id === wait || x.id === you ? fn(x) : x; return y ? [y] : []; }) }));
+      const r = await post("/api/chat", { text: rawGoal }, 20000);
+      errorStore.set({ text: "" });  // an older bridge without the chat: a 404 here just means "treat it as a command"
+      if (r?.kind === "question") {
+        set((x) => (x.id === you ? { ...x, tag: undefined } as Msg : { ...x, pending: false, text: String(r.answer || "No answer."), meta: r.model ? `${r.model} · ${r.seconds} s` : undefined } as Msg));
+        return;
+      }
+      set((x) => (x.id === you ? x : null));
+      if (STOP_WORDS.test(rawGoal)) { set((x) => ({ ...x, tag: undefined }) as Msg); stopPilot(); return; }
+    }
+    if (pilotStore.get().st?.running) body.replace = true;
     freezePilot();
-    push({ kind: "you", text: goal + (body.stop_when ? ` — until ${body.stop_when}` : ""), tag: MODES.find((x) => x.value === (body.mode || m))?.label });
     const id = push({ kind: "pilot" });
     const note = (n: { text: string; bad?: boolean }) => chat.set((c) => ({ msgs: c.msgs.map((x) => (x.id === id ? { ...x, note: n } : x)) }));
     if (mapBad) { note({ text: "Select the map object again.", bad: true }); return; }
@@ -305,7 +336,8 @@ function Composer() {
           <button type="button" className="x" aria-label="Remove the stop condition" onClick={() => setUntil(false)}><X size={14} strokeWidth={2} aria-hidden /></button>
         </div>
       ) : null}
-      <input ref={goalRef} id="pilotGoal" type="text" maxLength={200} aria-label="Pilot goal" enterKeyHint="go" autoComplete="off" placeholder={cur.ph}
+      <input ref={goalRef} id="pilotGoal" type="text" maxLength={200} aria-label="Pilot goal" enterKeyHint="go" autoComplete="off"
+        placeholder={running ? "A new goal replaces this run; or ask something" : cur.ph}
         onKeyDown={(e) => { if (e.key === "Enter") document.getElementById("pilotGo")?.click(); }}
         onInput={() => { const f = goalRef.current!; setHasText(!!f.value.trim()); delete f.dataset.targetBox; delete f.dataset.mapTarget; }} />
       <div className="bar">
@@ -322,11 +354,11 @@ function Composer() {
         <button type="button" id="analyze" className="round ghost" onClick={look} aria-label="What do you see?" title="What do you see? Advice only, nothing moves">
           <Eye size={17} strokeWidth={1.75} aria-hidden />
         </button>
-        <button type="button" id="pilotGo" className="round send" hidden={running} disabled={starting} data-ready={canSend || undefined}
+        <button type="button" id="pilotGo" className="round send" hidden={running && !hasText} disabled={starting} data-ready={canSend || undefined}
           aria-label={cur.label} title={cur.label + " (Enter)"} onClick={go}>
           <ArrowUp size={18} strokeWidth={2.25} aria-hidden />
         </button>
-        <button type="button" id="pilotStop" className="round send" hidden={!running} aria-label="Stop the pilot" title="Stop the pilot"
+        <button type="button" id="pilotStop" className="round send" hidden={!running || hasText} aria-label="Stop the pilot" title="Stop the pilot"
           onClick={() => stopPilot()}>
           <Square size={13} strokeWidth={0} fill="currentColor" aria-hidden />
         </button>

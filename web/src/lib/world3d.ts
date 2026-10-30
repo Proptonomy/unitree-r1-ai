@@ -28,6 +28,20 @@ function textSprite(text: string, x: number, y: number) {
   return sp;
 }
 
+/** A landmark's name tag: as wide as its text, so "dining table" fits. */
+function tagSprite(text: string, z: number) {
+  const c = document.createElement("canvas"), g = c.getContext("2d")!, font = "600 24px system-ui, sans-serif";
+  g.font = font;
+  const w = Math.min(320, Math.ceil(g.measureText(text).width) + 28);
+  c.width = w; c.height = 44;
+  g.fillStyle = "rgba(20,16,8,0.72)"; g.beginPath(); g.roundRect(2, 2, w - 4, 40, 10); g.fill();
+  g.fillStyle = "#ffd58a"; g.font = font; g.textAlign = "center"; g.textBaseline = "middle"; g.fillText(text, w / 2, 23);
+  const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
+  const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: t, depthTest: false, transparent: true }));
+  sp.scale.set(0.16 * w / 44, 0.16, 1); sp.position.set(0, 0, z + 0.12); sp.renderOrder = 9;
+  return sp;
+}
+
 export type ColorMode = "photo" | "distance" | "height";
 export type CamMode = "chase" | "top";
 
@@ -99,6 +113,30 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
   const cellGeo = new THREE.BoxGeometry(CELL * 0.92, CELL * 0.92, 0.04);
   const cells = new THREE.InstancedMesh(cellGeo, new THREE.MeshBasicMaterial({ color: 0xe0605f, transparent: true, opacity: 0.75 }), 4000);
   cells.count = 0; scene.add(cells);
+  // what it has seen: the memory's landmarks (the object detector adds what it tracks), a pin with a name tag each
+  const marks = new THREE.Group(); scene.add(marks);
+  const pinMat = new THREE.LineBasicMaterial({ color: 0xe9b44c, transparent: true, opacity: 0.85 });
+  let marksSig = "";
+  function clearMarks() {
+    for (const o of [...marks.children]) {
+      o.traverse((c) => {
+        if (c instanceof THREE.Sprite) { c.material.map?.dispose(); c.material.dispose(); }
+        if (c instanceof THREE.Line) c.geometry.dispose();
+      });
+      marks.remove(o);
+    }
+  }
+  function syncMarks(lms: { id: number; label: string; x: number; y: number }[]) {
+    const sig = lms.map((l) => `${l.id}:${l.x}:${l.y}`).join("|");
+    if (sig === marksSig) return;
+    marksSig = sig; clearMarks();
+    for (const l of lms.slice(-150)) {
+      const h = l.label === "person" ? 1.7 : 0.9, pin = new THREE.Group();
+      pin.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, 0, h)]), pinMat));
+      pin.add(tagSprite(String(l.label || "?").slice(0, 28), h));
+      pin.position.set(l.x, l.y, 0); marks.add(pin);
+    }
+  }
 
   // the live map. Preferred: the worker's fused log-odds map (live/fused.bin), replaced whole when it changes, so noise
   // the worker carves away disappears here too and the size stays bounded. Fallback (older workers): append-only chunks.
@@ -206,6 +244,7 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
     cells.count = Math.min(obs.length, 4000);
     for (let i = 0; i < cells.count; i++) { m.makeTranslation(obs[i].x, obs[i].y, 0.02); cells.setMatrixAt(i, m); }
     cells.instanceMatrix.needsUpdate = true;
+    syncMarks(mem.landmarks || []);
     onStats({ points, chunks, session, recording: !!mem.recording });
   }
   const unsub = mapStore.subscribe(syncMem);
@@ -278,7 +317,7 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
     setSize(cm: number) { ptMat.uniforms.uSize.value = cm / 100; },  // point diameter in centimetres (default 3)
     dispose() {
       cancelAnimationFrame(raf); clearInterval(cloudTimer); unsub(); ro.disconnect(); controls.dispose();
-      clearCloud(); ptMat.dispose();
+      clearCloud(); clearMarks(); pinMat.dispose(); ptMat.dispose();
       scene.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose?.(); });
       tex.dispose(); renderer.dispose(); renderer.domElement.remove();
     },

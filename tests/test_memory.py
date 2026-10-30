@@ -92,3 +92,19 @@ def test_two_recorders_in_the_same_second_get_their_own_sessions(tmp_path, monke
         assert sa.endswith("20261030-210501") and sb.endswith("20261030-210501-2")
     finally:
         sim.close()
+
+
+def test_a_tracked_thing_stays_one_landmark_and_follows_its_sightings(tmp_path):
+    from r1ai.memory import Memory
+
+    sim = SimRobot()
+    try:
+        m = Memory(sim, None, root=tmp_path)
+        a = m.add_landmark("person", 0, 2.0, "detector-auto", key="p1")
+        b = m.add_landmark("person", 0, 4.0, "detector-auto", key="p1")  # walked away: further than MERGE_M
+        assert b["id"] == a["id"] and b["seen"] == 2 and b["x"] == 3.0
+        c = m.add_landmark("person", 0, 4.0, "detector-auto", key="p2")  # another track: another person
+        assert c["id"] != a["id"] and len(m.landmarks) == 2
+        assert m.add_landmark("chair", 90, 1.0)["seen"] == 1 and m.add_landmark("chair", 90, 1.2)["seen"] == 2  # no key: merge by place
+    finally:
+        sim.close()

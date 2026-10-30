@@ -17,6 +17,8 @@ export interface Ui {
   rooted: boolean;
   rings: boolean;
   view: "pov" | "third";
+  w3dColor: "distance" | "height" | "photo";
+  w3dCam: "chase" | "top";
 }
 let saved: Partial<Ui> = {};
 try { saved = JSON.parse(localStorage.getItem(UI_KEY) || "null") || {}; } catch { /* private window */ }
@@ -32,6 +34,8 @@ export const uiStore = createStore<Ui & { bigMap: boolean }>({
   rooted: !!saved.rooted,
   rings: saved.rings !== false,
   view: saved.view === "third" ? "third" : "pov",
+  w3dColor: saved.w3dColor === "height" || saved.w3dColor === "photo" ? saved.w3dColor : "distance",
+  w3dCam: saved.w3dCam === "top" ? "top" : "chase",
   bigMap: false,
 });
 uiStore.subscribe(() => {
@@ -54,3 +58,4 @@ export function setBodyMode(bodyMode: "3d" | "stick") { uiStore.set({ bodyMode }
 export function setRootedUi(rooted: boolean) { uiStore.set({ rooted }); }
 export function setRings(rings: boolean) { uiStore.set({ rings }); }
 export function setView(view: "pov" | "third") { uiStore.set({ view }); }
+export function setW3d(p: { w3dColor?: Ui["w3dColor"]; w3dCam?: Ui["w3dCam"] }) { uiStore.set(p); }

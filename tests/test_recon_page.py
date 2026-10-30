@@ -302,3 +302,14 @@ def test_floor_rings_endpoint(tmp_path):
     assert [x["radius_m"] for x in r["rings"]] == [1.0, 2.0] and all(x["runs"] for x in r["rings"])
     assert c.get("/api/camera/floor_rings", params={"radii": "nan"}).status_code == 400
     assert c.get("/api/camera/floor_rings", params={"radii": "abc"}).status_code == 400
+
+
+def test_live_auto_model_prefers_moge_when_installed(recon_client, monkeypatch):
+    c, s, launched = recon_client
+    monkeypatch.setattr(recon_routes, "moge_missing", lambda: None)
+    assert c.post("/api/recon/live", json={"on": True}).json()["started"]
+    assert launched[-1][0][launched[-1][0].index("--model") + 1] == "moge"
+    c.post("/api/recon/live", json={"on": False})
+    monkeypatch.setattr(recon_routes, "moge_missing", lambda: recon_routes.MOGE_INSTALL)
+    assert c.post("/api/recon/live", json={"on": True, "model": "auto"}).json()["started"]
+    assert launched[-1][0][launched[-1][0].index("--model") + 1] == "metric"  # falls back instead of failing

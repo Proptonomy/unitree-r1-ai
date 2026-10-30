@@ -171,3 +171,39 @@ AbsRel after one scale per frame, on pixels whose LiDAR ray lands on the floor o
 On all pixels every model scores 11–14 %, because of the glass wall the LiDAR saw through and chairs moved since the scan,
 so that number says more about the scene than the models. MoGe-2 ViT-S on this camera reads about 12 % too far: a fixed
 calibration factor of about 0.89 (the floor-anchored scale in `recon/live.py` already does this per frame).
+
+## The live model: MoGe-2 ViT-S at 300 tokens (decided 2026-10-30 evening)
+
+Asked for the fastest model that is still good, with distance to objects mattering too. Token sweep on the Mac GPU
+(`tools/depth_bench/token_sweep.py`; shape error vs MapAnything on the lobby walk, and vs the LiDAR on floor + walls):
+
+| tokens | network input | Mac GPU | lobby | LiDAR |
+| ---: | --- | ---: | ---: | ---: |
+| 150 | 140×210 | 42 ms | 3.8 % | 6.4 % |
+| 200 | 154×252 | 45 ms | 3.6 % | 4.2 % |
+| **300** | 196×308 | **55 ms** | **3.0 %** | **3.7 %** |
+| 400 | 224×350 | 58 ms | 3.5 % | 4.6 % |
+| 600 | 280×420 | 73 ms | 3.8 % | 4.2 % |
+
+Distance in real metres after the live layer's own floor scaling, against the LiDAR (`distance_eval.py`; camera 1.29 m up
+on the stand), median absolute error:
+
+| model | objects < 3 m | 0.3-1 m | 1-2 m | 2-3 m |
+| --- | ---: | ---: | ---: | ---: |
+| MoGe-2 ViT-S 200 | 19 cm | 14 cm | 14 cm | 48 cm |
+| **MoGe-2 ViT-S 300** | **18 cm** | 16 cm | 15 cm | **35 cm** |
+| MoGe-2 ViT-S 600 | 20 cm | 17 cm | 15 cm | 41 cm |
+| Depth Anything V2 Small metric | 32 cm | 35 cm | 22 cm | 37 cm |
+
+- 300 tokens is faster than 600 and the most accurate. Depth Anything is only about 20 ms faster per frame and has twice the distance
+  error close by. That time doesn't matter at about one keyframe per second, where map fusion was the bigger cost.
+- **Every model reads objects about 10-12 % too far even after floor scaling** (one frame on the stand, where the camera's
+  tilt may contribute). Keep obstacle margins with that in mind until a walking test settles it.
+- The live layer now uses `MOGE_TOKENS = 300`; `POST /api/recon/live` defaults to `model: "auto"` (MoGe-2 when installed,
+  else Depth Anything V2), and the viewer's Build 3D and `/map3d` use it. MoGe-2 is not in the `depth` extra (its own
+  dependencies pull in gradio and don't lock); install it with
+  `uv pip install scipy && uv pip install --no-deps git+https://github.com/microsoft/MoGe.git git+https://github.com/EasternJournalist/utils3d.git`.
+  A plain `uv sync` removes it again.
+- In the live worker on the Mac: depth 59 ms, map fusion 107 ms (rays every 4th pixel instead of 3rd, halving it), about 250 ms per view in total.
+- NPU: a head-cut 300-token build compiles without the register warnings (`rknn/convert_head300.py`); time it on the
+  robot next (the 600-token build took 289 ms on 3 cores).

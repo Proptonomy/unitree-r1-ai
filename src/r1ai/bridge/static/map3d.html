@@ -119,9 +119,10 @@
       <h2>Live rough 3D (laptop)</h2>
       <div class="row">
         <select id="live-model" aria-label="Depth model">
+          <option value="auto">Best available (MoGe-2 ViT-S, 300 tok)</option>
+          <option value="moge">MoGe-2 ViT-S (300 tok, 110° FOV)</option>
+          <option value="metric">DA2 Metric Indoor Small (faster, 2× the error)</option>
           <option value="relative">DA2 Relative Small (floor-anchored)</option>
-          <option value="moge">MoGe-2 ViT-S (600 tok, 110° FOV)</option>
-          <option value="metric">DA2 Metric Indoor Small</option>
         </select>
         <button id="b-live">Start</button>
       </div>
@@ -498,7 +499,7 @@ $("toggle").addEventListener("click", () => {
 $("b-live").addEventListener("click", async () => {
   if (!S) return;
   try {
-    const model = $("live-model") ? $("live-model").value : "metric";
+    const model = $("live-model") ? $("live-model").value : "auto";
     await api("/api/recon/live", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ name: S.name, on: !S.live_active, model }) });
     await loadSession(S.name, false);
   } catch (e) { $("s-live").className = "note err"; $("s-live").textContent = e.message; liveErrorUntil = Date.now() + 8000; }

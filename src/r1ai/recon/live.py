@@ -48,6 +48,10 @@ MODELS = {
     "moge": "Ruicheng/moge-2-vits-normal",
 }
 W, H = 518, 336
+# MoGe-2 ViT-S token count. 300 is the measured sweet spot (tools/depth_bench, docs/depth-models.md): 55 ms on an M1 Max
+# against 73 ms at 600, with the best scores against MapAnything (3.0 %) and the iPhone LiDAR (3.7 %) and 15-18 cm
+# median distance error to obstacles within 3 m after floor scaling. 150 tokens falls apart (6.4 % against the LiDAR).
+MOGE_TOKENS = 300
 FLOOR_MAX_M = 4.0
 
 
@@ -158,7 +162,7 @@ class Depth:
         if self.kind == "moge":
             x = torch.from_numpy(rgb).to(self.device).permute(2, 0, 1).float() / 255.0
             with torch.no_grad():
-                out = self.model.infer(x, num_tokens=600, fov_x=110.0, use_fp16=(self.device == "cuda"))
+                out = self.model.infer(x, num_tokens=MOGE_TOKENS, fov_x=110.0, use_fp16=(self.device == "cuda"))
             d = out["depth"].float().cpu().numpy()
             d[~np.isfinite(d)] = np.nan
             return d
@@ -204,7 +208,7 @@ class FusedMap:
         self.frames = 0
 
     def integrate(self, depth: np.ndarray, valid: np.ndarray, rgb: np.ndarray, pin: Pinhole, c2w: np.ndarray,
-                  stride: int = 3, max_range: float = 5.0) -> int:
+                  stride: int = 4, max_range: float = 5.0) -> int:
         g = self.g
         v, u = np.mgrid[0:pin.height:stride, 0:pin.width:stride]
         rays = np.stack([(u + 0.5 - pin.cx) / pin.f, (v + 0.5 - pin.cy) / pin.f, np.ones_like(u, float)], -1)

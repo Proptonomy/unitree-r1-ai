@@ -422,7 +422,19 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
     skipped = 0
     last_snap = 0.0
     last_idle_status = 0.0
+    poses_seen, frames_done_once = None, False
     while True:
+        try:  # a new keyframe appends to poses.jsonl: look at it only when it changed, 10 times a second
+            st = (session.path / "poses.jsonl").stat()
+            sig = (st.st_mtime_ns, st.st_size)
+        except FileNotFoundError:
+            sig = None
+        if follow and sig == poses_seen and frames_done_once:
+            if idle_exit_s and time.time() - last_new > idle_exit_s:
+                break
+            time.sleep(0.1)
+            continue
+        poses_seen = sig
         frames = session.keyframes()
         todo = [k for k in frames if k["i"] not in cloud.done]
         for j, k in enumerate(todo):
@@ -467,11 +479,12 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
                              skipped_still=skipped, fused_frames=fused.frames)
         if not follow or (idle_exit_s and time.time() - last_new > idle_exit_s):
             break
+        frames_done_once = True
         if todo or time.time() - last_idle_status >= 5.0:  # idle: the status changes little, so every 5 s
             cloud.status(**base, state="waiting for keyframes", last=infos, skipped_still=skipped, fused_frames=fused.frames,
                          ms_per_frame={key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]} if times else None)
             last_idle_status = time.time()
-        time.sleep(0.5)
+        time.sleep(0.1)
     summary = dict(base, running=False, state="done", last=infos,
                    ms_per_frame={key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]} if times else None)
     cloud.status(**summary)

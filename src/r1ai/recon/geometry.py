@@ -36,6 +36,9 @@ SIM_HFOV_DEG = 100.0
 RECT_HFOV_DEG = 110.0
 
 
+_CACHE: dict = {}  # per-camera arrays (rays, floor depth) that every frame needs
+
+
 @dataclass
 class CameraModel:
     """A source camera: 'equidistant' fisheye or 'pinhole'. pitch_deg is the optical axis' tilt below level."""
@@ -113,9 +116,15 @@ class Pinhole:
         return math.degrees(2 * math.atan(self.width / 2 / self.f))
 
     def rays(self) -> np.ndarray:
-        """(H, W, 3) camera-frame directions with z = 1 (so depth_z * ray is the 3D point)."""
-        u, v = np.meshgrid(np.arange(self.width) + 0.5, np.arange(self.height) + 0.5)
-        return np.stack([(u - self.cx) / self.f, (v - self.cy) / self.f, np.ones_like(u)], -1)
+        """(H, W, 3) camera-frame directions with z = 1 (so depth_z * ray is the 3D point). Cached per camera:
+        treat it as read-only."""
+        key = ("rays", self.width, self.height, self.f)
+        if key not in _CACHE:
+            u, v = np.meshgrid(np.arange(self.width) + 0.5, np.arange(self.height) + 0.5)
+            r = np.stack([(u - self.cx) / self.f, (v - self.cy) / self.f, np.ones_like(u)], -1)
+            r.flags.writeable = False
+            _CACHE[key] = r
+        return _CACHE[key]
 
     def as_dict(self) -> dict:
         return {"width": self.width, "height": self.height, "f": round(self.f, 3), "cx": self.cx, "cy": self.cy,
@@ -246,11 +255,17 @@ class Rectifier:
 
 # -- points ---------------------------------------------------------------------------------------------------------
 def floor_depth(pin: Pinhole) -> np.ndarray:
-    """Depth (along the optical axis) at which each pixel's ray meets a flat floor; inf above the horizon."""
-    d = pin.rays() @ body_from_camera(pin.pitch_deg).T  # body-frame directions (z component < 0 looks down)
-    dz = d[..., 2]
-    with np.errstate(divide="ignore"):
-        return np.where(dz < -1e-6, pin.height_m / -dz, np.inf)
+    """Depth (along the optical axis) at which each pixel's ray meets a flat floor; inf above the horizon. Cached per
+    camera: treat it as read-only."""
+    key = ("floor", pin.width, pin.height, pin.f, pin.pitch_deg, pin.height_m)
+    if key not in _CACHE:
+        d = pin.rays() @ body_from_camera(pin.pitch_deg).T  # body-frame directions (z component < 0 looks down)
+        dz = d[..., 2]
+        with np.errstate(divide="ignore"):
+            out = np.where(dz < -1e-6, pin.height_m / -dz, np.inf)
+        out.flags.writeable = False
+        _CACHE[key] = out
+    return _CACHE[key]
 
 
 def backproject(depth: np.ndarray, pin: Pinhole) -> np.ndarray:

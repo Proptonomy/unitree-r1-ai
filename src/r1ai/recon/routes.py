@@ -6,6 +6,7 @@
     GET  /api/recon/frame?name=&file=         one keyframe image
     GET  /api/recon/points.ply?name=          the MapAnything cloud (map frame)
     GET  /api/recon/live/points?name=&since=  live cloud chunks after keyframe `since` (geometry.pack_points, concatenated)
+    GET  /api/recon/live/depth?name=&i=       keyframe i's depth map from the live worker (live/depth/<i>.png)
     POST /api/recon/live {name?, on}          start/stop the live depth worker (default: the session being recorded)
     POST /api/recon/run {name}                start scripts/recon_session.py (spends money: needs R1AI_ALLOW_RUNPOD=1)
     GET  /api/recon/run?name=                 its status (recon/status.json)
@@ -63,6 +64,17 @@ def live_available() -> Optional[str]:
         return "this version has no live depth worker"
     missing = [m for m in ("torch", "transformers") if importlib.util.find_spec(m) is None]
     return ("live 3D needs %s: uv sync --extra depth" % " and ".join(missing)) if missing else None
+
+
+MOGE_INSTALL = ("MoGe-2 is not installed (its own dependencies don't lock with ours, so it is not in the depth extra): "
+                "uv pip install --no-deps git+https://github.com/microsoft/MoGe.git git+https://github.com/EasternJournalist/utils3d.git")
+
+
+def moge_missing() -> Optional[str]:
+    """None when the live worker can load MoGe-2, else how to install it."""
+    import importlib.util
+
+    return MOGE_INSTALL if importlib.util.find_spec("moge") is None else None
 
 
 def run_available() -> Optional[str]:
@@ -167,8 +179,10 @@ def mount_recon(app: FastAPI, memory, auth, procs: Optional[ReconProcesses] = No
         s = session_or_404(name)
         kfs = s.keyframes()
         cam = s.camera(s.path / kfs[0]["file"]) if kfs else None
+        depth_dir = s.path / "live" / "depth"
         for k in kfs:  # the dead-reckoned head-camera pose (rectified view: pitched down, centred), for the frustums
             k["c2w"] = [[round(v, 5) for v in row] for row in camera_to_map(k["x"], k["y"], k["yaw"]).tolist()]
+            k["depth"] = (depth_dir / ("%06d.png" % k["i"])).exists()
         recon = _read_json(s.path / "recon" / "meta.json")
         cams = _read_json(s.path / "recon" / "cameras.json") if recon else None
         return {
@@ -222,13 +236,20 @@ def mount_recon(app: FastAPI, memory, auth, procs: Optional[ReconProcesses] = No
             last = i
         return Response(bytes(body), media_type="application/octet-stream", headers={"X-Last-Chunk": str(last), "Cache-Control": "no-store"})
 
+    @app.get("/api/recon/live/depth", dependencies=[Depends(auth)])
+    def live_depth(name: str, i: int) -> FileResponse:
+        p = session_or_404(name).path / "live" / "depth" / ("%06d.png" % i)  # i is an int: no path tricks
+        if i < 0 or not p.exists():
+            raise HTTPException(404, "no depth map for this keyframe yet (start Live rough 3D)")
+        return FileResponse(p, media_type="image/png", headers={"Cache-Control": "no-store"})
+
     @app.post("/api/recon/live", dependencies=[Depends(auth)])
     def live_toggle(body: LiveReq) -> Dict[str, Any]:
         if body.model not in ("metric", "relative", "moge"):
             raise HTTPException(400, "model must be metric, relative or moge")
         s = session_or_404(body.name)
         if body.on:
-            why = procs.live_check()
+            why = procs.live_check() or (moge_missing() if body.model == "moge" else None)
             if why:
                 raise HTTPException(501, why)
             started = procs.start_live(s, body.model)

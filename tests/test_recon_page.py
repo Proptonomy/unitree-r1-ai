@@ -172,6 +172,18 @@ def test_session_endpoints(recon_client):
     assert c.get("/map3d").status_code == 200
 
 
+def test_live_depth_maps_are_served_per_keyframe(recon_client):
+    c, s, _ = recon_client
+    assert c.get("/api/recon/live/depth", params={"name": s.name, "i": 2}).status_code == 404
+    assert c.get("/api/recon/session").json()["keyframes"][1]["depth"] is False
+    (s.path / "live" / "depth").mkdir(parents=True)
+    Image.new("RGB", (518, 336)).save(s.path / "live" / "depth" / "000002.png")
+    r = c.get("/api/recon/live/depth", params={"name": s.name, "i": 2})
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png" and r.content[:4] == b"\x89PNG"
+    assert [k["depth"] for k in c.get("/api/recon/session").json()["keyframes"]] == [False, True, False, False]
+    assert c.get("/api/recon/live/depth", params={"name": s.name, "i": "../x"}).status_code == 422
+
+
 def test_live_points_stream_in_order(recon_client):
     c, s, _ = recon_client
     (s.path / "live" / "chunks").mkdir(parents=True)
@@ -192,6 +204,9 @@ def test_live_worker_and_pod_run_are_separate_processes(recon_client, monkeypatc
     assert c.get("/api/recon/session").json()["live_active"] is True
     assert c.post("/api/recon/live", json={"on": False}).json()["stopped"] is True
     assert c.post("/api/recon/live", json={"on": True, "model": "large"}).status_code == 400
+    monkeypatch.setattr(recon_routes, "moge_missing", lambda: recon_routes.MOGE_INSTALL)
+    r = c.post("/api/recon/live", json={"on": True, "model": "moge"})
+    assert r.status_code == 501 and "uv pip install --no-deps" in r.json()["detail"]
 
     monkeypatch.delenv("R1AI_ALLOW_RUNPOD", raising=False)
     assert c.post("/api/recon/run", json={"name": s.name}).status_code == 403  # costs money: opt-in only

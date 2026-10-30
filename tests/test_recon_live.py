@@ -32,3 +32,25 @@ def test_live_cloud_keeps_one_point_per_voxel_across_frames(tmp_path):
     assert cloud.add(3, pts + [0.5, 0, 0], cols) == 2
     again = LiveCloud(s, voxel=0.1)  # a restarted worker picks up where it was
     assert again.done == {1, 2, 3} and again.points == 4 and again.add(4, pts, cols) == 0
+
+
+def test_depth_image_colours_near_red_far_blue_and_marks_missing():
+    from r1ai.recon.live import depth_image
+    d = np.array([[0.4, 2.0, 4.0, np.nan]])
+    img = np.asarray(depth_image(d, np.ones((1, 4), bool)))
+    near, mid, far, none = img[0].astype(int)
+    assert near[0] > 100 and near[2] < 60  # red
+    assert mid[1] > mid[0] and mid[1] > mid[2]  # green
+    assert far[2] > far[0] and far[2] > far[1]  # blue
+    assert tuple(none) == (40, 40, 46)
+    assert tuple(np.asarray(depth_image(d, np.zeros((1, 4), bool)))[0, 0]) == (40, 40, 46)  # outside the lens
+
+
+def test_live_cloud_saves_one_depth_png_per_keyframe(tmp_path):
+    s = make_session(tmp_path)
+    cloud = LiveCloud(s, voxel=0.1)
+    cloud.save_depth(3, np.full((4, 6), 2.0), np.ones((4, 6), bool))
+    from PIL import Image
+    p = s.path / "live" / "depth" / "000003.png"
+    assert p.exists() and Image.open(p).size == (6, 4)
+    assert not list((s.path / "live" / "depth").glob("*.tmp*"))

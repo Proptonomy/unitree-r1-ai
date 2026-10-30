@@ -1,7 +1,7 @@
 # 3D map from the robot's keyframes
 
 While the bridge records a session (viewer: Memory → Record, or `POST /api/memory/record {"on": true}`), it saves a
-keyframe about once a second with its dead-reckoned pose (`src/r1ai/memory.py`). Two ways turn those into 3D, both
+keyframe about once a second with its pose (`src/r1ai/memory.py`: the robot's odometry when it arrives, else dead reckoning). Two ways turn those into 3D, both
 shown on **`http://127.0.0.1:8765/map3d`** (add `?token=...` when the bridge has a token, `&session=<name>` to open
 an older session):
 

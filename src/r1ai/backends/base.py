@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from typing import Dict, List, Optional
+import math
+from typing import Any, Dict, List, Optional
 
 # High-level modes (Unitree loco FSM ids). Changing mode is not exposed to the AI.
 MODES: Dict[str, int] = {
@@ -16,6 +17,44 @@ MODES: Dict[str, int] = {
 SAFE_MODE_NAMES: List[str] = ["damp", "stance", "locomotion", "lie_to_stand", "stand_to_lie"]
 
 GESTURES: List[str] = ["wave", "wave_and_turn", "shake_hand"]
+
+
+def odom_reading(data: Any, rpy_fallback: Any = None) -> Optional[Dict[str, float]]:
+    """The robot's own pose estimate from one SportModeState_-shaped message (rt/odommodestate and friends):
+    {"x", "y", "yaw"} in the robot's odometry frame, plus "vx", "vy" (velocity, frame not assumed: use only its
+    size) and "wz" (yaw rate) when the message carries them. None for anything malformed: a missing field, a
+    non-finite number (JSON allows NaN), or an all-zero position (an unfilled message, not a pose: the body
+    height alone is about 0.7 m)."""
+    if not isinstance(data, dict):
+        return None
+
+    def nums(v: Any, n: int) -> Optional[List[float]]:
+        if not isinstance(v, (list, tuple)) or len(v) < n:
+            return None
+        try:
+            out = [float(a) for a in v[:n]]
+        except (TypeError, ValueError):
+            return None
+        return out if all(math.isfinite(a) for a in out) else None
+
+    pos = nums(data.get("position"), 3)
+    if pos is None or not any(pos):
+        return None
+    imu = data.get("imu_state")
+    rpy = nums(imu.get("rpy") if isinstance(imu, dict) else None, 3) or nums(rpy_fallback, 3)
+    if rpy is None:
+        return None
+    out = {"x": pos[0], "y": pos[1], "yaw": rpy[2]}
+    vel = nums(data.get("velocity"), 2)
+    if vel is not None:
+        out["vx"], out["vy"] = vel
+    try:
+        wz = float(data.get("yaw_speed"))
+        if math.isfinite(wz):
+            out["wz"] = wz
+    except (TypeError, ValueError):
+        pass
+    return out
 
 
 class Backend:

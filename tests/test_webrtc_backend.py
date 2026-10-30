@@ -40,6 +40,9 @@ class FakePubSub:
     def subscribe(self, topic, callback=None):
         self.subs[topic] = callback
 
+    def unsubscribe(self, topic):
+        self.unsubscribed = getattr(self, "unsubscribed", []) + [topic]
+
 
 class FakeFrame:
     def to_ndarray(self, format):
@@ -225,3 +228,48 @@ def test_holding_a_key_streams_without_gaps(be):
     first_zero = seq.index(0.0)
     assert first_zero > 15  # ~1.2 s+ of continuous forward stick before the first centred message
     assert all(v == 0.0 for v in seq[first_zero:])  # and once released it stays centred
+
+
+def odom_msg(x, y, yaw, vx=0.0):
+    return {"data": {"position": [x, y, 0.74], "velocity": [vx, 0.0, 0.0], "yaw_speed": 0.0,
+                     "imu_state": {"rpy": [0.0, 0.0, yaw]}, "foot_force": [0] * 4}}
+
+
+def test_odometry_from_the_estimator_topics(be, monkeypatch):
+    from r1ai.backends import webrtc
+
+    b, conn = be
+    ps = conn.datachannel.pub_sub
+    assert "odom" not in b.state()  # nothing yet
+    assert {"rt/lf/odommodestate", "rt/odommodestate"} <= set(ps.subs)
+    ps.subs["rt/odommodestate"](odom_msg(1.0, 2.0, 0.3, vx=0.4))
+    od = b.state()["odom"]
+    assert od["x"] == 1.0 and od["y"] == 2.0 and od["yaw"] == 0.3 and od["vx"] == 0.4 and od["age_s"] < 0.5
+    # malformed or NaN readings are dropped; the last good one stays
+    ps.subs["rt/odommodestate"](odom_msg(float("nan"), 2.0, 0.3))
+    ps.subs["rt/odommodestate"]({"data": {"position": [0.0, 0.0, 0.0], "imu_state": {"rpy": [0, 0, 0]}}})
+    ps.subs["rt/odommodestate"]({"data": "garbage"})
+    assert b.state()["odom"]["x"] == 1.0
+    # once the ~17 Hz topic has delivered for a while, the ~90 Hz one is dropped (Wi-Fi bandwidth)
+    ps.subs["rt/lf/odommodestate"](odom_msg(1.1, 2.0, 0.3))
+    assert not getattr(ps, "unsubscribed", [])
+    b._odom_lf_first -= 2.0
+    ps.subs["rt/lf/odommodestate"](odom_msg(1.2, 2.0, 0.3))
+    assert ps.unsubscribed == ["rt/odommodestate"]
+    assert b.state()["odom"]["x"] == 1.2 and b.state()["odom"]["source"] == "odommodestate"
+    # a position in the sport-mode state is used only when the estimator's topics are silent
+    ps.subs["rt/lf/sportmodestate"]({"data": dict(odom_msg(9.0, 9.0, 0.0)["data"], fsm_id=830)})
+    assert b.state()["odom"]["x"] == 1.2
+    monkeypatch.setattr(webrtc, "ODOM_STALE_S", 0.0)
+    assert "odom" not in b.state()  # stale: left out, the map dead-reckons
+
+
+def test_sport_state_position_as_odometry_when_alone(be):
+    b, conn = be
+    sport = conn.datachannel.pub_sub.subs["rt/lf/sportmodestate"]
+    for _ in range(3):  # a constant position (height only, never integrated) is not odometry: it would freeze the map
+        sport({"data": dict(odom_msg(0.0, 0.0, 0.1)["data"], fsm_id=830)})
+    assert "odom" not in b.state() and b.state()["fsm_id"] == 830
+    sport({"data": dict(odom_msg(0.05, 0.0, 0.1)["data"], fsm_id=830)})  # it moves: it is a live estimate
+    od = b.state()["odom"]
+    assert (od["x"], od["y"], od["source"]) == (0.05, 0.0, "rt/lf/sportmodestate")

@@ -419,3 +419,45 @@ def test_rooted_toggle_unlocks_arms_yaml_motions_and_firmware_actions():
     # Full-body keypoints include legs
     kp = client.get("/api/state").json()["keypoints"]
     assert {"left_hip", "left_knee", "left_ankle", "left_foot", "right_hip", "right_knee", "right_ankle", "right_foot"} <= set(kp)
+
+
+def test_odometry_like_the_robot_estimator():
+    s, c = sim(seed=5)
+    # ~17 Hz with the odd short Wi-Fi gap: over 30 s, distinct readings and how often one is fresh
+    seen, fresh = set(), 0
+    for _ in range(1500):
+        run(s, c, 0.02)
+        od = s.state().get("odom")
+        if od is not None:
+            assert od["source"] == "odommodestate" and set(od) >= {"x", "y", "yaw", "vx", "vy", "wz", "age_s"}
+            if od["age_s"] == 0:  # a reading that arrived this step
+                seen.add(c.t)
+            fresh += od["age_s"] <= 0.5
+    assert 30 * 15 <= len(seen) <= 30 * 18
+    assert fresh > 0.9 * 1500
+    x0, y0, od0 = s.x, s.y, s.state()["odom"]
+    move(s, c, forward=1.0)
+    od1 = s.state()["odom"]
+    true_d, odom_d = math.hypot(s.x - x0, s.y - y0), math.hypot(od1["x"] - od0["x"], od1["y"] - od0["y"])
+    assert odom_d == pytest.approx(true_d, rel=0.1)  # a few % off
+    assert od1["vx"] == pytest.approx(0, abs=1e-3) and od1["vy"] == pytest.approx(0, abs=1e-3)  # standing again
+    # walking into the high table with three people: the body stops, so does odometry
+    s, c = sim(seed=5, start=(-3.3, 0.5, 0.0))
+    for _ in range(5):
+        move(s, c, forward=0.3, settle=0.5)
+    assert s.bumped
+    od, x = s.state()["odom"], s.x
+    move(s, c, forward=0.3, settle=0.5)
+    assert s.x == x and math.hypot(s.state()["odom"]["x"] - od["x"], s.state()["odom"]["y"] - od["y"]) < 0.01
+    # a profile without odometry reports none (memory then dead-reckons)
+    s, c = sim(profile=R1AirProfile(odom=False))
+    run(s, c, 1.0)
+    assert "odom" not in s.state()
+
+
+def test_odometry_does_not_change_the_seeded_walk():
+    a, ca = sim(seed=9)
+    b, cb = sim(seed=9, profile=R1AirProfile(odom=False))
+    for s, c in ((a, ca), (b, cb)):
+        move(s, c, forward=0.6, turn_deg=20)
+    assert (a.x, a.y, a.heading) == (b.x, b.y, b.heading)

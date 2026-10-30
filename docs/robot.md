@@ -163,7 +163,9 @@ Although `GET_ARM_SDK_STATUS` over WebRTC returns `3203`, the R1 AIR **does** ha
 - **Odometry exists on the robot**: `state_estimator_service` publishes `rt/odommodestate` (≈90 Hz) and `rt/lf/odommodestate`
   (≈17 Hz), type `unitree_go.msg.dds_.SportModeState_`: `position` xyz (z 0.737 m while hanging), `velocity`, `yaw_speed`,
   `imu_state.rpy`. At rest it drifted 0.2 mm and 0.001° in 45 s; accuracy while walking is untested. `rt/sportmodestate` was silent in
-  damping. Our WebRTC bridge doesn't read either one yet. The library's `ROBOTODOM` is the Go2 lidar pose, not this.
+  damping. The WebRTC backend subscribes to both (and drops the 90 Hz one once the 17 Hz one delivers) and the memory map uses
+  the pose when it arrives (`state()["odom"]`, dead reckoning otherwise); whether the robot's WebRTC bridge forwards these
+  topics is not verified yet. The library's `ROBOTODOM` is the Go2 lidar pose, not this.
 - **Camera frames on the robot**: `rt/api/videohub/request` api 1001 → 1280×720 JPEG in `Response_.binary`, 20–30 ms.
   The physical camera is a USB "Abham" cam (`/dev/video0`, MJPG up to 1024×1280 at 15 fps, held by `videohub`).
 - **No depth hardware on the AIR**: `/dev/video-left|right|dep|img` are v4l2loopback devices for the PRO/EDU stereo head

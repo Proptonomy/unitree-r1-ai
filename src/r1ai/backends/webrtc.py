@@ -17,12 +17,22 @@ does what the app and the library's examples do: it streams joystick messages on
 duration, then centres the sticks. A new command or stop() replaces the stream at once. The
 full-scale speeds below are deliberately conservative guesses (the robot moves slower than asked,
 never faster) until they are calibrated against the IMU.
+
+Odometry: the robot's state_estimator_service (leg kinematics + IMU) publishes its pose on rt/lf/odommodestate
+(~17 Hz) and rt/odommodestate (~90 Hz), SportModeState_ with position/velocity/yaw_speed/imu_state (measured on
+the robot over SSH, docs/robot.md). Whether the robot's WebRTC bridge forwards those topics is not verified, so
+this backend subscribes to both and also reads a position out of rt/lf/sportmodestate if one ever shows up there
+(that one only once it has been seen to change: a constant position would freeze the map).
+The ~17 Hz topic is preferred (memory ticks at 10 Hz; the 90 Hz one is a lot of JSON on the same Wi-Fi as the
+video), so the 90 Hz subscription is dropped once the slow one has delivered for a second. state()["odom"] is
+the freshest reading, or absent when there is none.
 """
 
 from __future__ import annotations
 
 import asyncio
 import concurrent.futures
+import functools
 import json
 import logging
 import os
@@ -37,7 +47,7 @@ from ..custom_motions import PROPTONOMY_MOTIONS
 from ..joints import IDL_INDEX
 from ..performances import BY_FSM_ID, PERFORMANCES
 from ..performances import refusal as performance_refusal
-from .base import Backend
+from .base import Backend, odom_reading
 
 REQUEST_TIMEOUT = 2.0  # s for any request/response over the data channel
 # Some gestures (wave) are only acknowledged once they have finished playing.
@@ -58,6 +68,14 @@ MIN_FWD_STICK = float(os.environ.get("R1AI_MIN_FWD_STICK", "0.5"))
 STICK_LEAD_S = 0.25
 STICK_HZ = 20.0
 STATE_FRESH_S = 2.5
+ODOM_LF_TOPIC = "rt/lf/odommodestate"  # ~17 Hz: preferred
+ODOM_HF_TOPIC = "rt/odommodestate"  # ~90 Hz: only until the slow one is seen to deliver
+ODOM_TOPICS = (ODOM_LF_TOPIC, ODOM_HF_TOPIC)  # both from state_estimator_service: one frame, freely mixed
+ODOM_SPORT_TOPIC = "rt/lf/sportmodestate"  # last resort; may be another estimator (another frame)
+ODOM_STALE_S = 1.0  # state() leaves "odom" out once the newest reading is older (memory itself wants < 0.5 s)
+ODOM_LF_PROVEN_S = 1.0
+ODOM_SPORT_LIVE_M = 0.03  # the sport-state position counts only once it has moved this far (or reported a speed):
+ODOM_SPORT_LIVE_MPS = 0.05  # a constant one (height only, x/y never integrated) would freeze the map
 
 # Our gesture names -> the app's arm actions (ARM_ACTION ids in unitree_webrtc_connect.constants)
 GESTURE_ACTIONS: Dict[str, str] = {
@@ -292,6 +310,11 @@ class UnitreeR1WebRTC(Backend):
         self._stick_task: Optional[asyncio.Task] = None
         self._stick: Dict[str, Any] = {"lx": 0.0, "ly": 0.0, "rx": 0.0, "until": 0.0, "centred": True}
         self._sport: Dict[str, Any] = {}
+        self._odom: Dict[str, Tuple[Dict[str, float], float]] = {}  # topic -> (reading, monotonic time)
+        self._odom_lf_first: Optional[float] = None
+        self._odom_hf_on = False
+        self._sport_pos0: Optional[Tuple[float, float]] = None
+        self._sport_live = False
         self._bms: Dict[str, Any] = {}
         self._bms_t = 0.0
         self._taught_until = 0.0  # a taught arm motion plays until then (monotonic): STOP stops it too
@@ -332,6 +355,9 @@ class UnitreeR1WebRTC(Backend):
         ps.subscribe(self._topic["LOW_STATE"], self._on_low)
         ps.subscribe(self._topic["LF_SPORT_MOD_STATE"], self._on_sport)
         ps.subscribe(self._topic.get("BMS_STATE", "rt/lf/bmsstate"), self._on_bms)
+        for topic in ODOM_TOPICS:
+            ps.subscribe(topic, functools.partial(self._on_odom, topic))
+        self._odom_hf_on = True
         if video:
             self._conn.video.switchVideoChannel(True)
             self._conn.video.add_track_callback(self._on_track)
@@ -354,6 +380,58 @@ class UnitreeR1WebRTC(Backend):
             self._fsm_id = int(fsm)
         with self._lock:
             self._sport = data
+        if isinstance(data, dict) and "position" in data:
+            self._take_odom(ODOM_SPORT_TOPIC, data)
+
+    def _on_odom(self, topic: str, msg: Dict[str, Any]) -> None:
+        data = msg.get("data") if isinstance(msg, dict) else None
+        if self._take_odom(topic, data) and topic == ODOM_LF_TOPIC:
+            now = time.monotonic()
+            if self._odom_lf_first is None:
+                self._odom_lf_first = now
+            elif self._odom_hf_on and now - self._odom_lf_first >= ODOM_LF_PROVEN_S:
+                self._odom_hf_on = False
+                try:
+                    unsub = getattr(self._conn.datachannel.pub_sub, "unsubscribe", None)
+                    if unsub is not None:
+                        unsub(ODOM_HF_TOPIC)
+                except Exception:
+                    pass  # it only costs bandwidth
+
+    def _take_odom(self, topic: str, data: Any) -> bool:
+        with self._lock:
+            low, low_age = self._low, time.monotonic() - self._low_t
+        rpy = None
+        if low and low_age < STATE_FRESH_S:  # an odom message without its own IMU block borrows lowstate's yaw
+            rpy = (low.get("imu_state") or {}).get("rpy")
+        r = odom_reading(data, rpy)
+        if r is None:
+            return False
+        with self._lock:
+            if topic == ODOM_SPORT_TOPIC and not self._sport_live:
+                if self._sport_pos0 is None:
+                    self._sport_pos0 = (r["x"], r["y"])
+                moved = ((r["x"] - self._sport_pos0[0]) ** 2 + (r["y"] - self._sport_pos0[1]) ** 2) ** 0.5
+                speed = (r.get("vx", 0.0) ** 2 + r.get("vy", 0.0) ** 2) ** 0.5
+                self._sport_live = moved >= ODOM_SPORT_LIVE_M or speed > ODOM_SPORT_LIVE_MPS
+            self._odom[topic] = (r, time.monotonic())
+        return True
+
+    def odom(self) -> Optional[Dict[str, Any]]:
+        """The freshest odometry reading with its age and source topic; None if none is younger than ODOM_STALE_S.
+        The estimator's own topics win over a position found in the sport-mode state."""
+        now = time.monotonic()
+        with self._lock:
+            got = dict(self._odom)
+            if not self._sport_live:
+                got.pop(ODOM_SPORT_TOPIC, None)
+        for topics in (ODOM_TOPICS, (ODOM_SPORT_TOPIC,)):
+            fresh = [(got[k][1], got[k][0], k) for k in topics if k in got and now - got[k][1] < ODOM_STALE_S]
+            if fresh:
+                t, r, k = max(fresh, key=lambda f: f[0])
+                # one source name for the estimator's two topics: they share a frame, so switching between them is no jump
+                return dict(r, age_s=round(now - t, 3), source="odommodestate" if k in ODOM_TOPICS else k)
+        return None
 
     async def _on_track(self, track) -> None:
         try:
@@ -604,6 +682,9 @@ class UnitreeR1WebRTC(Backend):
                 out["taught_playing"] = {"name": tname, "elapsed_s": round(now_m - t0, 1), "duration_s": round(tdur, 1)}
             else:
                 self._taught_active = None
+        odom = self.odom()
+        if odom is not None:
+            out["odom"] = odom
         out["ssh_ready"] = self.ssh_ready
         return out
 

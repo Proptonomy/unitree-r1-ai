@@ -6,6 +6,8 @@ Written against the official R1 examples in unitree_sdk2_python and unitree_sdk2
   in `mode_pr` (0..100). This is R1-specific: the G1 examples put the weight in
   motor_cmd[29].q, but slot 29 is the head pitch on the R1.
 - state: unitree_hg LowState_ on "rt/lowstate"
+- odometry: unitree_go SportModeState_ on "rt/odommodestate" (state_estimator_service, ~90 Hz; type measured
+  on our AIR, docs/robot.md), in state()["odom"] while fresh
 
 Not tested on hardware yet. The arm path never calls MotionSwitcher's
 ReleaseMode, so the robot's balance controller stays in charge of the legs.
@@ -23,9 +25,10 @@ import time
 from typing import Dict, Optional
 
 from ..joints import ARM_SDK_JOINTS, ARM_SDK_KD, ARM_SDK_KP, IDL_INDEX
-from .base import GESTURES, MODES, Backend
+from .base import GESTURES, MODES, Backend, odom_reading
 
 ROBOT_API_ID_LOCO_GET_FSM_ID = 7001
+ODOM_STALE_S = 1.0
 _FSM_NAMES = {v: k for k, v in MODES.items()}
 
 
@@ -57,6 +60,15 @@ class UnitreeR1(Backend):
         self._last_state_t = 0.0
         self._sub = ChannelSubscriber("rt/lowstate", LowState_)
         self._sub.Init(self._on_low_state, 10)
+        self._odom: Optional[Dict[str, float]] = None
+        self._odom_t = 0.0
+        try:  # odometry is a bonus: the backend works without it (memory then dead-reckons)
+            from unitree_sdk2py.idl.unitree_go.msg.dds_ import SportModeState_
+
+            self._odom_sub = ChannelSubscriber("rt/odommodestate", SportModeState_)
+            self._odom_sub.Init(self._on_odom, 10)
+        except Exception as e:  # pragma: no cover - depends on the SDK build
+            print("no odometry subscription (%s); the map will dead-reckon" % e)
 
         self._arm_pub = ChannelPublisher("rt/arm_sdk", LowCmd_)
         self._arm_pub.Init()
@@ -72,6 +84,17 @@ class UnitreeR1(Backend):
         with self._lock:
             self._low_state = msg
             self._last_state_t = time.monotonic()
+
+    def _on_odom(self, msg) -> None:
+        try:
+            data = {"position": list(msg.position), "velocity": list(msg.velocity), "yaw_speed": msg.yaw_speed,
+                    "imu_state": {"rpy": list(msg.imu_state.rpy)}}
+        except Exception:
+            return
+        r = odom_reading(data)
+        if r is not None:
+            with self._lock:
+                self._odom, self._odom_t = r, time.monotonic()
 
     # -- high level ------------------------------------------------------------
     def _rpc(self, fn, *args):
@@ -129,6 +152,7 @@ class UnitreeR1(Backend):
     def state(self) -> Dict[str, object]:
         with self._lock:
             ls, age = self._low_state, time.monotonic() - self._last_state_t
+            odom, odom_age = self._odom, time.monotonic() - self._odom_t
         fsm = self._fsm_id
         out: Dict[str, object] = {
             "backend": self.name,
@@ -139,6 +163,8 @@ class UnitreeR1(Backend):
         if ls is not None:
             out["rpy"] = [float(v) for v in ls.imu_state.rpy]
             out["joints"] = {n: float(ls.motor_state[i].q) for n, i in IDL_INDEX.items()}
+        if odom is not None and odom_age < ODOM_STALE_S:
+            out["odom"] = dict(odom, age_s=round(odom_age, 3), source="odommodestate")
         return out
 
     # -- arm_sdk ---------------------------------------------------------------

@@ -11,7 +11,7 @@
   commanded distance and turned angle match reality to roughly 10-30 %, so that drifts over a long walk.
   Switching either way carries on from the current map pose. The 3D reconstruction (MapAnything on the
   keyframes) is what fixes geometry properly.
-- Keyframes: while recording, the current camera frame plus pose and time is saved about once a second
+- Keyframes: while recording, the current camera frame plus pose and time is saved twice a second
   while moving (every few seconds when standing still) to ~/.r1ai/sessions/<session>/:
       frames/000001.jpg ...           camera images
       poses.jsonl                     one line per frame: {"i", "t", "file", "x", "y", "yaw", "moving", "odom"}
@@ -39,7 +39,7 @@ from .obstacle import OccupancyGrid, PolarScan
 
 ROOT = Path.home() / ".r1ai" / "sessions"
 TICK_S = 0.1
-KEYFRAME_MOVING_S = 1.0
+KEYFRAME_MOVING_S = 0.5  # the live depth worker handles ~8 a second on the laptop: more views, fresher map
 KEYFRAME_IDLE_S = 5.0
 PATH_STEP_M = 0.05
 PATH_STEP_RAD = math.radians(5)

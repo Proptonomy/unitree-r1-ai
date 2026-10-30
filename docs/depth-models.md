@@ -111,3 +111,13 @@ room with `Camera Stixel`, 4/4 goals reached with 0 collisions vs. 0/4 for the b
 uv run --extra depth python scripts/sim_obstacle_avoidance.py
 ```
 
+
+## Speed per frame (Mac, 2026-10-30; robot not timed yet)
+
+CPU steps timed single-threaded on the M1 Max (load ≈ 18–27), a best case for the robot's slower, busy A76/A55 cores:
+grab frame 20–30 ms (measured **on the robot**, videohub API) · JPEG decode 1 ms (800×450) · rectify 19 ms · resize 1 ms ·
+depth from network output 2.4 ms · **map update 127 ms** (was 1,045 ms with a per-voxel Python loop; now a dense NumPy grid
+`fuse.DenseGrid`, same maps) → about 150 ms of CPU per frame on the Mac. In the map update, voxel writes take 65 ms for 1.1 M
+free-space samples, so sampling free space more sparsely is the next saving.
+Networks on the Mac GPU: MoGe-2 ViT-S 600 tokens 70 ms, full 346 ms, ViT-B 537 ms, ViT-L 1,584 ms, Depth Pro 6.3 s, DA2-S 36 ms.
+MoGe-2 ViT-S 600 on the Mac **CPU**: 494 ms on 4 cores, 1.7 s on 1, which is why it has to run on the NPU.

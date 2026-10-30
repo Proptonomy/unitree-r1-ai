@@ -276,7 +276,10 @@ def test_keyframes_carry_the_odometry_pose(tmp_path):
         step(m, clock)
     lines = [json.loads(l) for l in (m.session / "poses.jsonl").read_text().splitlines()]
     assert len(lines) >= 2 and all(l["odom"] and l["moving"] for l in lines)
-    assert lines[-1]["x"] == pytest.approx(ox - 3.0 - 0.03 * ((25 - 1) % 10), abs=0.1)  # within a keyframe period
+    from r1ai.memory import KEYFRAME_MOVING_S, TICK_S
+    period = round(KEYFRAME_MOVING_S / TICK_S)  # ticks per keyframe while moving
+    lag = (ox - 3.0) - lines[-1]["x"]  # the newest keyframe is at most one keyframe period behind the odometry
+    assert -0.01 <= lag <= 0.03 * period + 0.01
     assert lines[-1]["x"] > lines[0]["x"] and all(l["y"] == 0.0 for l in lines)
 
 

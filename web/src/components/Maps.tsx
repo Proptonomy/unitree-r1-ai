@@ -55,9 +55,9 @@ function MapActions({ big = false }: { big?: boolean }) {
     if (!selected || !ready || starting || pending) return;
     setPending(true);
     errorStore.set({ text: "" });
-    uiStore.set((s) => ({ bigMap: false, clean: false, pilotMode: "walk", folded: { ...s.folded, ai: false } }));
+    uiStore.set((s) => ({ bigMap: false, clean: false, folded: { ...s.folded, ai: false } }));
     // Use the same Go button as camera Walk to: Follow's takeover listener,
-    // engine selection, optional stop condition, status, and STOP stay shared.
+    // engine selection, status, and STOP stay shared.
     requestAnimationFrame(() => {
       const input = document.getElementById("pilotGoal") as HTMLInputElement | null;
       const go = document.getElementById("pilotGo") as HTMLButtonElement | null;

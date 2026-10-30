@@ -4,7 +4,7 @@
 // and clicks #pilotGo, and with vision-overlay.js's Follow, which ends when #pilotGo or #pilotStop is clicked (it
 // attaches to them once, so both stay mounted). The goal field is uncontrolled for that reason: Go reads what is in
 // the field, however it got there.
-import { ArrowUp, ChevronDown, Eye, Square, X } from "lucide-react";
+import { ArrowUp, ChevronDown, Eye, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { bridgeStore, serverNow } from "../lib/bridge";
 import { errorStore, post } from "../lib/api";
@@ -63,15 +63,23 @@ aiStore.subscribe(() => {
   else push({ kind: "look", data: d, auto: true });
 });
 
-const STOP_WORDS = /^\s*(stop|halt|cancel|freeze|stand still)\b/i;
-const MODES = [
-  { value: "walk", label: "Walk to", title: "Walk toward the target, one look and a small step at a time, never closer than 1.5 m to people",
-    ph: "Where should R1 walk? e.g. the glass door" },
-  { value: "find", label: "Find", title: "Only turn on the spot until the target is straight ahead; gives up after one full turn, never steps forward",
-    ph: "What should R1 look for? e.g. a person" },
-  { value: "roam", label: "Explore", title: "Plan 5-10 s ahead on the depth map and walk around rooms and corridors without hitting objects",
-    ph: "Send to explore, or name a goal" },
-] as const;
+// What a command does is read from its words by the bridge (/api/chat): walk to, find (turn only), explore, a gesture
+// or stop, with an optional "until <condition>". The placeholder cycles through examples so people see what works.
+const ACTION_TAG: Record<string, string> = { walk: "Walk to", find: "Find", explore: "Explore" };
+const SUGGESTIONS = [
+  "Walk to the glass door", "Find a person", "Explore", "Wave", "Explore until you see a person", "How many people have you seen?",
+  "Walk to the nearest chair", "High five", "Find the fridge", "Shake hands", "Walk to the kitchen until a person is in view",
+  "Where did you see the chair?", "Clap", "Look for a door", "Stop",
+];
+const gestureLabel = (n: string) => n.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
+function useSuggestion(): string {
+  const [i, setI] = useState(() => Math.floor(Math.random() * SUGGESTIONS.length));
+  useEffect(() => {
+    const t = setInterval(() => setI((j) => (j + 1 + Math.floor(Math.random() * (SUGGESTIONS.length - 1))) % SUGGESTIONS.length), 4000);
+    return () => clearInterval(t);
+  }, []);
+  return SUGGESTIONS[i];
+}
 const ENGINES = [
   { value: "", label: "Auto", title: "The bridge picks: Fast when it has an OpenRouter key" },
   { value: "jev", label: "Fast", title: "Jev: about 0.5-1 s per look; can stop on a condition" },
@@ -260,24 +268,19 @@ function Options() {
 }
 
 function Composer() {
-  const engine = useStore(uiStore, (u) => u.engine), mode = useStore(uiStore, (u) => u.pilotMode);
   const running = useStore(pilotStore, (p) => !!p.st?.running), starting = useStore(pilotStore, (p) => p.starting);
-  const goalRef = useRef<HTMLInputElement>(null), whenRef = useRef<HTMLInputElement>(null);
-  const [hasText, setHasText] = useState(false), [until, setUntil] = useState(false);
+  const goalRef = useRef<HTMLInputElement>(null);
+  const [hasText, setHasText] = useState(false);
   const hasMsgs = useStore(chat, (c) => c.msgs.length > 0);
-  const gem = engine === "gemini";
+  const suggestion = useSuggestion();
   const go = async () => {
-    const m = uiStore.get().pilotMode, eng = uiStore.get().engine;  // read now: Walk to sets the mode, then clicks Go
+    const eng = uiStore.get().engine;
     const field = goalRef.current!;
     const rawGoal = (field.value || "").trim();
-    const goal = rawGoal || (m === "roam" ? "walk around" : "");
-    if (!goal) { field.focus(); return; }
-    const body: Json = { goal };
+    if (!rawGoal) { field.focus(); return; }
+    const body: Json = { goal: rawGoal };  // walk is the default, so old bridges get the old request
     if (eng) body.engine = eng;  // empty: the bridge picks
-    if (m === "find") body.mode = "find";  // walk is the default, so old bridges get the old request
-    if (m === "roam") { body.mode = "roam"; body.max_forward_m = 30; body.max_steps = 80; }
-    const stopWhen = (whenRef.current?.value || "").trim();
-    if (stopWhen && eng !== "gemini") body.stop_when = stopWhen;
+    let skipped = "";
     const rawBox = field.dataset.targetBox;
     if (rawBox) {
       try {
@@ -294,68 +297,70 @@ function Composer() {
       delete field.dataset.mapTarget;
     }
     field.value = ""; setHasText(false);
-    const tag = MODES.find((x) => x.value === (body.mode || m))?.label;
-    const you = push({ kind: "you", text: goal + (body.stop_when ? ` — until ${body.stop_when}` : ""), tag });
+    const you = push({ kind: "you", text: rawGoal, tag: rawBox || rawMap ? "Walk to" : undefined });
     // typed text (not a map pick or a clicked object) may be a question: answer it and let a run carry on.
-    // A command takes over: it stops a run that is going and starts the new one.
-    if (rawGoal && !rawBox && !rawMap) {
+    // A command takes over: it stops a run that is going and starts the new one, or does the gesture.
+    if (!rawBox && !rawMap) {
       const wait = push({ kind: "answer", text: "", pending: true });
       const set = (fn: (x: Msg) => Msg | null) => chat.set((c) => ({ msgs: c.msgs.flatMap((x) => { const y = x.id === wait || x.id === you ? fn(x) : x; return y ? [y] : []; }) }));
       const r = await post("/api/chat", { text: rawGoal }, 20000);
       errorStore.set({ text: "" });  // an older bridge without the chat: a 404 here just means "treat it as a command"
       if (r?.kind === "question") {
-        set((x) => (x.id === you ? { ...x, tag: undefined } as Msg : { ...x, pending: false, text: String(r.answer || "No answer."), meta: r.model ? `${r.model} · ${r.seconds} s` : undefined } as Msg));
+        set((x) => (x.id === you ? x : { ...x, pending: false, text: String(r.answer || "No answer."), meta: r.model ? `${r.model} · ${r.seconds} s` : undefined } as Msg));
         return;
       }
-      set((x) => (x.id === you ? x : null));
-      if (STOP_WORDS.test(rawGoal)) { set((x) => ({ ...x, tag: undefined }) as Msg); stopPilot(); return; }
+      const action = String(r?.action || "walk"), until = String(r?.until || "");
+      if (action === "stop") { set((x) => (x.id === you ? x : null)); stopPilot(); return; }
+      if (action === "gesture" && r?.gesture) {
+        const name = String(r.gesture), label = gestureLabel(name);
+        set((x) => (x.id === you ? { ...x, tag: label } as Msg : x));
+        if (pilotStore.get().st?.running) await post("/api/stop");
+        const g = await post("/api/gesture", { name }, 12000);
+        const failed = !g || g.code == null;
+        set((x) => (x.id === you ? x : { ...x, pending: false, text: failed ? `${label}: ${errorStore.get().text || "no answer from the bridge"}` : g.confirmed ? `${label}: done.` : `${label}: sent.` } as Msg));
+        return;
+      }
+      set((x) => (x.id === you ? { ...x, tag: ACTION_TAG[action] || "Walk to", text: rawGoal } as Msg : null));
+      if (action === "find") body.mode = "find";
+      if (action === "explore") { body.mode = "roam"; body.max_forward_m = 30; body.max_steps = 80; }
+      body.goal = String(r?.goal || "").trim() || (action === "explore" ? "walk around" : rawGoal);
+      if (until && eng !== "gemini") body.stop_when = until;
+      else if (until) skipped = `“until ${until}” needs the Fast engine, so this run doesn't stop on it.`;
     }
     if (pilotStore.get().st?.running) body.replace = true;
     freezePilot();
     const id = push({ kind: "pilot" });
     const note = (n: { text: string; bad?: boolean }) => chat.set((c) => ({ msgs: c.msgs.map((x) => (x.id === id ? { ...x, note: n } : x)) }));
     if (mapBad) { note({ text: "Select the map object again.", bad: true }); return; }
-    const err = await startPilot(body);
+    let err = await startPilot(body);
+    if (err && body.stop_when && /stop_when/.test(err)) {  // Auto picked the Thinking engine: run without the condition
+      skipped = `“until ${body.stop_when}” needs the Fast engine, so this run doesn't stop on it.`;
+      delete body.stop_when;
+      err = await startPilot(body);
+    }
     if (err) note({ text: err, bad: true });
+    else if (skipped) note({ text: skipped });
   };
   const look = () => {
     if (aiStore.get().busy) return;
     chat.set({ lookPending: push({ kind: "you", text: "What do you see?" }) });
     analyze("manual");
   };
-  const cur = MODES.find((x) => x.value === mode) || MODES[0];
-  const canSend = hasText || mode === "roam";
   return (
     <div className="composer">
-      {until && !gem ? (
-        <div className="until">
-          <span className="lbl">Stop when</span>
-          <input ref={whenRef} id="pilotStopWhen" type="text" maxLength={200} enterKeyHint="go" aria-label="Stop when (optional yes/no condition)"
-            placeholder="e.g. the person waves" title="A yes/no condition the Fast engine checks on every look; the run ends when it is true"
-            onKeyDown={(e) => { if (e.key === "Enter") document.getElementById("pilotGo")?.click(); }} />
-          <button type="button" className="x" aria-label="Remove the stop condition" onClick={() => setUntil(false)}><X size={14} strokeWidth={2} aria-hidden /></button>
-        </div>
-      ) : null}
-      <input ref={goalRef} id="pilotGoal" type="text" maxLength={200} aria-label="Pilot goal" enterKeyHint="go" autoComplete="off"
-        placeholder={running ? "A new goal replaces this run; or ask something" : cur.ph}
+      <input ref={goalRef} id="pilotGoal" type="text" maxLength={200} aria-label="Tell R1 what to do, or ask something" enterKeyHint="go" autoComplete="off"
+        placeholder={running ? `A new command replaces this run, e.g. “${suggestion}”` : `e.g. “${suggestion}”`}
         onKeyDown={(e) => { if (e.key === "Enter") document.getElementById("pilotGo")?.click(); }}
         onInput={() => { const f = goalRef.current!; setHasText(!!f.value.trim()); delete f.dataset.targetBox; delete f.dataset.mapTarget; }} />
       <div className="bar">
-        <div className="modes" role="group" aria-label="Pilot mode">
-          {MODES.map((x) => (
-            <button key={x.value} type="button" className="chip" data-pmode={x.value} aria-pressed={mode === x.value} title={x.title}
-              onClick={() => uiStore.set({ pilotMode: x.value })}>{x.label}</button>
-          ))}
-        </div>
-        {!gem && !until ? <button type="button" className="chip ghost" onClick={() => setUntil(true)} title="Stop the run when a yes/no condition becomes true (Fast engine)">+ Until</button> : null}
         <span className="grow" />
         {hasMsgs ? <button type="button" className="chip ghost" id="chatClear" onClick={() => chat.set({ msgs: [] })} title="Clear the conversation">Clear</button> : null}
         <Options />
         <button type="button" id="analyze" className="round ghost" onClick={look} aria-label="What do you see?" title="What do you see? Advice only, nothing moves">
           <Eye size={17} strokeWidth={1.75} aria-hidden />
         </button>
-        <button type="button" id="pilotGo" className="round send" hidden={running && !hasText} disabled={starting} data-ready={canSend || undefined}
-          aria-label={cur.label} title={cur.label + " (Enter)"} onClick={go}>
+        <button type="button" id="pilotGo" className="round send" hidden={running && !hasText} disabled={starting} data-ready={hasText || undefined}
+          aria-label="Send" title="Send (Enter)" onClick={go}>
           <ArrowUp size={18} strokeWidth={2.25} aria-hidden />
         </button>
         <button type="button" id="pilotStop" className="round send" hidden={!running || hasText} aria-label="Stop the pilot" title="Stop the pilot"

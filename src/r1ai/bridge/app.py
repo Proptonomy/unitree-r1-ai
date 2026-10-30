@@ -1484,19 +1484,28 @@ done
     def chat(req: ChatReq) -> Dict[str, object]:
         """One chat message: is it a command (the viewer starts or replaces the pilot's run) or a question (answered
         here from the robot's memory and the current frame; the run carries on)? Never moves the robot itself."""
-        from ..vision import SceneAnalyzer, guess_chat_kind
+        from ..vision import SceneAnalyzer, guess_chat_kind, parse_command
 
         text = req.text.strip()[:300]
         if not text:
             raise HTTPException(400, "empty message")
+        gestures = list(getattr(backend, "gestures", GESTURES))
+        plain = parse_command(text, gestures)  # "wave", "walk to the door", "explore until ...": no model needed
+        if plain is not None:
+            return dict(plain, kind="command", answer="")
+
+        def guess(answer: str) -> Dict[str, object]:
+            kind = guess_chat_kind(text)
+            if kind == "question":
+                return {"kind": kind, "answer": answer}
+            return {"kind": kind, "answer": "", "action": "walk", "goal": text, "until": "", "gesture": ""}
+
         if not isinstance(analyzer, SceneAnalyzer):
-            kind = guess_chat_kind(text)
-            return {"kind": kind, "answer": "I can't answer questions without the vision model." if kind == "question" else ""}
+            return guess("I can't answer questions without the vision model.")
         try:
-            return analyzer.chat(text, chat_context())
+            return analyzer.chat(text, chat_context(), gestures)
         except Exception as e:  # no model, no frame: still tell commands from questions
-            kind = guess_chat_kind(text)
-            return {"kind": kind, "answer": "I couldn't answer that (%s)." % str(e)[:160] if kind == "question" else "", "error": str(e)[:240]}
+            return dict(guess("I couldn't answer that (%s)." % str(e)[:160]), error=str(e)[:240])
 
     @app.post("/api/describe", dependencies=[Depends(auth)])
     def describe(req: DescribeReq) -> Dict[str, object]:

@@ -11,7 +11,6 @@ export interface Ui {
   folded: Record<string, boolean>;
   cardSizes: Record<string, CardSize>;
   engine: "" | "jev" | "gemini";
-  pilotMode: "walk" | "find" | "roam";
   mapMode: { memory?: "whole" | "follow"; sim?: "whole" | "follow" };
   bodyMode: "3d" | "stick";
   rooted: boolean;
@@ -30,7 +29,6 @@ export const uiStore = createStore<Ui & { bigMap: boolean }>({
   folded: saved.folded && typeof saved.folded === "object" ? saved.folded : {},
   cardSizes: saved.cardSizes && typeof saved.cardSizes === "object" ? saved.cardSizes : {},
   engine: saved.engine === "jev" || saved.engine === "gemini" ? saved.engine : "",
-  pilotMode: saved.pilotMode === "find" ? "find" : saved.pilotMode === "roam" ? "roam" : "walk",
   mapMode: saved.mapMode && typeof saved.mapMode === "object" ? saved.mapMode : {},
   bodyMode: saved.bodyMode === "stick" ? "stick" : "3d",
   rooted: !!saved.rooted,

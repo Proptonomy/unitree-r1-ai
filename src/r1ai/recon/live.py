@@ -14,7 +14,8 @@ For every keyframe in poses.jsonl (and, with --follow, every new one as it is wr
    prediction (metric model) or fits disparity = a / depth + b (relative model);
 4. drop flying pixels at depth edges and anything beyond --max-range, back-project, move into the map frame with the
    keyframe pose, and keep only points that land in a voxel nobody has filled yet (global voxel downsampling);
-5. append those points as live/chunks/<i>.bin (geometry.pack_points) and update live/status.json.
+5. append those points as live/chunks/<i>.bin (geometry.pack_points), save the scaled depth map as live/depth/<i>.png
+   (Turbo on log depth, 0.4-8 m; /map3d shows it under the keyframe photo) and update live/status.json.
 
 It is rough: one view per point, dead-reckoned poses that drift 10-30 %, a network that guesses scale from
 appearance (glass and mirrors come out as surfaces or holes). It runs as its own process at low priority
@@ -103,12 +104,15 @@ def edge_mask(depth: np.ndarray, rel: float = 0.08) -> np.ndarray:
 
 
 def frame_points(rgb: np.ndarray, valid: np.ndarray, pred: np.ndarray, pin: Pinhole, kind: str, pose: Dict[str, float],
-                 max_range: float = 6.0, stride: int = 2) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
+                 max_range: float = 6.0, stride: int = 2, out: Optional[Dict[str, Any]] = None) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
+    """Points of one keyframe in the map frame. Pass `out` (a dict) to also get the metric depth map back as out["depth"]."""
     depth, info = floor_scale(pred, valid, pin, kind)
     if depth is None:
         if kind not in ("metric", "moge"):
             return np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint8), info
         depth, info["scale"] = pred, 1.0  # metric model as-is when the floor isn't in view
+    if out is not None:
+        out["depth"] = depth
     keep = valid & np.isfinite(depth) & (depth > 0.2) & (depth < max_range) & edge_mask(depth)
     sub = np.zeros_like(keep)
     sub[::stride, ::stride] = True
@@ -164,6 +168,23 @@ class Depth:
         return out[0].float().cpu().numpy()
 
 
+DEPTH_NEAR_M, DEPTH_FAR_M = 0.4, 8.0
+_TURBO = np.array([[0.13572138, 4.61539260, -42.66032258, 132.13108234, -152.94239396, 59.28637943],
+                   [0.09140261, 2.19418839, 4.84296658, -14.18503333, 4.27729857, 2.82956604],
+                   [0.10667330, 12.64194608, -60.58204836, 110.36276771, -89.90310912, 27.34824973]])
+
+
+def depth_image(depth: np.ndarray, valid: np.ndarray) -> Image.Image:
+    """Metric depth -> Turbo colours on log depth (red 0.4 m, green ~2 m, blue ~4 m, dark 8 m); dark grey where there
+    is none. Log keeps a room's 1-5 m apart, which inverse depth squeezes into the dark end."""
+    d = np.where(valid & np.isfinite(depth) & (depth > 0), depth, np.nan)
+    x = 1 - np.log(np.clip(d, DEPTH_NEAR_M, DEPTH_FAR_M) / DEPTH_NEAR_M) / np.log(DEPTH_FAR_M / DEPTH_NEAR_M)
+    x = np.clip(np.nan_to_num(x, nan=0.0), 0, 1)[..., None]
+    rgb = (np.clip(np.stack([x[..., 0] ** i for i in range(6)], -1) @ _TURBO.T, 0, 1) * 255).astype(np.uint8)
+    rgb[~np.isfinite(d)] = (40, 40, 46)
+    return Image.fromarray(rgb)
+
+
 class LiveCloud:
     """The session's live/ folder: per-keyframe chunks of points in voxels nobody filled before."""
 
@@ -196,6 +217,13 @@ class LiveCloud:
         self.points += len(pts)
         return len(pts)
 
+    def save_depth(self, i: int, depth: np.ndarray, valid: np.ndarray) -> None:
+        """live/depth/<i>.png: the keyframe's metric depth as the /map3d page shows it."""
+        (self.dir / "depth").mkdir(exist_ok=True)
+        tmp = self.dir / "depth" / ("%06d.tmp.png" % i)
+        depth_image(depth, valid).save(tmp)
+        tmp.replace(self.dir / "depth" / ("%06d.png" % i))
+
     def status(self, **extra) -> None:
         tmp = self.dir / "status.tmp"
         tmp.write_text(json.dumps(dict(extra, points=self.points, frames_done=len(self.done), voxel_m=self.voxel, updated=time.time())))
@@ -227,7 +255,10 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
             t2 = time.time()
             pred = depth(rgb)
             t3 = time.time()
-            pts, cols, info = frame_points(rgb, valid, pred, rect.pinhole, kind, k, max_range)
+            got: Dict[str, Any] = {}
+            pts, cols, info = frame_points(rgb, valid, pred, rect.pinhole, kind, k, max_range, out=got)
+            if "depth" in got:
+                cloud.save_depth(k["i"], got["depth"], valid)
             n = cloud.add(k["i"], pts, cols)
             t4 = time.time()
             times.append({"rectify_ms": (t2 - t1) * 1e3, "depth_ms": (t3 - t2) * 1e3, "points_ms": (t4 - t3) * 1e3, "total_ms": (t4 - t1) * 1e3})

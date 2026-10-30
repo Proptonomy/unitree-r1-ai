@@ -16,6 +16,10 @@ Our robot is an **R1 AIR** (firmware v1.4.2). It has no developer computer and n
 
 Everything goes through one small HTTP **bridge** on the laptop. All safety limits live there, so it doesn't matter whether a person, a script or an AI sends the command.
 
+![Unitree R1 AI Stack & Real-Time Walk-to-Object Flowchart](docs/img/architecture-flowchart.png)
+
+> Editable PowerPoint deck: [`docs/Unitree-R1-AI-Architecture-Flowchart.pptx`](docs/Unitree-R1-AI-Architecture-Flowchart.pptx)
+
 ![The viewer on the simulator: the robot's fisheye camera with detected people, the AI view and pilot on the left, the map, gestures and STOP on the right](docs/img/viewer.jpg)
 
 ## What works on the R1 AIR over Wi-Fi
@@ -175,6 +179,10 @@ The viewer can send the current camera frame to Gemini and show a short read of 
 - Distances are rough estimates through a fisheye lens.
 
 ## AI pilot (walk to a goal in words)
+
+![Real-time Jev "Walk to" object demo in the simulator](docs/img/unitree-r1-jev-walk-to-object-sim.gif)
+
+> Full-resolution MP4 recording (1440×810, 30 fps): [`docs/img/unitree-r1-jev-walk-to-object-sim.mp4`](docs/img/unitree-r1-jev-walk-to-object-sim.mp4)
 
 ![The AI pilot walking to "the glass entrance doors" on the simulator with the fast Jev engine: each step shows what the look said and the move the rules chose](docs/img/pilot.jpg)
 

@@ -87,3 +87,13 @@ def test_fused_map_carves_noise_and_keeps_the_wall(tmp_path):
     assert n == len(pts) > 100 and cols.shape == (n, 3) and (cols == 200).all()
     ahead = pts[(np.abs(pts[:, 1]) < 0.5) & (pts[:, 2] > 0.3)]
     assert len(ahead) and ahead[:, 0].min() > 2.0  # nothing left of the phantom at ~1.1 m
+    import json
+    from PIL import Image
+    meta = json.loads((s.path / "live" / "topdown.json").read_text())
+    img = np.asarray(Image.open(s.path / "live" / "topdown.png"))
+    assert img.shape == (meta["h"], meta["w"], 4) and meta["obstacle_cells"] > 0
+    # the wall 3 m ahead: obstacle pixels near the top of the image (map +x up), on the centre column (y = 0)
+    row = int(round((meta["top_x"] - 3.0) / meta["res"]))
+    col = int(round((meta["left_y"] - 0.0) / meta["res"]))
+    assert img[max(0, row - 3):row + 4, col - 2:col + 3, 3].max() == 240
+    assert img[-3:, col - 2:col + 3, 3].max() < 240  # right in front of the robot: floor, not obstacle

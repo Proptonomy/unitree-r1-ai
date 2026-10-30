@@ -8,6 +8,7 @@
     GET  /api/recon/live/points?name=&since=  live cloud chunks after keyframe `since` (geometry.pack_points, concatenated)
     GET  /api/recon/live/depth?name=&i=       keyframe i's depth map from the live worker (live/depth/<i>.png)
     GET  /api/recon/live/fused?name=&have=    the live fused map (log-odds voxels, live/fused.bin); 204 if `have` is current
+    GET  /api/recon/live/topdown[.png]?name=  the fused map seen from above for the 2D memory map (placement JSON / image)
     POST /api/recon/live {name?, on}          start/stop the live depth worker (default: the session being recorded)
     POST /api/recon/run {name}                start scripts/recon_session.py (spends money: needs R1AI_ALLOW_RUNPOD=1)
     GET  /api/recon/run?name=                 its status (recon/status.json)
@@ -249,6 +250,23 @@ def mount_recon(app: FastAPI, memory, auth, procs: Optional[ReconProcesses] = No
         if have == version:
             return Response(status_code=204, headers={"X-Fused-Version": version})
         return Response(p.read_bytes(), media_type="application/octet-stream", headers={"X-Fused-Version": version, "Cache-Control": "no-store"})
+
+    @app.get("/api/recon/live/topdown", dependencies=[Depends(auth)])
+    def live_topdown(name: str) -> Dict[str, Any]:
+        """Where the live map's top-down image sits (live/topdown.json); `version` changes when the image does."""
+        s = session_or_404(name)
+        meta = _read_json(s.path / "live" / "topdown.json")
+        png = s.path / "live" / "topdown.png"
+        if not meta or not png.exists():
+            raise HTTPException(404, "no top-down map for this session yet")
+        return dict(meta, version=str(png.stat().st_mtime_ns))
+
+    @app.get("/api/recon/live/topdown.png", dependencies=[Depends(auth)])
+    def live_topdown_png(name: str) -> FileResponse:
+        p = session_or_404(name).path / "live" / "topdown.png"
+        if not p.exists():
+            raise HTTPException(404, "no top-down map for this session yet")
+        return FileResponse(p, media_type="image/png", headers={"Cache-Control": "no-store"})
 
     @app.get("/api/recon/live/depth", dependencies=[Depends(auth)])
     def live_depth(name: str, i: int) -> FileResponse:

@@ -273,7 +273,7 @@ def test_compound_goal_walk_then_find_and_take_photo():
         sr.close()
 
 
-def test_astar_planner_reaches_obstacle_121_and_roams_framdrift_3etg():
+def test_astar_planner_reaches_desk_5_and_roams_framdrift_3etg():
     from r1ai.backends.sim_r1air import R1AirSim
     from r1ai.planner import plan_to_target, plan_walk_around
     from r1ai.simworld import scene as sc
@@ -281,13 +281,13 @@ def test_astar_planner_reaches_obstacle_121_and_roams_framdrift_3etg():
     scene = sc.load("framdrift_3etg")
     r1 = R1AirSim(scene=scene, seed=1, start_thread=False)
     w = scene.world()
-    obs121 = next(b for b in w["boxes"] if b["name"] == "obstacle 121")
-    gx, gy = obs121["pos"]
+    desk5 = next(b for b in w["boxes"] if b["name"] == "desk 5")
+    gx, gy = desk5["pos"]
 
     fwd_left = 20.0
     reached = False
-    for _ in range(25):
-        look = plan_to_target(r1.x, r1.y, math.degrees(r1.heading), gx, gy, "obstacle 121", world=w)
+    for _ in range(40):  # ~7 m around the desk island and its chairs, in 0.3-0.8 m steps and turns
+        look = plan_to_target(r1.x, r1.y, math.degrees(r1.heading), gx, gy, "desk 5", world=w)
         assert len(look["planned_path"]) >= 2
         move, _, done = decide(look, fwd_left, 1.0, max_step=0.8)
         if done:
@@ -305,14 +305,16 @@ def test_astar_planner_reaches_obstacle_121_and_roams_framdrift_3etg():
                     r1.bumped = True
                     break
                 r1.x, r1.y = nx, ny
-    assert reached is True and r1.bumped is False and math.hypot(r1.x - gx, r1.y - gy) < 1.0
+    # a desk island is 1.6 m deep with chairs around it: "reached" means standing within 1 m of its edge
+    edge = min(sc.solid_dist(s, r1.x, r1.y) for s in scene.solids if s.name == "desk 5")
+    assert reached is True and r1.bumped is False and edge < 1.0
 
     # Walk-around 5-10s lookahead planner
     r1.x, r1.y, r1.heading = scene.start
     visited = [[r1.x, r1.y, r1.heading]]
     frontier = None
     walked_m = 0.0
-    for _ in range(25):
+    for _ in range(40):
         look, frontier = plan_walk_around(r1.x, r1.y, math.degrees(r1.heading), visited, frontier, world=w)
         move, _, _ = decide(look, 50.0, 1.0, max_step=0.8)
         if move and "turn_deg" in move:
@@ -330,17 +332,17 @@ def test_astar_planner_reaches_obstacle_121_and_roams_framdrift_3etg():
         visited.append([r1.x, r1.y, r1.heading])
     assert r1.bumped is False and walked_m > 4.0
 
-    # Walk all the way to obstacle 226 in the western room (through the northern doorway)
-    obs226 = next(b for b in w["boxes"] if b["name"] == "obstacle 226")
-    gx2, gy2 = obs226["pos"]
+    # Walk all the way to the desk island in the western room (through the northern doorway)
+    desk2 = next(b for b in w["boxes"] if b["name"] == "desk 2")
+    gx2, gy2 = desk2["pos"]
     r1.x, r1.y, r1.heading = scene.start
     fwd_left = 25.0
-    reached_226 = False
-    for _ in range(35):
-        look = plan_to_target(r1.x, r1.y, math.degrees(r1.heading), gx2, gy2, "obstacle 226", world=w)
+    reached_west = False
+    for _ in range(60):
+        look = plan_to_target(r1.x, r1.y, math.degrees(r1.heading), gx2, gy2, "desk 2", world=w)
         move, _, done = decide(look, fwd_left, 1.0, max_step=0.8)
         if done:
-            reached_226 = True
+            reached_west = True
             break
         if move and "turn_deg" in move:
             r1.heading = (r1.heading + math.radians(move["turn_deg"]) + math.pi) % (2 * math.pi) - math.pi
@@ -354,7 +356,8 @@ def test_astar_planner_reaches_obstacle_121_and_roams_framdrift_3etg():
                     r1.bumped = True
                     break
                 r1.x, r1.y = nx, ny
-    assert reached_226 is True and r1.bumped is False and math.hypot(r1.x - gx2, r1.y - gy2) < 1.20
+    edge2 = min(sc.solid_dist(s, r1.x, r1.y) for s in scene.solids if s.name == "desk 2")
+    assert reached_west is True and r1.bumped is False and edge2 < 1.0
 
 
 def test_mid_step_depth_reflex_stops_on_unexpected_object(tmp_path):

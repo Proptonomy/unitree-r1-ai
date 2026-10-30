@@ -193,6 +193,40 @@ def remap(img: np.ndarray, u: np.ndarray, v: np.ndarray, ok: np.ndarray) -> np.n
     return np.clip(out + 0.5, 0, 255).astype(np.uint8)
 
 
+class _Sampler:
+    """remap() for fixed maps, prepared once: OpenCV's fixed-point remap when it is installed (a few ms per frame),
+    else the four neighbours' flat indices and weights, so a frame costs four gathers of the output's pixels only
+    (no float copy of the whole source image)."""
+
+    def __init__(self, u: np.ndarray, v: np.ndarray, ok: np.ndarray, w: int, h: int) -> None:
+        self.ok = ok
+        try:
+            import cv2  # the camera extra
+
+            self.cv2 = cv2
+            self.m1, self.m2 = cv2.convertMaps((u - 0.5).astype(np.float32), (v - 0.5).astype(np.float32), cv2.CV_16SC2)
+        except ImportError:
+            self.cv2 = None
+            uu, vv = np.clip(u - 0.5, 0, w - 1.001), np.clip(v - 0.5, 0, h - 1.001)
+            x0, y0 = uu.astype(np.int64), vv.astype(np.int64)
+            ax, ay = (uu - x0).astype(np.float32), (vv - y0).astype(np.float32)
+            i00 = (y0 * w + x0).reshape(-1)
+            self.idx = (i00, i00 + 1, i00 + w, i00 + w + 1)
+            self.wts = tuple(x.reshape(-1, 1) for x in ((1 - ax) * (1 - ay), ax * (1 - ay), (1 - ax) * ay, ax * ay))
+
+    def __call__(self, img: np.ndarray) -> np.ndarray:
+        if self.cv2 is not None:
+            out = self.cv2.remap(img, self.m1, self.m2, self.cv2.INTER_LINEAR, borderMode=self.cv2.BORDER_REPLICATE)
+        else:
+            flat = img.reshape(-1, img.shape[2])
+            acc = flat[self.idx[0]] * self.wts[0]
+            for i, wt in zip(self.idx[1:], self.wts[1:]):
+                acc += flat[i] * wt
+            out = np.clip(acc + 0.5, 0, 255).astype(np.uint8).reshape(self.ok.shape + (img.shape[2],))
+        out[~self.ok] = 0
+        return out
+
+
 class Rectifier:
     """Caches the sampling maps per source image size."""
 
@@ -204,9 +238,10 @@ class Rectifier:
     def __call__(self, rgb: np.ndarray) -> Tuple[np.ndarray, np.ndarray]:
         h, w = rgb.shape[:2]
         if (w, h) not in self._maps:
-            self._maps[(w, h)] = rectify_maps(self.model.scaled(w, h), self.pinhole)
-        u, v, ok = self._maps[(w, h)]
-        return remap(rgb, u, v, ok), ok
+            u, v, ok = rectify_maps(self.model.scaled(w, h), self.pinhole)
+            self._maps[(w, h)] = _Sampler(u, v, ok, w, h)
+        sampler = self._maps[(w, h)]
+        return sampler(np.ascontiguousarray(rgb)), sampler.ok
 
 
 # -- points ---------------------------------------------------------------------------------------------------------

@@ -1,0 +1,392 @@
+<title>R1 Depth Lab</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Familjen+Grotesk:wght@500;700&family=Source+Sans+3:wght@400;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<style>
+/* Layout: a lab notebook — one wide 3D bench on top, then frame-by-frame evidence, then the scoreboard. */
+:root {
+  --bg: #f3f4f1; --panel: #ffffff; --ink: #1b1f1d; --muted: #5d6762; --line: #d7dcd8;
+  --accent: #0a7f6f; --warn: #b4531a; --bad: #b3261e; --scene: #101413;
+  --display: "Familjen Grotesk", "Helvetica Neue", Arial, sans-serif;
+  --body: "Source Sans 3", "Segoe UI", system-ui, sans-serif;
+  --mono: "IBM Plex Mono", ui-monospace, "SF Mono", Menlo, monospace;
+}
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) {
+  --bg: #121614; --panel: #1a1f1d; --ink: #e7ebe8; --muted: #9aa49f; --line: #2c3431;
+  --accent: #3cc2ad; --warn: #e48a4f; --bad: #f07167; --scene: #0b0e0d; color-scheme: dark } }
+:root[data-theme="dark"] {
+  --bg: #121614; --panel: #1a1f1d; --ink: #e7ebe8; --muted: #9aa49f; --line: #2c3431;
+  --accent: #3cc2ad; --warn: #e48a4f; --bad: #f07167; --scene: #0b0e0d; color-scheme: dark }
+body { background: var(--bg); color: var(--ink); font: 16px/1.5 var(--body); }
+.wrap { max-width: 1240px; margin: 0 auto; padding-block: 28px 64px;
+  padding-left: max(16px, env(safe-area-inset-left, 0px)); padding-right: max(16px, env(safe-area-inset-right, 0px));
+  display: grid; gap: 40px; }
+h1, h2 { font-family: var(--display); text-wrap: balance; margin: 0; }
+h1 { font-size: clamp(1.9rem, 4vw, 2.7rem); letter-spacing: -0.01em; }
+h2 { font-size: 1.35rem; }
+p { margin: 0; max-width: 68ch; }
+.lead { color: var(--muted); }
+.eyebrow { font: 500 0.72rem/1 var(--mono); letter-spacing: 0.12em; text-transform: uppercase; color: var(--accent); }
+header { display: grid; gap: 12px; }
+.verdict { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; }
+.verdict div { border-top: 2px solid var(--accent); padding-top: 10px; display: grid; gap: 2px; min-width: 0; }
+.verdict div.warn { border-color: var(--warn); }
+.verdict b { font: 700 1.5rem/1.1 var(--display); font-variant-numeric: tabular-nums; }
+.verdict span { color: var(--muted); font-size: 0.92rem; }
+section { display: grid; gap: 14px; min-width: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { font: 500 0.85rem/1 var(--body); padding: 8px 12px; border-radius: 999px; border: 1px solid var(--line);
+  background: var(--panel); color: var(--ink); cursor: pointer; }
+.chip[aria-pressed="true"] { background: var(--accent); border-color: var(--accent); color: var(--panel); }
+.chip:focus-visible, .thumb:focus-visible, button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.scene { position: relative; background: var(--scene); border-radius: 6px; overflow: hidden; height: min(62vh, 560px); min-height: 320px; }
+.scene canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.hud { position: absolute; left: 12px; bottom: 10px; right: 12px; display: flex; flex-wrap: wrap; gap: 6px 16px;
+  font: 400 0.75rem/1.3 var(--mono); color: #b9c4bf; pointer-events: none; }
+.hud b { color: #ffffff; font-weight: 500; }
+.loading { position: absolute; inset: 0; display: grid; place-items: center; color: #b9c4bf; font: 0.9rem var(--mono); }
+.controls { display: flex; flex-wrap: wrap; gap: 8px 20px; align-items: center; font-size: 0.9rem; color: var(--muted); }
+.controls label { display: flex; gap: 8px; align-items: center; }
+.thumbs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
+.thumb { flex: 0 0 auto; width: 96px; border: 2px solid transparent; border-radius: 4px; padding: 0; background: none; cursor: pointer; }
+.thumb img { display: block; width: 100%; border-radius: 2px; }
+.thumb[aria-pressed="true"] { border-color: var(--accent); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; }
+figure { margin: 0; display: grid; gap: 6px; min-width: 0; }
+figure img { width: 100%; border-radius: 4px; background: var(--scene); }
+figcaption { font-size: 0.88rem; color: var(--muted); display: flex; justify-content: space-between; gap: 8px; }
+figcaption b { color: var(--ink); font-weight: 600; }
+.legend { display: flex; gap: 10px; align-items: center; font: 0.75rem var(--mono); color: var(--muted); flex-wrap: wrap; }
+.legend i { display: block; width: 220px; max-width: 60vw; height: 10px; border-radius: 2px;
+  background: linear-gradient(90deg, #30123b, #4662d7, #36aaf9, #1ae4b6, #72fe5e, #c8ef34, #faba39, #f66b19, #ca2a04, #7a0403); }
+.tablebox { overflow-x: auto; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); }
+table { border-collapse: collapse; width: 100%; font-size: 0.9rem; font-variant-numeric: tabular-nums; }
+th, td { padding: 9px 12px; text-align: right; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; }
+thead th { font: 500 0.72rem/1.2 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+tbody tr:last-child td { border-bottom: 0; }
+.good { color: var(--accent); font-weight: 600; } .poor { color: var(--bad); font-weight: 600; } .mid { color: var(--warn); }
+.costs { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 14px; }
+.costs img { image-rendering: pixelated; background: #808080; }
+.notes { display: grid; gap: 8px; color: var(--muted); font-size: 0.95rem; }
+.notes p { max-width: 80ch; }
+code { font: 0.88em var(--mono); }
+h3.sub { font: 700 1.05rem/1.2 var(--display); margin: 10px 0 0; }
+.note { color: var(--muted); font-size: 0.92rem; }
+.stages { display: grid; gap: 2px; border: 1px solid var(--line); border-radius: 6px; background: var(--panel); padding: 6px 0; }
+.stage { display: grid; grid-template-columns: minmax(0, 15rem) 4.6rem minmax(0, 1fr) 8.5rem; gap: 12px; align-items: center; padding: 7px 14px; }
+.stage .name { min-width: 0; }
+.stage .name small { display: block; color: var(--muted); font-size: 0.8rem; }
+.where { font: 500 0.7rem/1 var(--mono); letter-spacing: 0.06em; text-transform: uppercase; padding: 5px 7px; border-radius: 4px; text-align: center; border: 1px solid currentColor; }
+.where.cpu { color: var(--warn); } .where.npu { color: var(--accent); } .where.robot { color: var(--ink); }
+.track { height: 12px; background: color-mix(in srgb, var(--line) 55%, transparent); border-radius: 2px; position: relative; overflow: hidden; }
+.bar { position: absolute; inset: 0 auto 0 0; border-radius: 2px; background: var(--warn); }
+.bar.npu { background: repeating-linear-gradient(135deg, var(--accent) 0 6px, transparent 6px 11px); }
+.bar.robot { background: var(--ink); }
+.val { font: 500 0.88rem/1.2 var(--mono); text-align: right; font-variant-numeric: tabular-nums; }
+.val small { display: block; color: var(--muted); font-weight: 400; font-size: 0.75rem; }
+.stage.total { border-top: 1px solid var(--line); margin-top: 4px; padding-top: 10px; }
+@media (max-width: 640px) {
+  .stage { grid-template-columns: minmax(0, 1fr) 4.2rem 6.5rem; }
+  .stage .track { grid-column: 1 / -1; grid-row: 2; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+</style>
+
+<div class="wrap">
+  <header>
+    <span class="eyebrow">Unitree R1 AIR · one fisheye camera · lobby walk, 24 Oct 2026</span>
+    <h1>R1 Depth Lab</h1>
+    <p class="lead">Six ways to turn the robot's single camera into 3D, run on the same 11 keyframes of the real lobby walk and placed with the same camera poses. The reference is MapAnything, which sees all 11 views together. Drag the 3D view to orbit, scroll to zoom, and switch models to compare.</p>
+    <div class="verdict">
+      <div><b>3.8 %</b><span>depth error of the robot's own NPU build on the room's floor and walls, checked against an iPhone LiDAR scan</span></div>
+      <div><b>0.98</b><span>of the reference's obstacle cells found by the NPU FP16 build (simulated)</span></div>
+      <div><b>289 ms</b><span>depth network per frame on the robot's own NPU (FP16, 3 cores), measured; output matches the Mac to 0.1 %</span></div>
+      <div><b>≈ 2 frames/s</b><span>camera to 3D map on the robot, if the CPU steps run while the NPU works on the next frame (0.7 s per frame one after another)</span></div>
+      <div class="warn"><b>INT8 ✕</b><span>quantising to INT8 tilts the floor 20° (simulated) and is 34 % off on the real chip: run FP16</span></div>
+    </div>
+  </header>
+
+  <section aria-labelledby="hlidar">
+    <h2 id="hlidar">Checked against an iPhone LiDAR scan</h2>
+    <p class="lead">The robot hanging in the meeting room at Framdrift 3rd floor, 30 Oct. Njål's LiDAR scan of the floor is the ground truth. The camera was found in the scan at x 14.40, y 7.79 m, facing 219° and 1.29 m above the floor, from Mathias's hint and the robot's own depth (ICP residual 1.9 cm). Each model's depth of the same robot frame is compared with the LiDAR depth seen from that exact camera.</p>
+    <div class="grid" id="lidarTop"></div>
+    <div class="chips" id="lidarChips" role="group" aria-label="Model for the LiDAR comparison"></div>
+    <div class="grid" id="lidarModel"></div>
+    <div class="tablebox"><table>
+      <thead><tr><th>Model</th><th>Static room<br>(floor + walls)</th><th>Floor</th><th>Walls</th><th>Pixels within 25 %<br>(static)</th><th>Depth vs LiDAR<br>(scale)</th><th>All pixels</th></tr></thead>
+      <tbody id="lidarTable"></tbody>
+    </table></div>
+    <p class="note">Errors are AbsRel after one scale per frame (shape). "Depth vs LiDAR" is how far the model's raw metres are off: 1.125 means 12.5 % too far, a fixed factor a one-time calibration removes. "Static room" counts only pixels whose LiDAR ray lands on the floor or on one of the map's walls (52 % of the image). The rest includes the glass wall the LiDAR saw through and chairs moved since the scan, which is why "all pixels" is several times worse for every model.</p>
+  </section>
+
+  <section aria-labelledby="h3d">
+    <h2 id="h3d">Fused point cloud of the walk</h2>
+    <div class="chips" id="modelChips" role="group" aria-label="Depth model"></div>
+    <div class="scene" id="scene"><div class="loading" id="loading">Loading points…</div>
+      <div class="hud" id="hud"></div></div>
+    <div class="controls">
+      <label><input type="checkbox" id="colourByHeight"> Colour by height</label>
+      <label>Point size <input type="range" id="ptSize" min="1" max="6" step="0.5" value="2"></label>
+      <button class="chip" id="resetView" type="button">Reset view</button>
+      <span>Red line: the robot's path, 11 keyframes. Floor at height 0.</span>
+    </div>
+  </section>
+
+  <section aria-labelledby="hframes">
+    <h2 id="hframes">Depth per frame</h2>
+    <p class="lead">What each model sees in one keyframe. Same colour scale for all: red is near, blue is far. Dark grey is no depth (sky through glass, the lens rim, or pixels the reference wasn't confident about).</p>
+    <div class="legend"><span>0.4 m</span><i></i><span>8 m</span></div>
+    <div class="thumbs" id="thumbs" role="group" aria-label="Keyframe"></div>
+    <div class="grid" id="frameGrid"></div>
+  </section>
+
+  <section aria-labelledby="hocc">
+    <h2 id="hocc">Walkable space, seen from above</h2>
+    <p class="lead">Each model's depth fused into 5 cm voxels with log-odds: every ray marks the space it passed through as free and its end as occupied, so a wrong depth in one frame is outvoted by the others. Black is an obstacle between 0.10 and 1.6 m above the floor, light is free floor, grey is unseen.</p>
+    <div class="costs" id="costs"></div>
+  </section>
+
+  <section aria-labelledby="hspeed">
+    <h2 id="hspeed">Speed: one frame from camera to map</h2>
+    <p class="lead">Every step a frame goes through, timed on the robot itself on 30 Oct at 23:05 while it hung on its stand with the walking controller running (load ≈ 11 on 7 cores). CPU steps ran single-threaded at low priority so they don't take time from the controller. The small grey figure is the same step on the Mac (one core), for comparison.</p>
+    <div class="legend" id="whereKey"></div>
+    <div class="stages" id="stages"></div>
+    <p class="note" id="stageNote"></p>
+    <h3 class="sub">Network time per model</h3>
+    <div class="tablebox"><table>
+      <thead><tr><th>Network</th><th>Size</th><th>Mac GPU</th><th>Mac CPU</th><th>Robot NPU</th></tr></thead>
+      <tbody id="netTable"></tbody>
+    </table></div>
+    <p class="note">Without the NPU, MoGe-2 ViT-S takes about half a second per frame even on four Mac CPU cores, so on the robot it has to run on the NPU. The first NPU build gave wrong depth on the real chip although Rockchip's simulator was right: the network's last two steps (a resize and an exp remap) exceed an NPU register limit. The working build stops before them and the robot's CPU does them in 7 ms.</p>
+  </section>
+
+  <section aria-labelledby="hscore">
+    <h2 id="hscore">Scoreboard</h2>
+    <div class="tablebox"><table>
+      <thead><tr><th>Model</th><th>Floor below camera<br>(truth 1.05 m)</th><th>Floor tilt error</th><th>Depth error vs reference</th><th>Pixels within 25 %</th><th>Obstacles found</th><th>Obstacle precision</th><th>Network, Mac GPU</th></tr></thead>
+      <tbody id="score"></tbody>
+    </table></div>
+    <div class="notes">
+      <p>Floor below camera is each model's own metric output with no correction: a plane fitted to its floor points. The repo's camera model says 1.05 m. Depth error is AbsRel after one scale per frame, so it measures shape. The occupancy columns use one scale per model for the whole walk, the way a one-time calibration on the robot would.</p>
+      <p>"NPU (simulated)" is the exact compiled RK3588 model run in Rockchip's simulator: same numerics, not the robot's speed. The NPU build runs the network at 600 tokens (280 × 420 px). The Mac rows use MoGe's full resolution and were timed on a busy M1 Max (load ≈ 16–26), so treat times as upper bounds.</p>
+      <p>The reference is not ground truth either: its own metric scale came out 13 % short of the floor geometry, so it was rescaled to the robot's dead-reckoned path, as in <code>docs/recon3d.md</code>.</p>
+    </div>
+  </section>
+</div>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js"></script>
+<script>
+(async function () {
+  const meta = await (await fetch("viz/meta.json")).json();
+  const $ = (id) => document.getElementById(id);
+  const fmt = (v, d = 2) => (v == null || Number.isNaN(v)) ? "–" : Number(v).toFixed(d);
+  const cls = (v, good, poor, lowerBetter = true) => v == null ? "" :
+    (lowerBetter ? (v <= good ? "good" : v >= poor ? "poor" : "mid") : (v >= good ? "good" : v <= poor ? "poor" : "mid"));
+
+  const timing = await (await fetch("viz/timing.json")).json();
+  const robot = await (await fetch("viz/robot_timing.json")).json();
+  const cpu = timing.cpu, net = timing.net, parts = timing.fusion_parts, rs = robot.stages, rn = robot.npu;
+  const med = (k) => rs[k].median;
+  const mapMs = med("map_rays_free_space") + med("map_floor_fit") + med("map_to_map") + med("map_grid_update");
+
+  // ---------- speed: stages (robot times; Mac single-core in small print)
+  const stages = [
+    { name: "Grab frame", note: "videohub API, 1280×720 JPEG", where: "cpu", ms: med("grab_videohub") },
+    { name: "Decode JPEG", note: "1280×720", where: "cpu", ms: med("decode_jpeg"), mac: cpu.decode_jpeg, macNote: "800×450" },
+    { name: "Rectify fisheye", note: "remap to a 110° pinhole view, 518×336", where: "cpu", ms: med("rectify"), mac: cpu.rectify },
+    { name: "Resize for the network", note: "280×420", where: "cpu", ms: med("resize_net"), mac: cpu.resize_net },
+    { name: "Depth network", note: "MoGe-2 ViT-S FP16, 600 tokens, 3 NPU cores", where: "npu", ms: rn["moge_s600_fp16|NPU_CORE_0_1_2"].median,
+      sub: `1 core ${Math.round(rn["moge_s600_fp16|NPU_CORE_0"].median)} ms · Mac GPU ${Math.round(net.moge_s600_mps)} ms` },
+    { name: "Depth from network output", note: "exp remap, shift solve, metric scale", where: "cpu", ms: med("moge_post"), mac: cpu.moge_post },
+    { name: "Update the 3D map", note: `${(robot.map_rays / 1000).toFixed(0)}k rays, ${(robot.map_free_samples / 1e6).toFixed(1)} M free-space samples`, where: "cpu", ms: mapMs, mac: cpu.fusion },
+  ];
+  const maxMs = Math.max(...stages.map((s) => s.ms));
+  $("whereKey").innerHTML = '<span class="where cpu">CPU</span><span>robot CPU, one core</span><span class="where npu">NPU</span><span>robot NPU</span>';
+  const cpuSum = stages.filter((s) => s.where === "cpu").reduce((a, s) => a + s.ms, 0);
+  const npuMs = stages.find((s) => s.where === "npu").ms;
+  $("stages").innerHTML = stages.map((s) => `<div class="stage">
+      <div class="name">${s.name}<small>${s.note}</small></div>
+      <span class="where ${s.where}">${s.where.toUpperCase()}</span>
+      <div class="track" aria-hidden="true"><div class="bar ${s.where}" style="width:${(100 * s.ms / maxMs).toFixed(1)}%"></div></div>
+      <div class="val">${s.ms.toFixed(0)} ms<small>${s.sub || (s.mac != null ? `Mac ${s.mac.toFixed(1)} ms${s.macNote ? " (" + s.macNote + ")" : ""}` : "&nbsp;")}</small></div></div>`).join("") +
+    `<div class="stage total"><div class="name"><b>One frame, step after step</b><small>CPU ${cpuSum.toFixed(0)} ms + NPU ${npuMs.toFixed(0)} ms</small></div><span></span><span></span>
+      <div class="val">${(cpuSum + npuMs).toFixed(0)} ms<small>≈ ${(1000 / (cpuSum + npuMs)).toFixed(1)} frames/s</small></div></div>` +
+    `<div class="stage total"><div class="name"><b>Pipelined</b><small>CPU steps of one frame while the NPU runs the next</small></div><span></span><span></span>
+      <div class="val">${Math.max(cpuSum, npuMs).toFixed(0)} ms<small>≈ ${(1000 / Math.max(cpuSum, npuMs)).toFixed(1)} frames/s</small></div></div>`;
+  $("stageNote").textContent = `Map update on the robot: rays and free space ${med("map_rays_free_space")} ms, floor fit ${med("map_floor_fit")} ms, ` +
+    `move into the map ${med("map_to_map")} ms, voxel update ${med("map_grid_update")} ms (Mac: ${parts.rays_free_space} / ${parts.floor_fit} / ${parts.to_map} / ${parts.grid_update} ms). ` +
+    `Medians of 20 runs (5 for the map). The robot's CPU steps take 2–4 × the Mac's.`;
+
+  // ---------- LiDAR check
+  const lm = await (await fetch("viz/lidar/metrics.json")).json();
+  const pct = (s, k = "absrel_shape") => s ? (100 * s[k]).toFixed(1) + " %" : "–";
+  $("lidarTop").innerHTML = [["rgb.jpg", "Robot camera, rectified (lights on, 23:05)"], ["lidar.png", "LiDAR depth from the found camera pose"],
+    ["regions.png", "Scored regions: floor blue, walls green, other grey"]]
+    .map(([f, t]) => `<figure><img src="viz/lidar/${f}" alt="${t}"><figcaption><b>${t}</b></figcaption></figure>`).join("");
+  const shown = ["npu_fp16", "moge2_vits_fov", "depthpro", "da2_metric_raw"];
+  function lidarModel(k) {
+    const m = lm.models[k];
+    $("lidarModel").innerHTML = `<figure><img src="viz/lidar/${k}.png" alt="Depth from ${m.label}"><figcaption><b>${m.label}</b><span>depth, scaled to the LiDAR</span></figcaption></figure>
+      <figure><img src="viz/lidar/${k}_err.png" alt="Error map of ${m.label}"><figcaption><b>Error against the LiDAR</b><span>white 0 %, red 30 % or more</span></figcaption></figure>`;
+    document.querySelectorAll("#lidarChips .chip").forEach((b) => b.setAttribute("aria-pressed", b.dataset.k === k));
+  }
+  $("lidarChips").innerHTML = shown.map((k) => `<button class="chip" type="button" data-k="${k}" aria-pressed="false">${lm.models[k].label}</button>`).join("");
+  $("lidarChips").addEventListener("click", (e) => { const b = e.target.closest(".chip"); if (b) lidarModel(b.dataset.k); });
+  lidarModel("npu_fp16");
+  $("lidarTable").innerHTML = Object.entries(lm.models).map(([k, m]) => {
+    const st = m["static (floor + walls)"];
+    return `<tr><td>${m.label}</td><td class="${cls(st && st.absrel_shape, 0.045, 0.07)}">${pct(st)}</td><td>${pct(m.floor)}</td><td>${pct(m.walls)}</td>
+      <td>${pct(st, "delta1_shape")}</td><td>${st ? st.scale_ratio.toFixed(3) : "–"}</td><td>${pct(m.all)}</td></tr>`;
+  }).join("");
+
+  // ---------- speed: networks
+  const nets = [
+    ["MoGe-2 ViT-S, 600 tokens (NPU build)", net.moge_s600_mps_params_m, net.moge_s600_mps, `${Math.round(net.moge_s600_onnx_cpu_4threads)} ms (4 cores) · ${Math.round(net.moge_s600_onnx_cpu_1thread).toLocaleString()} ms (1 core)`,
+      `<b>${Math.round(rn["moge_s600_fp16|NPU_CORE_0_1_2"].median)} ms</b> FP16 (3 cores) · ${Math.round(rn["moge_s600_i8|NPU_CORE_0_1_2"].median)} ms INT8, inaccurate`],
+    ["MoGe-2 ViT-S, full resolution", net.moge_s_full_mps_params_m, net.moge_s_full_mps, "–", "–"],
+    ["MoGe-2 ViT-B", net.moge_b_full_mps_params_m, net.moge_b_full_mps, "–", "–"],
+    ["MoGe-2 ViT-L", net.moge_l_full_mps_params_m, net.moge_l_full_mps, "–", "–"],
+    ["Depth Pro", net.depthpro_mps_params_m, net.depthpro_mps, "–", "too large"],
+    ["Depth Anything V2 Small", net.da2_s_mps_params_m, net.da2_s_mps, "–", `${Math.round(rn["da2_s_fp16|NPU_CORE_0_1_2"].median)} ms FP16 (3 cores), 518×336 input`],
+  ];
+  $("netTable").innerHTML = nets.map((n) => `<tr><td>${n[0]}</td><td>${n[1]} M params</td>
+    <td>${Math.round(n[2]).toLocaleString()} ms</td><td>${n[3]}</td><td>${n[4]}</td></tr>`).join("");
+
+  // ---------- scoreboard
+  const macNet = { moge_s: net.moge_s_full_mps, depthpro: net.depthpro_mps, da2: net.da2_s_mps };
+  meta.models.forEach((m) => { m.metrics = Object.assign({}, m.metrics, { ms_per_frame: macNet[m.key] ? Math.round(macNet[m.key]) : null }); });
+  const rows = meta.models.map((m) => {
+    const r = m.metrics || {}, o = m.occupancy || {}, ref = m.key === "mapanything";
+    const h = r.cam_height_med, herr = h == null ? null : Math.abs(h - 1.05) / 1.05;
+    return `<tr><td>${m.label}</td>
+      <td class="${cls(herr, 0.06, 0.25)}">${fmt(h)} m</td>
+      <td class="${cls(r.tilt_err_deg_med, 3, 10)}">${fmt(r.tilt_err_deg_med, 1)}°</td>
+      <td class="${ref ? "" : cls(r.absrel_scaled, 0.04, 0.07)}">${ref ? "reference" : fmt(100 * r.absrel_scaled, 1) + " %"}</td>
+      <td>${ref ? "–" : fmt(100 * r.delta1, 1) + " %"}</td>
+      <td class="${ref ? "" : cls(o.recall, 0.95, 0.88, false)}">${ref ? "reference" : fmt(o.recall)}</td>
+      <td>${ref ? "–" : fmt(o.precision)}</td>
+      <td>${r.ms_per_frame ? r.ms_per_frame + " ms" : "–"}</td></tr>`;
+  });
+  $("score").innerHTML = rows.join("");
+
+  // ---------- costmaps
+  $("costs").innerHTML = meta.models.filter((m) => m.costmap).map((m) =>
+    `<figure><img src="viz/img/costmap_${m.key}.png" alt="Top-down occupancy map from ${m.label}" loading="lazy">
+     <figcaption><b>${m.label}</b></figcaption></figure>`).join("");
+
+  // ---------- frames
+  let frame = meta.frames[Math.min(6, meta.frames.length - 1)];
+  $("thumbs").innerHTML = meta.frames.map((f) =>
+    `<button class="thumb" type="button" data-f="${f}" aria-pressed="${f === frame}" aria-label="Keyframe ${+f}">
+       <img src="viz/img/${f}_rgb.jpg" alt=""></button>`).join("");
+  function drawFrame() {
+    const tiles = [`<figure><img src="viz/img/${frame}_rgb.jpg" alt="Camera image, keyframe ${+frame}"><figcaption><b>Camera (rectified, 110°)</b><span>keyframe ${+frame}</span></figcaption></figure>`]
+      .concat(meta.models.map((m) => `<figure><img src="viz/img/${frame}_${m.key}.png" alt="Depth from ${m.label}" loading="lazy">
+        <figcaption><b>${m.label}</b></figcaption></figure>`));
+    $("frameGrid").innerHTML = tiles.join("");
+    document.querySelectorAll(".thumb").forEach((b) => b.setAttribute("aria-pressed", b.dataset.f === frame));
+  }
+  $("thumbs").addEventListener("click", (e) => { const b = e.target.closest(".thumb"); if (b) { frame = b.dataset.f; drawFrame(); } });
+  drawFrame();
+
+  // ---------- 3D
+  const host = $("scene");
+  const renderer = new THREE.WebGLRenderer({ antialias: true });
+  renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+  host.prepend(renderer.domElement);
+  const scene = new THREE.Scene();
+  scene.background = new THREE.Color(0x0b0e0d);
+  const camera = new THREE.PerspectiveCamera(55, 1, 0.05, 100);
+  const controls = new THREE.OrbitControls(camera, renderer.domElement);
+  controls.enableDamping = true;
+  // map frame (x forward, y left, z up) -> three (x, z, -y)
+  const toThree = (x, y, z) => new THREE.Vector3(x, z, -y);
+  const path = meta.cameras.map((c) => toThree(c[0], c[1], c[2]));
+  const lineGeo = new THREE.BufferGeometry().setFromPoints(path);
+  scene.add(new THREE.Line(lineGeo, new THREE.LineBasicMaterial({ color: 0xff3b30 })));
+  meta.cameras.forEach((c) => {
+    const a = toThree(c[0], c[1], c[2]), d = toThree(c[3], c[4], c[5]).normalize();
+    scene.add(new THREE.ArrowHelper(d, a, 0.35, 0xff3b30, 0.09, 0.06));
+  });
+  const grid = new THREE.GridHelper(12, 24, 0x2f3a36, 0x1f2724);
+  scene.add(grid);
+  const centre = path.reduce((s, p) => s.add(p), new THREE.Vector3()).multiplyScalar(1 / path.length);
+  function resetView() {
+    const start = path[0];
+    camera.position.set(start.x - 2.2, 3.4, start.z + 2.6);
+    controls.target.set(centre.x + 1.5, 0.4, centre.z);
+    controls.update();
+  }
+  resetView();
+  $("resetView").addEventListener("click", resetView);
+
+  const mat = new THREE.PointsMaterial({ size: 0.02, vertexColors: true, sizeAttenuation: true });
+  const cache = {};
+  let points = null, current = null;
+  async function loadCloud(key) {
+    if (!cache[key]) {
+      const b64 = (await (await fetch(`viz/pc_${key}.txt`)).text()).replace(/\s+/g, "");
+      const bin = atob(b64), bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      const buf = bytes.buffer;
+      const n = buf.byteLength / 9;
+      const xyz = new Int16Array(buf, 0, n * 3), rgb = new Uint8Array(buf, n * 6, n * 3);
+      const pos = new Float32Array(n * 3), col = new Float32Array(n * 3), hcol = new Float32Array(n * 3);
+      const c = new THREE.Color();
+      for (let i = 0; i < n; i++) {
+        const x = xyz[3 * i] / 100, y = xyz[3 * i + 1] / 100, z = xyz[3 * i + 2] / 100;
+        pos[3 * i] = x; pos[3 * i + 1] = z; pos[3 * i + 2] = -y;
+        col[3 * i] = rgb[3 * i] / 255; col[3 * i + 1] = rgb[3 * i + 1] / 255; col[3 * i + 2] = rgb[3 * i + 2] / 255;
+        c.setHSL(0.66 - 0.66 * Math.min(1, Math.max(0, z / 2.2)), 0.85, 0.55);
+        hcol[3 * i] = c.r; hcol[3 * i + 1] = c.g; hcol[3 * i + 2] = c.b;
+      }
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      g.setAttribute("color", new THREE.BufferAttribute(col, 3));
+      cache[key] = { g, col, hcol, n };
+    }
+    return cache[key];
+  }
+  function applyColour() {
+    if (!current) return;
+    const e = cache[current];
+    e.g.setAttribute("color", new THREE.BufferAttribute($("colourByHeight").checked ? e.hcol : e.col, 3));
+  }
+  async function show(key) {
+    $("loading").hidden = false;
+    const e = await loadCloud(key);
+    if (points) scene.remove(points);
+    current = key;
+    points = new THREE.Points(e.g, mat);
+    scene.add(points);
+    applyColour();
+    $("loading").hidden = true;
+    const m = meta.models.find((x) => x.key === key);
+    const r = m.metrics || {}, o = m.occupancy || {};
+    $("hud").innerHTML = `<span><b>${m.label}</b></span><span>${e.n.toLocaleString()} points (2 cm voxels)</span>` +
+      (m.key === "mapanything" ? "<span>reference</span>" :
+      `<span>depth error <b>${fmt(100 * r.absrel_scaled, 1)} %</b></span><span>obstacles found <b>${fmt(o.recall)}</b></span>`);
+    document.querySelectorAll("#modelChips .chip").forEach((b) => b.setAttribute("aria-pressed", b.dataset.k === key));
+  }
+  $("modelChips").innerHTML = meta.models.map((m) =>
+    `<button class="chip" type="button" data-k="${m.key}" aria-pressed="false">${m.label}</button>`).join("");
+  $("modelChips").addEventListener("click", (e) => { const b = e.target.closest(".chip"); if (b) show(b.dataset.k); });
+  $("colourByHeight").addEventListener("change", applyColour);
+  $("ptSize").addEventListener("input", (e) => { mat.size = 0.01 * Number(e.target.value); });
+
+  function resize() {
+    const w = host.clientWidth, h = host.clientHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / h; camera.updateProjectionMatrix();
+  }
+  new ResizeObserver(resize).observe(host);
+  resize();
+  (function loop() { controls.update(); renderer.render(scene, camera); requestAnimationFrame(loop); })();
+  show("npu_fp16");
+})().catch((err) => {
+  const l = document.getElementById("loading");
+  if (l) l.textContent = "Could not load the data: " + err.message;
+});
+</script>

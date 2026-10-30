@@ -1,0 +1,14 @@
+# data and build products stay out of git (models, scans, outputs, the bench venv)
+.venv/
+out/
+viz/
+lidar/
+scan/
+robot/run*/
+rknn/*.onnx
+rknn/*.rknn
+rknn/*.npz
+rknn/*.log
+rknn/calib*/
+rknn/dataset*.txt
+rknn/taps.txt

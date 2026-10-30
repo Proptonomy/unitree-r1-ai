@@ -56,8 +56,8 @@ What this means:
 - Compile: `rknn-toolkit2==2.3.2` (matches `librknnrt` 2.3.2 on the robot) in Docker **linux/amd64** (the arm64 wheels need
   `onnxoptimizer` from source) with `onnx==1.16.1` (1.17 removed `onnx.mapping`). mean 0 / std 255 folded in, so the robot feeds
   uint8 RGB. Files: `moge2_vits_600_fp16.rknn` (85 MB), `_i8` (44 MB); DA2 Small fp16/i8 as well.
-- Next on the robot: `rknn-toolkit-lite2` 2.3.2 (cp38 aarch64) in a separate folder under `/root`, frames from `videohub` (api 1001),
-  time FP16 on 1 vs 3 NPU cores. Note the repo rule "nothing installed on the robot": this experiment would break it, so decide first.
+- **The full-network build above is wrong on the real chip** (right in the simulator). Use the head-cut build; see
+  "On the robot" below. Scripts and steps: `tools/depth_bench/`.
 
 ## Closed glass wall vs. multi-view stereo (frames 1–7 of the lobby walk)
 
@@ -121,3 +121,53 @@ depth from network output 2.4 ms · **map update 127 ms** (was 1,045 ms with a p
 free-space samples, so sampling free space more sparsely is the next saving.
 Networks on the Mac GPU: MoGe-2 ViT-S 600 tokens 70 ms, full 346 ms, ViT-B 537 ms, ViT-L 1,584 ms, Depth Pro 6.3 s, DA2-S 36 ms.
 MoGe-2 ViT-S 600 on the Mac **CPU**: 494 ms on 4 cores, 1.7 s on 1, which is why it has to run on the NPU.
+
+## On the robot (measured 2026-10-30 23:05, hanging on its stand, walking controller running, load ≈ 11 on 7 cores)
+
+`rknn-toolkit-lite2` 2.3.2 under `/root/r1exp/py` only (an exception to "nothing installed on the robot", made for this
+measurement on Mathias's request; nothing else on the robot changed). CPU steps single-threaded at `nice 10`, medians of 20:
+
+| step | robot | Mac (1 core) |
+| --- | ---: | ---: |
+| grab frame (`videohub` api 1001, 1280×720 JPEG) | 22 ms | – |
+| decode JPEG 1280×720 | 13 ms | 1 ms (800×450) |
+| rectify to 518×336 | 66 ms | 19 ms |
+| resize to 280×420 | 3 ms | 1 ms |
+| **MoGe-2 ViT-S FP16 on the NPU** | **289 ms** (3 cores) · 342 ms (1 core) | – |
+| exp remap + shift solve + scale | 7 ms | 2 ms |
+| map update (dense log-odds grid) | 315 ms | 127 ms |
+
+About 0.7 s per frame step after step; about 2 frames/s if the CPU steps of one frame run while the NPU does the next.
+INT8 is faster (209 ms) but 34 % off on the chip. DA2 Small FP16 at 518×336 takes 419 ms.
+
+**The NPU fault.** The first FP16 build returned depth around 0.1 m instead of 1–2.5 m on the robot, while Rockchip's
+simulator matched ONNX. Bisecting with intermediate outputs on the device (`convert_taps.py`): everything up to the
+points-head output (1×3×320×480) matched ONNX (correlation 1.000); the final bilinear resize to 280×420 and the exp remap
+did not. The compiler had warned `REGTASK: The bit width of field value exceeds the limit ... limit: 0x1fff, value: 0x5090`
+(a register field over 13 bits), which the simulator ignores. **Fix**: compile only up to `/m/points_head/output_blocks.4`
+and do the exp remap on the CPU on the 320×480 grid (`moge_host.head_depth`, intrinsics scaled to that grid; no resize
+needed). On the robot this matches ONNX to 0.1 % depth error.
+
+## Checked against an iPhone LiDAR scan (Framdrift 3rd floor, 2026-10-30)
+
+Ground truth: Njål's scan `20261030-154521` (Proptonomy drive, Engineering/Robot scans), processed `robot/` outputs (map frame, z up).
+The robot hung in the meeting room; Mathias's hint "x 14.8, y 8, looking towards x 13, y 6". The pose search near the hint
+(also fitting scale, since the hanging camera's height is unknown) plus ICP put the camera at **x 14.40, y 7.79, 219°, 1.29 m above
+the floor** (ICP residual 1.9 cm); all MoGe variants and Depth Pro agree within about 15 cm and 5°. The scan's floor drifts 10–14 cm across the
+floor, so the area is levelled on the local floor first. LiDAR depth is ray-cast from the TSDF mesh at that pose.
+
+AbsRel after one scale per frame, on pixels whose LiDAR ray lands on the floor or a wall of the map (52 % of the image):
+
+| model (same robot frame) | floor + walls | floor | walls | δ<1.25 | raw metres vs LiDAR |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| **MoGe-2 ViT-S, robot NPU FP16** | **3.8 %** | 3.1 % | 4.1 % | 95 % | ×1.125 |
+| MoGe-2 ViT-S 600 tokens, Mac ONNX | 3.8 % | 3.2 % | 4.2 % | 95 % | ×1.127 |
+| MoGe-2 ViT-S, Mac full resolution | 4.1 % | 1.7 % | 3.9 % | 98 % | ×1.176 |
+| MoGe-2 ViT-B | 5.2 % | 2.8 % | 4.0 % | 96 % | ×1.114 |
+| MoGe-2 ViT-L | 5.3 % | 3.0 % | 4.0 % | 96 % | ×1.054 |
+| Depth Pro | 5.6 % | 4.8 % | 3.2 % | 96 % | ×1.114 |
+| Depth Anything V2 Small metric | 8.0 % | 5.3 % | 8.3 % | 97 % | ×3.219 |
+
+On all pixels every model scores 11–14 %, because of the glass wall the LiDAR saw through and chairs moved since the scan,
+so that number says more about the scene than the models. MoGe-2 ViT-S on this camera reads about 12 % too far: a fixed
+calibration factor of about 0.89 (the floor-anchored scale in `recon/live.py` already does this per frame).

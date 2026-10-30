@@ -67,9 +67,9 @@ aiStore.subscribe(() => {
 // or stop, with an optional "until <condition>". The placeholder cycles through examples so people see what works.
 const ACTION_TAG: Record<string, string> = { walk: "Walk to", find: "Find", explore: "Explore" };
 const SUGGESTIONS = [
-  "Walk to the glass door", "Find a person", "Explore", "Wave", "Explore until you see a person", "How many people have you seen?",
-  "Walk to the nearest chair", "High five", "Find the fridge", "Shake hands", "Walk to the kitchen until a person is in view",
-  "Where did you see the chair?", "Clap", "Look for a door", "Stop",
+  "Explore", "Walk to a human", "Find a door", "Wave", "Explore until you see a person", "How many people have you seen?",
+  "Walk to the nearest chair", "High five", "Find the fridge", "Shake hands", "Walk to the window", "Find a person",
+  "Where did you see the chair?", "Clap", "Look for a table", "Walk to the door until a person is in view", "What do you see?",
 ];
 const gestureLabel = (n: string) => n.replace(/_/g, " ").replace(/^./, (c) => c.toUpperCase());
 function useSuggestion(): string {
@@ -79,6 +79,28 @@ function useSuggestion(): string {
     return () => clearInterval(t);
   }, []);
   return SUGGESTIONS[i];
+}
+const pickSuggestions = (n: number) => [...SUGGESTIONS].sort(() => Math.random() - 0.5).slice(0, n);
+
+/** A few tappable commands floating over the composer: a tap sends it straight to the AI, as if typed. A new
+ *  handful after each send, and every 30 s. */
+function Suggestions() {
+  const [list, setList] = useState(() => pickSuggestions(4));
+  const n = useStore(chat, (c) => c.msgs.length);
+  useEffect(() => { setList(pickSuggestions(4)); }, [n]);
+  useEffect(() => { const t = setInterval(() => setList(pickSuggestions(4)), 30000); return () => clearInterval(t); }, []);
+  const send = (text: string) => {
+    const field = document.getElementById("pilotGoal") as HTMLInputElement | null;
+    if (!field) return;
+    field.value = text;
+    delete field.dataset.targetBox; delete field.dataset.mapTarget;
+    document.getElementById("pilotGo")?.click();
+  };
+  return (
+    <div className="suggest" role="group" aria-label="Suggestions">
+      {list.map((t) => <button key={t} type="button" className="chip sug" onClick={() => send(t)}>{t}</button>)}
+    </div>
+  );
 }
 const ENGINES = [
   { value: "", label: "Auto", title: "The bridge picks: Fast when it has an OpenRouter key" },
@@ -353,7 +375,6 @@ function Composer() {
         onKeyDown={(e) => { if (e.key === "Enter") document.getElementById("pilotGo")?.click(); }}
         onInput={() => { const f = goalRef.current!; setHasText(!!f.value.trim()); delete f.dataset.targetBox; delete f.dataset.mapTarget; }} />
       <div className="bar">
-        <span className="grow" />
         {hasMsgs ? <button type="button" className="chip ghost" id="chatClear" onClick={() => chat.set({ msgs: [] })} title="Clear the conversation">Clear</button> : null}
         <Options />
         <button type="button" id="analyze" className="round ghost" onClick={look} aria-label="What do you see?" title="What do you see? Advice only, nothing moves">
@@ -380,6 +401,7 @@ export function AiPanel() {
     <div id="chatDock">
       <section id="aiPanel" aria-label="AI pilot and view" hidden={!available} className={v?.close ? "danger" : ""}>
         <Thread />
+        <Suggestions />
         <Composer />
       </section>
     </div>

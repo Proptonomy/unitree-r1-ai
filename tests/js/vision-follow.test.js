@@ -172,3 +172,34 @@ test("a followed object is held when its foot on the floor gets near, even if it
   const rs = run(F.startFollow("suitcase", bag(0.45, 0.12).box, 0), [[bag(0.45, 0.12)], [bag(0.62, 0.16)]]);
   assert.ok(rs[0].cmd && rs[0].cmd.vx > 0 && rs[1].stop && rs[1].st.holding);
 });
+
+test("smoothView: jitter is damped, a blink is held, a one-frame ghost never shows", () => {
+  const need = (d) => (d.label === "person" ? 0.15 : 0.35);
+  const chair = (x, score = 0.5) => ({ label: "chair", score, box: { x, y: 0.5, w: 0.2, h: 0.3 } });
+  let v = F.smoothView([], [chair(0.3)], 0, need);
+  assert.strictEqual(v[0].on, false);  // one frame is not enough
+  v = F.smoothView(v, [chair(0.31)], 250, need);
+  assert.strictEqual(v[0].on, true);
+  const x0 = v[0].box.x;
+  v = F.smoothView(v, [chair(0.33)], 500, need);  // a 2% jitter moves the drawn box well under that
+  assert.ok(v[0].box.x - x0 < 0.01, v[0].box.x);
+  v = F.smoothView(v, [chair(0.31, 0.3)], 750, need);  // score dips under 0.35 for a frame: still drawn
+  assert.ok(v[0].on && v[0].score > 0.35);
+  v = F.smoothView(v, [], 1000, need);  // missed one frame: held
+  assert.ok(v[0].on && v[0].held);
+  v = F.smoothView(v, [], 1000 + 250 + F.VIEW.KEEP_MS, need);  // gone for good
+  assert.strictEqual(v.length, 0);
+  const ghost = F.smoothView(F.smoothView([], [chair(0.6, 0.4)], 0, need), [], 250, need);
+  assert.strictEqual(ghost.length, 0);
+  assert.strictEqual(F.smoothView([], [chair(0.3, 0.8)], 0, need)[0].on, true);  // a clear detection shows at once
+});
+
+test("smoothView: a real move is followed, not lagged", () => {
+  const need = () => 0.15;
+  const p = (x) => ({ label: "person", score: 0.7, box: { x, y: 0.2, w: 0.2, h: 0.6 } });
+  let v = F.smoothView([], [p(0.3)], 0, need);
+  v = F.smoothView(v, [p(0.4)], 250, need);  // half its width in one frame
+  assert.ok(v[0].box.x > 0.37, v[0].box.x);
+  v = F.smoothView(v, [p(0.4), { label: "dog", score: 0.7, box: { x: 0.4, y: 0.2, w: 0.2, h: 0.6 } }], 500, need);
+  assert.deepStrictEqual(v.map((k) => k.label).sort(), ["dog", "person"]);  // other classes never merge
+});

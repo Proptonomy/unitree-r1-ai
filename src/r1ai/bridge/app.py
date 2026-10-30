@@ -951,6 +951,26 @@ done
         memory.on_scan(sc)
         return sc.as_dict()
 
+    @app.get("/api/camera/floor_rings", dependencies=[Depends(auth)])
+    def floor_rings(radii: str = "1,2") -> Dict[str, object]:
+        """Distance rings for the camera feed: floor circles around the robot, as runs of [u/w, v/h] in the image."""
+        from ..recon.geometry import floor_ring, r1_fisheye, sim_pinhole
+
+        try:
+            rs = [float(x) for x in radii.split(",") if x.strip()]
+        except ValueError:
+            raise HTTPException(400, "radii must be numbers in metres, e.g. 1,2")
+        if not rs or len(rs) > 6 or not all(math.isfinite(r) and 0.2 <= r <= 20 for r in rs):
+            raise HTTPException(400, "give 1-6 radii between 0.2 and 20 m")
+        if camera is None:
+            raise HTTPException(404, "bridge started without a camera")
+        rgb = camera.frame()
+        h, w = (rgb.shape[:2] if rgb is not None else (720, 1280))
+        pinhole = getattr(backend, "name", "") == "sim" and getattr(backend, "profile_name", "ideal") != "r1air"
+        model = sim_pinhole(w, h) if pinhole else r1_fisheye(w, h)
+        return {"kind": model.kind, "height_m": model.height_m, "pitch_deg": model.pitch_deg,
+                "rings": [{"radius_m": r, "runs": floor_ring(model, r)} for r in rs]}
+
     @app.get("/api/obstacle", dependencies=[Depends(auth)])
     def obstacle_status(mode: str = "fast") -> Dict[str, object]:
         """Scan the current camera frame for obstacles (-50..+50 deg polar clearance) and update the 2D occupancy grid."""

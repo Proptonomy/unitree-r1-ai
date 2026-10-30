@@ -1,6 +1,6 @@
 // The status bar: telemetry chips on the left (link, battery, mode, tilt, what is driving the robot right now),
 // tools on the right. vision-overlay.js adds its own tools (Objects, Skeletons, Wave back, Me) into #overlayTools.
-import { Code2, Eye, EyeOff, Wifi } from "lucide-react";
+import { CircleDashed, Code2, Eye, EyeOff, Wifi } from "lucide-react";
 import { memo, useEffect, useState } from "react";
 import { getJson, post } from "../lib/api";
 import type { Json } from "../lib/api";
@@ -8,7 +8,7 @@ import { bridgeStore, serverNow } from "../lib/bridge";
 import { mapStore, refreshWorld } from "../lib/maps";
 import { pilotStore, seqStore } from "../lib/pilot";
 import { useStore } from "../lib/store";
-import { setClean, setDrawer, uiStore } from "../lib/ui";
+import { setClean, setDrawer, setRings, uiStore } from "../lib/ui";
 
 function Chip({ id, text, cls, title, hidden }: { id: string; text: string; cls?: string; title?: string; hidden?: boolean }) {
   return <span id={id} className={"pill" + (cls ? " " + cls : "")} title={title} hidden={hidden}>{text}</span>;
@@ -252,6 +252,7 @@ const Chips = memo(function Chips() {
 export function TopBar() {
   const clean = useStore(uiStore, (u) => u.clean);
   const drawer = useStore(uiStore, (u) => u.drawer);
+  const rings = useStore(uiStore, (u) => u.rings);
   const [wifiOpen, setWifiOpen] = useState(false);
   return (
     <header id="topbar">
@@ -269,6 +270,10 @@ export function TopBar() {
       </div>
       <div className="tools">
         <span id="overlayTools" />
+        <button id="ringsToggle" type="button" className="tool" aria-pressed={rings} title="Show where the floor is 1 m and 2 m from the robot"
+          onClick={() => setRings(!rings)}>
+          <CircleDashed size={16} strokeWidth={1.75} aria-hidden /><span className="lbl">1 m / 2 m</span>
+        </button>
         <button id="wifiToggle" type="button" className="tool" aria-expanded={wifiOpen} title="Robot Wi-Fi Manager (switch networks, auto-connect on boot)"
           onClick={() => setWifiOpen((v) => !v)}>
           <Wifi size={16} strokeWidth={1.75} aria-hidden /><span className="lbl">Wi-Fi</span>

@@ -15,9 +15,9 @@ export const errorStore = createStore({ text: "" });
 export type Json = any;
 
 /** POST with a 3 s timeout; a refusal or failure goes to the error line (as the earlier plain-HTML viewer's post()). */
-export async function post(path: string, body?: unknown): Promise<Json | undefined> {
+export async function post(path: string, body?: unknown, timeoutMs = 3000): Promise<Json | undefined> {
   try {
-    const r = await fetch(path, { method: "POST", headers, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(3000) });
+    const r = await fetch(path, { method: "POST", headers, body: JSON.stringify(body || {}), signal: AbortSignal.timeout(timeoutMs) });
     const j = await r.json().catch(() => ({}));
     errorStore.set({ text: r.ok ? "" : j.detail || r.statusText });
     return j;

@@ -347,3 +347,25 @@ def test_bridge_does_not_build_3d_without_the_depth_extra(tmp_path, monkeypatch)
             assert not c.get("/api/memory").json()["recording"]  # no frames nobody turns into 3D
     finally:
         sim.close()
+
+
+def test_auto_landmarks_take_their_distance_from_the_depth_map(tmp_path, monkeypatch):
+    from r1ai.recon.geometry import pack_points
+
+    monkeypatch.setenv("R1AI_SESSIONS_DIR", str(tmp_path))
+    sim = SimRobot()
+    try:
+        app = create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=False)
+        c = TestClient(app)
+        rec = c.post("/api/memory/record", json={"on": True}).json()
+        live = Path(rec["session"]) / "live"
+        live.mkdir(parents=True, exist_ok=True)
+        # a desk 3 m ahead of the robot (at the origin, facing +x), 0.75 m up
+        desk = np.array([[3.0, y, 0.75] for y in np.linspace(-0.2, 0.2, 12)], dtype=np.float32)
+        (live / "fused.bin").write_bytes(pack_points(desk, np.full((len(desk), 3), 200, np.uint8)))
+        lm = c.post("/api/memory/landmark", json={"label": "tv", "bearing_deg": 0, "distance_m": 11.0, "snap": True}).json()
+        assert abs(lm["x"] - 3.0) < 0.1
+        far = c.post("/api/memory/landmark", json={"label": "chair", "bearing_deg": 90, "distance_m": 2.0, "snap": True}).json()
+        assert abs(far["y"] - 2.0) < 0.1  # nothing mapped that way: the viewer's estimate stands
+    finally:
+        sim.close()

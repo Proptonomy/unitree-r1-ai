@@ -314,3 +314,39 @@ def test_a_scan_then_turning_back_is_not_damped():
     looks = [seen("not_visible"), seen("right", -25.0), seen("ahead", 0.0)]
     st, moves, _ = run_direct(looks, mode="find", max_steps=10)
     assert [m["turn_deg"] for m in moves] == [60.0, -25.0]
+
+
+def test_a_new_goal_replaces_the_running_run(sim):
+    # the chat: a new command while the pilot walks stops that run and starts the new one; without replace it is refused
+    an = ScriptedAnalyzer([look("forward")] * 5, delay=5.0)
+    c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=an))
+    assert c.post("/api/pilot", json={"goal": "the door", "engine": "gemini"}).json()["running"]
+    time.sleep(0.3)
+    assert c.post("/api/pilot", json={"goal": "the window", "engine": "gemini"}).status_code == 409
+    st = c.post("/api/pilot", json={"goal": "the window", "engine": "gemini", "replace": True}).json()
+    assert st["running"] and st["goal"] == "the window"
+    assert c.post("/api/stop").status_code == 200
+    wait_done(c, timeout=2)
+
+
+def test_chat_tells_questions_from_commands_without_the_model(sim):
+    c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=ScriptedAnalyzer([])))
+    q = c.post("/api/chat", json={"text": "how many people have you seen?"}).json()
+    assert q["kind"] == "question" and q["answer"]
+    assert c.post("/api/chat", json={"text": "find the human"}).json()["kind"] == "command"
+    assert c.post("/api/chat", json={"text": "can you go to the kitchen?"}).json()["kind"] == "command"
+    assert c.post("/api/chat", json={"text": "  "}).status_code == 400
+    assert not sim.state()["moving"]
+
+
+def test_chat_context_lists_what_the_robot_knows(sim, monkeypatch):
+    from r1ai import vision
+
+    seen = {}
+    monkeypatch.setattr(vision.SceneAnalyzer, "chat", lambda self, text, ctx: seen.update(ctx=ctx) or {"kind": "question", "answer": "Two."})
+    an = vision.SceneAnalyzer(SimCamera(sim, 160, 100))
+    c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=an))
+    c.post("/api/memory/landmark", json={"label": "person", "bearing_deg": 0, "distance_m": 2.0, "source": "detector"})
+    r = c.post("/api/chat", json={"text": "how many people have you seen?"}).json()
+    assert r == {"kind": "question", "answer": "Two."}
+    assert "person: seen 1 times" in seen["ctx"] and "Position:" in seen["ctx"]

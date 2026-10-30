@@ -38,6 +38,9 @@ KEYFRAME_IDLE_S = 5.0
 PATH_STEP_M = 0.05
 PATH_STEP_RAD = math.radians(5)
 MERGE_M = 1.0
+MERGE_PERSON_M = 2.5
+MAX_LANDMARKS = 400
+LIVE_TRACK_S = 10.0  # a keyed landmark updated this recently belongs to a live track (the viewer updates every ~4 s)
 MAX_PATH = 5000
 
 
@@ -189,8 +192,11 @@ class Memory:
         return self.snapshot()
 
     # -- landmarks -----------------------------------------------------------------
-    def add_landmark(self, label: str, bearing_deg: float, distance_m: float, source: str = "", note: str = "") -> Dict[str, Any]:
-        """Place `label` at bearing (left positive) and distance from the current pose."""
+    def add_landmark(self, label: str, bearing_deg: float, distance_m: float, source: str = "", note: str = "",
+                     key: str = "") -> Dict[str, Any]:
+        """Place `label` at bearing (left positive) and distance from the current pose. `key` names one tracked thing
+        (the viewer's object tracks): a sighting with the same key updates that landmark wherever it is now (a person
+        walks), so one thing seen many times stays one landmark. Without a key, the same label within MERGE_M merges."""
         if not (math.isfinite(bearing_deg) and math.isfinite(distance_m)) or not (0 < distance_m <= 30):
             raise ValueError("bearing must be finite and distance 0-30 m")
         label = label.strip()[:60]
@@ -199,19 +205,37 @@ class Memory:
         with self._lock:
             a = self.yaw + math.radians(bearing_deg)
             lx, ly = self.x + distance_m * math.cos(a), self.y + distance_m * math.sin(a)
-            for lm in self.landmarks:
-                if lm["label"].lower() == label.lower() and math.hypot(lm["x"] - lx, lm["y"] - ly) <= MERGE_M:
+            key, now = key.strip()[:80], time.time()
+            hit = next((lm for lm in self.landmarks if key and lm.get("key") == key and lm["label"].lower() == label.lower()), None)
+
+            def free(lm: Dict[str, Any]) -> bool:  # a new track may take over a landmark no other track is updating now
+                return not (key and lm.get("key") and lm["key"] != key and now - lm.get("t", 0) < LIVE_TRACK_S)
+
+            # someone found again after a turn has usually walked on: people merge from further away
+            merge_m = MERGE_PERSON_M if label.lower() == "person" else MERGE_M
+            for lm in ([hit] if hit else self.landmarks):
+                if hit or (lm["label"].lower() == label.lower() and math.hypot(lm["x"] - lx, lm["y"] - ly) <= merge_m and free(lm)):
+                    if key:
+                        lm["key"] = key
+                    lm["t"] = now
                     n = lm["seen"]
-                    lm["x"] = round((lm["x"] * n + lx) / (n + 1), 3)
-                    lm["y"] = round((lm["y"] * n + ly) / (n + 1), 3)
+                    w = 0.5 if hit else 1.0 / (n + 1)  # a tracked thing follows its latest sighting; a fixed one averages
+                    lm["x"] = round(lm["x"] + (lx - lm["x"]) * w, 3)
+                    lm["y"] = round(lm["y"] + (ly - lm["y"]) * w, 3)
                     lm["seen"] = n + 1
                     lm["last_seen"] = time.strftime("%H:%M:%S")
                     out = dict(lm)
                     break
             else:
-                out = {"id": len(self.landmarks) + 1, "label": label, "x": round(lx, 3), "y": round(ly, 3), "seen": 1,
-                       "source": source, "note": note[:200], "last_seen": time.strftime("%H:%M:%S"), "frame": self.frames or None}
+                out = {"id": (self.landmarks[-1]["id"] + 1) if self.landmarks else 1, "label": label, "x": round(lx, 3),
+                       "y": round(ly, 3), "seen": 1, "source": source, "note": note[:200], "last_seen": time.strftime("%H:%M:%S"),
+                       "frame": self.frames or None}
+                if key:
+                    out["key"] = key
+                out["t"] = now
                 self.landmarks.append(out)
+                if len(self.landmarks) > MAX_LANDMARKS:  # the viewer adds what it detects: keep the newest
+                    self.landmarks = self.landmarks[-MAX_LANDMARKS:]
             landmarks = list(self.landmarks)
             session = self.session
         if session is not None:

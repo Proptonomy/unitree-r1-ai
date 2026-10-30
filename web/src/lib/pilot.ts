@@ -56,7 +56,7 @@ export async function startPilot(body: Json): Promise<string | null> {
   if (pilotStore.get().starting) return "The pilot is already starting.";
   pilotStore.set({ starting: true });
   try {
-    const d = await post("/api/pilot", body);
+    const d = await post("/api/pilot", body, body.replace ? 8000 : 3000);  // replacing waits for the running run to stop
     if (d && d.running) { pilotPoll(); return null; }
     return d?.detail ? String(d.detail) : errorStore.get().text || "Could not start the pilot.";
   } finally { pilotStore.set({ starting: false }); }

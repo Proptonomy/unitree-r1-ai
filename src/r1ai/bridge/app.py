@@ -18,6 +18,7 @@ import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
+import numpy as np
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response, StreamingResponse
@@ -138,6 +139,8 @@ class LandmarkReq(BaseModel):
     distance_m: float
     source: str = ""
     note: str = ""
+    key: str = ""  # one tracked thing (the viewer's object tracks): its sightings update one landmark
+    snap: bool = False  # measure the distance along the bearing in the live depth map, when it has points there
 
 
 class PilotReq(BaseModel):
@@ -153,6 +156,7 @@ class PilotReq(BaseModel):
     avoid_obstacles: Optional[bool] = None  # camera polar obstacle scan + tangent-gap avoidance
     then_find: str = ""  # optional second target to turn and face after reaching `goal`
     take_photo: bool = False  # capture a photo once the final goal is reached/faced
+    replace: bool = False  # a running run is stopped first and this one takes its place (a new command in the chat)
 
 
 class LocateTargetReq(BaseModel):
@@ -168,6 +172,10 @@ class LocateTargetReq(BaseModel):
 
 class SequenceReq(BaseModel):
     steps: List[Dict[str, Any]]
+
+
+class ChatReq(BaseModel):
+    text: str
 
 
 class DescribeReq(BaseModel):
@@ -1048,6 +1056,11 @@ done
             raise HTTPException(404, "no camera, so no pilot")
         if sequences.status()["running"]:
             raise HTTPException(409, "a sequence is running; stop it first")
+        if pilot.status()["running"] and body.replace:
+            stop()  # the same stop as the STOP button: queued walks drop, the robot halts, then the new run starts
+            deadline = time.time() + 3.0
+            while pilot.status()["running"] and time.time() < deadline:
+                time.sleep(0.05)
         if pilot.status()["running"]:
             raise HTTPException(409, "the pilot is already running; stop it first")
         _finite(max_forward_m=body.max_forward_m)
@@ -1295,10 +1308,40 @@ done
             raise HTTPException(404, "no camera, so nothing to record")
         return memory.set_recording(body.on)
 
+    fused_cache: Dict[str, Any] = {"key": None, "pts": None}
+
+    def depth_along(bearing_deg: float, half_deg: float = 3.0) -> Optional[float]:
+        """Distance to the nearest mapped surface (0.1-1.6 m up) along a bearing from the robot, from the live depth
+        worker's fused map; None when the map has too few points there. Better than a box's floor contact for a
+        monitor on a desk, which the floor estimate puts 10 m away."""
+        from ..recon.geometry import unpack_points
+
+        if memory.session is None:
+            return None
+        f = Path(memory.session) / "live" / "fused.bin"
+        try:
+            k = (str(f), f.stat().st_mtime_ns)
+            if fused_cache["key"] != k:
+                pts, _ = unpack_points(f.read_bytes())
+                fused_cache.update(key=k, pts=pts[(pts[:, 2] >= 0.1) & (pts[:, 2] <= 1.6), :2] if len(pts) else pts[:, :2])
+        except (OSError, ValueError):
+            return None
+        pts = fused_cache["pts"]
+        snap = memory.snapshot(path_points=1)
+        p = snap["pose"]
+        d = pts - np.array([p["x"], p["y"]])
+        r = np.hypot(d[:, 0], d[:, 1])
+        b = (np.degrees(np.arctan2(d[:, 1], d[:, 0])) - p["yaw_deg"] - bearing_deg + 180.0) % 360.0 - 180.0
+        hit = r[(np.abs(b) <= half_deg) & (r >= 0.3) & (r <= 8.0)]
+        return float(np.percentile(hit, 15)) if len(hit) >= 5 else None
+
     @app.post("/api/memory/landmark", dependencies=[Depends(auth)])
     def memory_landmark(body: LandmarkReq) -> Dict[str, object]:
+        dist = body.distance_m
+        if body.snap and math.isfinite(body.bearing_deg):
+            dist = round(depth_along(body.bearing_deg) or dist, 2)
         try:
-            return memory.add_landmark(body.label, body.bearing_deg, body.distance_m, body.source, body.note)
+            return memory.add_landmark(body.label, body.bearing_deg, dist, body.source, body.note, body.key)
         except ValueError as e:
             raise HTTPException(400, str(e))
 
@@ -1401,6 +1444,57 @@ done
         if mode not in ("manual", "auto"):
             raise HTTPException(400, "mode must be manual or auto")
         return analyzer.analyze(mode)
+
+    def chat_context() -> str:
+        """What the robot knows, in words, for the chat: where it is, what it has put on its map, its run, its last looks."""
+        snap = memory.snapshot(path_points=100000)
+        p, path = snap["pose"], snap["path"]
+        walked = sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(path, path[1:])) if path else 0.0
+        lines = ["Time now: %s." % time.strftime("%H:%M:%S"),
+                 "Position: x %.1f m, y %.1f m, facing %.0f deg; walked about %.0f m since the memory was reset." % (p["x"], p["y"], p["yaw_deg"], walked)]
+        lms = snap.get("landmarks") or []
+        if lms:
+            counts: Dict[str, int] = {}
+            for lm in lms:
+                counts[lm["label"]] = counts.get(lm["label"], 0) + 1
+            lines.append("Distinct things on the memory map (the object detector adds what it tracks; one tracked person can "
+                         "come back as a second entry after it was lost from view): "
+                         + ", ".join("%s %d" % kv for kv in sorted(counts.items(), key=lambda kv: -kv[1])) + ".")
+            lines.append("Newest entries (label, sightings, position, last seen):")
+            lines += ["- %s: seen %s times, at x %.1f, y %.1f, last %s" % (lm["label"], lm.get("seen", 1), lm["x"], lm["y"], lm.get("last_seen", "?"))
+                      for lm in lms[-40:]]
+        else:
+            lines.append("Nothing is on the memory map yet.")
+        st = pilot.status()
+        if st.get("goal"):
+            lines.append("AI pilot: %s %r, step %s%s." % ("running" if st.get("running") else "finished", st["goal"], st.get("step"),
+                                                         "" if st.get("running") else ", result: %s" % st.get("result")))
+            for e in (st.get("log") or [])[-6:]:
+                if e.get("summary"):
+                    lines.append("- step %s at %s: %s" % (e.get("step"), e.get("at"), e["summary"]))
+        last = (analyzer.latest() if analyzer is not None else {}).get("result") or {}
+        a = last.get("analysis") or {}
+        if a.get("summary"):
+            lines.append("Last AI view at %s: %s (people visible: %s)." % (last.get("at"), a["summary"], a.get("people_count")))
+        return "\n".join(lines)
+
+    @app.post("/api/chat", dependencies=[Depends(auth)])
+    def chat(req: ChatReq) -> Dict[str, object]:
+        """One chat message: is it a command (the viewer starts or replaces the pilot's run) or a question (answered
+        here from the robot's memory and the current frame; the run carries on)? Never moves the robot itself."""
+        from ..vision import SceneAnalyzer, guess_chat_kind
+
+        text = req.text.strip()[:300]
+        if not text:
+            raise HTTPException(400, "empty message")
+        if not isinstance(analyzer, SceneAnalyzer):
+            kind = guess_chat_kind(text)
+            return {"kind": kind, "answer": "I can't answer questions without the vision model." if kind == "question" else ""}
+        try:
+            return analyzer.chat(text, chat_context())
+        except Exception as e:  # no model, no frame: still tell commands from questions
+            kind = guess_chat_kind(text)
+            return {"kind": kind, "answer": "I couldn't answer that (%s)." % str(e)[:160] if kind == "question" else "", "error": str(e)[:240]}
 
     @app.post("/api/describe", dependencies=[Depends(auth)])
     def describe(req: DescribeReq) -> Dict[str, object]:

@@ -66,9 +66,37 @@ class GoalStep(BaseModel):
     reason: str = Field(description="Why this action, in one sentence.")
 
 
+class ChatTurn(BaseModel):
+    kind: str = Field(description="'command' if the person wants the robot to go somewhere, find, follow, explore, stop or do something; 'question' if they only ask something.")
+    answer: str = Field(description="For a question: the answer, one to three short sentences. Empty for a command.")
+
+
 class ObjectDescription(BaseModel):
     name: str = Field(description="What it is, in a few words.")
     description: str = Field(description="One or two sentences: what it looks like and anything useful about it (text on it, its state, what it is for).")
+
+
+# The chat: one message from the person driving, while the robot may be walking. A command replaces the pilot's run;
+# a question is answered from what the robot knows (its memory, its runs, the current frame) and the run carries on.
+CHAT_SYSTEM = """You are the voice of a small humanoid robot (Unitree R1, about 1.2 m tall) in a chat with the person driving it.
+Decide whether their message is a command (go, walk, find, look for, follow, explore, come back, stop, turn: anything the
+robot should do, also when asked politely like "can you go to the kitchen?") or a question (how many, what, where, did you,
+have you, why: they want to know something). Answer questions briefly and honestly. What you have seen while walking
+("how many people have you seen", "where was the chair") comes from the memory map in the facts, not from the image:
+the image is only what the head camera sees right now. Say when the facts don't cover it, and never invent sightings,
+counts or places. Give positions as the map's x, y in metres."""
+CHAT_PROMPT = """What the robot knows:
+{context}
+
+The person writes: {text}"""
+_QUESTION = re.compile(r"^(how|what|where|when|which|who|whom|why|did|do|does|have|has|had|is|are|was|were|am)\b", re.I)
+_COMMAND = re.compile(r"\b(go|walk|find|look for|search|follow|explore|come|return|stop|turn|move|drive|head|take)\b", re.I)
+
+
+def guess_chat_kind(text: str) -> str:
+    """Without the model: a message that opens like a question and asks for no action is a question."""
+    t = text.strip()
+    return "question" if _QUESTION.match(t) and not _COMMAND.search(t) else "command"
 
 
 # Describe gets its own system prompt: the scene prompt asks for distances, and a crop from a fisheye can't give one
@@ -256,6 +284,15 @@ class SceneAnalyzer:
             parsed, meta = self._generate(MODELS["auto"], 512, prompt, GoalStep, minimal_thinking="lite" in MODELS["auto"])
             meta["fallback"] = "retried on %s after %s" % (MODELS["auto"], type(e).__name__)
         return dict(meta, analysis=parsed.model_dump(), mode="pilot")
+
+    def chat(self, text: str, context: str) -> Dict[str, Any]:
+        """A chat message: command or question, and the answer to a question, with the fast model and the current frame."""
+        model = MODELS["auto"]
+        parsed, meta = self._generate(model, 512, CHAT_PROMPT.format(context=context, text=text), ChatTurn,
+                                      minimal_thinking="lite" in model, system=CHAT_SYSTEM, max_output_tokens=600)
+        out = parsed.model_dump()
+        kind = out["kind"] if out["kind"] in ("command", "question") else guess_chat_kind(text)
+        return dict(meta, kind=kind, answer=out["answer"].strip() if kind == "question" else "")
 
     def describe(self, jpeg: bytes, label: str = "") -> Dict[str, Any]:
         """Name and describe one clicked object (a crop of the frame), with the fast model. One at a time."""

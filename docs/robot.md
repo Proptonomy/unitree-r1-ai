@@ -159,6 +159,20 @@ Although `GET_ARM_SDK_STATUS` over WebRTC returns `3203`, the R1 AIR **does** ha
 ### Audio & speaker playback on the robot
 - `audio_player_service.py` plays `.wav` files from `/unitree/data/audio_hub/audiolib/audiofiles/<uuid>.wav` via `rt/api/voice/request` (`VOICE_SERVICE_API_ID_PLAY_WAV_FILE = 1009`, `STOP_PLAYING = 1004`), and `megaphone.py` (`api_id` `4001` enter, `4002` exit, `4003` upload base64 WAV chunks) streams audio directly through `pyaudio` to the default ALSA output device.
 
+### On-robot building blocks for autonomy (measured 2026-10-30 over SSH, robot hanging in damping)
+- **Odometry exists on the robot**: `state_estimator_service` publishes `rt/odommodestate` (≈90 Hz) and `rt/lf/odommodestate`
+  (≈17 Hz), type `unitree_go.msg.dds_.SportModeState_`: `position` xyz (z 0.737 m while hanging), `velocity`, `yaw_speed`,
+  `imu_state.rpy`. At rest it drifted 0.2 mm and 0.001° in 45 s; accuracy while walking is untested. `rt/sportmodestate` was silent in
+  damping. Our WebRTC bridge doesn't read either one yet. The library's `ROBOTODOM` is the Go2 lidar pose, not this.
+- **Camera frames on the robot**: `rt/api/videohub/request` api 1001 → 1280×720 JPEG in `Response_.binary`, 20–30 ms.
+  The physical camera is a USB "Abham" cam (`/dev/video0`, MJPG up to 1024×1280 at 15 fps, held by `videohub`).
+- **No depth hardware on the AIR**: `/dev/video-left|right|dep|img` are v4l2loopback devices for the PRO/EDU stereo head
+  (`r1_stereo_patch_pc1` expects a USB-network camera at 192.168.128.11 on `usb0`, which doesn't exist here).
+- **NPU idle**: RK3588 NPU (3 cores, about 6 TOPS) at 0% load; `librknnrt` 2.3.2 and the RKNPU 0.8.2 driver are installed. There is no
+  `rknnlite` Python package yet. The CPU already runs at load ≈8 on 8 cores (`state_estimator` 120%, `r1_controller` 75%), so on-robot vision
+  should run on the NPU, not the CPU. 5.7 GB of RAM and 32 GB of disk are free, and the robot has internet over Wi-Fi.
+- A DDS participant from off the robot with the wrong certificates keeps trying to join (`Remote secure participant ... not allowed`).
+
 ### Fans and cooling (tested 2026-10-30, robot at `10.68.10.69`)
 Goal was to quiet the fan while the robot hangs idle. Result: **the audible fan is not controllable from software.**
 It keeps the same noise in damping mode (so it is not motor whine), and none of the three software fan controls changes it.

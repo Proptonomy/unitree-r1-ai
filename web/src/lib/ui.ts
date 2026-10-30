@@ -19,6 +19,7 @@ export interface Ui {
   view: "pov" | "third";
   w3dColor: "distance" | "height" | "photo";
   w3dCam: "chase" | "top";
+  w3dSize: number;  // 3rd-person point diameter, cm
 }
 let saved: Partial<Ui> = {};
 try { saved = JSON.parse(localStorage.getItem(UI_KEY) || "null") || {}; } catch { /* private window */ }
@@ -36,6 +37,7 @@ export const uiStore = createStore<Ui & { bigMap: boolean }>({
   view: saved.view === "third" ? "third" : "pov",
   w3dColor: saved.w3dColor === "height" || saved.w3dColor === "photo" ? saved.w3dColor : "distance",
   w3dCam: saved.w3dCam === "top" ? "top" : "chase",
+  w3dSize: typeof saved.w3dSize === "number" && saved.w3dSize >= 1 && saved.w3dSize <= 8 ? saved.w3dSize : 3,
   bigMap: false,
 });
 uiStore.subscribe(() => {
@@ -44,6 +46,8 @@ uiStore.subscribe(() => {
 });
 
 export function setClean(clean: boolean) { uiStore.set({ clean }); }
+// vision-overlay.js (plain JS, outside React) asks for the HUD back when Walk to needs the AI card
+addEventListener("r1:showhud", () => setClean(false));
 export function setDrawer(open: boolean) { uiStore.set(open ? { drawer: true, clean: false } : { drawer: false }); }
 export function setFolded(name: string, folded: boolean) { uiStore.set((s) => ({ folded: { ...s.folded, [name]: folded } })); }
 export function setCardSize(id: string, size: CardSize | null) {
@@ -58,4 +62,4 @@ export function setBodyMode(bodyMode: "3d" | "stick") { uiStore.set({ bodyMode }
 export function setRootedUi(rooted: boolean) { uiStore.set({ rooted }); }
 export function setRings(rings: boolean) { uiStore.set({ rings }); }
 export function setView(view: "pov" | "third") { uiStore.set({ view }); }
-export function setW3d(p: { w3dColor?: Ui["w3dColor"]; w3dCam?: Ui["w3dCam"] }) { uiStore.set(p); }
+export function setW3d(p: { w3dColor?: Ui["w3dColor"]; w3dCam?: Ui["w3dCam"]; w3dSize?: number }) { uiStore.set(p); }

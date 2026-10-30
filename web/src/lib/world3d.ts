@@ -275,6 +275,7 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
     resetView() { offset.copy(camMode === "top" ? TOP : HOME); },
     setColor(m: ColorMode) { ptMat.uniforms.uMode.value = m === "photo" ? 0 : m === "distance" ? 1 : 2; },
     setCam(m: CamMode) { camMode = m; offset.copy(m === "top" ? TOP : HOME); },
+    setSize(cm: number) { ptMat.uniforms.uSize.value = cm / 100; },  // point diameter in centimetres (default 3)
     dispose() {
       cancelAnimationFrame(raf); clearInterval(cloudTimer); unsub(); ro.disconnect(); controls.dispose();
       clearCloud(); ptMat.dispose();

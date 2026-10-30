@@ -7,16 +7,21 @@
 #                                            e.g. start 172.20.10.4 --pilot-max-step 1.5
 #   scripts/robot.sh walk-check              guided first walk, turn, STOP and video-delay check (bridge running)
 #   scripts/robot.sh sim [bridge options]    the simulator instead of the robot, in the background + the viewer
-#   scripts/robot.sh sim-stop                stop the simulator (never touches a real-robot bridge)
+#   scripts/robot.sh sim-stop                stop the simulator and its viewer (never touches a real-robot bridge)
+#   scripts/robot.sh viewer                  (re)start just the viewer against the bridge on :8765
 #
 # Robot IP: argument, else $UNITREE_ROBOT_IP, else the last one that worked (172.20.10.4 on the hotspot).
+# The viewer is the Vite app in web/ (npm run dev, hot reload) on :5190, proxying the bridge's API, so a UI
+# change never needs a bridge restart. Its log: ~/.r1ai/viewer.log.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SERVICE="unitree-r1-aes-key"
 SERIAL="E39N1000Q5UB1F0D"
 IP="${2:-${UNITREE_ROBOT_IP:-172.20.10.4}}"
-PORT=8765
+PORT="${R1AI_PORT:-8765}"  # the bridge's port (R1AI_PORT=8766 for a second simulator)
+VIEWER_PORT=5190
+VIEWER="http://127.0.0.1:$VIEWER_PORT/"
 
 key() { security find-generic-password -a "$SERIAL" -s "$SERVICE" -w 2>/dev/null || true; }
 
@@ -45,6 +50,17 @@ try: print(json.load(sys.stdin)['robot']['backend'])
 except Exception: print('other')" 2>/dev/null || echo other
 }
 
+# the Vite viewer in the background, proxying the bridge on $PORT (once: a running one is kept)
+viewer() {
+  lsof -nP -iTCP:$VIEWER_PORT -sTCP:LISTEN >/dev/null 2>&1 && return 0
+  command -v npm >/dev/null || { echo "no npm: install Node to run the viewer (brew install node)"; return 1; }
+  mkdir -p "$HOME/.r1ai"
+  [ -d "$ROOT/web/node_modules" ] || (cd "$ROOT/web" && npm install --no-audit --no-fund >"$HOME/.r1ai/viewer.log" 2>&1)
+  (cd "$ROOT/web" && R1AI_BRIDGE_URL="http://127.0.0.1:$PORT" nohup npm run dev >"$HOME/.r1ai/viewer.log" 2>&1 &)
+  for _ in $(seq 1 40); do lsof -nP -iTCP:$VIEWER_PORT -sTCP:LISTEN >/dev/null 2>&1 && return 0; sleep 0.25; done
+  echo "the viewer didn't start; see ~/.r1ai/viewer.log"; return 1
+}
+
 case "${1:-}" in
   save-key)
     k="${2:-}"
@@ -64,13 +80,14 @@ case "${1:-}" in
     reachable || { echo "robot not reachable at $IP (pass the IP: scripts/robot.sh start <ip>)"; exit 1; }
     openrouter_key
     [ -n "${OPENROUTER_API_KEY:-}" ] || echo "note: no OpenRouter key, so the AI pilot uses Gemini (slower)"
-    (sleep 6 && open "http://127.0.0.1:$PORT/") &
+    viewer && echo "viewer: $VIEWER"
+    (sleep 6 && open "$VIEWER") &
     cd "$ROOT"
     UNITREE_AES_128_KEY="$k" exec .venv/bin/r1ai bridge --backend webrtc --robot-ip "$IP" --port "$PORT" "${@:3}"
     ;;
   sim)
     case "$(on_port)" in
-      sim) echo "the simulator already runs: http://127.0.0.1:$PORT/"; open "http://127.0.0.1:$PORT/"; exit 0 ;;
+      sim) viewer; echo "the simulator already runs: $VIEWER"; open "$VIEWER"; exit 0 ;;
       "") ;;
       *) echo "port $PORT is taken by something else (the real robot's bridge?); stop that first"; exit 1 ;;
     esac
@@ -82,18 +99,24 @@ case "${1:-}" in
       > "$HOME/.r1ai/sim.log" 2>&1 &
     for _ in $(seq 1 40); do [ "$(on_port)" = sim ] && break; sleep 0.5; done
     if [ "$(on_port)" = sim ]; then
-      echo "simulator running: http://127.0.0.1:$PORT/  (log: ~/.r1ai/sim.log; stop: scripts/robot.sh sim-stop)"
-      open "http://127.0.0.1:$PORT/"
+      viewer || exit 1
+      echo "simulator running: $VIEWER  (logs: ~/.r1ai/sim.log, ~/.r1ai/viewer.log; stop: scripts/robot.sh sim-stop)"
+      open "$VIEWER"
     else
       echo "the simulator didn't start; see ~/.r1ai/sim.log"; exit 1
     fi
     ;;
   sim-stop)
     case "$(on_port)" in
-      sim) kill $(lsof -nP -tiTCP:$PORT -sTCP:LISTEN) && echo "simulator stopped" ;;
+      sim) kill $(lsof -nP -tiTCP:$PORT -sTCP:LISTEN) && echo "simulator stopped"
+           pids="$(lsof -nP -tiTCP:$VIEWER_PORT -sTCP:LISTEN || true)"; [ -z "$pids" ] || { kill $pids; echo "viewer stopped"; } ;;
       "") echo "no simulator running" ;;
       *) echo "port $PORT is not the simulator (the real robot's bridge?); not touching it"; exit 1 ;;
     esac
+    ;;
+  viewer)
+    pids="$(lsof -nP -tiTCP:$VIEWER_PORT -sTCP:LISTEN || true)"; [ -z "$pids" ] || kill $pids
+    sleep 0.5; viewer && echo "viewer: $VIEWER (bridge :$PORT)" && open "$VIEWER"
     ;;
   walk-check)
     cd "$ROOT"

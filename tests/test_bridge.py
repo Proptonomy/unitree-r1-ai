@@ -28,7 +28,7 @@ def test_state_and_frame(sim):
     assert set(s["keypoints"]) >= {"left_hand", "right_hand", "head"}
     r = c.get("/api/frame.jpg")
     assert r.status_code == 200 and r.headers["content-type"] == "image/jpeg" and r.content[:2] == b"\xff\xd8"
-    assert c.get("/").status_code == 200
+    assert c.get("/api/state").status_code == 200
 
 
 def test_walk_is_clamped_and_moves(sim):
@@ -326,11 +326,22 @@ def test_describe_never_passes_on_a_distance():
     assert drop_distances("The person is a few metres away.") == ""
 
 
-def test_serves_the_viewer(sim):
-    """/ is the viewer (web/, built into static/app and committed): the page and every file it loads."""
+def test_serves_the_viewer(sim, tmp_path, monkeypatch):
+    """/ is the viewer's build (web/dist, from npm run build) when there is one: the page and every file it loads.
+    Without a build, / says how to start the Vite viewer."""
     import re
+    import subprocess
+    from pathlib import Path
 
     c = client(sim)
+    monkeypatch.setenv("R1AI_VIEWER_DIR", str(tmp_path / "none"))
+    r = c.get("/")
+    assert r.status_code == 404 and "npm run dev" in r.text and "5190" in r.text
+    web, dist = Path(__file__).resolve().parents[1] / "web", tmp_path / "dist"
+    if not (web / "node_modules").exists():
+        pytest.skip("the viewer's build tools aren't installed (npm install in web/)")
+    subprocess.run(["npx", "vite", "build", "--outDir", str(dist), "--emptyOutDir"], cwd=web, check=True, capture_output=True)
+    monkeypatch.setenv("R1AI_VIEWER_DIR", str(dist))
     r = c.get("/")
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/html")
     refs = re.findall(r'(?:src|href)="(/assets/[^"]+)"', r.text)

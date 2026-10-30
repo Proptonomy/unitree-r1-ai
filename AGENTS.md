@@ -23,8 +23,9 @@
   - gestures are sent outside cmd_lock (some are acknowledged only when finished), so a STOP never waits behind one;
   - the arm controller's self-collision filter (kinematics.clearance) runs on every step; don't bypass it;
   - streaming IK stays on its current branch (solve_arm with q_init never jumps configuration).
-- The viewer is a React app in `web/`, built into `src/r1ai/bridge/static/app/` (committed; the bridge serves it at `/`
-  and its bundle at `/assets/`). After changing `web/src`, run `npm run build` in `web/` and commit the bundle with it.
+- The viewer is a plain Vite + React app in `web/`: `npm run dev` (or `scripts/robot.sh viewer`) serves it on :5190
+  with hot reload and proxies the bridge (`R1AI_BRIDGE_URL`, default :8765), so UI changes never restart the bridge.
+  No build output is committed; `npm run build` writes `web/dist` (gitignored), which the bridge serves at `/` if present.
   Its element ids (`#cam`, `#videoOverlay`, `#popupLayer`, `#overlayTools`, `#pilotGoal`/`#pilotGo`, `#stop`, `#pad`, ...),
   `body.clean` and `window.r1` are a contract with `static/vision-overlay.js`/`vision-me.js`, which it loads:
   keep them, and keep those elements always mounted (Follow's stop conditions listen on them).

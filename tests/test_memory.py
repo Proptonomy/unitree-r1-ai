@@ -78,3 +78,17 @@ def test_battery_in_state_and_low_battery_stops_the_pilot(c, monkeypatch):
     client2.post("/api/pilot", json={"goal": "the door", "engine": "gemini"})
     st = wait_done(client2, timeout=10)
     assert "not ready" in st["result"] and not sim.state()["moving"]
+
+
+def test_two_recorders_in_the_same_second_get_their_own_sessions(tmp_path, monkeypatch):
+    from r1ai.memory import Memory
+
+    monkeypatch.setenv("R1AI_SESSIONS_DIR", str(tmp_path))
+    monkeypatch.setattr(time, "strftime", lambda fmt, *a: "20261030-210501" if fmt == "%Y%m%d-%H%M%S" else "00:00:00")
+    sim = SimRobot()
+    try:
+        a, b = Memory(sim, None), Memory(sim, None)
+        sa, sb = a.set_recording(True)["session"], b.set_recording(True)["session"]
+        assert sa.endswith("20261030-210501") and sb.endswith("20261030-210501-2")
+    finally:
+        sim.close()

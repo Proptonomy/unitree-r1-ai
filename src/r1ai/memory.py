@@ -168,8 +168,17 @@ class Memory:
         with self._lock:
             if on and not self.recording:
                 if self.session is None:
-                    self.session = self.root / time.strftime("%Y%m%d-%H%M%S")
-                    (self.session / "frames").mkdir(parents=True, exist_ok=True)
+                    # a folder of its own: two bridges that start recording in the same second must not share one
+                    stamp, n = time.strftime("%Y%m%d-%H%M%S"), 1
+                    self.root.mkdir(parents=True, exist_ok=True)
+                    while True:
+                        self.session = self.root / (stamp if n == 1 else "%s-%d" % (stamp, n))
+                        try:
+                            self.session.mkdir()
+                            break
+                        except FileExistsError:
+                            n += 1
+                    (self.session / "frames").mkdir()
                     # which camera took the frames (the 3D step picks the lens model from it)
                     (self.session / "session.json").write_text(json.dumps({"backend": getattr(self.backend, "name", None),
                                                                            "profile": getattr(self.backend, "profile_name", None)}))

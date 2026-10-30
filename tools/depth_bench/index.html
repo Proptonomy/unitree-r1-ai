@@ -90,6 +90,47 @@ h3.sub { font: 700 1.05rem/1.2 var(--display); margin: 10px 0 0; }
   .stage { grid-template-columns: minmax(0, 1fr) 4.2rem 6.5rem; }
   .stage .track { grid-column: 1 / -1; grid-row: 2; }
 }
+/* comparison grid and speed/accuracy chart; series colours from the validated reference palette (light / dark) */
+:root { --s-mac: #2a78d6; --s-robot: #eb6834; }
+@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) { --s-mac: #3987e5; --s-robot: #d95926; } }
+:root[data-theme="dark"] { --s-mac: #3987e5; --s-robot: #d95926; }
+.cmpgrid { display: grid; gap: 12px; }
+.cmprow { display: grid; grid-template-columns: minmax(150px, 1fr) minmax(0, 2fr) minmax(0, 2fr); gap: 12px; align-items: center;
+  padding-bottom: 12px; border-bottom: 1px solid var(--line); }
+.cmprow figure img { border-radius: 4px; }
+.cmplabel { display: grid; gap: 3px; font-size: 0.88rem; color: var(--muted); min-width: 0; }
+.cmplabel b { color: var(--ink); font-weight: 600; }
+.cmplabel .big { font: 700 1.4rem/1.1 var(--display); color: var(--ink); font-variant-numeric: tabular-nums; }
+.plat { display: inline-flex; align-items: center; gap: 6px; font: 500 0.78rem/1 var(--mono); color: var(--muted); white-space: nowrap; }
+.plat::before { content: ""; width: 9px; height: 9px; border-radius: 50%; background: var(--s-mac); }
+.plat.robot::before { background: var(--s-robot); }
+.sa-key { gap: 8px 12px; }
+.sa-key .sw { display: inline-block; width: 11px; height: 11px; border-radius: 50%; background: var(--s-mac); }
+.sa-key .sw.robot { background: var(--s-robot); }
+.sa-wrap { position: relative; overflow-x: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 6px; }
+#saChart { display: block; width: 100%; min-width: 560px; height: auto; }
+#saChart .g { stroke: var(--line); stroke-width: 1; }
+#saChart .ax { stroke: var(--muted); stroke-width: 1; }
+#saChart .tk { fill: var(--muted); font: 400 11px var(--mono); }
+#saChart .at { fill: var(--muted); font: 500 12px var(--body); }
+#saChart .live { stroke: var(--muted); stroke-width: 1; stroke-dasharray: 3 4; opacity: 0.7; }
+#saChart .front { fill: none; stroke: var(--ink); stroke-width: 1.5; stroke-dasharray: 6 5; opacity: 0.45; }
+#saChart .dot { stroke: var(--panel); stroke-width: 2; fill: var(--s-mac); }
+#saChart .dot.robot { fill: var(--s-robot); }
+#saChart .hit { fill: transparent; }
+#saChart .lab { fill: var(--ink); font: 500 12px var(--body); }
+#saChart .pt { cursor: default; outline: none; }
+#saChart .pt:focus .dot, #saChart .pt:hover .dot { stroke: var(--ink); }
+.sa-tip { position: absolute; z-index: 2; display: grid; gap: 2px; padding: 8px 10px; border-radius: 6px; font-size: 0.8rem; color: var(--muted);
+  background: var(--panel); border: 1px solid var(--line); box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); pointer-events: none; max-width: 300px; }
+.sa-tip b { color: var(--ink); }
+.pill { font: 600 0.68rem/1 var(--mono); padding: 2px 6px; border-radius: 999px; border: 1px solid var(--line); color: var(--muted); }
+td.vd { text-align: left; white-space: normal; min-width: 15rem; }
+#saTable td:nth-child(2) { text-align: left; }
+td.vd.good::before, td.vd.mid::before, td.vd.poor::before { font-weight: 700; margin-right: 6px; }
+td.vd.good::before { content: "✓"; color: var(--accent); } td.vd.mid::before { content: "–"; color: var(--warn); } td.vd.poor::before { content: "✕"; color: var(--bad); }
+tr.extra td { color: var(--muted); }
+@media (max-width: 640px) { .cmprow { grid-template-columns: 1fr 1fr; } .cmplabel { grid-column: 1 / -1; } }
 .ringwrap { position: relative; }
 .ringwrap img { display: block; }
 figure { align-content: start; }
@@ -123,13 +164,19 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
     <p class="lead">The robot hanging in the meeting room at Framdrift 3rd floor, 30 Oct. Njål's LiDAR scan of the floor is the ground truth. The camera was found in the scan at x 14.40, y 7.79 m, facing 219° and 1.29 m above the floor, from Mathias's hint and the robot's own depth (ICP residual 1.9 cm). Each model's depth of the same robot frame is compared with the LiDAR depth seen from that exact camera.</p>
     <label class="ringtoggle"><input type="checkbox" class="ringsBox" checked> 1 m / 2 m floor rings on every image (amber 1 m, white 2 m), drawn for the camera's height above the floor in each scene</label>
     <div class="grid" id="lidarTop"></div>
-    <div class="chips" id="lidarChips" role="group" aria-label="Model for the LiDAR comparison"></div>
-    <div class="grid" id="lidarModel"></div>
+    <h3 class="sub">The LiDAR next to every model</h3>
+    <p class="note">One row per model, all on the same robot frame. Left: the model's depth, scaled once to the LiDAR and coloured like the LiDAR depth above. Right: where it disagrees with the LiDAR, white 0 % to red 30 % or more, grey where the LiDAR has no depth. The number is the error on the floor and walls.</p>
+    <div class="cmpgrid" id="lidarAll"></div>
+
+    <h3 class="sub">Speed and accuracy</h3>
+    <p class="note">Each dot is one model on one machine: time per frame on a log scale, against its error on the room's floor and walls. Lower left is better. The dashed line links the models nothing beats on both.</p>
+    <div class="legend sa-key"><span class="sw robot"></span><span>Robot NPU (measured on the robot)</span><span class="sw mac"></span><span>Mac GPU (M1 Max, busy)</span></div>
+    <div class="sa-wrap"><svg id="saChart" viewBox="0 0 760 400" role="img" aria-label="Scatter chart of time per frame against depth error for each model; the table below lists the same numbers"></svg><div id="saTip" class="sa-tip" hidden></div></div>
     <div class="tablebox"><table>
-      <thead><tr><th>Model</th><th>Static room<br>(floor + walls)</th><th>Floor</th><th>Walls</th><th>Pixels within 25 %<br>(static)</th><th>Depth vs LiDAR<br>(scale)</th><th>All pixels</th></tr></thead>
-      <tbody id="lidarTable"></tbody>
+      <thead><tr><th>Model</th><th>Runs on</th><th>Time per frame</th><th>Views / s</th><th>Error, floor + walls</th><th>Floor</th><th>Walls</th><th>Within 25 %</th><th>Raw metres<br>vs LiDAR</th><th>Verdict</th></tr></thead>
+      <tbody id="saTable"></tbody>
     </table></div>
-    <p class="note">Errors are AbsRel after one scale per frame (shape). "Depth vs LiDAR" is how far the model's raw metres are off: 1.125 means 12.5 % too far, a fixed factor a one-time calibration removes. "Static room" counts only pixels whose LiDAR ray lands on the floor or on one of the map's walls (52 % of the image). The rest includes the glass wall the LiDAR saw through and chairs moved since the scan, which is why "all pixels" is several times worse for every model.</p>
+    <p class="note">Error is AbsRel after one scale per frame (shape), on pixels whose LiDAR ray lands on the floor or a wall of the map (52 % of the image). The rest of the image holds the glass wall the LiDAR saw through and chairs moved since the scan, where every model scores 11-14 %. "Raw metres" shows how far the model's own scale is off (1.125 = 12.5 % too far), a fixed factor a one-time calibration removes. Mac times are network only, on a busy M1 Max; robot times are the network on the NPU. One frame, one room: treat close scores as ties.</p>
   </section>
 
   <section aria-labelledby="h3d">
@@ -260,27 +307,76 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
   document.addEventListener("change", (e) => { if (e.target.classList && e.target.classList.contains("ringsBox")) syncRings(e.target.checked); });
 
   // ---------- LiDAR check
-  const lm = await (await fetch("viz/lidar/metrics.json")).json();
-  const pct = (s, k = "absrel_shape") => s ? (100 * s[k]).toFixed(1) + " %" : "–";
   $("lidarTop").innerHTML = [["fisheye.jpg", "Robot's live view (fisheye), as the viewer shows it", "fisheye_hanging"],
     ["rgb.jpg", "Robot camera, rectified (lights on, 23:05)", "rect_hanging"], ["lidar.png", "LiDAR depth from the found camera pose", "rect_hanging"],
     ["regions.png", "Scored regions: floor blue, walls green, other grey", "rect_hanging"]]
     .map(([f, t, k]) => `<figure>${ringed(`<img src="viz/lidar/${f}" alt="${t}">`, k)}<figcaption><b>${t}</b></figcaption></figure>`).join("");
-  const shown = ["npu_fp16", "moge2_vits_fov", "depthpro", "da2_metric_raw"];
-  function lidarModel(k) {
-    const m = lm.models[k];
-    $("lidarModel").innerHTML = `<figure>${ringed(`<img src="viz/lidar/${k}.png" alt="Depth from ${m.label}">`, "rect_hanging")}<figcaption><b>${m.label}</b><span>depth, scaled to the LiDAR</span></figcaption></figure>
-      <figure>${ringed(`<img src="viz/lidar/${k}_err.png" alt="Error map of ${m.label}">`, "rect_hanging")}<figcaption><b>Error against the LiDAR</b><span>white 0 %, red 30 % or more</span></figcaption></figure>`;
-    document.querySelectorAll("#lidarChips .chip").forEach((b) => b.setAttribute("aria-pressed", b.dataset.k === k));
-  }
-  $("lidarChips").innerHTML = shown.map((k) => `<button class="chip" type="button" data-k="${k}" aria-pressed="false">${lm.models[k].label}</button>`).join("");
-  $("lidarChips").addEventListener("click", (e) => { const b = e.target.closest(".chip"); if (b) lidarModel(b.dataset.k); });
-  lidarModel("npu_fp16");
-  $("lidarTable").innerHTML = Object.entries(lm.models).map(([k, m]) => {
-    const st = m["static (floor + walls)"];
-    return `<tr><td>${m.label}</td><td class="${cls(st && st.absrel_shape, 0.045, 0.07)}">${pct(st)}</td><td>${pct(m.floor)}</td><td>${pct(m.walls)}</td>
-      <td>${pct(st, "delta1_shape")}</td><td>${st ? st.scale_ratio.toFixed(3) : "–"}</td><td>${pct(m.all)}</td></tr>`;
-  }).join("");
+  const sa = await (await fetch("viz/speed_accuracy.json")).json();
+  const ms = (v) => v >= 1000 ? (v / 1000).toFixed(1) + " s" : Math.round(v) + " ms";
+  const where = (r) => r.platform === "robot" ? "Robot NPU" : "Mac GPU";
+  // the comparison grid: model depth + error map per row, best first
+  const byAcc = [...sa.rows].sort((a, b) => a.absrel - b.absrel);
+  $("lidarAll").innerHTML = byAcc.map((r) => `<div class="cmprow">
+      <div class="cmplabel"><b>${r.label}</b><span class="plat ${r.platform}">${where(r)}</span><span class="big">${(100 * r.absrel).toFixed(1)} %</span><span>floor ${(100 * r.floor).toFixed(1)} % · walls ${(100 * r.walls).toFixed(1)} %</span></div>
+      <figure>${ringed(`<img src="viz/lidar/${r.img}.png" alt="Depth from ${r.label} on ${where(r)}" loading="lazy">`, "rect_hanging")}</figure>
+      <figure>${ringed(`<img src="viz/lidar/${r.img}_err.png" alt="Disagreement with the LiDAR for ${r.label}" loading="lazy">`, "rect_hanging")}</figure>
+    </div>`).join("");
+
+  // the speed / accuracy scatter (log time, one y axis, direct labels, Pareto front)
+  (function chart() {
+    const svg = $("saChart"), W = 760, H = 400, L = 58, R = 24, T = 18, B = 52;
+    const xmin = Math.log10(20), xmax = Math.log10(12000), ymax = 9;
+    const X = (v) => L + ((Math.log10(v) - xmin) / (xmax - xmin)) * (W - L - R);
+    const Y = (v) => T + (1 - v / ymax) * (H - T - B);
+    const NS = "http://www.w3.org/2000/svg";
+    let s = "";
+    for (const t of [30, 100, 300, 1000, 3000, 10000]) s += `<line class="g" x1="${X(t)}" x2="${X(t)}" y1="${T}" y2="${H - B}"/><text class="tk" x="${X(t)}" y="${H - B + 18}" text-anchor="middle">${ms(t)}</text>`;
+    for (const v of [0, 2, 4, 6, 8]) s += `<line class="g" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/><text class="tk" x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${v} %</text>`;
+    s += `<line class="ax" x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}"/>`;
+    s += `<line class="live" x1="${X(1000)}" x2="${X(1000)}" y1="${T}" y2="${H - B}"/><text class="tk lv" x="${X(1000) + 6}" y="${T + 12}">1 view per second</text>`;
+    s += `<text class="at" x="${(L + W - R) / 2}" y="${H - 10}" text-anchor="middle">Time per frame (log scale)</text>`;
+    s += `<text class="at" transform="translate(16 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle">Error on floor + walls</text>`;
+    const front = sa.rows.filter((r) => r.pareto).sort((a, b) => a.ms - b.ms);
+    s += `<polyline class="front" points="${front.map((r) => X(r.ms) + "," + Y(100 * r.absrel)).join(" ")}"/>`;
+    const off = { npu_fp16: [-12, 22, "end"], mac600: [-10, -12, "end"], moge_s: [10, -12, "start"], moge_b: [0, -14, "middle"], moge_l: [10, 16, "start"], depthpro: [-10, -12, "end"], da2: [10, 4, "start"] };
+    for (const r of sa.rows) {
+      const cx = X(r.ms), cy = Y(100 * r.absrel), o = off[r.id] || [10, 4, "start"];
+      s += `<g class="pt" data-id="${r.id}" tabindex="0"><circle class="hit" cx="${cx}" cy="${cy}" r="16"/><circle class="dot ${r.platform}" cx="${cx}" cy="${cy}" r="7"/>
+        <text class="lab" x="${cx + o[0]}" y="${cy + o[1]}" text-anchor="${o[2]}">${r.label}${r.platform === "robot" ? " (robot)" : ""}</text></g>`;
+    }
+    svg.innerHTML = s;
+    const tip = $("saTip");
+    const show = (g) => {
+      const r = sa.rows.find((x) => x.id === g.dataset.id); if (!r) return;
+      tip.innerHTML = `<b>${r.label}</b><span>${r.where}</span><span>${ms(r.ms)} per frame · ${(1000 / r.ms).toFixed(1)} views/s</span><span>Error ${(100 * r.absrel).toFixed(2)} % (floor ${(100 * r.floor).toFixed(1)}, walls ${(100 * r.walls).toFixed(1)})</span><span>Raw metres ×${r.scale.toFixed(3)}</span>`;
+      const box = svg.getBoundingClientRect(), c = g.querySelector(".dot").getBoundingClientRect();
+      tip.hidden = false;
+      tip.style.left = Math.min(box.width - tip.offsetWidth - 4, Math.max(4, c.left - box.left + 14)) + "px";
+      tip.style.top = Math.max(4, c.top - box.top - tip.offsetHeight - 8) + "px";
+    };
+    svg.querySelectorAll(".pt").forEach((g) => {
+      g.addEventListener("mouseenter", () => show(g)); g.addEventListener("focus", () => show(g));
+      g.addEventListener("mouseleave", () => { tip.hidden = true; }); g.addEventListener("blur", () => { tip.hidden = true; });
+    });
+  })();
+
+  // the scoreboard: speed and accuracy side by side, best accuracy first
+  const verdict = {
+    npu_fp16: ["good", "Use on the robot: the best score here, about 3.5 views/s on the NPU"],
+    mac600: ["good", "Use on the laptop: same network, same score, 14 views/s"],
+    moge_s: ["mid", "Sharpest floor (1.7 %) but 5× slower than 600 tokens, no better overall"],
+    moge_b: ["mid", "Slower and no more accurate on this frame"],
+    moge_l: ["mid", "Slower and no more accurate on this frame"],
+    depthpro: ["poor", "Too slow for live use (6 s per frame); fine for offline reference"],
+    da2: ["poor", "Fastest, but twice the error and its raw metres are 3× too far"],
+  };
+  $("saTable").innerHTML = byAcc.map((r) => {
+    const [c, v] = verdict[r.id] || ["", ""];
+    return `<tr><td>${r.label}${r.pareto ? ' <span class="pill">front</span>' : ""}</td><td><span class="plat ${r.platform}">${r.where}</span></td><td>${ms(r.ms)}</td><td>${(1000 / r.ms).toFixed(1)}</td>
+      <td class="${cls(r.absrel, 0.045, 0.07)}">${(100 * r.absrel).toFixed(1)} %</td><td>${(100 * r.floor).toFixed(1)} %</td><td>${(100 * r.walls).toFixed(1)} %</td>
+      <td>${(100 * r.delta1).toFixed(0)} %</td><td>×${r.scale.toFixed(3)}</td><td class="vd ${c}">${v}</td></tr>`;
+  }).join("") + sa.extra.map((x) => `<tr class="extra"><td>${x.label}</td><td><span class="plat robot">${x.where}</span></td><td>${ms(x.ms)}</td><td>${(1000 / x.ms).toFixed(1)}</td>
+      <td colspan="5">–</td><td class="vd poor">${x.note}</td></tr>`).join("");
 
   // ---------- speed: networks
   const nets = [

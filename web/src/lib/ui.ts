@@ -1,5 +1,5 @@
 // HUD layout state: hidden HUD (H), folded cards, the drawer, the large map, pilot engine and mode, map framing,
-// the 1 m / 2 m floor rings on the camera feed.
+// the 1 m / 2 m floor rings on the camera feed, and POV vs 3rd-person view (V).
 // Remembered per browser under the key and schema the earlier plain-HTML viewer used, so saved layouts carry over.
 import { createStore } from "./store";
 
@@ -16,6 +16,7 @@ export interface Ui {
   bodyMode: "3d" | "stick";
   rooted: boolean;
   rings: boolean;
+  view: "pov" | "third";
 }
 let saved: Partial<Ui> = {};
 try { saved = JSON.parse(localStorage.getItem(UI_KEY) || "null") || {}; } catch { /* private window */ }
@@ -30,6 +31,7 @@ export const uiStore = createStore<Ui & { bigMap: boolean }>({
   bodyMode: saved.bodyMode === "stick" ? "stick" : "3d",
   rooted: !!saved.rooted,
   rings: saved.rings !== false,
+  view: saved.view === "third" ? "third" : "pov",
   bigMap: false,
 });
 uiStore.subscribe(() => {
@@ -51,3 +53,4 @@ export function setCardSize(id: string, size: CardSize | null) {
 export function setBodyMode(bodyMode: "3d" | "stick") { uiStore.set({ bodyMode }); }
 export function setRootedUi(rooted: boolean) { uiStore.set({ rooted }); }
 export function setRings(rings: boolean) { uiStore.set({ rings }); }
+export function setView(view: "pov" | "third") { uiStore.set({ view }); }

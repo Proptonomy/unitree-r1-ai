@@ -2,10 +2,11 @@
 // contain leaves a letterbox), so the detection overlay maps source pixels with scale = width / data-w; it fires
 // "r1:videorect" when that rectangle changes. Contract with vision-overlay.js.
 import { useEffect, useRef, useState } from "react";
-import { getJson, q } from "../lib/api";
+import { errorStore, getJson, post, q } from "../lib/api";
 import { bridgeStore } from "../lib/bridge";
 import { useStore } from "../lib/store";
-import { uiStore } from "../lib/ui";
+import { setView, uiStore } from "../lib/ui";
+import type { WorldStats } from "../lib/world3d";
 import { Battery } from "./TopBar";
 
 export function placeVideoOverlay() {
@@ -65,6 +66,95 @@ function FloorRings() {
   );
 }
 
+// 3rd person: the 3D world the robot has built, a chase camera behind it, and the live feed as a picture-in-picture
+// (lib/world3d.ts, loaded on demand). Covers #cam without unmounting it: the feed keeps streaming and is the source
+// of the PiP and of the picture on the camera frustum.
+function World3D() {
+  const view = useStore(uiStore, (u) => u.view);
+  const noCamera = useStore(bridgeStore, (b) => b.noCamera);
+  const host = useRef<HTMLDivElement>(null), pip = useRef<HTMLCanvasElement>(null);
+  const world = useRef<{ dispose: () => void; resetView: () => void } | null>(null);
+  const [stats, setStats] = useState<WorldStats | null>(null);
+  const [live, setLive] = useState<{ active: boolean; text: string; last: number | null }>({ active: false, text: "", last: null });
+  const [loadErr, setLoadErr] = useState<string | null>(null);
+  const on = view === "third" && !noCamera;
+  useEffect(() => {
+    if (!on) return;
+    let alive = true;
+    import("../lib/world3d").then((m) => {
+      if (alive && host.current && pip.current) world.current = m.createWorld(host.current, pip.current, setStats);
+    }).catch((e) => setLoadErr(String(e)));
+    return () => { alive = false; world.current?.dispose(); world.current = null; };
+  }, [on]);
+  // the live depth worker's state, for the status line
+  useEffect(() => {
+    if (!on || !stats?.session) { setLive({ active: false, text: "", last: null }); return; }
+    let alive = true;
+    const tick = async () => {
+      const r = await getJson("/api/recon/session?name=" + encodeURIComponent(stats.session!)).catch(() => null);
+      if (!alive || !r) return;
+      const L = r.live;
+      const withDepth = (r.keyframes || []).filter((k: { depth?: boolean }) => k.depth);
+      setLive({ active: !!r.live_active, last: withDepth.length ? withDepth[withDepth.length - 1].i : null,
+        text: L ? `${L.state}${L.frames_done ? ` · ${L.frames_done} frames` : ""}${L.ms_per_frame ? ` · ${Math.round(L.ms_per_frame.total_ms)} ms/frame` : ""}` : "" });
+    };
+    tick();
+    const t = setInterval(tick, 2000);
+    return () => { alive = false; clearInterval(t); };
+  }, [on, stats?.session]);
+  if (!on) return null;
+  const build = async () => {
+    let name = stats?.session || null;
+    if (!stats?.recording || !name) {
+      const r = await post("/api/memory/record", { on: true });
+      name = r?.session ? String(r.session).split("/").pop() || null : null;
+      if (!name) return;
+    }
+    const r = await post("/api/recon/live", { on: true, name, model: "moge" });
+    if (r && String(r.detail || "").includes("MoGe")) {  // MoGe-2 isn't installed here: Depth Anything V2 instead
+      errorStore.set({ text: "" });
+      await post("/api/recon/live", { on: true, name, model: "metric" });
+    }
+  };
+  const stop = async () => {
+    if (stats?.session) await post("/api/recon/live", { on: false, name: stats.session });
+    await post("/api/memory/record", { on: false });
+  };
+  const building = !!stats?.recording && live.active;
+  return (
+    <div id="world3d" ref={host}>
+      <div className="w3dDock">
+        <div className="w3dBar">
+          <span className="w3dStat">
+            {loadErr ? "Could not load the 3D view: " + loadErr
+              : building ? `Building 3D · ${stats!.points.toLocaleString()} points${live.text ? " · " + live.text : ""}`
+              : stats?.points ? `${stats.points.toLocaleString()} points from ${stats.chunks} keyframes`
+              : "No 3D yet. Build 3D live records keyframes (about one a second while walking) and turns each into points."}
+          </span>
+          {building
+            ? <button type="button" className="tool" id="w3dStop" onClick={stop}>Stop building</button>
+            : <button type="button" className="tool" id="w3dBuild" onClick={build}>Build 3D live</button>}
+          <button type="button" className="tool" id="w3dReset" onClick={() => world.current?.resetView()} title="Back behind the robot">Behind robot</button>
+          <button type="button" className="tool" id="w3dPov" onClick={() => setView("pov")} title="Back to the camera (V)">POV</button>
+        </div>
+        <div className="w3dViews">
+          <figure className="w3dView">
+            <canvas id="w3dPip" ref={pip} width={480} height={270} aria-label="Live head camera" />
+            <figcaption>Camera, live</figcaption>
+          </figure>
+          {live.last != null && stats?.session ? (
+            <figure className="w3dView">
+              <img id="w3dDepth" alt={`Depth map of keyframe ${live.last}`}
+                src={q(`/api/recon/live/depth?name=${encodeURIComponent(stats.session)}&i=${live.last}`)} />
+              <figcaption>Depth, keyframe {live.last} <i className="w3dRamp" aria-hidden /> 0.4 → 8 m</figcaption>
+            </figure>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function Camera() {
   const noCamera = useStore(bridgeStore, (b) => b.noCamera);
   const img = useRef<HTMLImageElement>(null), panel = useRef<HTMLDivElement>(null);
@@ -90,6 +180,7 @@ export function Camera() {
         <img id="cam" ref={img} alt="Live head camera" onLoad={() => { setMsg(null); placeVideoOverlay(); }} onError={onError} />
         <div id="videoOverlay" />
         <FloorRings />
+        <World3D />
         <Battery id="vBattery" onVideo />
       </div>
       <div id="noCam"><div className="camMsg">This bridge was started without a camera.</div></div>

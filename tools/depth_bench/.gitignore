@@ -13,3 +13,5 @@ rknn/calib*/
 rknn/dataset*.txt
 rknn/taps.txt
 *.pt
+/lidar
+/robot/run*

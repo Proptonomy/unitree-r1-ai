@@ -90,6 +90,17 @@ h3.sub { font: 700 1.05rem/1.2 var(--display); margin: 10px 0 0; }
   .stage { grid-template-columns: minmax(0, 1fr) 4.2rem 6.5rem; }
   .stage .track { grid-column: 1 / -1; grid-row: 2; }
 }
+.ringwrap { position: relative; }
+.ringwrap img { display: block; }
+figure { align-content: start; }
+.ringwrap svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.ringwrap .ring { fill: none; stroke: #ffffff; stroke-width: 2; stroke-dasharray: 7 6; vector-effect: non-scaling-stroke;
+  opacity: 0.9; filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.9)); }
+.ringwrap .ring.r1 { stroke: #e9b44c; }
+.ringwrap .rl { position: absolute; transform: translate(-50%, -125%); padding: 1px 5px; border-radius: 3px; font: 600 0.68rem/1.4 var(--mono);
+  color: #ffffff; background: rgba(0, 0, 0, 0.6); white-space: nowrap; pointer-events: none; }
+body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
+.ringtoggle { display: flex; gap: 8px; align-items: center; font-size: 0.9rem; color: var(--muted); }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
 </style>
 
@@ -110,6 +121,7 @@ h3.sub { font: 700 1.05rem/1.2 var(--display); margin: 10px 0 0; }
   <section aria-labelledby="hlidar">
     <h2 id="hlidar">Checked against an iPhone LiDAR scan</h2>
     <p class="lead">The robot hanging in the meeting room at Framdrift 3rd floor, 30 Oct. Njål's LiDAR scan of the floor is the ground truth. The camera was found in the scan at x 14.40, y 7.79 m, facing 219° and 1.29 m above the floor, from Mathias's hint and the robot's own depth (ICP residual 1.9 cm). Each model's depth of the same robot frame is compared with the LiDAR depth seen from that exact camera.</p>
+    <label class="ringtoggle"><input type="checkbox" class="ringsBox" checked> 1 m / 2 m floor rings on every image (amber 1 m, white 2 m), drawn for the camera's height above the floor in each scene</label>
     <div class="grid" id="lidarTop"></div>
     <div class="chips" id="lidarChips" role="group" aria-label="Model for the LiDAR comparison"></div>
     <div class="grid" id="lidarModel"></div>
@@ -131,12 +143,19 @@ h3.sub { font: 700 1.05rem/1.2 var(--display); margin: 10px 0 0; }
       <button class="chip" id="resetView" type="button">Reset view</button>
       <span>Red line: the robot's path, 11 keyframes. Floor at height 0.</span>
     </div>
+    <h3 class="sub">Time to build each cloud (11 keyframes)</h3>
+    <div class="tablebox"><table>
+      <thead><tr><th>Model</th><th>Where</th><th>Depth for 11 frames</th><th>Fusing into the map</th><th>Total</th><th>Note</th></tr></thead>
+      <tbody id="cloudTime"></tbody>
+    </table></div>
+    <p class="note">Depth includes rectifying each frame. Fusing is the log-odds map update with free-space carving (5 cm voxels). Mac times are from a busy M1 Max; robot times were measured on the robot itself, with the steps run one after another.</p>
   </section>
 
   <section aria-labelledby="hframes">
     <h2 id="hframes">Depth per frame</h2>
     <p class="lead">What each model sees in one keyframe. Same colour scale for all: red is near, blue is far. Dark grey is no depth (sky through glass, the lens rim, or pixels the reference wasn't confident about).</p>
     <div class="legend"><span>0.4 m</span><i></i><span>8 m</span></div>
+    <label class="ringtoggle"><input type="checkbox" class="ringsBox" checked> 1 m / 2 m floor rings (robot standing: camera 1.05 m up)</label>
     <div class="thumbs" id="thumbs" role="group" aria-label="Keyframe"></div>
     <div class="grid" id="frameGrid"></div>
   </section>
@@ -219,17 +238,39 @@ h3.sub { font: 700 1.05rem/1.2 var(--display); margin: 10px 0 0; }
     `move into the map ${med("map_to_map")} ms, voxel update ${med("map_grid_update")} ms (Mac: ${parts.rays_free_space} / ${parts.floor_fit} / ${parts.to_map} / ${parts.grid_update} ms). ` +
     `Medians of 20 runs (5 for the map). The robot's CPU steps take 2–4 × the Mac's.`;
 
+  // ---------- floor rings (same projection as the robot viewer: r1ai.recon.geometry.floor_ring)
+  const ringData = await (await fetch("viz/rings.json")).json();
+  const ringSvg = (key) => {
+    const d = ringData[key];
+    if (!d) return "";
+    const lines = d.rings.map((r) => r.runs.map((run) =>
+      `<polyline class="ring r${r.r}" points="${run.map((p) => p.join(",")).join(" ")}"/>`).join("")).join("");
+    const labels = d.rings.map((r) => {
+      let best = null;
+      for (const run of r.runs) for (const p of run) if (!best || Math.abs(p[0] - 0.5) < Math.abs(best[0] - 0.5)) best = p;
+      return best && best[1] < 0.97 ? `<span class="rl" style="left:${best[0] * 100}%;top:${best[1] * 100}%">${r.r} m</span>` : "";
+    }).join("");
+    return `<svg viewBox="0 0 1 1" preserveAspectRatio="none" aria-hidden="true">${lines}</svg>${labels}`;
+  };
+  const ringed = (imgHtml, key) => `<div class="ringwrap">${imgHtml}${ringSvg(key)}</div>`;
+  function syncRings(on) {
+    document.body.classList.toggle("no-rings", !on);
+    document.querySelectorAll(".ringsBox").forEach((b) => { b.checked = on; });
+  }
+  document.addEventListener("change", (e) => { if (e.target.classList && e.target.classList.contains("ringsBox")) syncRings(e.target.checked); });
+
   // ---------- LiDAR check
   const lm = await (await fetch("viz/lidar/metrics.json")).json();
   const pct = (s, k = "absrel_shape") => s ? (100 * s[k]).toFixed(1) + " %" : "–";
-  $("lidarTop").innerHTML = [["rgb.jpg", "Robot camera, rectified (lights on, 23:05)"], ["lidar.png", "LiDAR depth from the found camera pose"],
-    ["regions.png", "Scored regions: floor blue, walls green, other grey"]]
-    .map(([f, t]) => `<figure><img src="viz/lidar/${f}" alt="${t}"><figcaption><b>${t}</b></figcaption></figure>`).join("");
+  $("lidarTop").innerHTML = [["fisheye.jpg", "Robot's live view (fisheye), as the viewer shows it", "fisheye_hanging"],
+    ["rgb.jpg", "Robot camera, rectified (lights on, 23:05)", "rect_hanging"], ["lidar.png", "LiDAR depth from the found camera pose", "rect_hanging"],
+    ["regions.png", "Scored regions: floor blue, walls green, other grey", "rect_hanging"]]
+    .map(([f, t, k]) => `<figure>${ringed(`<img src="viz/lidar/${f}" alt="${t}">`, k)}<figcaption><b>${t}</b></figcaption></figure>`).join("");
   const shown = ["npu_fp16", "moge2_vits_fov", "depthpro", "da2_metric_raw"];
   function lidarModel(k) {
     const m = lm.models[k];
-    $("lidarModel").innerHTML = `<figure><img src="viz/lidar/${k}.png" alt="Depth from ${m.label}"><figcaption><b>${m.label}</b><span>depth, scaled to the LiDAR</span></figcaption></figure>
-      <figure><img src="viz/lidar/${k}_err.png" alt="Error map of ${m.label}"><figcaption><b>Error against the LiDAR</b><span>white 0 %, red 30 % or more</span></figcaption></figure>`;
+    $("lidarModel").innerHTML = `<figure>${ringed(`<img src="viz/lidar/${k}.png" alt="Depth from ${m.label}">`, "rect_hanging")}<figcaption><b>${m.label}</b><span>depth, scaled to the LiDAR</span></figcaption></figure>
+      <figure>${ringed(`<img src="viz/lidar/${k}_err.png" alt="Error map of ${m.label}">`, "rect_hanging")}<figcaption><b>Error against the LiDAR</b><span>white 0 %, red 30 % or more</span></figcaption></figure>`;
     document.querySelectorAll("#lidarChips .chip").forEach((b) => b.setAttribute("aria-pressed", b.dataset.k === k));
   }
   $("lidarChips").innerHTML = shown.map((k) => `<button class="chip" type="button" data-k="${k}" aria-pressed="false">${lm.models[k].label}</button>`).join("");
@@ -282,8 +323,8 @@ h3.sub { font: 700 1.05rem/1.2 var(--display); margin: 10px 0 0; }
     `<button class="thumb" type="button" data-f="${f}" aria-pressed="${f === frame}" aria-label="Keyframe ${+f}">
        <img src="viz/img/${f}_rgb.jpg" alt=""></button>`).join("");
   function drawFrame() {
-    const tiles = [`<figure><img src="viz/img/${frame}_rgb.jpg" alt="Camera image, keyframe ${+frame}"><figcaption><b>Camera (rectified, 110°)</b><span>keyframe ${+frame}</span></figcaption></figure>`]
-      .concat(meta.models.map((m) => `<figure><img src="viz/img/${frame}_${m.key}.png" alt="Depth from ${m.label}" loading="lazy">
+    const tiles = [`<figure>${ringed(`<img src="viz/img/${frame}_rgb.jpg" alt="Camera image, keyframe ${+frame}">`, "rect_standing")}<figcaption><b>Camera (rectified, 110°)</b><span>keyframe ${+frame}</span></figcaption></figure>`]
+      .concat(meta.models.map((m) => `<figure>${ringed(`<img src="viz/img/${frame}_${m.key}.png" alt="Depth from ${m.label}" loading="lazy">`, "rect_standing")}
         <figcaption><b>${m.label}</b></figcaption></figure>`));
     $("frameGrid").innerHTML = tiles.join("");
     document.querySelectorAll(".thumb").forEach((b) => b.setAttribute("aria-pressed", b.dataset.f === frame));
@@ -322,6 +363,12 @@ h3.sub { font: 700 1.05rem/1.2 var(--display); margin: 10px 0 0; }
   resetView();
   $("resetView").addEventListener("click", resetView);
 
+  const ct = await (await fetch("viz/cloud_timing.json")).json();
+  const secs = (s) => s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${s.toFixed(1)} s`;
+  $("cloudTime").innerHTML = meta.models.filter((m) => ct.rows[m.key]).map((m) => {
+    const r = ct.rows[m.key];
+    return `<tr><td>${m.label}</td><td>${r.where}</td><td>${secs(r.depth_s)}</td><td>${secs(r.fusion_s)}</td><td><b>${secs(r.total_s)}</b></td><td style="text-align:left;white-space:normal;min-width:16rem">${r.note}</td></tr>`;
+  }).join("");
   const mat = new THREE.PointsMaterial({ size: 0.02, vertexColors: true, sizeAttenuation: true });
   const cache = {};
   let points = null, current = null;
@@ -365,7 +412,9 @@ h3.sub { font: 700 1.05rem/1.2 var(--display); margin: 10px 0 0; }
     $("loading").hidden = true;
     const m = meta.models.find((x) => x.key === key);
     const r = m.metrics || {}, o = m.occupancy || {};
+    const tr = ct.rows[key];
     $("hud").innerHTML = `<span><b>${m.label}</b></span><span>${e.n.toLocaleString()} points (2 cm voxels)</span>` +
+      (tr ? `<span>built in <b>${secs(tr.total_s)}</b> (${tr.where})</span>` : "") +
       (m.key === "mapanything" ? "<span>reference</span>" :
       `<span>depth error <b>${fmt(100 * r.absrel_scaled, 1)} %</b></span><span>obstacles found <b>${fmt(o.recall)}</b></span>`);
     document.querySelectorAll("#modelChips .chip").forEach((b) => b.setAttribute("aria-pressed", b.dataset.k === key));

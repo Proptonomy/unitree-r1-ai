@@ -61,3 +61,10 @@ ssh root@<robot> 'cd /root/r1exp && OPENBLAS_NUM_THREADS=1 PYTHONPATH=/root/r1ex
 
 `rknnlite` only looks for `librknnrt.so` in `/usr/lib`; the robot has it in `/usr/lib/aarch64-linux-gnu`, so the script
 points the runtime there instead of touching system folders. Frames come from `videohub` (api 1001).
+
+`robot/robot_pipeline.py` (same setup, plus `robot_bench.py` next to it) runs grab+rectify, the NPU and depth+map as three
+threads for `DURATION` seconds (default 60) and reports steady frames/s, per-stage times, the walking controller's CPU share
+before and during, and temperatures. The robot doesn't move. First try 2026-10-30: controller CPU unchanged (76 % -> 80 %),
+NPU/SoC 44-47 C, but `videohub` grabs time out now and then under load (the script now retries); the full 60 s run is still
+to do.
+

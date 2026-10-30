@@ -31,6 +31,7 @@ from ..joints import ARM_SDK_JOINTS, NEUTRAL_POSE
 from ..safety import Limits, clamp_walk, plan_move
 from ..jev import JevLooker
 from ..memory import Memory
+from ..obstacle import ObstacleScanner
 from ..recon.routes import mount_recon
 from ..performances import CLEAR_RADIUS_M, PERFORMANCES
 from ..performances import MIN_BATTERY_PCT as PERF_MIN_BATTERY_PCT
@@ -145,6 +146,7 @@ class PilotReq(BaseModel):
     stop_when: str = ""  # optional yes/no question Jev answers on every look; the run ends when it is true
     target_box: Optional[Dict[str, Any]] = None  # optional {x, y, w, h, label, bearing_deg, distance_m} of clicked object
     map_target: Optional[Dict[str, Any]] = None  # server-resolved map object identity, never a movement command
+    avoid_obstacles: Optional[bool] = None  # camera polar obstacle scan + tangent-gap avoidance
 
 
 class LocateTargetReq(BaseModel):
@@ -912,6 +914,32 @@ done
         raise ValueError("pilot max step 0.1-%.1f m, settle 0-5 s" % FAR_STEP_M)
     pilot = PilotRunner(pilot_look, seq_move, seq_stop, pilot_ready, settle_s=pilot_settle_s, max_step_m=pilot_max_step_m, sense=pilot_sense)
     jev = jev_looker if jev_looker is not None else (JevLooker(camera) if camera is not None else None)
+    obs_fast = ObstacleScanner(mode="fast")
+    obs_auto = ObstacleScanner(mode="auto")
+
+    def run_camera_scan(mode_name: str = "fast") -> Optional[Dict[str, Any]]:
+        if camera is None:
+            return None
+        rgb = camera.frame()
+        if rgb is None:
+            return None
+        cam_kind = "pinhole" if getattr(backend, "name", "") == "sim" and getattr(backend, "profile_name", "ideal") != "r1air" else "equidistant"
+        scanner = obs_fast if mode_name == "fast" else obs_auto
+        sc = scanner.scan(rgb, camera_kind=cam_kind)
+        memory.on_scan(sc)
+        return sc.as_dict()
+
+    @app.get("/api/obstacle", dependencies=[Depends(auth)])
+    def obstacle_status(mode: str = "fast") -> Dict[str, object]:
+        """Scan the current camera frame for obstacles (-50..+50 deg polar clearance) and update the 2D occupancy grid."""
+        if mode not in ("fast", "auto", "depth"):
+            raise HTTPException(400, "mode must be 'fast', 'auto' or 'depth'")
+        if camera is None:
+            raise HTTPException(404, "bridge started without a camera")
+        sc = run_camera_scan(mode)
+        if sc is None:
+            raise HTTPException(503, "no fresh camera frame")
+        return {"scan": sc, "obstacles": memory.occupancy.occupied_cells()}
 
     @app.post("/api/pilot", dependencies=[Depends(auth)])
     def start_pilot(body: PilotReq) -> Dict[str, object]:
@@ -969,6 +997,15 @@ done
                             memory.add_landmark(str(tb.get("label") or body.goal)[:32], b_deg, d_m, "pilot-target", "walk-to target")
                         except Exception:
                             pass
+            if body.avoid_obstacles is True:
+                pilot._scanner = lambda: run_camera_scan("fast")
+            elif body.avoid_obstacles is False:
+                pilot._scanner = None
+            else:
+                from ..vision import SceneAnalyzer
+
+                is_real_looker = (engine == "jev" and isinstance(jev, JevLooker)) or (engine == "gemini" and isinstance(analyzer, SceneAnalyzer))
+                pilot._scanner = (lambda: run_camera_scan("fast")) if is_real_looker else None
             pilot.start(body.goal, body.max_steps, body.max_forward_m, look=look, engine=engine, scan=scan,
                         mode=body.mode, stop_when=body.stop_when)
         except ValueError as e:

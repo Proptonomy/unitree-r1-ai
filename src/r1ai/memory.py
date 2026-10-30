@@ -29,6 +29,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
+from .obstacle import OccupancyGrid, PolarScan
+
 ROOT = Path.home() / ".r1ai" / "sessions"
 TICK_S = 0.1
 KEYFRAME_MOVING_S = 1.0
@@ -66,6 +68,8 @@ class Memory:
             self._t = self.clock()
             self.path: List[List[float]] = [[0.0, 0.0, 0.0]]
             self.landmarks: List[Dict[str, Any]] = []
+            self.occupancy = OccupancyGrid()
+            self.last_scan: Optional[Dict[str, Any]] = None
             self.recording = False
             self.session: Optional[Path] = None
             self.frames = 0
@@ -96,6 +100,11 @@ class Memory:
         with self._lock:
             self._cmd = (0.0, 0.0, 0.0)
             self._until = 0.0
+
+    def on_scan(self, scan: PolarScan) -> None:
+        with self._lock:
+            self.occupancy.update(self.x, self.y, self.yaw, scan)
+            self.last_scan = scan.as_dict()
 
     def moving(self) -> bool:
         return self.clock() < self._until and any(abs(v) > 1e-6 for v in self._cmd)
@@ -218,6 +227,8 @@ class Memory:
                 "moving": self.clock() < self._until,
                 "path": path,
                 "landmarks": list(self.landmarks),
+                "obstacles": self.occupancy.occupied_cells(),
+                "obstacle_scan": self.last_scan,
                 "recording": self.recording,
                 "session": str(self.session) if self.session else None,
                 "frames": self.frames,

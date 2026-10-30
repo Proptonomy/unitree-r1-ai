@@ -26,6 +26,8 @@ import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from .obstacle import PolarScan, plan_avoidance
+
 PERSON_STOP_M = 1.5
 FORWARD_CLEAR_M = 1.0
 STEP_M = 0.4
@@ -51,15 +53,51 @@ P_STOP_WHEN = 0.6
 REVERSE_DAMPING = 0.5
 
 
-def decide(a: Dict[str, Any], forward_left: float, scan_sign: float, max_step: float = FAR_STEP_M) -> Tuple[Optional[Dict[str, float]], str, bool]:
+def decide(a: Dict[str, Any], forward_left: float, scan_sign: float, max_step: float = FAR_STEP_M,
+           avoid_side: float = 0.0) -> Tuple[Optional[Dict[str, float]], str, bool]:
     """(move or None, why, finished). Pure function: the rules above, applied to one look."""
     action = a.get("action", "wait")
     near = a.get("nearest_person_m")
     clear = a.get("path_ahead_clear_m") or 0.0
     if action == "done" or a.get("goal_reached"):
         return None, "goal reached", True
+
+    scan_raw = a.get("obstacle_scan")
+    scan = PolarScan.from_dict(scan_raw) if isinstance(scan_raw, dict) else (scan_raw if isinstance(scan_raw, PolarScan) else None)
+    if scan is not None and (near is None or near >= PERSON_STOP_M) and not a.get("low_obstacle") and action in ("forward", "turn_left", "turn_right"):
+        if isinstance(a.get("goal_bearing_deg"), (int, float)):
+            g_deg: Optional[float] = float(a["goal_bearing_deg"])
+        elif action == "turn_left":
+            g_deg = float(abs(a.get("turn_deg") or 30.0))
+        elif action == "turn_right":
+            g_deg = -float(abs(a.get("turn_deg") or 30.0))
+        else:
+            g_deg = 0.0
+        cur_side = float(a.get("_avoid_side", avoid_side))
+        goal_d = a.get("goal_distance_m")
+        if forward_left > 0.05:
+            avoid = plan_avoidance(
+                scan,
+                g_deg,
+                goal_distance_m=goal_d,
+                avoid_side=cur_side,
+                forward_clear_m=FORWARD_CLEAR_M,
+                stop_short_m=STOP_SHORT_M,
+                turn_min_deg=TURN_MIN,
+                turn_max_deg=TURN_MAX,
+                max_step_m=min(max_step, forward_left),
+            )
+            if avoid is not None:
+                avoid_move, avoid_why, new_side = avoid
+                a["_avoid_side"] = new_side
+                return avoid_move, avoid_why, False
+            a["_avoid_side"] = 0.0 if action == "forward" else (math.copysign(1.0, cur_side) if cur_side != 0.0 else 0.0)
+        if action == "forward" and (goal_d is None or goal_d > scan.forward_clear_m + 0.35):
+            clear = min(clear, scan.forward_clear_m)
+
     if action in ("turn_left", "turn_right"):
-        deg = min(max(abs(a.get("turn_deg") or 30.0), TURN_MIN), TURN_MAX)
+        max_t = 30.0 if (scan is not None and avoid_side != 0.0) else TURN_MAX
+        deg = min(max(abs(a.get("turn_deg") or 30.0), TURN_MIN), max_t)
         return {"turn_deg": deg if action == "turn_left" else -deg}, "turning %s %.0f deg (%s)" % (action[5:], deg, a.get("goal_bearing")), False
     if action == "scan":
         return {"turn_deg": SCAN_DEG * scan_sign}, "goal not visible: scanning %s" % ("left" if scan_sign > 0 else "right"), False
@@ -112,9 +150,10 @@ class PilotRunner:
         settle_s: float = 0.5,  # camera latency is ~0.15 s on the sim, estimated 0.3-0.5 s on the robot
         max_step_m: float = FAR_STEP_M,  # longest forward step per look
         sense: Optional[Callable[[], Optional[Dict[str, Any]]]] = None,  # the robot's own readings, logged with each look
+        scanner: Optional[Callable[[], Optional[Dict[str, Any]]]] = None,  # camera polar obstacle scan per step
     ) -> None:
         self._look, self._move, self._stop, self._ready = look, move, stop, ready
-        self.settle_s, self.max_step_m, self._sense = settle_s, max_step_m, sense
+        self.settle_s, self.max_step_m, self._sense, self._scanner = settle_s, max_step_m, sense, scanner
         self._lock = threading.Lock()
         self._cancel = threading.Event()
         self._status: Dict[str, Any] = {"running": False, "goal": None, "step": 0, "log": [], "result": None, "max_step_m": max_step_m}
@@ -209,6 +248,7 @@ class PilotRunner:
         last_turn, reversals = 0.0, 0
         turn_gain = 1.0  # online calibration: measured bearing change / commanded turn
         prev_bearing: Optional[float] = None
+        avoid_side = 0.0
         result = "step budget used"
         try:
             for step in range(1, max_steps + 1):
@@ -237,7 +277,14 @@ class PilotRunner:
                 if self._cancel.is_set():
                     result = "stopped"
                     break
-                a = look["analysis"]
+                a = dict(look["analysis"])
+                if self._mode == "walk" and self._scanner is not None and "obstacle_scan" not in a:
+                    try:
+                        sc = self._scanner()
+                        if sc is not None:
+                            a["obstacle_scan"] = sc
+                    except Exception:
+                        pass
                 cur_bearing = a.get("goal_bearing_deg")
                 if self._mode == "walk" and last_turn and prev_bearing is not None and isinstance(cur_bearing, (int, float)):
                     measured_shift = prev_bearing - float(cur_bearing)
@@ -262,13 +309,14 @@ class PilotRunner:
                         if scanned >= 360.0 - 1e-6:  # this turn would complete the circle: everything has been in view once
                             move, why, finished = None, "not found after a full turn", True
                 else:
-                    move, why, finished = decide(a, forward_left, scan_sign, self.max_step_m)
+                    move, why, finished = decide(a, forward_left, scan_sign, self.max_step_m, avoid_side=avoid_side)
+                    avoid_side = float(a.get("_avoid_side", 0.0))
                     if move and move.get("turn_deg") and abs(turn_gain - 1.0) > 0.04 and "scanning" not in why:
                         cal_deg = min(max(abs(move["turn_deg"]) / turn_gain, TURN_MIN), TURN_MAX)
                         move = dict(move, turn_deg=round(cal_deg if move["turn_deg"] > 0 else -cal_deg, 1))
                         why += " (cal %.2fx)" % turn_gain
                 turn = (move or {}).get("turn_deg", 0.0)
-                if turn and last_turn and turn * last_turn < 0:
+                if turn and last_turn and turn * last_turn < 0 and "obstacle" not in why:
                     reversals += 1
                     damped = max(TURN_MIN, abs(turn) * REVERSE_DAMPING ** reversals)
                     if damped < abs(turn):
@@ -277,13 +325,17 @@ class PilotRunner:
                 elif (move or {}).get("forward_m"):
                     reversals = 0
                 # only turns toward a goal in view count: a scan followed by the first turn back is not a contradiction
-                seen_now = bool(a.get("goal_visible")) and (a.get("goal_bearing") or "not_visible") != "not_visible"
+                seen_now = bool(a.get("goal_visible")) and (a.get("goal_bearing") or "not_visible") != "not_visible" and "obstacle" not in why
                 last_turn = turn if (turn and seen_now) else 0.0
-                self._log({"step": step, "at": look.get("at"), "seconds": look.get("seconds"), "summary": a.get("summary"),
-                           "model": look.get("model"), "fallback": look.get("fallback"),
-                           "probabilities": a.get("probabilities"),
-                           "goal": a.get("goal_bearing") if a.get("goal_distance_m") is None else "%s, %s m" % (a.get("goal_bearing"), a.get("goal_distance_m")), "decision": why, "move": move,
-                           "sensors": self._sensors()})
+                log_entry = {"step": step, "at": look.get("at"), "seconds": look.get("seconds"), "summary": a.get("summary"),
+                             "model": look.get("model"), "fallback": look.get("fallback"),
+                             "probabilities": a.get("probabilities"),
+                             "goal": a.get("goal_bearing") if a.get("goal_distance_m") is None else "%s, %s m" % (a.get("goal_bearing"), a.get("goal_distance_m")), "decision": why, "move": move,
+                             "sensors": self._sensors()}
+                if "obstacle_scan" in a:
+                    sc_val = a["obstacle_scan"]
+                    log_entry["obstacle_scan"] = sc_val.as_dict() if hasattr(sc_val, "as_dict") else sc_val
+                self._log(log_entry)
                 history.append("%s -> %s" % (a.get("action"), why))
                 if finished:
                     result = why

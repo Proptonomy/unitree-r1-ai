@@ -41,6 +41,7 @@ from .session import Session
 MODELS = {
     "metric": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
     "relative": "depth-anything/Depth-Anything-V2-Small-hf",
+    "moge": "Ruicheng/moge-2-vits-normal",
 }
 W, H = 518, 336
 FLOOR_MAX_M = 4.0
@@ -59,16 +60,25 @@ def floor_scale(pred: np.ndarray, valid: np.ndarray, pin: Pinhole, kind: str) ->
     if n < 200:
         return None, {"floor_px": n}
     truth, p = fd[region], pred[region]
-    if kind == "metric":
+    if kind in ("metric", "moge"):
         s = float(np.median(truth / p))
         inl = float(np.mean(np.abs(p * s / truth - 1) < 0.15))
         return pred * s, {"scale": round(s, 3), "floor_inliers": round(inl, 2), "floor_px": n}
-    x, y = 1.0 / truth, p
-    A = np.stack([x, np.ones_like(x)], 1)
-    a, b = np.linalg.lstsq(A, y, rcond=None)[0]
-    res = np.abs(A @ [a, b] - y)
+    x, y = (1.0 / truth).astype(np.float64), p.astype(np.float64)
+
+    def _fit_line(xv: np.ndarray, yv: np.ndarray) -> Tuple[float, float]:
+        xm, ym = float(xv.mean()), float(yv.mean())
+        dx = xv - xm
+        vx = float(np.dot(dx, dx))
+        if vx < 1e-12:
+            return 0.0, ym
+        slope = float(np.dot(dx, yv - ym)) / vx
+        return slope, ym - slope * xm
+
+    a, b = _fit_line(x, y)
+    res = np.abs(a * x + b - y)
     keep = res <= np.percentile(res, 70)
-    a, b = np.linalg.lstsq(A[keep], y[keep], rcond=None)[0]
+    a, b = _fit_line(x[keep], y[keep])
     if a <= 0:
         return None, {"floor_px": n, "fit": "failed"}
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -96,7 +106,7 @@ def frame_points(rgb: np.ndarray, valid: np.ndarray, pred: np.ndarray, pin: Pinh
                  max_range: float = 6.0, stride: int = 2) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
     depth, info = floor_scale(pred, valid, pin, kind)
     if depth is None:
-        if kind != "metric":
+        if kind not in ("metric", "moge"):
             return np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint8), info
         depth, info["scale"] = pred, 1.0  # metric model as-is when the floor isn't in view
     keep = valid & np.isfinite(depth) & (depth > 0.2) & (depth < max_range) & edge_mask(depth)
@@ -112,11 +122,10 @@ def frame_points(rgb: np.ndarray, valid: np.ndarray, pred: np.ndarray, pin: Pinh
 
 
 class Depth:
-    """Depth Anything V2 Small through transformers, our own preprocessing at a fixed 518 x 336."""
+    """Depth Anything V2 Small (metric or relative) or MoGe-2 ViT-S at a fixed 518 x 336."""
 
     def __init__(self, kind: str = "metric", device: Optional[str] = None) -> None:
         import torch
-        from transformers import AutoModelForDepthEstimation
 
         self.torch = torch
         self.kind = kind
@@ -126,12 +135,26 @@ class Depth:
         self.device = device
         if device == "cpu":
             torch.set_num_threads(max(1, (os.cpu_count() or 4) // 4))
-        self.model = AutoModelForDepthEstimation.from_pretrained(self.model_id).to(device).eval()
-        self.mean = torch.tensor([0.485, 0.456, 0.406], device=device).view(1, 3, 1, 1)
-        self.std = torch.tensor([0.229, 0.224, 0.225], device=device).view(1, 3, 1, 1)
+        if kind == "moge":
+            from moge.model.v2 import MoGeModel
+
+            self.model = MoGeModel.from_pretrained(self.model_id).to(device).eval()
+        else:
+            from transformers import AutoModelForDepthEstimation
+
+            self.model = AutoModelForDepthEstimation.from_pretrained(self.model_id).to(device).eval()
+            self.mean = torch.tensor([0.485, 0.456, 0.406], device=device).view(1, 3, 1, 1)
+            self.std = torch.tensor([0.229, 0.224, 0.225], device=device).view(1, 3, 1, 1)
 
     def __call__(self, rgb: np.ndarray) -> np.ndarray:
         torch = self.torch
+        if self.kind == "moge":
+            x = torch.from_numpy(rgb).to(self.device).permute(2, 0, 1).float() / 255.0
+            with torch.no_grad():
+                out = self.model.infer(x, fov_x=110.0, resolution_level=3, use_fp16=(self.device == "cuda"))
+            d = out["depth"].float().cpu().numpy()
+            d[~np.isfinite(d)] = np.nan
+            return d
         x = torch.from_numpy(rgb).to(self.device).permute(2, 0, 1)[None].float() / 255.0
         x = (x - self.mean) / self.std
         with torch.no_grad():

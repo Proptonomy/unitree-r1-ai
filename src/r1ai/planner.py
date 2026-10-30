@@ -241,6 +241,7 @@ def astar_plan(cm: Costmap2D, rx: float, ry: float, gx: float, gy: float) -> Lis
 
     g_score = np.full((nx, ny), np.inf, dtype=np.float32)
     g_score[s_ij] = 0.0
+    visited = np.zeros((nx, ny), dtype=bool)
     parent_x = np.full((nx, ny), -1, dtype=np.int16)
     parent_y = np.full((nx, ny), -1, dtype=np.int16)
 
@@ -255,13 +256,16 @@ def astar_plan(cm: Costmap2D, rx: float, ry: float, gx: float, gy: float) -> Lis
 
     while pq:
         _, cx, cy = heapq.heappop(pq)
+        if visited[cx, cy]:
+            continue
+        visited[cx, cy] = True
         if (cx, cy) == g_ij:
             reached_ij = g_ij
             break
         cur_g = float(g_score[cx, cy])
         for dx, dy, step_len in neighbors:
-            nx_i, ny_i = cx + dx, cy + dy
-            if not (0 <= nx_i < nx and 0 <= ny_i < ny) or lethal[nx_i, ny_i]:
+            nx_i, ny_i = cx + dx, dy + cy
+            if not (0 <= nx_i < nx and 0 <= ny_i < ny) or visited[nx_i, ny_i] or lethal[nx_i, ny_i]:
                 continue
             ng = cur_g + step_len * float(cost_grid[nx_i, ny_i])
             if ng < float(g_score[nx_i, ny_i]):
@@ -340,8 +344,8 @@ def plan_to_target(
     true_dist = math.hypot(gx - rx, gy - ry)
     standoff_dist = math.hypot(end_x - rx, end_y - ry)
 
-    # Check if we have arrived at the standoff point or within 0.90 m of the object centre
-    if standoff_dist <= 0.55 or true_dist <= 0.90:
+    # Check if we have arrived at the standoff point or within 0.85 m of the object centre
+    if standoff_dist <= 0.38 or true_dist <= 0.85:
         g_bear = _wrap_deg(math.degrees(math.atan2(gy - ry, gx - rx)) - yaw_deg)
         if abs(g_bear) > 18.0:
             act = "turn_left" if g_bear > 0 else "turn_right"
@@ -396,6 +400,16 @@ def plan_to_target(
         act = "forward"
         side = "ahead"
 
+    # Check for any person within the forward hemisphere (+-55 deg)
+    nearest_person_m: Optional[float] = None
+    if world:
+        for per in world.get("people") or []:
+            px, py = float(per["pos"][0]), float(per["pos"][1])
+            p_dist = math.hypot(px - rx, py - ry)
+            p_bear = _wrap_deg(math.degrees(math.atan2(py - ry, px - rx)) - yaw_deg)
+            if abs(p_bear) <= 55.0 and (nearest_person_m is None or p_dist < nearest_person_m):
+                nearest_person_m = round(p_dist, 2)
+
     # Step up to seg1_len along the collision-free segment to path[1]
     seg_clear_m = min(4.2, max(1.12, min(seg1_len + 0.72, map_clear_m)))
     return {
@@ -406,6 +420,7 @@ def plan_to_target(
         "goal_bearing_deg": round(c_bear, 1),
         "goal_distance_m": round(max(seg1_len + 0.72, 0.85), 2),
         "goal_reached": False,
+        "nearest_person_m": nearest_person_m,
         "turn_deg": round(max(abs(c_bear), 10.0) if need_turn else abs(c_bear), 1),
         "path_ahead_clear_m": round(seg_clear_m, 2),
         "open_ahead": seg_clear_m >= 2.0 and abs(c_bear) <= 10.0,
@@ -471,3 +486,80 @@ def plan_walk_around(
     if look["action"] == "done":
         look["action"] = "forward"
     return look, best_pt
+
+
+def fused_obstacles_from_session(session_dir: Any, z_band: Tuple[float, float] = (0.15, 1.50), cell_m: float = 0.12) -> List[Dict[str, float]]:
+    """Read occupied 3D voxels from `live/fused.bin` (written by FusedMap in recon/live.py) and project body-height voxels to 2D obstacle cells."""
+    from pathlib import Path
+    from .recon.geometry import unpack_points
+
+    if not session_dir:
+        return []
+    fused_path = Path(session_dir) / "live" / "fused.bin"
+    if not fused_path.is_file():
+        return []
+    try:
+        pts, _ = unpack_points(fused_path.read_bytes())
+    except Exception:
+        return []
+    if len(pts) == 0:
+        return []
+    in_band = (pts[:, 2] >= z_band[0]) & (pts[:, 2] <= z_band[1])
+    xy = pts[in_band, :2]
+    if len(xy) == 0:
+        return []
+    q = np.floor(xy / cell_m).astype(np.int64)
+    uniq, counts = np.unique(q, axis=0, return_counts=True)
+    # Require >= 2 vertical voxels in a 12 cm column so isolated noise points don't block corridors
+    keep = uniq[counts >= 2][:1200]
+    return [{"x": round((int(ix) + 0.5) * cell_m, 2), "y": round((int(iy) + 0.5) * cell_m, 2), "p": 0.90} for ix, iy in keep]
+
+
+def check_unexpected_obstacle(
+    rx: float,
+    ry: float,
+    yaw_deg: float,
+    world: Optional[Dict[str, Any]] = None,
+    occ_cells: Optional[List[Dict[str, float]]] = None,
+    scan: Optional[PolarScan] = None,
+    goal_xy: Optional[Tuple[float, float]] = None,
+) -> Optional[str]:
+    """10 Hz mid-step reflex check: returns an emergency stop reason if a person (<1.5 m), animal (<1.3 m), or
+    unexpected depth-mapped obstacle (<0.78 m in the forward corridor) appears in front of the robot while walking."""
+    yaw_rad = math.radians(yaw_deg)
+    ca, sa = math.cos(yaw_rad), math.sin(yaw_rad)
+
+    if world:
+        for per in world.get("people") or []:
+            px, py = float(per["pos"][0]), float(per["pos"][1])
+            d = math.hypot(px - rx, py - ry)
+            bear = _wrap_deg(math.degrees(math.atan2(py - ry, px - rx)) - yaw_deg)
+            if d < 1.50 and abs(bear) <= 50.0:
+                return f"person stepped in front at {d:.2f} m ({bear:+.0f}°): emergency stop"
+        for ani in world.get("animals") or []:
+            ax, ay = float(ani["pos"][0]), float(ani["pos"][1])
+            d = math.hypot(ax - rx, ay - ry)
+            bear = _wrap_deg(math.degrees(math.atan2(ay - ry, ax - rx)) - yaw_deg)
+            if d < 1.30 and abs(bear) <= 50.0:
+                return f"animal in front at {d:.2f} m ({bear:+.0f}°): emergency stop"
+
+    goal_dist = math.hypot(goal_xy[0] - rx, goal_xy[1] - ry) if goal_xy else 99.0
+
+    # Check depth-fused 2D obstacle cells in the robot's immediate forward corridor (0.20..0.78 m ahead, +-0.32 m wide)
+    for c in occ_cells or []:
+        if float(c.get("p", 1.0)) < 0.75:
+            continue
+        dx, dy = float(c["x"]) - rx, float(c["y"]) - ry
+        x_body = ca * dx + sa * dy
+        y_body = -sa * dx + ca * dy
+        if 0.20 <= x_body <= 0.78 and abs(y_body) <= 0.32:
+            if goal_xy and math.hypot(float(c["x"]) - goal_xy[0], float(c["y"]) - goal_xy[1]) < 0.45:
+                continue
+            return f"unexpected depth obstacle at {math.hypot(dx, dy):.2f} m ahead: stopping to replan"
+
+    # Check live camera depth/stixel polar scan if provided
+    if scan is not None and scan.forward_clear_m < 0.78 and goal_dist > 0.95:
+        return f"depth scan obstacle at {scan.forward_clear_m:.2f} m ahead: stopping to replan"
+
+    return None
+

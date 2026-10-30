@@ -182,9 +182,10 @@ class PilotRunner:
         sense: Optional[Callable[[], Optional[Dict[str, Any]]]] = None,  # the robot's own readings, logged with each look
         scanner: Optional[Callable[[], Optional[Dict[str, Any]]]] = None,  # camera polar obstacle scan per step
         snap: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,  # save a photo when a compound mission finishes
+        reflex: Optional[Callable[[], Optional[str]]] = None,  # 10 Hz mid-step emergency brake check while moving
     ) -> None:
         self._look, self._move, self._stop, self._ready = look, move, stop, ready
-        self.settle_s, self.max_step_m, self._sense, self._scanner, self._snap = settle_s, max_step_m, sense, scanner, snap
+        self.settle_s, self.max_step_m, self._sense, self._scanner, self._snap, self._reflex = settle_s, max_step_m, sense, scanner, snap, reflex
         self._lock = threading.Lock()
         self._cancel = threading.Event()
         self._status: Dict[str, Any] = {"running": False, "goal": None, "step": 0, "log": [], "result": None, "max_step_m": max_step_m}
@@ -416,9 +417,32 @@ class PilotRunner:
                 for i, part in enumerate(parts):
                     duration = self._move(part)
                     forward_left -= part.get("forward_m", 0.0)
-                    # the next part goes out as this one ends, before the stick is released: one continuous walk
-                    if self._cancel.wait(duration + (self.settle_s if i == len(parts) - 1 else 0.0)):
-                        cancelled = True
+                    # Poll at 10 Hz during forward movement so an unexpected object or person triggers an immediate stop
+                    settle_tail = self.settle_s if i == len(parts) - 1 else 0.0
+                    move_end = time.monotonic() + duration
+                    total_end = move_end + settle_tail
+                    emerg_stop = None
+                    while True:
+                        now_m = time.monotonic()
+                        rem = total_end - now_m
+                        if rem <= 0:
+                            break
+                        if self._cancel.wait(min(0.10, rem)):
+                            cancelled = True
+                            break
+                        if part.get("forward_m", 0.0) > 0 and self._reflex is not None and time.monotonic() < move_end:
+                            try:
+                                emerg_stop = self._reflex()
+                            except Exception:
+                                emerg_stop = None
+                            if emerg_stop:
+                                try:
+                                    self._stop()
+                                except Exception:
+                                    pass
+                                self._log({"step": step, "decision": emerg_stop, "move": {"emergency_stop": True}})
+                                break
+                    if cancelled or emerg_stop:
                         break
                 if cancelled:
                     result = "stopped"

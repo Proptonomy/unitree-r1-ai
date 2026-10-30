@@ -15,7 +15,10 @@ For every keyframe in poses.jsonl (and, with --follow, every new one as it is wr
 4. drop flying pixels at depth edges and anything beyond --max-range, back-project, move into the map frame with the
    keyframe pose, and keep only points that land in a voxel nobody has filled yet (global voxel downsampling);
 5. append those points as live/chunks/<i>.bin (geometry.pack_points), save the scaled depth map as live/depth/<i>.png
-   (Turbo on log depth, 0.4-8 m; /map3d shows it under the keyframe photo) and update live/status.json.
+   (Turbo on log depth, 0.4-8 m; /map3d shows it under the keyframe photo) and update live/status.json;
+6. also fuse the depth into log-odds voxels with free-space carving (FusedMap) and rewrite live/fused.bin: the clean,
+   bounded map the viewer's 3rd-person view shows. Keyframes from (almost) the same spot are skipped (moved_enough):
+   standing still adds no new view, only noise.
 
 It is rough: one view per point, dead-reckoned poses that drift 10-30 %, a network that guesses scale from
 appearance (glass and mirrors come out as surfaces or holes). It runs as its own process at low priority
@@ -185,6 +188,80 @@ def depth_image(depth: np.ndarray, valid: np.ndarray) -> Image.Image:
     return Image.fromarray(rgb)
 
 
+class FusedMap:
+    """The live map as log-odds voxels (obstacle.DenseVoxelGrid: 5 cm, free-space carving, heights above the fitted
+    floor) plus the last colour seen in each voxel. Every ray lowers the voxels it passes through and raises the one it
+    ends in, so depth noise from one frame is carved away by the next instead of piling up. snapshot() writes the
+    occupied voxels as live/fused.bin (geometry.pack_points), which the viewer's 3rd-person view replaces wholesale.
+    Its size is bounded by the grid (24 x 24 x 3.5 m around the start) and max_points."""
+
+    def __init__(self, session: Session, vox: float = 0.05, lo=(-12.0, -12.0, -0.5), size=(24.0, 24.0, 3.5)) -> None:
+        from ..obstacle import DenseVoxelGrid
+
+        self.dir = session.path / "live"
+        self.g = DenseVoxelGrid(vox, lo, size)
+        self.col = np.zeros(self.g.shape + (3,), np.uint8)
+        self.frames = 0
+
+    def integrate(self, depth: np.ndarray, valid: np.ndarray, rgb: np.ndarray, pin: Pinhole, c2w: np.ndarray,
+                  stride: int = 3, max_range: float = 5.0) -> int:
+        g = self.g
+        v, u = np.mgrid[0:pin.height:stride, 0:pin.width:stride]
+        rays = np.stack([(u + 0.5 - pin.cx) / pin.f, (v + 0.5 - pin.cy) / pin.f, np.ones_like(u, float)], -1)
+        d = depth[::stride, ::stride]
+        ok = valid[::stride, ::stride] & np.isfinite(d) & (d > 0.3) & (d < max_range)
+        if ok.sum() < 50:
+            return 0
+        Pc = rays[ok] * d[ok][:, None]
+        cols = rgb[::stride, ::stride][ok]
+        dist = np.linalg.norm(Pc, axis=1)
+        t = np.arange(int(np.ceil(dist.max() / g.vox)))[None, :] * g.vox
+        Fc = ((Pc / dist[:, None])[:, None, :] * t[..., None])[t < (dist[:, None] - 1.5 * g.vox)]
+        # heights above this frame's own floor (scale and tilt errors then don't lift the floor into obstacles)
+        fd = floor_depth(pin)[::stride, ::stride]
+        rows = (np.arange(pin.height)[::stride] >= pin.height * 0.6)[:, None]
+        m = ok & rows & np.isfinite(fd) & (fd < 4.0)
+        to_map = lambda X: X @ c2w[:3, :3].T + c2w[:3, 3]  # noqa: E731
+        if m.sum() >= 60:
+            P = (rays[m] * d[m][:, None])[::4]
+            n_true = c2w[:3, :3].T @ np.array([0.0, 0.0, -1.0])
+            c = P.mean(0)
+            nrm = np.linalg.eigh(np.cov((P - c).T))[1][:, 0]
+            nrm = nrm if nrm @ n_true > 0 else -nrm
+            if nrm @ n_true > 0.9:  # a floor, not a wall the camera faces
+                h = float(nrm @ c)
+                to_map = lambda X: np.c_[(X @ c2w[:3, :3].T + c2w[:3, 3])[:, :2], h - X @ nrm]  # noqa: E731
+        hits = np.floor(to_map(Pc) / g.vox).astype(np.int64)
+        g.update_keys(np.floor(to_map(Fc) / g.vox).astype(np.int64), -0.40)
+        g.update_keys(hits, 0.85)
+        k = hits - g.lo
+        inb = np.all((k >= 0) & (k < g.shape), axis=1)
+        self.col[tuple(k[inb].T)] = cols[inb]
+        self.frames += 1
+        return int(len(Pc))
+
+    def snapshot(self, threshold: float = 0.5, max_points: int = 400_000) -> int:
+        """Write the occupied voxels (log-odds above threshold) to live/fused.bin; returns how many."""
+        g = self.g
+        idx = np.nonzero(g.grid > threshold)
+        if len(idx[0]) > max_points:  # keep the most certain ones
+            keep = np.argsort(g.grid[idx])[-max_points:]
+            idx = tuple(a[keep] for a in idx)
+        pts = ((np.stack(idx, 1) + g.lo + 0.5) * g.vox).astype(np.float32)
+        tmp = self.dir / "fused.tmp"
+        tmp.write_bytes(pack_points(pts, self.col[idx]))
+        tmp.replace(self.dir / "fused.bin")
+        return len(pts)
+
+
+def moved_enough(prev: Optional[Dict[str, float]], k: Dict[str, float], min_m: float = 0.05, min_deg: float = 3.0) -> bool:
+    """A keyframe from (almost) the same spot adds no new view of the world, only another dose of depth noise."""
+    if prev is None:
+        return True
+    dyaw = abs((k["yaw"] - prev["yaw"] + np.pi) % (2 * np.pi) - np.pi)
+    return float(np.hypot(k["x"] - prev["x"], k["y"] - prev["y"])) >= min_m or float(np.degrees(dyaw)) >= min_deg
+
+
 class LiveCloud:
     """The session's live/ folder: per-keyframe chunks of points in voxels nobody filled before."""
 
@@ -244,9 +321,17 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
     times = []
     last_new = time.time()
     infos: Dict[str, Any] = {}
+    fused = FusedMap(session)
+    prev_pose: Optional[Dict[str, float]] = None
+    skipped = 0
     while True:
         todo = [k for k in session.keyframes() if k["i"] not in cloud.done]
         for k in todo:
+            if not moved_enough(prev_pose, k):  # standing still: nothing new to see
+                cloud.add(k["i"], np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint8))
+                skipped += 1
+                continue
+            prev_pose = {"x": k["x"], "y": k["y"], "yaw": k["yaw"]}
             t1 = time.time()
             img = np.asarray(Image.open(session.path / k["file"]).convert("RGB"))
             if rect is None:
@@ -261,14 +346,22 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
                 cloud.save_depth(k["i"], got["depth"], valid)
             n = cloud.add(k["i"], pts, cols)
             t4 = time.time()
-            times.append({"rectify_ms": (t2 - t1) * 1e3, "depth_ms": (t3 - t2) * 1e3, "points_ms": (t4 - t3) * 1e3, "total_ms": (t4 - t1) * 1e3})
-            infos = dict(info, i=k["i"], new_points=n)
+            if "depth" in got:
+                fused.integrate(got["depth"], valid, rgb, rect.pinhole, camera_to_map(k["x"], k["y"], k["yaw"], rect.pinhole.pitch_deg, rect.pinhole.height_m))
+                infos_fused = fused.snapshot()
+            else:
+                infos_fused = None
+            t5 = time.time()
+            times.append({"rectify_ms": (t2 - t1) * 1e3, "depth_ms": (t3 - t2) * 1e3, "points_ms": (t4 - t3) * 1e3,
+                          "fuse_ms": (t5 - t4) * 1e3, "total_ms": (t5 - t1) * 1e3})
+            infos = dict(info, i=k["i"], new_points=n, fused_points=infos_fused)
             last_new = time.time()
             avg = {key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]}
-            cloud.status(**base, state="running", last=infos, ms_per_frame=avg, frames_total=len(session.keyframes()))
+            cloud.status(**base, state="running", last=infos, ms_per_frame=avg, frames_total=len(session.keyframes()),
+                         skipped_still=skipped, fused_frames=fused.frames)
         if not follow or (idle_exit_s and time.time() - last_new > idle_exit_s):
             break
-        cloud.status(**base, state="waiting for keyframes", last=infos,
+        cloud.status(**base, state="waiting for keyframes", last=infos, skipped_still=skipped, fused_frames=fused.frames,
                      ms_per_frame={key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]} if times else None)
         time.sleep(0.5)
     summary = dict(base, running=False, state="done", last=infos,

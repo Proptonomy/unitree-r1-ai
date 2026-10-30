@@ -66,13 +66,15 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
   const corner = (sx: number, sy: number) => c.clone().addScaledVector(right, sx * hw).addScaledVector(up, sy * hh);
   const [tl, tr, br, bl] = [corner(-1, 1), corner(1, 1), corner(1, -1), corner(-1, -1)];
   const frame = new THREE.BufferGeometry().setFromPoints([eye, tl, eye, tr, eye, br, eye, bl, tl, tr, tr, br, br, bl, bl, tl]);
-  robot.add(new THREE.LineSegments(frame, new THREE.LineBasicMaterial({ color: 0xe07a5f, transparent: true, opacity: 0.8 })));
+  const frameLines = new THREE.LineSegments(frame, new THREE.LineBasicMaterial({ color: 0xe07a5f, transparent: true, opacity: 0.85, depthTest: false }));
+  frameLines.renderOrder = 9; robot.add(frameLines);
   const tex = new THREE.CanvasTexture(pip); tex.colorSpace = THREE.SRGBColorSpace;
   const screen = new THREE.BufferGeometry();
   screen.setAttribute("position", new THREE.Float32BufferAttribute([...tl.toArray(), ...tr.toArray(), ...br.toArray(), ...bl.toArray()], 3));
   screen.setAttribute("uv", new THREE.Float32BufferAttribute([0, 1, 1, 1, 1, 0, 0, 0], 2));
   screen.setIndex([0, 2, 1, 0, 3, 2]);
-  robot.add(new THREE.Mesh(screen, new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, transparent: true, opacity: 0.92 })));
+  const screenMesh = new THREE.Mesh(screen, new THREE.MeshBasicMaterial({ map: tex, side: THREE.DoubleSide, depthTest: false, depthWrite: false }));
+  screenMesh.renderOrder = 10; robot.add(screenMesh);  // the live picture is never hidden by the cloud
 
   // what the robot remembers: its path and the obstacle cells it marked
   const pathLine = new THREE.Line(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: 0x7fb7ff }));
@@ -81,15 +83,35 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
   const cells = new THREE.InstancedMesh(cellGeo, new THREE.MeshBasicMaterial({ color: 0xe0605f, transparent: true, opacity: 0.75 }), 4000);
   cells.count = 0; scene.add(cells);
 
-  // the live point cloud: chunks appended as the depth worker finishes keyframes
+  // the live map. Preferred: the worker's fused log-odds map (live/fused.bin), replaced whole when it changes, so noise
+  // the worker carves away disappears here too and the size stays bounded. Fallback (older workers): append-only chunks.
+  // Points are round, sized in metres, hidden above MAX_Z (ceilings) and hidden between the chase camera and the robot,
+  // so the robot is never buried in its own map.
+  const MAX_Z = 2.2;
   const cloud = new THREE.Group(); scene.add(cloud);
-  const ptMat = new THREE.PointsMaterial({ size: 0.028, vertexColors: true, sizeAttenuation: true });
-  let session: string | null = null, since = 0, points = 0, chunks = 0, polling = false;
+  const ptMat = new THREE.ShaderMaterial({
+    uniforms: { uCam: { value: new THREE.Vector3() }, uCut: { value: 0 }, uMaxZ: { value: MAX_Z }, uSize: { value: 0.035 }, uScale: { value: 500 } },
+    vertexShader: `
+      attribute vec3 rgb; varying vec3 vC;
+      uniform vec3 uCam; uniform float uCut; uniform float uMaxZ; uniform float uSize; uniform float uScale;
+      void main() {
+        vC = rgb;
+        vec4 mv = modelViewMatrix * vec4(position, 1.0);
+        gl_Position = projectionMatrix * mv;
+        float show = (position.z > uMaxZ || distance(position, uCam) < uCut) ? 0.0 : 1.0;
+        gl_PointSize = show * uSize * uScale / max(0.2, -mv.z);
+      }`,
+    fragmentShader: `
+      varying vec3 vC;
+      void main() { vec2 c = gl_PointCoord - 0.5; if (dot(c, c) > 0.25) discard; gl_FragColor = vec4(vC, 1.0); }`,
+  });
+  let session: string | null = null, since = 0, points = 0, chunks = 0, polling = false, fusedVer = "", fused: boolean | null = null;
   function clearCloud() {
     for (const o of [...cloud.children]) { (o as THREE.Points).geometry.dispose(); cloud.remove(o); }
     since = 0; points = 0; chunks = 0;
   }
-  function addChunks(buf: ArrayBuffer) {
+  function parse(buf: ArrayBuffer): THREE.Points[] {
+    const out: THREE.Points[] = [];
     const dv = new DataView(buf); let off = 0;
     while (off + 4 <= buf.byteLength) {
       const n = dv.getUint32(off, true); off += 4;
@@ -98,20 +120,33 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
       const col = new Uint8Array(buf.slice(off, off + n * 3)); off += n * 3 + ((4 - ((n * 3) % 4)) % 4);
       const g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-      g.setAttribute("color", new THREE.BufferAttribute(col, 3, true));
-      cloud.add(new THREE.Points(g, ptMat));
-      points += n; chunks += 1;
+      g.setAttribute("rgb", new THREE.BufferAttribute(col, 3, true));
+      const p = new THREE.Points(g, ptMat); p.frustumCulled = false;
+      out.push(p);
     }
+    return out;
   }
   async function pollCloud() {
     if (polling || !session) return;
     polling = true;
     try {
+      if (fused !== false) {
+        const r = await fetch(q(`/api/recon/live/fused?name=${encodeURIComponent(session)}&have=${fusedVer}`), { signal: AbortSignal.timeout(8000) });
+        if (r.status === 200) {
+          const ps = parse(await r.arrayBuffer());
+          clearCloud();
+          for (const p of ps) { cloud.add(p); points += p.geometry.getAttribute("position").count; }
+          fusedVer = r.headers.get("X-Fused-Version") || ""; fused = true; chunks = ps.length;
+        } else if (r.status === 404 && fused === null && since > 2) {
+          fused = false;  // this worker writes no fused map: use its chunks
+        }
+        if (fused) return;
+      }
       const r = await fetch(q(`/api/recon/live/points?name=${encodeURIComponent(session)}&since=${since}`), { signal: AbortSignal.timeout(5000) });
       if (r.ok) {
         const last = Number(r.headers.get("X-Last-Chunk") || since);
         const buf = await r.arrayBuffer();
-        if (buf.byteLength) addChunks(buf);
+        if (buf.byteLength) for (const p of parse(buf)) { cloud.add(p); points += p.geometry.getAttribute("position").count; chunks += 1; }
         since = Math.max(since, last);
       }
     } catch { /* next time */ } finally { polling = false; }
@@ -124,7 +159,7 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
     mem = mapStore.get().mem;
     if (!mem) return;
     const name = mem.session ? String(mem.session).split("/").pop() || null : null;
-    if (name !== session) { session = name; clearCloud(); }
+    if (name !== session) { session = name; clearCloud(); fusedVer = ""; fused = null; }
     const path = (mem.path || []) as number[][];
     pathLine.geometry.dispose();
     pathLine.geometry = new THREE.BufferGeometry().setFromPoints(path.map((p) => new THREE.Vector3(p[0], p[1], 0.02)));
@@ -137,7 +172,7 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
   }
   const unsub = mapStore.subscribe(syncMem);
   syncMem();
-  const cloudTimer = setInterval(() => { pollCloud().then(() => onStats({ points, chunks, session, recording: !!mem?.recording })); }, 1000);
+  const cloudTimer = setInterval(() => { pollCloud().then(() => onStats({ points, chunks, session, recording: !!mem?.recording })); }, 1500);
 
   // chase camera: keep the user's orbit offset in the robot's frame, so it follows and turns with the robot
   const HOME = new THREE.Vector3(-2.6, 0.0, 3.3);  // behind and well above, so walls behind the robot don't hide it
@@ -181,6 +216,8 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
       lastPip = now;
     }
     follow();
+    ptMat.uniforms.uCam.value.copy(camera.position);
+    ptMat.uniforms.uCut.value = Math.max(0, camera.position.distanceTo(robot.position) - 0.9);
     renderer.render(scene, camera);
     raf = requestAnimationFrame(frameLoop);
   }
@@ -188,6 +225,7 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
     const w = host.clientWidth, h = host.clientHeight;
     if (!w || !h) return;
     renderer.setSize(w, h, false); camera.aspect = w / h; camera.updateProjectionMatrix();
+    ptMat.uniforms.uScale.value = renderer.getPixelRatio() * h / (2 * Math.tan((camera.fov * Math.PI) / 360));
   };
   const ro = new ResizeObserver(resize); ro.observe(host); resize();
   raf = requestAnimationFrame(frameLoop);
@@ -196,7 +234,7 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
     resetView() { offset.copy(HOME); },
     dispose() {
       cancelAnimationFrame(raf); clearInterval(cloudTimer); unsub(); ro.disconnect(); controls.dispose();
-      clearCloud();
+      clearCloud(); ptMat.dispose();
       scene.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose?.(); });
       tex.dispose(); renderer.dispose(); renderer.domElement.remove();
     },

@@ -96,7 +96,10 @@ function World3D() {
       const L = r.live;
       const withDepth = (r.keyframes || []).filter((k: { depth?: boolean }) => k.depth);
       setLive({ active: !!r.live_active, last: withDepth.length ? withDepth[withDepth.length - 1].i : null,
-        text: L ? `${L.state}${L.frames_done ? ` · ${L.frames_done} frames` : ""}${L.ms_per_frame ? ` · ${Math.round(L.ms_per_frame.total_ms)} ms/frame` : ""}` : "" });
+        text: L ? [L.state === "waiting for keyframes" ? "waiting for the robot to move" : L.state,
+          L.fused_frames ? `${L.fused_frames} views fused` : "",
+          L.skipped_still ? `${L.skipped_still} still frames skipped` : "",
+          L.ms_per_frame ? `${Math.round(L.ms_per_frame.total_ms)} ms/view` : ""].filter(Boolean).join(" · ") : "" });
     };
     tick();
     const t = setInterval(tick, 2000);
@@ -128,7 +131,7 @@ function World3D() {
           <span className="w3dStat">
             {loadErr ? "Could not load the 3D view: " + loadErr
               : building ? `Building 3D · ${stats!.points.toLocaleString()} points${live.text ? " · " + live.text : ""}`
-              : stats?.points ? `${stats.points.toLocaleString()} points from ${stats.chunks} keyframes`
+              : stats?.points ? `${stats.points.toLocaleString()} points in the map`
               : "No 3D yet. Build 3D live records keyframes (about one a second while walking) and turns each into points."}
           </span>
           {building

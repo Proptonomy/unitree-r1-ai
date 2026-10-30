@@ -287,7 +287,7 @@ What this means:
   (its smallest trained input is 3.5× MoGe's pixels), its floor and walls disagree in scale (×1.19 vs ×1.26), so after
   floor scaling obstacles come out 30 cm off (+18 % too far), and its NPU build has the register warnings that broke MoGe.
   **On the raw fisheye it is worse than on the rectified frame** (LiDAR 5.6 vs 4.2 %, lobby 6.6 vs 2.7 %) at the same cost,
-  and much worse without our lens model (8.6 %, 11 %): rectifying first (19 ms on the Mac, 66 ms on the robot) is cheaper than
+  and much worse without our lens model (8.6 %, 11 %): rectifying first (2 ms on the Mac with the OpenCV remap now, 66 ms measured on the robot before it) is cheaper than
   that loss. Its one real win: the best 0.3–1 m error of the metric models (14 cm; only DA3 is lower).
 - **Depth Anything 3 Small** is relative, slower (×1.9 on the GPU, ×3.4 on the CPU) and worse on the LiDAR (6.4 %). Its near
   range is the best of everything (9 cm at 0.3–1 m) and its frames agree best after floor scaling (1.6 %), but at 2–3× the

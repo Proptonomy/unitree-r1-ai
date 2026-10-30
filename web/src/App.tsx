@@ -4,7 +4,7 @@ import { $, css, headers, post, q } from "./lib/api";
 import { bridgeStore, startPolling } from "./lib/bridge";
 import { held, setUiKeys, stopAll } from "./lib/drive";
 import { startMaps } from "./lib/maps";
-import { initAi, initPilot, initSequences } from "./lib/pilot";
+import { initAi, initPilot, initSequences, pilotStore } from "./lib/pilot";
 import { useStore } from "./lib/store";
 import { setClean, setDrawer, setView, uiStore } from "./lib/ui";
 import { Acts } from "./components/Acts";
@@ -27,6 +27,20 @@ setUiKeys((e) => {
   if ((e.key === "v" || e.key === "V") && plain) { if (!e.repeat) setView(ui.view === "third" ? "pov" : "third"); return true; }
   return false;
 });
+
+/** The browser tab says what the robot is up to: alarm first, then the pilot's goal, else robot or sim and battery. */
+function TabTitle() {
+  const s = useStore(bridgeStore, (b) => b.state), lost = useStore(bridgeStore, (b) => b.lost);
+  const goal = useStore(pilotStore, (p) => (p.st?.running ? String(p.st.goal || "") : ""));
+  const r = s?.robot || {};
+  const who = r.backend === "sim" ? "R1 sim" : "R1";
+  const pct = r.battery?.percent;
+  const title = lost ? `⚠ Bridge not responding · ${who}` : !s ? "R1 · connecting…" : s.fallen ? `⚠ Tipped over · ${who}`
+    : !r.connected ? `⚠ No robot state · ${who}` : goal ? `▶ ${goal.slice(0, 40)} · ${who}`
+    : `${who}${typeof pct === "number" ? ` · ${Math.round(pct)}%` : ""}`;
+  useEffect(() => { document.title = title; }, [title]);
+  return null;
+}
 
 function Alarm() {
   const s = useStore(bridgeStore, (b) => b.state), lost = useStore(bridgeStore, (b) => b.lost);
@@ -65,6 +79,7 @@ export function App() {
   }, []);
   return (
     <>
+      <TabTitle />
       <Camera />
       <Alarm />
       <div id="hud">

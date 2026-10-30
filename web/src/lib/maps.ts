@@ -235,9 +235,10 @@ function drawSim(c: HTMLCanvasElement, pose: Json) {
 }
 
 // --- memory map: screen right = -y (robot's right), up = +x (forward at the session start)
-// What the live depth worker has mapped, seen from above (GET /api/recon/live/topdown[.png]): obstacles 0.10-1.60 m
-// above the floor in sand, seen floor faint, unknown left clear. The image is already in this map's screen orientation;
-// its JSON gives the top-left corner in map metres. Polled every 2 s while a session is recorded; drawn under the path.
+// What the live depth worker has mapped, seen from above (GET /api/recon/live/topdown[.png]): seen floor faint, obstacles
+// 0.10-1.60 m above the floor that are on no wall in sand, unknown left clear; the walls come as straight segments in the
+// JSON ("walls": [[x1, y1, x2, y2]] map metres) and are drawn as lines. The image is already in this map's screen
+// orientation; its JSON gives the top-left corner in map metres. Polled every 2 s while a session is recorded; drawn under the path.
 let topdown: { meta: Json; img: HTMLImageElement; session: string } | null = null;
 async function topdownPoll() {
   const sess = mem?.session ? String(mem.session).split("/").pop() || null : null;
@@ -277,6 +278,12 @@ function drawMem(c: HTMLCanvasElement) {
     g.imageSmoothingEnabled = false;
     g.drawImage(td.img, tx, ty, td.meta.w * td.meta.res * s, td.meta.h * td.meta.res * s);
     g.imageSmoothingEnabled = true;
+    const walls: number[][] = Array.isArray(td.meta.walls) ? td.meta.walls : [];
+    if (walls.length) {  // walls: solid lines, about 8 cm thick but never thinner than 2 px
+      g.strokeStyle = "rgb(240, 210, 150)"; g.lineWidth = Math.max(2, 0.08 * s); g.lineCap = "round"; g.beginPath();
+      for (const [ax, ay, bx, by] of walls) { const [X0, Y0] = P(ax, ay), [X1, Y1] = P(bx, by); g.moveTo(X0, Y0); g.lineTo(X1, Y1); }
+      g.stroke(); g.lineCap = "butt";
+    }
   }
   const [ox, oy] = P(0, 0);
   g.strokeStyle = css("--muted"); g.lineWidth = 1.5; g.beginPath(); g.arc(ox, oy, 4, 0, 7); g.stroke();  // start: a ring

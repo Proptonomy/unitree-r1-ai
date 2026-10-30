@@ -315,6 +315,13 @@ def create_app(
                 % (request.url.port or 8765, VIEWER_DEV, VIEWER_DEV), status_code=404)
         return FileResponse(f, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
+    @app.get("/favicon.svg", include_in_schema=False)
+    def favicon() -> FileResponse:
+        f = _file_under(viewer_dir(), "favicon.svg")
+        if f is None:
+            raise HTTPException(404, "not found")
+        return FileResponse(f, media_type="image/svg+xml")
+
     @app.get("/assets/{path:path}", include_in_schema=False)
     def app_asset(path: str) -> FileResponse:
         f = _file_under(viewer_dir() / "assets", path)

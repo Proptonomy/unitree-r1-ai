@@ -186,6 +186,23 @@ Note: during the test, other fan commands (fan1/fan2 = 20, then 0) arrived from 
 process or SSH session on the robot; probably another client on DDS/WebRTC. If fan values look odd, check
 `grep -a "mode:fan" /unitree/module/basic_service/basic.log`.
 
+**Microphone A/B (2026-10-30, robot hanging in damping).** Recorded 6 s from the head mic array (`arecord -D hw:1,0 -f S16_LE
+-r 48000 -c 8`; only ch 0–3 carry signal) after 8 s of settling in each state: baseline (fan1=40, fan2=70, SoC 0, recorded 4×),
+SoC pwm 255, MCU fans 0/0, 100/100, 255/255, and everything 0. Result: overall level -34.6 to -37.0 dBFS **identical within ±0.1 dB**
+in every state; every octave band from 20 Hz to 24 kHz is within ±1.8 dB, the same spread the four baselines show; no tonal peak
+moved more than 3 dB. The mics do hear a real sound: inter-mic coherence is 0.76–0.91 below 1 kHz (acoustic, not
+electrical hiss), with a steady tone at **785 Hz**, a plausible blade-pass frequency of a small fixed-speed fan (for example 7 blades at about 6,700 rpm).
+Linux has no other fan control: one PWM channel (`febf0020.pwm`, the SoC fan), no fan GPIO, no fan controller on I2C
+(only rk8602/rk8603 PMICs, an RTC and the audio codecs), and no fan device on USB. The SoC fan's `fan-supply` is the shared
+`vcc-5v0-s` rail, so don't switch it. Conclusion: the noise comes from a fan that runs at a fixed speed in hardware. Next step is physical:
+find it with covers off, then change the hardware (resistor/low-noise adapter, quieter fan) if it is safe thermally.
+
+Recording needs the mics, which `vui_service` holds exclusively (eth0 is down, so its 239.168.123.161 multicast is not sent; `mscli`
+can't reach the master socket over SSH). Kill it, record, then restart it the way it ran at boot; the supervisor does not restart it on its own:
+`cd /unitree/module/vui_service/bin && /unitree/sbin/start-stop-daemon --start --background --make-pidfile
+--pidfile /unitree/var/run/vui_service.pid --chdir $PWD --exec $PWD/vui_service` (it plays its startup sounds; init ends with
+"Unitree vui service program finish" in `vui_log.txt`).
+
 Raw request from the robot (cyclonedds Python + Unitree's IDL from `r1_arm_example`, the env above). The
 `unitree_dds_wrapper.client.Client` helper hung; plain `DataWriter`/`DataReader` on `unitree_api.msg.dds_.Request_`/`Response_`
 works if you wait about 2.5 s for discovery before writing, and resend on a timeout.

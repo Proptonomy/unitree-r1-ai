@@ -611,10 +611,15 @@ class DenseVoxelGrid:
         if len(keys) == 0:
             return
         k = keys - self.lo
-        ok = np.all((k >= 0) & (k < self.shape), axis=1)
-        if not np.any(ok):
+        s0, s1, s2 = self.shape
+        # one unsigned compare per axis is the bounds check (negatives wrap to huge); no np.unique: a voxel listed
+        # twice gets the same new value written twice, so the result is the same without sorting a million keys
+        ku = k.astype(np.uint64, copy=False)
+        ok = (ku[:, 0] < s0) & (ku[:, 1] < s1) & (ku[:, 2] < s2)
+        k = k[ok]
+        if not len(k):
             return
-        flat = np.unique(np.ravel_multi_index(tuple(k[ok].T), self.shape))
+        flat = (k[:, 0] * s1 + k[:, 1]) * s2 + k[:, 2]
         f = self.grid.reshape(-1)
         f[flat] = np.clip(f[flat] + lv, l_min, l_max)
 

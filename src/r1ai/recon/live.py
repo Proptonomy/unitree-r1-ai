@@ -220,8 +220,6 @@ class FusedMap:
         Pc = rays[ok] * d[ok][:, None]
         cols = rgb[::stride, ::stride][ok]
         dist = np.linalg.norm(Pc, axis=1)
-        t = np.arange(int(np.ceil(dist.max() / g.vox)))[None, :] * g.vox
-        Fc = ((Pc / dist[:, None])[:, None, :] * t[..., None])[t < (dist[:, None] - 1.5 * g.vox)]
         # heights above this frame's own floor (scale and tilt errors then don't lift the floor into obstacles)
         fd = floor_depth(pin)[::stride, ::stride]
         rows = (np.arange(pin.height)[::stride] >= pin.height * 0.6)[:, None]
@@ -236,11 +234,20 @@ class FusedMap:
             if nrm @ n_true > 0.9:  # a floor, not a wall the camera faces
                 h = float(nrm @ c)
                 to_map = lambda X: np.c_[(X @ c2w[:3, :3].T + c2w[:3, 3])[:, :2], h - X @ nrm]  # noqa: E731
-        hits = np.floor(to_map(Pc) / g.vox).astype(np.int64)
-        free = np.floor(to_map(Fc) / g.vox).astype(np.int64)
+        hm = to_map(Pc)
+        hits = np.floor(hm / g.vox).astype(np.int64)
+        # free space: every voxel step along each ray up to 1.5 voxels short of its hit. to_map is affine, so the steps
+        # are spaced straight in map space from the camera (o); built flat (one row per step), in float32
+        n = np.maximum(np.ceil((dist - 1.5 * g.vox) / g.vox), 0).astype(np.int64)
+        ray = np.repeat(np.arange(len(n)), n)
+        step = np.arange(len(ray)) - np.repeat(np.cumsum(n) - n, n)
+        o = to_map(np.zeros((1, 3)))[0]
+        dirv = ((hm - o) / dist[:, None]).astype(np.float32)  # map-space step per voxel of ray length, in voxels
+        free = np.floor((o / g.vox).astype(np.float32) + dirv[ray] * step[:, None].astype(np.float32)).astype(np.int64)
         g.update_keys(free, -0.40)
         g.update_keys(hits, 0.85)
-        both = np.concatenate([hits[:, :2], free[:, :2]]) - g.lo[:2]
+        # the free steps lie between the camera and the hits, so those bound them (no pass over the long free list)
+        both = np.concatenate([hits[:, :2], np.floor(o[None, :2] / g.vox).astype(np.int64)]) - g.lo[:2]
         lo2, hi2 = np.clip(both.min(0), 0, None), np.minimum(both.max(0) + 1, g.shape[:2])
         b = [int(lo2[0]), int(hi2[0]), int(lo2[1]), int(hi2[1])]
         self.box = b if self.box is None else [min(self.box[0], b[0]), max(self.box[1], b[1]), min(self.box[2], b[2]), max(self.box[3], b[3])]
@@ -269,22 +276,34 @@ class FusedMap:
         self.topdown(threshold)
         return len(pts)
 
-    def topdown(self, threshold: float = 0.5, band: Tuple[float, float] = (0.10, 1.60)) -> Optional[Dict[str, Any]]:
+    def topdown(self, threshold: float = 0.5, band: Tuple[float, float] = (0.10, 1.60), pool: int = 2,
+                wall_votes: int = 5) -> Optional[Dict[str, Any]]:
         """The fused map seen from above, for the viewer's 2D memory map: live/topdown.png + live/topdown.json.
 
-        Obstacles: at least two occupied voxels 0.10-1.60 m above the floor (what the robot would walk into). Seen floor: floor
-        hits or carved free space below that. Unknown stays transparent. The image is already in the memory map's screen
-        orientation (map -y to the right, map +x up) and cropped to what was seen; the JSON says where its top-left
-        corner is in map metres and how big a pixel is."""
+        Drawn in cells of `pool` x `pool` voxels (10 cm). Obstacles: a cell whose occupied voxels 0.10-1.60 m above the floor
+        (what the robot would walk into) number at least `wall_votes` (one frame's hits spread over neighbouring voxels, so
+        evidence is pooled, not asked of single voxels), and that touches another obstacle cell (a lone cell is a speck of
+        depth noise). Seen floor: floor or free space observed twice (one far ray alone makes a spike), with one-cell
+        holes closed. Unknown stays transparent. The image is already in the memory map's screen orientation (map -y to
+        the right, map +x up) and cropped to what was seen; the JSON says where its top-left corner is in map metres and
+        how big a pixel is."""
         g = self.g
         if self.box is None:
             return None
         bx0, bx1, by0, by1 = self.box
+        bx1, by1 = bx0 + (bx1 - bx0) // pool * pool, by0 + (by1 - by0) // pool * pool
+        if bx1 <= bx0 or by1 <= by0:
+            return None
         z = (np.arange(g.shape[2]) + g.lo[2] + 0.5) * g.vox
         zb0, zb1 = int(np.searchsorted(z, band[0])), int(np.searchsorted(z, band[1], side="right"))
         sub = g.grid[bx0:bx1, by0:by1]  # views and slices only: no copies of the big grid
-        occ = (sub[:, :, zb0:zb1] > threshold).sum(axis=2) >= 2  # 2+ voxels (10 cm) tall: stray single hits are depth noise
-        seen = (sub[:, :, :zb0] > threshold).any(axis=2) | (sub[:, :, :zb1] < -0.3).any(axis=2)
+        nx, ny = (bx1 - bx0) // pool, (by1 - by0) // pool
+        votes = (sub[:, :, zb0:zb1] > threshold).sum(axis=2).reshape(nx, pool, ny, pool).sum(axis=(1, 3))
+        occ = votes >= wall_votes
+        occ &= _neighbours(occ) > 0
+        seen = ((sub[:, :, :zb0] > 1.5).any(axis=2) | (sub[:, :, :zb1] < -0.7).any(axis=2)).reshape(nx, pool, ny, pool).any(axis=(1, 3))
+        seen = ~_grow(~_grow(seen))  # close: fill one-cell holes and notches
+        seen &= ~occ
         known = occ | seen
         if not known.any():
             return None
@@ -294,8 +313,9 @@ class FusedMap:
         rgba[seen[x0:x1, y0:y1]] = (110, 170, 150, 70)    # seen floor: faint
         rgba[occ[x0:x1, y0:y1]] = (240, 210, 150, 240)    # obstacles: bright sand
         img = rgba[::-1, ::-1]  # rows: x descending (up), columns: y descending (screen right = map -y)
-        meta = {"top_x": round(float((x1 + bx0 + g.lo[0]) * g.vox), 3), "left_y": round(float((y1 + by0 + g.lo[1]) * g.vox), 3),
-                "res": g.vox, "w": int(img.shape[1]), "h": int(img.shape[0]), "frames": self.frames,
+        res = g.vox * pool
+        meta = {"top_x": round(float(x1 * res + (bx0 + g.lo[0]) * g.vox), 3), "left_y": round(float(y1 * res + (by0 + g.lo[1]) * g.vox), 3),
+                "res": res, "w": int(img.shape[1]), "h": int(img.shape[0]), "frames": self.frames,
                 "obstacle_cells": int(occ.sum()), "band_m": list(band)}
         tmp = self.dir / "topdown.tmp.png"
         Image.fromarray(img, "RGBA").save(tmp)
@@ -304,6 +324,24 @@ class FusedMap:
         tj.write_text(json.dumps(meta))
         tj.replace(self.dir / "topdown.json")
         return meta
+
+
+def _neighbours(m: np.ndarray) -> np.ndarray:
+    """How many of each cell's 8 neighbours are set."""
+    p = np.pad(m, 1).astype(np.uint8)
+    h, w = m.shape
+    return sum(p[1 + dx:1 + dx + h, 1 + dy:1 + dy + w] for dx in (-1, 0, 1) for dy in (-1, 0, 1) if dx or dy)
+
+
+def _grow(m: np.ndarray) -> np.ndarray:
+    """m with every cell next to a set cell set too (3 x 3 dilation)."""
+    p = np.pad(m, 1)
+    h, w = m.shape
+    out = m.copy()
+    for dx in (-1, 0, 1):
+        for dy in (-1, 0, 1):
+            out |= p[1 + dx:1 + dx + h, 1 + dy:1 + dy + w]
+    return out
 
 
 def moved_enough(prev: Optional[Dict[str, float]], k: Dict[str, float], min_m: float = 0.05, min_deg: float = 3.0) -> bool:
@@ -376,9 +414,10 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
     fused = FusedMap(session)
     prev_pose: Optional[Dict[str, float]] = None
     skipped = 0
+    last_snap = 0.0
     while True:
         todo = [k for k in session.keyframes() if k["i"] not in cloud.done]
-        for k in todo:
+        for j, k in enumerate(todo):
             if not moved_enough(prev_pose, k):  # standing still: nothing new to see
                 cloud.add(k["i"], np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint8))
                 skipped += 1
@@ -400,7 +439,11 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
             t4 = time.time()
             if "depth" in got:
                 fused.integrate(got["depth"], valid, rgb, rect.pinhole, camera_to_map(k["x"], k["y"], k["yaw"], rect.pinhole.pitch_deg, rect.pinhole.height_m))
-                infos_fused = fused.snapshot()
+                # writing the map out costs about as much as fusing a frame: when catching up, once a second is enough
+                if j == len(todo) - 1 or time.time() - last_snap >= 1.0:
+                    infos_fused, last_snap = fused.snapshot(), time.time()
+                else:
+                    infos_fused = None
             else:
                 infos_fused = None
             t5 = time.time()

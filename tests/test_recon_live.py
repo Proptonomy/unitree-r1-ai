@@ -70,15 +70,19 @@ def test_fused_map_carves_noise_and_keeps_the_wall(tmp_path):
     from r1ai.recon.live import FusedMap
     s = make_session(tmp_path)
     (s.path / "live").mkdir(exist_ok=True)
-    pin = make_pinhole(259, 168, 110)
+    pin = make_pinhole(518, 336, 110)  # the live worker's size: the top-down pools evidence at this ray density
     fd = floor_depth(pin)
-    wall = np.where(np.isfinite(fd), np.minimum(fd, 3.0), 3.0)  # a wall 3 m ahead, floor in front of it
-    rgb = np.full((pin.height, pin.width, 3), 200, np.uint8)
-    valid = np.ones_like(wall, bool)
-    f = FusedMap(s)
     T = camera_to_map(0.0, 0.0, 0.0, pin.pitch_deg, pin.height_m)
+    # a vertical wall 3 m ahead (map x = 3), floor in front of it: per pixel, the camera depth where its ray meets x = 3
+    v, u = np.mgrid[0:pin.height, 0:pin.width]
+    dir_x = (np.stack([(u + 0.5 - pin.cx) / pin.f, (v + 0.5 - pin.cy) / pin.f, np.ones(u.shape)], -1) @ T[:3, :3].T)[..., 0]
+    to_wall = np.where(dir_x > 1e-6, (3.0 - T[0, 3]) / np.maximum(dir_x, 1e-6), np.inf)
+    wall = np.minimum(np.where(np.isfinite(fd), fd, np.inf), to_wall)
+    rgb = np.full((pin.height, pin.width, 3), 200, np.uint8)
+    valid = np.isfinite(wall)
+    f = FusedMap(s)
     noisy = wall.copy()
-    noisy[40:60, 100:140] = 1.2  # one frame sees a phantom 1.2 m away
+    noisy[80:120, 200:280] = 1.2  # one frame sees a phantom 1.2 m away
     f.integrate(noisy, valid, rgb, pin, T)
     for _ in range(3):
         f.integrate(wall, valid, rgb, pin, T)  # three clean looks carve through the phantom

@@ -99,5 +99,7 @@ def test_fused_map_carves_noise_and_keeps_the_wall(tmp_path):
     # the wall 3 m ahead: obstacle pixels near the top of the image (map +x up), on the centre column (y = 0)
     row = int(round((meta["top_x"] - 3.0) / meta["res"]))
     col = int(round((meta["left_y"] - 0.0) / meta["res"]))
-    assert img[max(0, row - 3):row + 4, col - 2:col + 3, 3].max() == 240
+    # it is a straight wall across the view (map y), at x = 3 m, in the JSON
+    across = [w for w in meta["walls"] if abs(w[0] - 3.0) < 0.2 and abs(w[2] - 3.0) < 0.2]
+    assert sum(abs(w[3] - w[1]) for w in across) > 2.0, meta["walls"]
     assert img[-3:, col - 2:col + 3, 3].max() < 240  # right in front of the robot: floor, not obstacle

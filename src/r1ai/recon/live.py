@@ -235,13 +235,13 @@ class FusedMap:
                 h = float(nrm @ c)
                 to_map = lambda X: np.c_[(X @ c2w[:3, :3].T + c2w[:3, 3])[:, :2], h - X @ nrm]  # noqa: E731
         hm = to_map(Pc)
+        o = to_map(np.zeros((1, 3)))[0]
         hits = np.floor(hm / g.vox).astype(np.int64)
         # free space: every voxel step along each ray up to 1.5 voxels short of its hit. to_map is affine, so the steps
         # are spaced straight in map space from the camera (o); built flat (one row per step), in float32
         n = np.maximum(np.ceil((dist - 1.5 * g.vox) / g.vox), 0).astype(np.int64)
         ray = np.repeat(np.arange(len(n)), n)
         step = np.arange(len(ray)) - np.repeat(np.cumsum(n) - n, n)
-        o = to_map(np.zeros((1, 3)))[0]
         dirv = ((hm - o) / dist[:, None]).astype(np.float32)  # map-space step per voxel of ray length, in voxels
         free = np.floor((o / g.vox).astype(np.float32) + dirv[ray] * step[:, None].astype(np.float32)).astype(np.int64)
         g.update_keys(free, -0.40)
@@ -280,7 +280,8 @@ class FusedMap:
                 wall_votes: int = 5) -> Optional[Dict[str, Any]]:
         """The fused map seen from above, for the viewer's 2D memory map: live/topdown.png + live/topdown.json.
 
-        Drawn in cells of `pool` x `pool` voxels (10 cm). Obstacles: a cell whose occupied voxels 0.10-1.60 m above the floor
+        Drawn in cells of `pool` x `pool` voxels (10 cm), with the walls as straight segments (floorplan.walls) in the JSON
+        ("walls": [[x1, y1, x2, y2], ...] map metres); the image keeps the floor and the obstacles that are on no wall. Obstacles: a cell whose occupied voxels 0.10-1.60 m above the floor
         (what the robot would walk into) number at least `wall_votes` (one frame's hits spread over neighbouring voxels, so
         evidence is pooled, not asked of single voxels), and that touches another obstacle cell (a lone cell is a speck of
         depth noise). Seen floor: floor or free space observed twice (one far ray alone makes a spike), with one-cell
@@ -309,14 +310,17 @@ class FusedMap:
             return None
         ix, iy = np.nonzero(known)
         x0, x1, y0, y1 = ix.min(), ix.max() + 1, iy.min(), iy.max() + 1
+        res = g.vox * pool
+        # straight walls (vectors, in the JSON); what lies on no wall is clutter (furniture, people), drawn as cells
+        from .floorplan import walls
+        segs, clutter, main_deg = walls(occ, res, ((bx0 + g.lo[0]) * g.vox, (by0 + g.lo[1]) * g.vox))
         rgba = np.zeros((x1 - x0, y1 - y0, 4), np.uint8)
         rgba[seen[x0:x1, y0:y1]] = (110, 170, 150, 70)    # seen floor: faint
-        rgba[occ[x0:x1, y0:y1]] = (240, 210, 150, 240)    # obstacles: bright sand
+        rgba[clutter[x0:x1, y0:y1]] = (240, 210, 150, 120)    # obstacles on no wall (furniture, people): dim sand, under the walls
         img = rgba[::-1, ::-1]  # rows: x descending (up), columns: y descending (screen right = map -y)
-        res = g.vox * pool
         meta = {"top_x": round(float(x1 * res + (bx0 + g.lo[0]) * g.vox), 3), "left_y": round(float(y1 * res + (by0 + g.lo[1]) * g.vox), 3),
                 "res": res, "w": int(img.shape[1]), "h": int(img.shape[0]), "frames": self.frames,
-                "obstacle_cells": int(occ.sum()), "band_m": list(band)}
+                "obstacle_cells": int(occ.sum()), "band_m": list(band), "walls": segs, "main_deg": main_deg}
         tmp = self.dir / "topdown.tmp.png"
         Image.fromarray(img, "RGBA").save(tmp)
         tmp.replace(self.dir / "topdown.png")

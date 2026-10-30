@@ -70,6 +70,7 @@ class Memory:
             self.landmarks: List[Dict[str, Any]] = []
             self.occupancy = OccupancyGrid()
             self.last_scan: Optional[Dict[str, Any]] = None
+            self.planned_path: List[List[float]] = []
             self.recording = False
             self.session: Optional[Path] = None
             self.frames = 0
@@ -229,6 +230,7 @@ class Memory:
                 "landmarks": list(self.landmarks),
                 "obstacles": self.occupancy.occupied_cells(),
                 "obstacle_scan": self.last_scan,
+                "planned_path": list(self.planned_path),
                 "recording": self.recording,
                 "session": str(self.session) if self.session else None,
                 "frames": self.frames,

@@ -127,6 +127,7 @@ function PilotStatus({ note }: { note: { text: string; bad?: boolean } | null })
 
 const WALK_HINT = "This one moves the robot: one look and a small step at a time, never closer than 1.5 m to people. STOP ends it.";
 const FIND_HINT = "This one turns the robot on the spot until the target is straight ahead, and gives up after one full turn. It never steps forward. STOP ends it.";
+const ROAM_HINT = "Plans 5-10 seconds ahead on the incoming depth map and walks around rooms and corridors without crashing into objects. STOP ends it.";
 
 function Pilot() {
   const engine = useStore(uiStore, (u) => u.engine);
@@ -137,12 +138,14 @@ function Pilot() {
   const gem = engine === "gemini";
   useEffect(() => pilotStore.subscribe(() => setNote(null)), []);  // a new state of the pilot replaces a note
   const go = async () => {
-    const goal = (goalRef.current?.value || "").trim();
+    const rawGoal = (goalRef.current?.value || "").trim();
+    const goal = rawGoal || (mode === "roam" ? "walk around" : "");
     if (!goal) { setNote({ text: "type a goal first" }); return; }
     setNote(null);
     const body: Json = { goal };
     if (engine) body.engine = engine;  // empty: the bridge picks
     if (mode === "find") body.mode = "find";  // walk is the default, so old bridges get the old request
+    if (mode === "roam") { body.mode = "roam"; body.max_forward_m = 30; body.max_steps = 80; }
     const until = (whenRef.current?.value || "").trim();
     if (until && !gem) body.stop_when = until;
     const rawBox = goalRef.current?.dataset.targetBox;
@@ -156,7 +159,7 @@ function Pilot() {
     }
     const rawMap = goalRef.current?.dataset.mapTarget;
     if (rawMap) {
-      try { body.map_target = JSON.parse(rawMap); body.mode = "walk"; body.max_forward_m = 5; body.max_steps = 40; }
+      try { body.map_target = JSON.parse(rawMap); body.mode = "walk"; body.max_forward_m = 25; body.max_steps = 60; }
       catch { setNote({ text: "Select the map object again.", bad: true }); return; }
       delete goalRef.current!.dataset.mapTarget;
     }
@@ -166,7 +169,7 @@ function Pilot() {
   const onEnter = (e: React.KeyboardEvent) => {
     if (e.key === "Enter") document.getElementById("pilotGo")?.click();
   };
-  const hint = mode === "find" ? FIND_HINT : maxStep ? WALK_HINT.replace("a small step", "a step of at most " + maxStep + " m") : WALK_HINT;
+  const hint = mode === "find" ? FIND_HINT : mode === "roam" ? ROAM_HINT : maxStep ? WALK_HINT.replace("a small step", "a step of at most " + maxStep + " m") : WALK_HINT;
   return (
     <div className="mt-4 border-t border-white/10 pt-3">
       <div className="cardhead">
@@ -182,11 +185,12 @@ function Pilot() {
         <SegmentedControl label="Pilot mode" value={mode} onChange={(v) => uiStore.set({ pilotMode: v })} options={[
           { value: "walk", label: "Walk to", title: "Walk toward the target, a small step at a time", attrs: { "data-pmode": "walk" } },
           { value: "find", label: "Find", title: "Only turn on the spot until the target is straight ahead", attrs: { "data-pmode": "find" } },
+          { value: "roam", label: "Walk around", title: "Plan 5-10s ahead from the depth map and walk around without hitting objects", attrs: { "data-pmode": "roam" } },
         ]} />
       </div>
       <div className="mt-2 flex gap-2">
         <input ref={goalRef} id="pilotGoal" className="field flex-1" type="text" maxLength={200} aria-label="Pilot goal" enterKeyHint="go"
-          placeholder={mode === "find" ? "Find… e.g. a person" : "Walk to… e.g. the glass door"} onKeyDown={onEnter}
+          placeholder={mode === "find" ? "Find… e.g. a person" : mode === "roam" ? "Walk around (or type a goal)…" : "Walk to… e.g. obstacle 121 or glass door"} onKeyDown={onEnter}
           onInput={() => { if (goalRef.current) { delete goalRef.current.dataset.targetBox; delete goalRef.current.dataset.mapTarget; } }} />
         <Button id="pilotGo" variant="primary" onClick={go}>Go</Button>
         <Button id="pilotStop" onClick={() => { setNote(null); stopPilot(); }}>Stop</Button>

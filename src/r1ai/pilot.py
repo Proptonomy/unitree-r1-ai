@@ -202,10 +202,10 @@ class PilotRunner:
             raise ValueError("give the pilot a goal, e.g. 'the glass door'")
         if len(goal) > 200:
             raise ValueError("keep the goal under 200 characters")
-        if not (1 <= max_steps <= 40) or not (0 <= max_forward_m <= 5):
-            raise ValueError("max_steps 1-40, max_forward_m 0-5")
-        if mode not in ("walk", "find"):
-            raise ValueError("mode must be 'walk' or 'find'")
+        if not (1 <= max_steps <= 200) or not (0 <= max_forward_m <= 50):
+            raise ValueError("max_steps 1-200, max_forward_m 0-50")
+        if mode not in ("walk", "find", "roam"):
+            raise ValueError("mode must be 'walk', 'find' or 'roam'")
         stop_when = (stop_when or "").strip()
         if len(stop_when) > 200:
             raise ValueError("keep stop_when under 200 characters")
@@ -372,6 +372,10 @@ class PilotRunner:
                 if "obstacle_scan" in a:
                     sc_val = a["obstacle_scan"]
                     log_entry["obstacle_scan"] = sc_val.as_dict() if hasattr(sc_val, "as_dict") else sc_val
+                if "planned_path" in a:
+                    log_entry["planned_path"] = a["planned_path"]
+                    with self._lock:
+                        self._status["planned_path"] = a["planned_path"]
                 self._log(log_entry)
                 history.append("%s -> %s" % (a.get("action"), why))
                 if finished:

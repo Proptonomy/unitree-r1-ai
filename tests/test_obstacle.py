@@ -272,3 +272,62 @@ def test_compound_goal_walk_then_find_and_take_photo():
     finally:
         sr.close()
 
+
+def test_astar_planner_reaches_obstacle_121_and_roams_framdrift_3etg():
+    from r1ai.backends.sim_r1air import R1AirSim
+    from r1ai.planner import plan_to_target, plan_walk_around
+    from r1ai.simworld import scene as sc
+
+    scene = sc.load("framdrift_3etg")
+    r1 = R1AirSim(scene=scene, seed=1, start_thread=False)
+    w = scene.world()
+    obs121 = next(b for b in w["boxes"] if b["name"] == "obstacle 121")
+    gx, gy = obs121["pos"]
+
+    fwd_left = 20.0
+    reached = False
+    for _ in range(25):
+        look = plan_to_target(r1.x, r1.y, math.degrees(r1.heading), gx, gy, "obstacle 121", world=w)
+        assert len(look["planned_path"]) >= 2
+        move, _, done = decide(look, fwd_left, 1.0, max_step=0.8)
+        if done:
+            reached = True
+            break
+        if move and "turn_deg" in move:
+            r1.heading = (r1.heading + math.radians(move["turn_deg"]) + math.pi) % (2 * math.pi) - math.pi
+        elif move and "forward_m" in move:
+            dist = move["forward_m"]
+            fwd_left -= dist
+            for _ in range(20):
+                nx = r1.x + (dist / 20) * math.cos(r1.heading)
+                ny = r1.y + (dist / 20) * math.sin(r1.heading)
+                if sc.collides(r1.scene, nx, ny, 0.25, []):
+                    r1.bumped = True
+                    break
+                r1.x, r1.y = nx, ny
+    assert reached is True and r1.bumped is False and math.hypot(r1.x - gx, r1.y - gy) < 1.0
+
+    # Walk-around 5-10s lookahead planner
+    r1.x, r1.y, r1.heading = scene.start
+    visited = [[r1.x, r1.y, r1.heading]]
+    frontier = None
+    walked_m = 0.0
+    for _ in range(25):
+        look, frontier = plan_walk_around(r1.x, r1.y, math.degrees(r1.heading), visited, frontier, world=w)
+        move, _, _ = decide(look, 50.0, 1.0, max_step=0.8)
+        if move and "turn_deg" in move:
+            r1.heading = (r1.heading + math.radians(move["turn_deg"]) + math.pi) % (2 * math.pi) - math.pi
+        elif move and "forward_m" in move:
+            dist = move["forward_m"]
+            for _ in range(20):
+                nx = r1.x + (dist / 20) * math.cos(r1.heading)
+                ny = r1.y + (dist / 20) * math.sin(r1.heading)
+                if sc.collides(r1.scene, nx, ny, 0.25, []):
+                    r1.bumped = True
+                    break
+                r1.x, r1.y = nx, ny
+            walked_m += dist
+        visited.append([r1.x, r1.y, r1.heading])
+    assert r1.bumped is False and walked_m > 4.0
+
+

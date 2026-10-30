@@ -115,3 +115,5 @@ session (each `stepNN.jpg` is taken before step NN's move).
 - The ready-made pod image (above), once a registry is chosen.
 - The page loads three.js from cdnjs/jsDelivr, so it needs internet on the laptop.
 - The live layer doesn't correct poses (no ICP against the cloud); the fisheye constants are not calibrated.
+
+See docs/depth-models.md for the 2026-10-30 benchmark of single-camera depth models (MoGe-2 ViT-S recommended; RK3588 NPU build).

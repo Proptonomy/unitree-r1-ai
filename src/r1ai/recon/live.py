@@ -151,7 +151,7 @@ class Depth:
         if self.kind == "moge":
             x = torch.from_numpy(rgb).to(self.device).permute(2, 0, 1).float() / 255.0
             with torch.no_grad():
-                out = self.model.infer(x, fov_x=110.0, resolution_level=3, use_fp16=(self.device == "cuda"))
+                out = self.model.infer(x, num_tokens=600, fov_x=110.0, use_fp16=(self.device == "cuda"))
             d = out["depth"].float().cpu().numpy()
             d[~np.isfinite(d)] = np.nan
             return d

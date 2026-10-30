@@ -540,3 +540,196 @@ class OccupancyGrid:
                 p = 1.0 / (1.0 + math.exp(-lo))
                 out.append({"x": round((ix + 0.5) * c, 2), "y": round((iy + 0.5) * c, 2), "p": round(p, 2)})
         return out
+
+
+# -- MoGe-2 600-token ONNX / RK3588 NPU host post-processing & 3D DenseVoxelGrid (from r1-depth-bench) ---------------
+
+NET_W, NET_H = 420, 280
+
+
+def head_depth(h: np.ndarray, scale: Any, f_px: float, src_w: int = W, src_h: int = H) -> np.ndarray:
+    """MoGe-2 head output (3, H_net, W_net) before its final resize -> metric z-depth on the H_net x W_net grid.
+    Cutting the RK3588 RKNN model at the head output avoids the NPU register bit-width overflow and gives 1.0000
+    correlation with ONNX/PyTorch in 2.8 ms of NumPy."""
+    _, h_net, w_net = h.shape
+    z = np.exp(np.clip(h[2].astype(np.float32), -10.0, 10.0))
+    x, y = h[0].astype(np.float32) * z, h[1].astype(np.float32) * z
+    fx, fy = f_px * w_net / src_w, f_px * h_net / src_h
+    v, u = np.mgrid[0:h_net, 0:w_net]
+    a = ((u + 0.5) - w_net / 2.0) / fx
+    b = ((v + 0.5) - h_net / 2.0) / fy
+    s = ((a * (x - a * z)).sum() + (b * (y - b * z)).sum()) / max(float((a * a).sum() + (b * b).sum()), 1e-9)
+    d = (z + s) * float(np.ravel(scale)[0])
+    d[d <= 0] = np.nan
+    return d.astype(np.float32)
+
+
+class MogeHost:
+    """Host wrapper for 280x420 (600-token) MoGe-2 ViT-S (ONNX or RKNN NPU runner)."""
+
+    def __init__(self, run: Any, f_px: float, src_w: int = W, src_h: int = H) -> None:
+        self.run = run
+        self.f_px = f_px
+        self.fx = f_px * NET_W / src_w
+        self.fy = f_px * NET_H / src_h
+        v, u = np.mgrid[0:NET_H, 0:NET_W]
+        self.a = ((u + 0.5) - NET_W / 2.0) / self.fx
+        self.b = ((v + 0.5) - NET_H / 2.0) / self.fy
+        self.src = (src_w, src_h)
+
+    def __call__(self, rgb: np.ndarray) -> np.ndarray:
+        from PIL import Image
+
+        x = np.asarray(Image.fromarray(rgb).resize((NET_W, NET_H), Image.BILINEAR), np.float32) / 255.0
+        out = self.run(x.transpose(2, 0, 1)[None])
+        if len(out) == 2:
+            d = head_depth(out[0][0], out[1], self.f_px, self.src[0], self.src[1])
+            return np.asarray(Image.fromarray(d).resize(self.src, Image.NEAREST), np.float32)
+        pts, mask, scale = out
+        P, m = pts[0], mask[0] > 0.5
+        if P.shape[0] == 3 and P.ndim == 3:
+            P = P.transpose(1, 2, 0)
+        a, b, z = self.a[m], self.b[m], P[..., 2][m]
+        num = (a * (P[..., 0][m] - a * z)).sum() + (b * (P[..., 1][m] - b * z)).sum()
+        s = num / max(float((a * a).sum() + (b * b).sum()), 1e-9)
+        depth = (P[..., 2] + s) * float(np.ravel(scale)[0])
+        depth[~m | (depth <= 0)] = np.nan
+        return np.asarray(Image.fromarray(depth.astype(np.float32)).resize(self.src, Image.NEAREST), np.float32)
+
+
+class DenseVoxelGrid:
+    """Tesla-style 3D log-odds voxel grid (5 cm voxels, free-space ray carving + RANSAC floor-plane height reference)."""
+
+    def __init__(self, vox_m: float = 0.05, lo: Tuple[float, float, float] = (-10.0, -10.0, -1.0),
+                 size_m: Tuple[float, float, float] = (20.0, 20.0, 4.0)) -> None:
+        self.vox = vox_m
+        self.lo = np.floor(np.array(lo) / vox_m).astype(np.int64)
+        self.shape = tuple(int(round(v / vox_m)) for v in size_m)
+        self.grid = np.zeros(self.shape, np.float32)
+
+    def update_keys(self, keys: np.ndarray, lv: float, l_min: float = -2.0, l_max: float = 3.5) -> None:
+        if len(keys) == 0:
+            return
+        k = keys - self.lo
+        ok = np.all((k >= 0) & (k < self.shape), axis=1)
+        if not np.any(ok):
+            return
+        flat = np.unique(np.ravel_multi_index(tuple(k[ok].T), self.shape))
+        f = self.grid.reshape(-1)
+        f[flat] = np.clip(f[flat] + lv, l_min, l_max)
+
+    def integrate_depth(self, depth: np.ndarray, valid: np.ndarray, pin: Pinhole, c2w: np.ndarray, stride: int = 3) -> int:
+        """Carve free space along camera rays and mark endpoints as occupied, with z measured above the fitted floor."""
+        v, u = np.mgrid[0:pin.height:stride, 0:pin.width:stride]
+        rays = np.stack([(u + 0.5 - pin.cx) / pin.f, (v + 0.5 - pin.cy) / pin.f, np.ones_like(u, float)], -1)
+        d = depth[::stride, ::stride]
+        ok = valid[::stride, ::stride] & np.isfinite(d) & (d > 0.3) & (d < 5.0)
+        if ok.sum() < 50:
+            return 0
+        Pc = rays[ok] * d[ok][:, None]
+        dist = np.linalg.norm(Pc, axis=1)
+        t = np.arange(int(np.ceil(dist.max() / self.vox)))[None, :] * self.vox
+        mask = t < (dist[:, None] - 1.5 * self.vox)
+        Fc = ((Pc / dist[:, None])[:, None, :] * t[..., None])[mask]
+
+        # Fit floor plane in camera coordinates on lower image
+        fd = floor_depth(pin)[::stride, ::stride]
+        rows = (np.arange(pin.height)[::stride] >= pin.height * 0.6)[:, None]
+        m_fl = ok & rows & np.isfinite(fd) & (fd < 4.0)
+        if m_fl.sum() >= 60:
+            P_fl = (rays[m_fl] * d[m_fl][:, None])[::4]
+            n_true = body_from_camera(pin.pitch_deg).T @ np.array([0.0, 0.0, -1.0])
+            c = P_fl.mean(0)
+            nrm = np.linalg.eigh(np.cov((P_fl - c).T))[1][:, 0]
+            if nrm @ n_true < 0:
+                nrm = -nrm
+            h_fl = float(nrm @ c)
+            to_map = lambda X: np.c_[(X @ c2w[:3, :3].T + c2w[:3, 3])[:, :2], h_fl - X @ nrm]
+        else:
+            to_map = lambda X: X @ c2w[:3, :3].T + c2w[:3, 3]
+
+        hits = np.floor(to_map(Pc) / self.vox).astype(np.int64)
+        free = np.floor(to_map(Fc) / self.vox).astype(np.int64)
+        self.update_keys(free, -0.40)
+        self.update_keys(hits, 0.85)
+        return int(len(Pc))
+
+    def costmap_2d(self, z_band: Tuple[float, float] = (0.10, 1.60)) -> List[Dict[str, float]]:
+        """Project 3D occupied voxels in the robot body height band (0.10..1.60 m) to 2D obstacle cells."""
+        z0 = max(0, int(math.floor(z_band[0] / self.vox)) - int(self.lo[2]))
+        z1 = min(self.shape[2], int(math.ceil(z_band[1] / self.vox)) - int(self.lo[2]))
+        if z0 >= z1:
+            return []
+        band = self.grid[:, :, z0:z1].max(axis=2)
+        ix, iy = np.nonzero(band > 0.5)
+        out = []
+        for x_i, y_i in zip(ix[:1500], iy[:1500]):
+            lo = float(band[x_i, y_i])
+            wx = round((int(x_i) + int(self.lo[0]) + 0.5) * self.vox, 2)
+            wy = round((int(y_i) + int(self.lo[1]) + 0.5) * self.vox, 2)
+            p = round(1.0 / (1.0 + math.exp(-lo)), 2)
+            out.append({"x": wx, "y": wy, "p": p})
+        return out
+
+
+# -- 2D Bounding Box -> 3D Metric Landmark Back-Projection ----------------------------------------------------------
+
+def locate_box_3d(
+    box: Dict[str, float],
+    frame_rgb: np.ndarray,
+    camera_kind: str = "equidistant",
+    depth_map: Optional[np.ndarray] = None,
+) -> Dict[str, float]:
+    """Turn a normalized 0..1 2D bounding box {x, y, w, h} into 3D metric {bearing_deg, distance_m, height_m}
+    using the rectified depth map when provided, or ground-plane ray intersection at the bottom of the box."""
+    bx = float(np.clip(box.get("x", 0.4), 0.0, 0.99))
+    by = float(np.clip(box.get("y", 0.4), 0.0, 0.99))
+    bw = float(np.clip(box.get("w", 0.2), 0.01, 1.0 - bx))
+    bh = float(np.clip(box.get("h", 0.2), 0.01, 1.0 - by))
+    cx = bx + bw * 0.5
+    cy = by + bh * 0.5
+    bot_y = min(0.98, by + bh * 0.92)
+
+    hfov = 100.0 if camera_kind == "pinhole" else 146.0
+    bearing_deg = (0.5 - cx) * hfov
+
+    if depth_map is not None and depth_map.ndim == 2:
+        dh, dw = depth_map.shape
+        u0 = int(np.clip((bx + 0.25 * bw) * dw, 0, dw - 1))
+        u1 = max(u0 + 1, int(np.clip((bx + 0.75 * bw) * dw, 1, dw)))
+        v0 = int(np.clip((by + 0.25 * bh) * dh, 0, dh - 1))
+        v1 = max(v0 + 1, int(np.clip((by + 0.75 * bh) * dh, 1, dh)))
+        patch = depth_map[v0:v1, u0:u1]
+        valid_d = patch[np.isfinite(patch) & (patch > 0.2) & (patch < 12.0)]
+        if len(valid_d) > 0:
+            z_d = float(np.median(valid_d))
+            pin = Rectifier(sim_pinhole(1280, 800) if camera_kind == "pinhole" else r1_fisheye(1280, 720), dw, dh).pinhole
+            uc, vc = cx * dw, cy * dh
+            ray_c = np.array([(uc - pin.cx) / pin.f, (vc - pin.cy) / pin.f, 1.0]) * z_d
+            pt_b = body_from_camera(pin.pitch_deg) @ ray_c
+            dist_m = float(math.hypot(pt_b[0], pt_b[1]))
+            bear_rad = math.atan2(pt_b[1], pt_b[0])
+            height_m = float(pt_b[2] + pin.height_m)
+            return {
+                "bearing_deg": round(math.degrees(bear_rad), 1),
+                "distance_m": round(max(0.3, min(dist_m, 15.0)), 2),
+                "height_m": round(max(0.0, min(height_m, 3.0)), 2),
+            }
+
+    # Ground-plane fallback: intersect the ray through the bottom of the bounding box with z = 0
+    pitch_rad = math.radians(CAM_PITCH_DEG)
+    vfov_rad = math.radians(hfov * 9.0 / 16.0)
+    el_bot = -pitch_rad + (0.5 - bot_y) * vfov_rad
+    el_mid = -pitch_rad + (0.5 - cy) * vfov_rad
+    if el_bot < -0.05:
+        dist_m = CAM_HEIGHT_M / -math.tan(el_bot)
+    else:
+        dist_m = 2.5
+    dist_m = max(0.4, min(dist_m, 8.0))
+    height_m = max(0.0, min(CAM_HEIGHT_M + dist_m * math.tan(el_mid), 2.5))
+    return {
+        "bearing_deg": round(bearing_deg, 1),
+        "distance_m": round(dist_m, 2),
+        "height_m": round(height_m, 2),
+    }
+

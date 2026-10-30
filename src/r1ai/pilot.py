@@ -22,11 +22,41 @@ Every step is logged (what the model saw, what the rules decided) for the viewer
 from __future__ import annotations
 
 import math
+import re
 import threading
 import time
 from typing import Any, Callable, Dict, List, Optional, Tuple
 
 from .obstacle import PolarScan, plan_avoidance
+
+_COMPOUND_GOAL_RE = re.compile(
+    r"^(?:(?:go|walk|move)\s+(?:to|toward|near)\s+)?(?P<walk>.+?)\s+"
+    r"(?:and\s+then|then|and)\s+"
+    r"(?:(?P<photo>take\s+a?\s*(?:photo|picture|pic|shot)\s+of|photograph|snap\s+a?\s*(?:photo|picture|shot)\s+of)|(?:look\s+at|face|find))\s+"
+    r"(?P<find>.+)$",
+    re.IGNORECASE,
+)
+_SINGLE_PHOTO_RE = re.compile(
+    r"^(?:(?:go|walk|move)\s+(?:to|toward|near)\s+)?(?P<walk>.+?)\s+"
+    r"(?:and\s+then|then|and)\s+take\s+a?\s*(?:photo|picture|pic|shot)(?:\s+of\s+it)?$",
+    re.IGNORECASE,
+)
+
+
+def parse_compound_goal(goal: str) -> Tuple[str, str, bool]:
+    """Parse a natural-language compound instruction into (walk_goal, then_find_goal, take_photo).
+
+    Example: 'go to the thing in the corner and take a photo of the coffee machine'
+          -> ('the thing in the corner', 'the coffee machine', True)
+    """
+    text = (goal or "").strip()
+    m = _COMPOUND_GOAL_RE.match(text)
+    if m:
+        return m.group("walk").strip(), m.group("find").strip(), bool(m.group("photo"))
+    m2 = _SINGLE_PHOTO_RE.match(text)
+    if m2:
+        return m2.group("walk").strip(), "", True
+    return text, "", False
 
 PERSON_STOP_M = 1.5
 FORWARD_CLEAR_M = 1.0
@@ -151,9 +181,10 @@ class PilotRunner:
         max_step_m: float = FAR_STEP_M,  # longest forward step per look
         sense: Optional[Callable[[], Optional[Dict[str, Any]]]] = None,  # the robot's own readings, logged with each look
         scanner: Optional[Callable[[], Optional[Dict[str, Any]]]] = None,  # camera polar obstacle scan per step
+        snap: Optional[Callable[[str], Optional[Dict[str, Any]]]] = None,  # save a photo when a compound mission finishes
     ) -> None:
         self._look, self._move, self._stop, self._ready = look, move, stop, ready
-        self.settle_s, self.max_step_m, self._sense, self._scanner = settle_s, max_step_m, sense, scanner
+        self.settle_s, self.max_step_m, self._sense, self._scanner, self._snap = settle_s, max_step_m, sense, scanner, snap
         self._lock = threading.Lock()
         self._cancel = threading.Event()
         self._status: Dict[str, Any] = {"running": False, "goal": None, "step": 0, "log": [], "result": None, "max_step_m": max_step_m}
@@ -165,7 +196,7 @@ class PilotRunner:
             return st
 
     def start(self, goal: str, max_steps: int = 15, max_forward_m: float = 3.0, look: Optional[Callable] = None, engine: str = "", scan: str = "left",
-              mode: str = "walk", stop_when: str = "") -> None:
+              mode: str = "walk", stop_when: str = "", then_find: str = "", take_photo: bool = False) -> None:
         goal = (goal or "").strip()
         if not goal:
             raise ValueError("give the pilot a goal, e.g. 'the glass door'")
@@ -178,16 +209,22 @@ class PilotRunner:
         stop_when = (stop_when or "").strip()
         if len(stop_when) > 200:
             raise ValueError("keep stop_when under 200 characters")
+        parsed_walk, parsed_find, parsed_photo = parse_compound_goal(goal) if (mode == "walk" and not then_find) else (goal, then_find.strip(), take_photo)
+        walk_goal = parsed_walk or goal
+        find_goal = (then_find or parsed_find).strip()
+        do_photo = bool(take_photo or parsed_photo)
         with self._lock:
             if self._status["running"]:
                 raise ValueError("the pilot is already running; stop it first")
             self._cancel.clear()
-            self._status = {"running": True, "goal": goal, "step": 0, "log": [], "result": None, "engine": engine, "max_step_m": self.max_step_m,
+            self._status = {"running": True, "goal": walk_goal, "then_find": find_goal or None, "take_photo": do_photo,
+                            "photo": None, "step": 0, "log": [], "result": None, "engine": engine, "max_step_m": self.max_step_m,
                             "mode": mode, "stop_when": stop_when or None, "phase": "starting", "phase_since": time.time()}
             self._mode, self._stop_when = mode, stop_when
+            self._then_find, self._take_photo = find_goal, do_photo
             self._run_look = look or self._look
             self._first_scan = -1.0 if scan == "right" else 1.0
-        threading.Thread(target=self._run, args=(goal, max_steps, max_forward_m), name="pilot", daemon=True).start()
+        threading.Thread(target=self._run, args=(walk_goal, max_steps, max_forward_m), name="pilot", daemon=True).start()
 
     def cancel(self) -> None:
         self._cancel.set()
@@ -338,7 +375,29 @@ class PilotRunner:
                 self._log(log_entry)
                 history.append("%s -> %s" % (a.get("action"), why))
                 if finished:
+                    if self._mode == "walk" and "reached" in why and getattr(self, "_then_find", ""):
+                        next_goal = self._then_find
+                        self._then_find = ""
+                        self._mode = "find"
+                        scanned = 0.0
+                        last_turn, reversals = 0.0, 0
+                        history.clear()
+                        with self._lock:
+                            self._status["goal"] = next_goal
+                            self._status["mode"] = "find"
+                        self._log({"step": step, "decision": "reached %s; now turning to find %s" % (goal, next_goal), "move": None})
+                        goal = next_goal
+                        continue
                     result = why
+                    if getattr(self, "_take_photo", False) and self._snap is not None and ("reached" in why or why.startswith("found")):
+                        try:
+                            ph = self._snap(goal)
+                            if ph is not None:
+                                with self._lock:
+                                    self._status["photo"] = ph
+                                result = "%s; photo saved" % why
+                        except Exception:
+                            pass
                     break
                 if move is None:
                     self._phase("waiting")

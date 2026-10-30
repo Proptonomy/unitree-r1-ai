@@ -31,7 +31,7 @@ from ..joints import ARM_SDK_JOINTS, NEUTRAL_POSE
 from ..safety import Limits, clamp_walk, plan_move
 from ..jev import JevLooker
 from ..memory import Memory
-from ..obstacle import ObstacleScanner
+from ..obstacle import ObstacleScanner, locate_box_3d
 from ..recon.routes import mount_recon
 from ..performances import CLEAR_RADIUS_M, PERFORMANCES
 from ..performances import MIN_BATTERY_PCT as PERF_MIN_BATTERY_PCT
@@ -147,6 +147,8 @@ class PilotReq(BaseModel):
     target_box: Optional[Dict[str, Any]] = None  # optional {x, y, w, h, label, bearing_deg, distance_m} of clicked object
     map_target: Optional[Dict[str, Any]] = None  # server-resolved map object identity, never a movement command
     avoid_obstacles: Optional[bool] = None  # camera polar obstacle scan + tangent-gap avoidance
+    then_find: str = ""  # optional second target to turn and face after reaching `goal`
+    take_photo: bool = False  # capture a photo once the final goal is reached/faced
 
 
 class LocateTargetReq(BaseModel):
@@ -908,11 +910,31 @@ done
         out = {k: sport[k] for k in ("position", "velocity", "yaw_speed", "range_obstacle") if k in sport}
         return out or None
 
+    last_pilot_photo: List[Optional[bytes]] = [None]
+
+    def pilot_snap(target_label: str) -> Optional[Dict[str, Any]]:
+        if camera is None:
+            return None
+        jpg = camera.jpeg(width=1280, quality=90)
+        if jpg is None:
+            return None
+        last_pilot_photo[0] = jpg
+        stamp = time.strftime("%Y%m%d-%H%M%S")
+        saved_path = None
+        if memory.session is not None:
+            shots_dir = memory.session / "shots"
+            shots_dir.mkdir(parents=True, exist_ok=True)
+            p = shots_dir / f"photo_{stamp}.jpg"
+            p.write_bytes(jpg)
+            saved_path = str(p)
+        return {"target": target_label, "at": time.strftime("%H:%M:%S"), "url": "/api/pilot/photo.jpg", "file": saved_path, "bytes": len(jpg)}
+
     if pilot_max_step_m is None:  # the long steps are measured on the sim's camera only
         pilot_max_step_m = FAR_STEP_M if backend.name == "sim" else REAL_MAX_STEP_M
     if not (0.1 <= pilot_max_step_m <= FAR_STEP_M) or not (0.0 <= pilot_settle_s <= 5.0):
         raise ValueError("pilot max step 0.1-%.1f m, settle 0-5 s" % FAR_STEP_M)
-    pilot = PilotRunner(pilot_look, seq_move, seq_stop, pilot_ready, settle_s=pilot_settle_s, max_step_m=pilot_max_step_m, sense=pilot_sense)
+    pilot = PilotRunner(pilot_look, seq_move, seq_stop, pilot_ready, settle_s=pilot_settle_s, max_step_m=pilot_max_step_m,
+                        sense=pilot_sense, snap=pilot_snap)
     jev = jev_looker if jev_looker is not None else (JevLooker(camera) if camera is not None else None)
     obs_fast = ObstacleScanner(mode="fast")
     obs_auto = ObstacleScanner(mode="auto")
@@ -990,8 +1012,10 @@ done
                     rgb = camera.frame()
                     if rgb is not None and jev is not None:
                         crop_jpg = encode_jpeg(crop_box(rgb, bx, by, bw, bh), width=256, quality=82)
-                        b_deg = float(tb.get("bearing_deg", (0.5 - (bx + bw / 2.0)) * 146.0))
-                        d_m = float(tb.get("distance_m", 2.5))
+                        cam_kind = "pinhole" if getattr(backend, "name", "") == "sim" and getattr(backend, "profile_name", "ideal") != "r1air" else "equidistant"
+                        loc3d = locate_box_3d({"x": bx, "y": by, "w": bw, "h": bh}, rgb, camera_kind=cam_kind)
+                        b_deg = float(tb.get("bearing_deg", loc3d["bearing_deg"]))
+                        d_m = float(tb.get("distance_m", loc3d["distance_m"]))
                         jev.set_target_reference(crop_jpg, f"initial target bearing {b_deg:+.0f} deg, ~{d_m:.1f} m")
                         try:
                             memory.add_landmark(str(tb.get("label") or body.goal)[:32], b_deg, d_m, "pilot-target", "walk-to target")
@@ -1006,8 +1030,13 @@ done
 
                 is_real_looker = (engine == "jev" and isinstance(jev, JevLooker)) or (engine == "gemini" and isinstance(analyzer, SceneAnalyzer))
                 pilot._scanner = (lambda: run_camera_scan("fast")) if is_real_looker else None
+            extra_kw: Dict[str, Any] = {}
+            if body.then_find.strip():
+                extra_kw["then_find"] = body.then_find.strip()
+            if body.take_photo:
+                extra_kw["take_photo"] = True
             pilot.start(body.goal, body.max_steps, body.max_forward_m, look=look, engine=engine, scan=scan,
-                        mode=body.mode, stop_when=body.stop_when)
+                        mode=body.mode, stop_when=body.stop_when, **extra_kw)
         except ValueError as e:
             raise HTTPException(400, str(e))
         return pilot.status()
@@ -1042,6 +1071,12 @@ done
     @app.get("/api/pilot", dependencies=[Depends(auth)])
     def pilot_status() -> Dict[str, object]:
         return pilot.status()
+
+    @app.get("/api/pilot/photo.jpg", dependencies=[Depends(auth)])
+    def pilot_photo() -> Response:
+        if last_pilot_photo[0] is None:
+            raise HTTPException(404, "no photo captured by the pilot yet")
+        return Response(last_pilot_photo[0], media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
     # -- memory: estimated path, landmarks, keyframes for 3D -----------------------
     @app.get("/api/memory", dependencies=[Depends(auth)])

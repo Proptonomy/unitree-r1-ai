@@ -3,23 +3,28 @@
  * picture. The drive readout (#cmd) on the Robot card is styled here too. The thread is absolutely placed, so a long
  * conversation never changes --deck (the drawer and the large map are sized from it).
  */
-#chatDock { justify-self: start; align-self: end; width: min(640px, calc(50vw - 120px));  /* clear of STOP at the centre */ display: grid; justify-items: center; gap: 8px; pointer-events: none; }
+#chatDock { justify-self: start; align-self: end; width: min(640px, calc(50vw - 120px));  /* clear of STOP at the centre */ display: grid; grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 8px; pointer-events: none; }
 #chatDock > * { pointer-events: auto; }
 #aiPanel { position: relative; width: 100%; }
 
 /* --- composer */
 .composer {
-  display: grid; border-radius: 24px; background: rgba(30, 30, 29, 0.9); color: var(--color-foreground);
+  display: flex; align-items: center; border-radius: 26px; background: rgba(30, 30, 29, 0.9); color: var(--color-foreground);
   box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 12px 40px rgba(0, 0, 0, 0.45);
   -webkit-backdrop-filter: blur(20px) saturate(1.2); backdrop-filter: blur(20px) saturate(1.2);
   transition: box-shadow 160ms var(--ease-out);
 }
 .composer:focus-within { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.2), 0 12px 40px rgba(0, 0, 0, 0.45); }
 #aiPanel.danger .composer { box-shadow: 0 0 0 1.5px var(--color-danger), 0 12px 40px rgba(0, 0, 0, 0.45); }
-#pilotGoal { width: 100%; min-width: 0; height: 48px; padding: 14px 20px 4px; border: 0; outline: 0; background: transparent; font: 500 15px/1.3 var(--font-sans); }
+#pilotGoal { flex: 1; min-width: 0; height: 52px; padding: 0 8px 0 20px; border: 0; outline: 0; background: transparent; font: 500 15px/1.3 var(--font-sans); }
 #pilotGoal::placeholder { color: var(--color-default-400); }
-.composer .bar { display: flex; align-items: center; gap: 6px; padding: 6px 8px 8px 12px; }
-.composer .grow { flex: 1; min-width: 0; }
+.composer .bar { display: flex; flex: none; align-items: center; gap: 4px; padding: 0 8px 0 0; }
+/* tappable commands floating just above the composer (AiPanel.tsx Suggestions) */
+.suggest { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 4px 8px; pointer-events: none; }
+.suggest > * { pointer-events: auto; }
+.chip.sug { height: 28px; padding: 0 11px; color: var(--color-foreground); background: rgba(30, 30, 29, 0.78); border-color: rgba(255, 255, 255, 0.12);
+  -webkit-backdrop-filter: blur(12px); backdrop-filter: blur(12px); font-weight: 500; }
+@media (hover: hover) and (pointer: fine) { .chip.sug:hover { background: rgba(58, 58, 56, 0.92); color: var(--color-foreground); } }
 .composer .x { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; }
 
 .chip {
@@ -117,7 +122,6 @@
 @media (max-width: 760px) {
   #chatDock { width: 100%; }
   #pilotGoal { font-size: 16px; }  /* iOS zooms into smaller inputs */
-  .composer .bar { flex-wrap: wrap; }
   .chip { height: 34px; }
   .round { width: 40px; height: 40px; }
   .msg { max-width: 92%; }

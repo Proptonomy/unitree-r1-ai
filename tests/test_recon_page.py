@@ -261,3 +261,31 @@ def test_recon_endpoints_need_the_token(tmp_path, monkeypatch):
         assert c.get("/map3d").status_code == 200  # the page itself is public, like the viewer; its data is not
     finally:
         sim.close()
+
+
+def test_floor_rings_land_where_the_floor_is_1_and_2_m_ahead():
+    from r1ai.recon.geometry import CAM_HEIGHT_M, CAM_PITCH_DEG, floor_ring, r1_fisheye, sim_pinhole
+    m = r1_fisheye()
+    for r in (1.0, 2.0):
+        pts = [p for run in floor_ring(m, r) for p in run]
+        ahead = min(pts, key=lambda p: abs(p[0] - 0.5))
+        below_axis = math.atan2(CAM_HEIGHT_M, r) - math.radians(CAM_PITCH_DEG)  # equidistant: r_px = f * angle
+        assert ahead[0] == pytest.approx(0.5, abs=0.005)
+        assert ahead[1] == pytest.approx(0.5 + m.f * below_axis / m.height, abs=0.002)
+        assert all(0 <= u <= 1 and 0 <= v <= 1 for u, v in pts)
+    one = [p for run in floor_ring(m, 1.0) for p in run]
+    two = [p for run in floor_ring(m, 2.0) for p in run]
+    assert min(v for _, v in one) > min(v for _, v in two)  # the nearer ring sits lower in the picture
+    assert floor_ring(sim_pinhole(), 2.0)  # the old pinhole simulator gets rings too
+
+
+def test_floor_rings_endpoint(tmp_path):
+    sim = SimRobot()
+    c = TestClient(create_app(sim, None, Limits()))
+    assert c.get("/api/camera/floor_rings").status_code == 404  # no camera
+    from r1ai.camera import SimCamera
+    c = TestClient(create_app(sim, SimCamera(sim, 320, 200), Limits()))
+    r = c.get("/api/camera/floor_rings", params={"radii": "1,2"}).json()
+    assert [x["radius_m"] for x in r["rings"]] == [1.0, 2.0] and all(x["runs"] for x in r["rings"])
+    assert c.get("/api/camera/floor_rings", params={"radii": "nan"}).status_code == 400
+    assert c.get("/api/camera/floor_rings", params={"radii": "abc"}).status_code == 400

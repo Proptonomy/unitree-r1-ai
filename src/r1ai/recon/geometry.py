@@ -150,6 +150,27 @@ def camera_to_map(x: float, y: float, yaw: float, pitch_deg: float = CAM_PITCH_D
     return T
 
 
+def floor_ring(model: CameraModel, radius_m: float, n: int = 361) -> list:
+    """Where a circle on the floor, radius_m around the spot below the camera, shows in the image: a list of visible
+    runs, each a list of [u / width, v / height]. Assumes the robot stands on a flat floor (model.height_m above it)."""
+    th = np.linspace(0, 2 * math.pi, n)
+    p_body = np.stack([radius_m * np.cos(th), radius_m * np.sin(th), np.full(n, -model.height_m)], -1)
+    d_cam = p_body @ body_from_camera(model.pitch_deg)  # rows: body -> camera axes (the matrix is orthonormal)
+    u, v, ok = model.project(d_cam)
+    ok = ok & (d_cam[:, 2] > 0.05 * np.linalg.norm(d_cam, axis=1)) if model.kind == "pinhole" else ok
+    runs, cur = [], []
+    for i in range(n):
+        if ok[i]:
+            cur.append([round(float(u[i] / model.width), 4), round(float(v[i] / model.height), 4)])
+        elif cur:
+            runs.append(cur); cur = []
+    if cur:
+        runs.append(cur)
+    if len(runs) > 1 and ok[0] and ok[-1]:  # the circle wrapped around the image: join its ends
+        runs[0] = runs.pop() + runs[0]
+    return [r for r in runs if len(r) > 1]
+
+
 # -- rectification --------------------------------------------------------------------------------------------------
 def rectify_maps(src: CameraModel, dst: Pinhole) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
     """For every pixel of the virtual pinhole, where to sample the source image (u, v, valid)."""

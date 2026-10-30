@@ -70,4 +70,4 @@ def target_hint(ref: Dict[str, Any], backend, memory) -> Dict[str, Any]:
         'Map positions are hints, not proof of a clear route or arrival. Verify the target and '
         'obstacles in the current camera image; stay a safe distance from people and objects.'
     ) % (source, label, x, y, bearing, distance)
-    return {"label": label, "bearing_deg": bearing, "distance_m": distance, "hint": hint}
+    return {"label": label, "x": float(x), "y": float(y), "bearing_deg": bearing, "distance_m": distance, "hint": hint}

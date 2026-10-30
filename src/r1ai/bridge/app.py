@@ -228,6 +228,7 @@ def create_app(
 
     app = FastAPI(title="r1ai bridge", lifespan=lifespan)
     app.state.backend, app.state.camera, app.state.arms, app.state.limits = backend, camera, arms, limits
+    app.state.sim_scene = getattr(backend, "scene", None)
     app.state.memory = memory
     last_walk: Dict[str, object] = {}
 
@@ -525,7 +526,7 @@ def create_app(
         import subprocess
 
         ip = getattr(backend, "_robot_ip", None) or os.environ.get("UNITREE_ROBOT_IP") or "172.20.10.3"
-        for cand in dict.fromkeys([ip, "172.20.10.3", "172.20.10.4"]):
+        for cand in dict.fromkeys([ip, "10.68.10.69", "172.20.10.3", "172.20.10.4"]):
             if not cand:
                 continue
             r = subprocess.run(["nc", "-z", "-G", "1", cand, "22"], capture_output=True)
@@ -678,7 +679,7 @@ done
             from ..backends.sim import make_sim
             from ..camera import SimCamera
 
-            new_be = make_sim("r1air", battery_pct=100.0)
+            new_be = make_sim("r1air", battery_pct=100.0, scene=getattr(app.state, "sim_scene", None))
             new_cam: Optional[Camera] = SimCamera(new_be)  # type: ignore[arg-type]
         else:
             import subprocess
@@ -700,6 +701,7 @@ done
 
             candidates = [req.robot_ip.strip()] if req.robot_ip.strip() else [
                 os.environ.get("UNITREE_ROBOT_IP", "").strip(),
+                "10.68.10.69",
                 "172.20.10.3",
                 "172.20.10.4",
             ]
@@ -1003,10 +1005,80 @@ done
         else:
             raise HTTPException(400, "engine must be 'jev' or 'gemini'")
         try:
+            from ..planner import PolarScan as _PScan, plan_to_target, plan_walk_around
+            from ..vision import SceneAnalyzer
+
+            is_real_analyzer = isinstance(analyzer, SceneAnalyzer)
             if body.stop_when.strip() and engine != "jev":
                 raise ValueError("stop_when needs the Jev engine (fast yes/no answers)")
             scan = body.scan
-            if body.map_target is not None:
+            max_steps = body.max_steps
+            max_forward_m = body.max_forward_m
+            mode_val = body.mode
+
+            def _pose_and_world():
+                if backend.name == "sim" and hasattr(backend, "world"):
+                    st_pose = backend.state().get("pose") or {}
+                    return (
+                        float(st_pose.get("x", 0.0)),
+                        float(st_pose.get("y", 0.0)),
+                        float(st_pose.get("heading_deg", 0.0)),
+                        backend.world(),
+                    )
+                snap = memory.snapshot()
+                p = snap["pose"]
+                return float(p["x"]), float(p["y"]), float(p["yaw_deg"]), None
+
+            def _fresh_polar_scan(has_world: bool = False) -> Optional[_PScan]:
+                if camera is None or has_world:
+                    return None
+                rgb_f = camera.frame()
+                if rgb_f is None:
+                    return None
+                cam_k = "pinhole" if getattr(backend, "name", "") == "sim" and getattr(backend, "profile_name", "ideal") != "r1air" else "equidistant"
+                sc_obj = obs_fast.scan(rgb_f, camera_kind=cam_k)
+                memory.on_scan(sc_obj)
+                return sc_obj
+
+            # Resolve typed object name on the map if map_target was not explicitly attached (e.g. typing "obstacle 121")
+            resolved_xy: Optional[Tuple[float, float, str]] = None
+            if is_real_analyzer and body.map_target is None and mode_val == "walk":
+                g_low = body.goal.strip().lower()
+                if backend.name == "sim" and hasattr(backend, "world"):
+                    w_map = backend.world()
+                    for grp in ("boxes", "pillars"):
+                        for item in w_map.get(grp) or []:
+                            if str(item.get("name") or "").strip().lower() == g_low:
+                                resolved_xy = (float(item["pos"][0]), float(item["pos"][1]), str(item.get("name")))
+                                break
+                        if resolved_xy:
+                            break
+                if resolved_xy is None:
+                    for lm in memory.snapshot().get("landmarks") or []:
+                        if str(lm.get("label") or "").strip().lower() == g_low:
+                            resolved_xy = (float(lm["x"]), float(lm["y"]), str(lm["label"]))
+                            break
+
+            using_astar_planner = False
+            if is_real_analyzer and (mode_val == "roam" or body.goal.strip().lower() in ("walk around", "roam", "explore", "wander")):
+                using_astar_planner = True
+                mode_val = "walk"
+                max_steps = max(max_steps, 80)
+                max_forward_m = max(max_forward_m, 30.0)
+                roam_state: List[Optional[Tuple[float, float]]] = [None]
+
+                def roam_look(goal, history, stop_when=""):
+                    t0 = time.time()
+                    rx, ry, yaw_deg, w_map = _pose_and_world()
+                    sc_obj = _fresh_polar_scan(w_map is not None)
+                    occ = memory.occupancy.occupied_cells() if w_map is None else None
+                    analysis, new_fr = plan_walk_around(rx, ry, yaw_deg, memory.path, roam_state[0], world=w_map, occ_cells=occ, scan=sc_obj)
+                    roam_state[0] = new_fr
+                    memory.planned_path = analysis.get("planned_path") or []
+                    return {"analysis": analysis, "model": "depth-roam-5-10s", "at": time.strftime("%H:%M:%S"), "seconds": round(time.time() - t0, 3)}
+
+                look = roam_look
+            elif body.map_target is not None:
                 from ..map_targets import target_hint
 
                 if body.target_box is not None:
@@ -1015,12 +1087,46 @@ done
                 scan = "left" if initial["bearing_deg"] >= 0 else "right"
                 base_look = look or pilot_look
 
-                def map_look(goal, history, stop_when=""):
-                    current = target_hint(body.map_target, backend, memory)
-                    augmented = goal + "\n" + current["hint"]
-                    return base_look(augmented, history, stop_when=stop_when) if stop_when else base_look(augmented, history)
+                if is_real_analyzer:
+                    using_astar_planner = True
+                    max_steps = max(max_steps, 60)
+                    max_forward_m = max(max_forward_m, 25.0)
 
-                look = map_look
+                    def astar_map_look(goal, history, stop_when=""):
+                        t0 = time.time()
+                        current = target_hint(body.map_target, backend, memory)
+                        rx, ry, yaw_deg, w_map = _pose_and_world()
+                        sc_obj = _fresh_polar_scan(w_map is not None)
+                        occ = memory.occupancy.occupied_cells() if w_map is None else None
+                        analysis = plan_to_target(rx, ry, yaw_deg, current["x"], current["y"], label=current["label"],
+                                                  world=w_map, occ_cells=occ, scan=sc_obj)
+                        memory.planned_path = analysis.get("planned_path") or []
+                        return {"analysis": analysis, "model": "depth-astar", "at": time.strftime("%H:%M:%S"), "seconds": round(time.time() - t0, 3)}
+
+                    look = astar_map_look
+                else:
+                    def map_look(goal, history, stop_when=""):
+                        current = target_hint(body.map_target, backend, memory)
+                        augmented = goal + "\n" + current["hint"]
+                        return base_look(augmented, history, stop_when=stop_when) if stop_when else base_look(augmented, history)
+
+                    look = map_look
+            elif resolved_xy is not None:
+                using_astar_planner = True
+                gx, gy, glabel = resolved_xy
+                max_steps = max(max_steps, 60)
+                max_forward_m = max(max_forward_m, 25.0)
+
+                def resolved_astar_look(goal, history, stop_when=""):
+                    t0 = time.time()
+                    rx, ry, yaw_deg, w_map = _pose_and_world()
+                    sc_obj = _fresh_polar_scan(w_map is not None)
+                    occ = memory.occupancy.occupied_cells() if w_map is None else None
+                    analysis = plan_to_target(rx, ry, yaw_deg, gx, gy, label=glabel, world=w_map, occ_cells=occ, scan=sc_obj)
+                    memory.planned_path = analysis.get("planned_path") or []
+                    return {"analysis": analysis, "model": "depth-astar", "at": time.strftime("%H:%M:%S"), "seconds": round(time.time() - t0, 3)}
+
+                look = resolved_astar_look
             # If the user clicked a specific bounding box, crop it as a visual reference for the AI model
             # and record its initial estimated waypoint on the memory map.
             tb = body.target_box
@@ -1041,22 +1147,22 @@ done
                             memory.add_landmark(str(tb.get("label") or body.goal)[:32], b_deg, d_m, "pilot-target", "walk-to target")
                         except Exception:
                             pass
-            if body.avoid_obstacles is True:
+            if using_astar_planner:
+                pilot._scanner = None
+            elif body.avoid_obstacles is True:
                 pilot._scanner = lambda: run_camera_scan("fast")
             elif body.avoid_obstacles is False:
                 pilot._scanner = None
             else:
-                from ..vision import SceneAnalyzer
-
-                is_real_looker = (engine == "jev" and isinstance(jev, JevLooker)) or (engine == "gemini" and isinstance(analyzer, SceneAnalyzer))
+                is_real_looker = (engine == "jev" and isinstance(jev, JevLooker)) or (engine == "gemini" and is_real_analyzer)
                 pilot._scanner = (lambda: run_camera_scan("fast")) if is_real_looker else None
             extra_kw: Dict[str, Any] = {}
             if body.then_find.strip():
                 extra_kw["then_find"] = body.then_find.strip()
             if body.take_photo:
                 extra_kw["take_photo"] = True
-            pilot.start(body.goal, body.max_steps, body.max_forward_m, look=look, engine=engine, scan=scan,
-                        mode=body.mode, stop_when=body.stop_when, **extra_kw)
+            pilot.start(body.goal, max_steps, max_forward_m, look=look, engine=engine, scan=scan,
+                        mode=mode_val, stop_when=body.stop_when, **extra_kw)
         except ValueError as e:
             raise HTTPException(400, str(e))
         return pilot.status()

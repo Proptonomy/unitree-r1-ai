@@ -49,6 +49,32 @@ function syncObjects() {
 }
 export function selectMapObject(object: MapObject | null) { mapStore.set({ selected: object }); redrawMaps(); }
 
+function drawPlannedPath(g: CanvasRenderingContext2D, P: (x: number, y: number) => [number, number]) {
+  const plan: number[][] = mem?.planned_path || [];
+  if (plan.length < 2) return;
+  g.save();
+  g.strokeStyle = "#22d3ee";
+  g.lineWidth = 2.5;
+  g.setLineDash([5, 4]);
+  g.lineJoin = g.lineCap = "round";
+  g.beginPath();
+  plan.forEach((pt: number[], i: number) => {
+    const [X, Y] = P(pt[0], pt[1]);
+    if (i) g.lineTo(X, Y);
+    else g.moveTo(X, Y);
+  });
+  g.stroke();
+  g.setLineDash([]);
+  g.fillStyle = "#22d3ee";
+  for (let i = 1; i < plan.length; i++) {
+    const [X, Y] = P(plan[i][0], plan[i][1]);
+    g.beginPath();
+    g.arc(X, Y, i === plan.length - 1 ? 4.5 : 3, 0, Math.PI * 2);
+    g.fill();
+  }
+  g.restore();
+}
+
 function drawSelection(g: CanvasRenderingContext2D, P: (x: number, y: number) => [number, number], s: number) {
   const o = mapStore.get().selected;
   if (!o || o.source !== view()) return;
@@ -198,6 +224,7 @@ function drawSim(c: HTMLCanvasElement, pose: Json) {
     g.fillStyle = "#d6a76a"; g.beginPath(); g.arc(nx, ny, r, 0, 7); g.fill();
     g.strokeStyle = "rgba(0,0,0,.6)"; g.lineWidth = 1; g.stroke();
   }
+  drawPlannedPath(g, P);
   const [rx, ry] = P(pose.x, pose.y), h = pose.heading_deg * Math.PI / 180, rr = Math.max(0.25 * s, 4);
   g.fillStyle = "rgba(255,255,255,0.14)"; g.beginPath(); g.moveTo(rx, ry);  // camera field of view
   g.arc(rx, ry, Math.max(1.6 * s, 24), -h - 1.27, -h + 1.27); g.closePath(); g.fill();
@@ -236,6 +263,7 @@ function drawMem(c: HTMLCanvasElement) {
     g.lineWidth = 3; g.strokeStyle = "rgba(0,0,0,.75)"; g.strokeText(label, X + 7, Y);
     g.fillStyle = css("--ink"); g.fillText(label, X + 7, Y);
   }
+  drawPlannedPath(g, P);
   const [rx, ry] = P(mem.pose.x, mem.pose.y), yaw = (+mem.pose.yaw_deg || 0) * Math.PI / 180;
   const dx = -Math.sin(yaw), dy = -Math.cos(yaw);  // heading on screen (yaw 0 = up)
   g.fillStyle = css("--ink"); g.strokeStyle = css("--bg"); g.lineWidth = 2; g.beginPath();

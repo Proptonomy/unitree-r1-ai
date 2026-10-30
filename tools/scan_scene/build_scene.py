@@ -13,10 +13,13 @@ from the floor to its top), this one reads the point cloud as a stack of 5 cm vo
   desks with monitors and shelves don't become walls; along each wall, a band that is empty at 1.0-2.0 m is a
   window; the wall's own colour picks painted plaster or dark wood;
 - beams: lines occupied only near the ceiling (headers over doorways, soffits) become walls with a z range;
-- furniture: per 10 cm cell, each vertical run of occupied voxels is a box from its bottom to its top (a desk is
-  a slab with open floor under it, a monitor a box on the desk); a run with no floor seen under it reaches down to
-  the floor (the LiDAR saw only its top). Cells with the same runs are merged into rectangles; each box gets the
-  mean colour of its points. Boxes are named by what their 3D cluster looks like (desk, chair, cabinet, obstacle).
+- desks and tables: flat tops at 0.6-0.85 m become office desks (white tops on T-legs, an island split into
+  modules) or round tables; what stands 10-65 cm on them a divider (long, thin) or a monitor facing the outer edge;
+- chairs: seat-to-back-height clusters in the open, one office chair per ~0.3 m2, facing the nearest desk;
+- the rest: each 10 cm cell's vertical runs of points as boxes with the points' colours, kept only against the
+  walls (sideboards, shelves, the kitchen) or when big and tall (phone booths); bags and the people who were in the
+  office during the scan go;
+- people: walking back and forth along stretches of the scanner's own route that a person clears.
 
 The floor is the renderer's dark oak (`wood`), the ceiling plain (no downlight grid): what the Framdrift office has.
 """
@@ -139,12 +142,65 @@ def max_rects(mask: np.ndarray, min_cells: int = 1) -> List[Tuple[int, int, int,
     return out
 
 
+def walkers(scene: Dict, traj: List[Dict], n: int) -> List[Dict]:
+    """People walking back and forth along stretches of the scanner's own route (it is walkable), kept where a
+    person 0.35 m wide clears every wall and piece of furniture; the longest stretches, in different places."""
+    from r1ai.simworld import scene as sc
+
+    s = sc.load(dict(scene, people=[]))
+    pts: List[Tuple[float, float]] = []
+    for kf in traj:
+        x, y = kf["position"][:2]
+        if not pts or math.hypot(x - pts[-1][0], y - pts[-1][1]) >= 0.6:
+            pts.append((x, y))
+
+    def clear(p: Tuple[float, float], q: Tuple[float, float]) -> bool:
+        L = math.hypot(q[0] - p[0], q[1] - p[1])
+        for t in np.linspace(0, 1, max(2, int(L / 0.1) + 1)):
+            if sc.collides(s, p[0] + t * (q[0] - p[0]), p[1] + t * (q[1] - p[1]), 0.35, body_h=1.7):
+                return False
+        return True
+
+    stretches: List[List[Tuple[float, float]]] = []
+    cur: List[Tuple[float, float]] = []
+    for p in pts:
+        if cur and clear(cur[-1], p):
+            cur.append(p)
+        else:
+            if len(cur) >= 2:
+                stretches.append(cur)
+            cur = [p] if clear(p, p) else []
+    if len(cur) >= 2:
+        stretches.append(cur)
+
+    def length(r: List[Tuple[float, float]]) -> float:
+        return sum(math.hypot(b[0] - a[0], b[1] - a[1]) for a, b in zip(r, r[1:]))
+
+    out: List[Dict] = []
+    looks = ["p07", "p02", "p05", "p04"]
+    for r in sorted(stretches, key=length, reverse=True):
+        r = r[:20]  # ~12 m, then back
+        mid = np.mean(r, 0)
+        start = (scene["robot_start"]["x"], scene["robot_start"]["y"])
+        r = [q for q in r if math.hypot(q[0] - start[0], q[1] - start[1]) >= 1.5]  # not on top of the robot at start
+        if len(r) < 2 or length(r) < 4.0 or any(math.hypot(mid[0] - o["_mid"][0], mid[1] - o["_mid"][1]) < 4.0 for o in out):
+            continue
+        out.append({"id": "w%d" % (len(out) + 1), "look": looks[len(out) % len(looks)], "path": [[round(x, 2), round(y, 2)] for x, y in r + r[-2:0:-1]],
+                    "speed": 0.8, "pause_s": 3.0, "_mid": mid})
+        if len(out) == n:
+            break
+    for o in out:
+        del o["_mid"]
+    return out
+
+
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("robot_dir", type=Path, help="scan output folder with points.ply, trajectory.json, summary.json")
     ap.add_argument("out", type=Path)
     ap.add_argument("--name", default="scan")
     ap.add_argument("--start", default="", help="x,y,heading_deg (default: summary.json's robot_start)")
+    ap.add_argument("--people", type=int, default=2, help="people walking around")
     ap.add_argument("--debug", type=Path, default=None, help="write top-down pictures here")
     a = ap.parse_args()
 
@@ -288,24 +344,18 @@ def main() -> None:
     pk = np.take_along_axis(lay, peak[..., None], 2)[..., 0]
     nb = np.maximum(np.take_along_axis(lay, (peak - 1)[..., None], 2), np.take_along_axis(lay, (peak + 1)[..., None], 2))[..., 0]
     flat = (pk >= 18) & (pk >= 2 * nb) & inside_c
-    flat = ndimage.binary_fill_holes(ndimage.binary_closing(flat, np.ones((3, 3)), iterations=1))
+    flat = ndimage.binary_fill_holes(ndimage.binary_closing(flat, np.ones((3, 3)), iterations=2))
     lab_d, n_d = ndimage.label(flat)
     desk_top = np.full((cy, cx), np.nan, np.float32)
-    desk_boxes = []
+    desks = []  # (mask, top) per desk island or table
     for L in range(1, n_d + 1):
         m = lab_d == L
         if m.sum() * CELL * CELL < 0.4:
             continue
         top = float(np.median(zc[dz[0] - 1 + peak[m & (pk >= 18)]] if (m & (pk >= 18)).any() else 0.72)) + VOX / 2
         top = round(top / 0.02) * 0.02
-        for x, y, w, hh in max_rects(m, min_cells=6):
-            mm = np.zeros_like(m)
-            mm[y:y + hh, x:x + w] = True
-            sel = mm & m
-            s_ = slice(dz[0] - 1, dz[-1] + 2)
-            rgb = col_c[sel][:, s_].reshape(-1, 3).sum(0) / max(cnt_c[sel][:, s_].sum(), 1)
-            desk_boxes.append(dict(x=x, y=y, w=w, h=hh, z0=round(top - 0.04, 2), z1=round(top, 2), rgb=rgb, n=int(sel.sum()), desk=True))
-            desk_top[y:y + hh, x:x + w] = top
+        desks.append((m, top))
+        desk_top[m] = top
     under_desk = ~np.isnan(desk_top)
     for j, i in zip(*np.nonzero(under_desk)):  # the top itself is the slab; what is on it and under it stays
         t = desk_top[j, i]
@@ -359,58 +409,139 @@ def main() -> None:
             rgb = col_c[y:y + hh, x:x + w, s0:s1].reshape(-1, 3).sum(0) / max(n, 1)
             boxes.append(dict(x=x, y=y, w=w, h=hh, z0=round(z0, 2), z1=round(z1, 2), rgb=rgb, n=int(n)))
 
-    boxes = desk_boxes + boxes
+    # -- office furniture: desks and tables, what stands on them, the chairs around them ---------------------
+    objects: List[Dict] = []
+    per_kind: Dict[str, int] = {}
 
-    # -- name boxes by their 3D cluster -----------------------------------------------------------------------
+    def named(kind: str) -> str:
+        per_kind[kind] = per_kind.get(kind, 0) + 1
+        return "%s %d" % (kind, per_kind[kind])
+
+    def cxy(j: float, i: float) -> List[float]:
+        return [round((i + 0.5) * CELL, 3), round((j + 0.5) * CELL, 3)]
+
+    desk_any = ~np.isnan(desk_top)
+    desk_near = ndimage.binary_dilation(desk_any, iterations=2)
+    near_wall = ~ndimage.binary_erosion(wall_free, iterations=3)
+    above = np.zeros((cy, cx, nz), bool)  # what stands on a desk: 10-65 cm above its top
+    for j, i in zip(*np.nonzero(ndimage.binary_dilation(desk_any, iterations=1))):
+        t = desk_top[j, i] if desk_any[j, i] else np.nanmax(desk_top[max(j - 1, 0):j + 2, max(i - 1, 0):i + 2])
+        above[j, i] = occ_c[j, i] & (zc > t + 0.1) & (zc < t + 0.65) & (cnt_c[j, i] >= 3)
+    for m, top in desks:
+        ys, xs = np.nonzero(m)
+        ext_y, ext_x = (np.ptp(ys) + 1) * CELL, (np.ptp(xs) + 1) * CELL
+        fill = m.sum() * CELL * CELL / (ext_x * ext_y)
+        if max(ext_x, ext_y) <= 1.6 and 0.6 <= fill <= 0.9 and max(ext_x, ext_y) / min(ext_x, ext_y) < 1.3:
+            objects.append({"type": "round_table", "name": named("table"), "pos": cxy(ys.mean(), xs.mean()),
+                            "r": round(math.sqrt(m.sum() / math.pi) * CELL, 2), "h": top})
+            continue
+        # desk tops are rectangles; the LiDAR misses parts of them under laptops and papers, so a mostly filled
+        # component is its bounding box
+        if fill >= 0.5:
+            rects = [(int(xs.min()), int(ys.min()), int(np.ptp(xs)) + 1, int(np.ptp(ys)) + 1)]
+        else:
+            rects = max_rects(ndimage.binary_opening(m, np.ones((3, 3))), min_cells=16)
+        for x, y, w, hh in rects:
+            if min(w, hh) < 4:
+                continue
+            along_x = w >= hh  # the desks' long side
+            L, D = (w, hh) if along_x else (hh, w)
+            L, D = L * CELL, D * CELL
+            rows = 2 if D >= 1.25 else 1  # an island of two rows facing each other
+            n = max(1, int(round(L / 1.6)))
+            for r in range(rows):
+                for k in range(n):
+                    a0 = (k + 0.5) * L / n - L / 2
+                    b0 = (r + 0.5) * D / rows - D / 2
+                    gx, gy = (x + w / 2) * CELL, (y + hh / 2) * CELL
+                    px, py = (gx + a0, gy + b0) if along_x else (gx + b0, gy + a0)
+                    objects.append({"type": "office_desk", "name": named("desk"), "pos": [round(px, 3), round(py, 3)],
+                                    "size": [round(L / n - 0.02, 2), round(D / rows - 0.02, 2)], "h": top,
+                                    "yaw_deg": 0 if along_x else 90})
+            # what stands on it: a long thin run along the middle is a divider, short ones are screens
+            sub = np.zeros((cy, cx), bool)
+            sub[max(y - 1, 0):y + hh + 1, max(x - 1, 0):x + w + 1] = True
+            on = above.any(2) & sub
+            lab_o, n_o = ndimage.label(ndimage.binary_closing(on, np.ones((2, 2))), np.ones((3, 3)))
+            ccx, ccy = (x + w / 2) * CELL, (y + hh / 2) * CELL
+            for o in range(1, n_o + 1):
+                om = lab_o == o
+                if om.sum() < 3:
+                    continue
+                oy, ox = np.nonzero(om)
+                lo = ((np.ptp(ox) if along_x else np.ptp(oy)) + 1) * CELL
+                th = ((np.ptp(oy) if along_x else np.ptp(ox)) + 1) * CELL
+                px, py = (ox.mean() + 0.5) * CELL, (oy.mean() + 0.5) * CELL
+                ztop = float(zc[np.nonzero(above[om].any(0))[0].max()]) + VOX / 2
+                if lo >= 1.0 and th <= 0.35:
+                    objects.append({"type": "box", "name": named("divider"), "pos": [round(px, 3), round(py, 3)],
+                                    "size": [round(lo, 2), 0.04] if along_x else [0.04, round(lo, 2)], "z": [top, round(ztop, 2)],
+                                    "mat": "rgb:0.80,0.80,0.78"})
+                    continue
+                # a screen faces the person at the desk's outer edge, away from the island's middle
+                out_sign = (py > ccy) if along_x else (px > ccx)
+                yaw = (0 if out_sign else 180) if along_x else (-90 if out_sign else 90)
+                objects.append({"type": "monitor", "name": named("monitor"), "pos": [round(px, 3), round(py, 3)],
+                                "width": round(min(max(lo, 0.45), 0.7), 2), "height": round(min(max(ztop - top - 0.12, 0.25), 0.42), 2),
+                                "h": top, "yaw_deg": yaw})
+    # chairs: seat-and-back height stuff in the open next to the desks (people sat in them during the scan)
+    seat = (cnt_c[:, :, band(0.35, 1.1)].sum(2) >= 8) & occ_c[:, :, band(0.7, 1.2)].any(2)
+    cand = seat & inside_c & ~ndimage.binary_dilation(desk_any, iterations=1) & ~near_wall
+    cand = ndimage.binary_closing(cand, np.ones((2, 2)))
+    dist_desk, (dj, di) = ndimage.distance_transform_edt(~desk_any, return_indices=True)
+    lab_c, n_c = ndimage.label(cand, np.ones((3, 3)))
+    chairs: List[Tuple[float, float]] = []
+    for c in range(1, n_c + 1):
+        cm_ = lab_c == c
+        A = cm_.sum() * CELL * CELL
+        if A < 0.06:
+            continue
+        pts = np.stack(np.nonzero(cm_), 1).astype(float)
+        k = int(np.clip(round(A / 0.3), 1, 8))
+        cent = [pts[0]]
+        for _ in range(k - 1):  # farthest-point seeds, then a few k-means steps
+            dd = np.min([np.hypot(*(pts - q).T) for q in cent], 0)
+            cent.append(pts[int(np.argmax(dd))])
+        cent = np.array(cent)
+        for _ in range(8):
+            lbl = np.argmin([np.hypot(*(pts - q).T) for q in cent], 0)
+            cent = np.array([pts[lbl == q].mean(0) if (lbl == q).any() else cent[q] for q in range(len(cent))])
+        for j, i in cent:
+            px, py = (i + 0.5) * CELL, (j + 0.5) * CELL
+            if any(math.hypot(px - qx, py - qy) < 0.5 for qx, qy in chairs):
+                continue
+            chairs.append((px, py))
+            jj, ii = int(round(j)), int(round(i))
+            if dist_desk[jj, ii] * CELL <= 1.5:  # face the nearest desk
+                yaw = math.degrees(math.atan2(dj[jj, ii] - j, di[jj, ii] - i))
+            else:
+                yaw = 0.0
+            objects.append({"type": "office_chair", "name": named("chair"), "pos": [round(px, 3), round(py, 3)],
+                            "yaw_deg": round(yaw / 15) * 15})
+    # everything else from the voxel runs: keep what stands against the walls (sideboards, shelves, the kitchen) and
+    # big tall things (phone booths); clutter in the open (bags, people) goes
     foot = np.zeros((cy, cx), bool)
     for b in boxes:
         foot[b["y"]:b["y"] + b["h"], b["x"]:b["x"] + b["w"]] = True
-    lab, nlab = ndimage.label(foot, np.ones((3, 3)))
-    info: Dict[int, Dict] = {}
-    for b in boxes:
-        L = int(lab[b["y"], b["x"]])
-        d = info.setdefault(L, dict(area=0.0, top=0.0, slab=0.0, floor=0.0))
-        area = b["w"] * b["h"] * CELL * CELL
-        d["area"] += area
-        d["top"] = max(d["top"], b["z1"])
-        if b.get("desk"):
-            d["slab"] += area
-        if b["z0"] == 0.0:
-            d["floor"] += area
-    kinds: Dict[int, str] = {}
-    near_wall = ~ndimage.binary_erosion(wall_free, iterations=3)
-    for L, d in info.items():
+    lab, nlab = ndimage.label(foot & ~desk_near, np.ones((3, 3)))
+    for L in range(1, nlab + 1):
         sl = lab == L
-        ys, xs = np.nonzero(sl)
-        ext = max(np.ptp(ys) + 1, np.ptp(xs) + 1) * CELL
-        if d["slab"] < 0.35 and ext <= 0.8 and d["top"] > 1.35 and not (sl & near_wall).any():
-            # a narrow tower in the open is a person who sat or stood there during the scan (the office was in
-            # use): keep what a chair would be
-            for b in boxes:
-                if lab[b["y"], b["x"]] == L:
-                    b["z1"] = min(b["z1"], 1.2)
-            d["top"] = min(d["top"], 1.2)
-        if d["slab"] >= 0.35:
-            kinds[L] = "desk"
-        elif ext <= 0.9 and 0.6 <= d["top"] <= 1.35:
-            kinds[L] = "chair"
-        elif d["top"] >= 0.9 and d["floor"] >= 0.6 * d["area"]:
-            kinds[L] = "cabinet"
-        else:
-            kinds[L] = "obstacle"
-    boxes = [b for b in boxes if b["z1"] - b["z0"] >= 0.04]
-    order = sorted(info, key=lambda L: (np.nonzero(lab == L)[1].mean() // 40, np.nonzero(lab == L)[0].mean()))
-    numbers: Dict[int, str] = {}
-    per_kind: Dict[str, int] = {}
-    for L in order:
-        per_kind[kinds[L]] = per_kind.get(kinds[L], 0) + 1
-        numbers[L] = "%s %d" % (kinds[L], per_kind[kinds[L]])
-    objects = []
-    for b in sorted(boxes, key=lambda b: (numbers[int(lab[b["y"], b["x"]])], b["z0"])):
-        objects.append({"type": "box", "name": numbers[int(lab[b["y"], b["x"]])],
-                        "pos": [round((b["x"] + b["w"] / 2) * CELL, 3), round((b["y"] + b["h"] / 2) * CELL, 3)],
-                        "size": [round(b["w"] * CELL, 2), round(b["h"] * CELL, 2)], "z": [b["z0"], b["z1"]],
-                        "mat": "rgb:%.2f,%.2f,%.2f" % tuple(np.clip(b["rgb"], 0, 1))})
+        bs = [b for b in boxes if sl[b["y"]:b["y"] + b["h"], b["x"]:b["x"] + b["w"]].any()]
+        if not bs:
+            continue
+        area = sl.sum() * CELL * CELL
+        top = max(b["z1"] for b in bs)
+        if not ((sl & near_wall).any() and top >= 0.3) and not (area >= 0.5 and top >= 1.5):
+            continue
+        kind = "cabinet" if top >= 0.6 and sum(b["z0"] == 0.0 for b in bs) >= 0.5 * len(bs) else "obstacle"
+        nm = named(kind)
+        for b in sorted(bs, key=lambda b: b["z0"]):
+            m2 = sl[b["y"]:b["y"] + b["h"], b["x"]:b["x"] + b["w"]]
+            if m2.mean() < 0.5:
+                continue
+            objects.append({"type": "box", "name": nm, "pos": [round((b["x"] + b["w"] / 2) * CELL, 3), round((b["y"] + b["h"] / 2) * CELL, 3)],
+                            "size": [round(b["w"] * CELL, 2), round(b["h"] * CELL, 2)], "z": [b["z0"], b["z1"]],
+                            "mat": "rgb:%.2f,%.2f,%.2f" % tuple(np.clip(b["rgb"], 0, 1))})
 
     # -- start, bounds, scene ---------------------------------------------------------------------------------
     st = summary.get("robot_start", {"x": 1.0, "y": 1.0, "heading_deg": 0.0})
@@ -423,18 +554,20 @@ def main() -> None:
         "name": a.name,
         "comment": ("Built from the Proptonomy Scan LiDAR point cloud by tools/scan_scene/build_scene.py (%s): walls are lines "
                     "occupied both low and near the ceiling, windows the stretches of them empty at 1-2 m, beams the lines "
-                    "only near the ceiling; furniture is each 10 cm cell's vertical runs of points, merged into boxes with "
-                    "the points' colours. Glass the LiDAR saw through is missing. Metres, map frame of the scan, floor at 0."
+                    "only near the ceiling; desks and tables are the flat tops at 0.6-0.85 m (screens and dividers what "
+                    "stands on them), chairs the seat-height clusters next to them, cabinets the voxel runs against the "
+                    "walls with the points' colours; people walk the scanner's own route. Glass the LiDAR saw through is "
+                    "missing. Metres, map frame of the scan, floor at 0."
                     % os.path.basename(os.path.normpath(a.robot_dir.parent))),
         "bounds": bounds, "ceiling_h": ceiling, "light_spacing": [0, 0],
         "regions": [region], "default_region": dict(region, name="indoors", rect=None),
         "robot_start": st, "walls": walls, "objects": objects, "people": [],
     }
     del scene["default_region"]["rect"]
+    scene["people"] = walkers(scene, traj, a.people)
     a.out.write_text(json.dumps(scene, indent=1) + "\n")
-    kinds_n = {kd: sum(1 for L in kinds if kinds[L] == kd) for kd in set(kinds.values())}
-    print("%d walls (%d windows, %d beams), %d boxes in %s" % (len(walls), counts.get("window", 0), counts.get("beam", 0),
-                                                             len(objects), kinds_n))
+    print("%d walls (%d windows, %d beams), %d objects %s, %d people walking" % (
+        len(walls), counts.get("window", 0), counts.get("beam", 0), len(objects), per_kind, len(scene["people"])))
 
     if a.debug:
         from PIL import Image, ImageDraw
@@ -444,10 +577,19 @@ def main() -> None:
         img = Image.new("RGB", (nx * s, ny * s), (235, 235, 235))
         dr = ImageDraw.Draw(img)
         Y = lambda v: (ny * VOX - v) / VOX * s  # noqa: E731
-        for o in objects:
-            (x, y), (w, hh) = o["pos"], o["size"]
-            rgb = tuple(int(float(c) * 255) for c in o["mat"][4:].split(","))
-            dr.rectangle([(x - w / 2) / VOX * s, Y(y + hh / 2), (x + w / 2) / VOX * s, Y(y - hh / 2)], fill=rgb, outline=(0, 0, 0))
+        from r1ai.simworld import scene as sc
+
+        for o in sorted(sc.load(scene).solids, key=lambda q: q.z1):
+            fill = tuple(int(c * 255) for c in ([float(v) for v in o.mat[4:].split(",")] if o.mat.startswith("rgb:") else
+                                                 {"desk_white": (0.95, 0.95, 0.92), "chair_mesh": (0.5, 0.3, 0.25)}.get(o.mat, (0.5, 0.5, 0.5))))
+            if o.kind == "circle":
+                dr.ellipse([(o.cx - o.r) / VOX * s, Y(o.cy + o.r), (o.cx + o.r) / VOX * s, Y(o.cy - o.r)], fill=fill, outline=(0, 0, 0))
+                continue
+            c_, s_ = math.cos(o.yaw), math.sin(o.yaw)
+            pts = [(o.cx + c_ * u - s_ * v, o.cy + s_ * u + c_ * v) for u, v in ((-o.hw, -o.hd), (o.hw, -o.hd), (o.hw, o.hd), (-o.hw, o.hd))]
+            dr.polygon([(px / VOX * s, Y(py)) for px, py in pts], fill=fill, outline=(0, 0, 0))
+        for p_ in scene["people"]:
+            dr.line([(q[0] / VOX * s, Y(q[1])) for q in p_["path"]], fill=(0, 160, 0), width=3)
         colours = {"painted": (40, 90, 220), "dark_wood": (110, 60, 20), "window": (0, 200, 230)}
         for w in walls:
             (x1, y1), (x2, y2) = w["from"], w["to"]

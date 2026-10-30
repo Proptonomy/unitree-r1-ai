@@ -1002,6 +1002,9 @@ def _wood_stone(u, z, base_h: float, foot=None) -> np.ndarray:
 
 _FLAT: Dict[str, Tuple[float, float, float]] = {
     "white": (0.88, 0.88, 0.86),
+    "desk_white": (0.86, 0.86, 0.83),  # office furniture (Framdrift scan photos)
+    "chair_mesh": (0.36, 0.22, 0.19),
+    "monitor_back": (0.72, 0.73, 0.75),
     "black": (0.06, 0.06, 0.07),
     "cloth_black": (0.07, 0.07, 0.08),
     "chrome": (0.7, 0.7, 0.72),
@@ -1048,6 +1051,12 @@ def _front_material(front: str, u, v) -> np.ndarray:
         img = tx.banner(int(front.split(":")[1]))
     elif front == "sign_blue":
         img = tx.sign_blue()
+    elif front == "monitor":  # a computer screen: dark bezel, a desktop with a window on it
+        out = np.empty((len(u), 3), np.float32)
+        out[:] = (0.18, 0.24, 0.42)
+        out[(v > 0.3) & (v < 0.85) & (u > 0.15) & (u < 0.75)] = (0.85, 0.86, 0.88)
+        out[(u < 0.025) | (u > 0.975) | (v < 0.05) | (v > 0.97)] = (0.03, 0.03, 0.035)
+        return out
     elif front == "screen":  # a lit slide: bright blue-white with a dark frame
         out = np.empty((len(u), 3), np.float32)
         out[:] = (1.1, 1.15, 1.3)

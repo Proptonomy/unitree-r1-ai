@@ -12,7 +12,8 @@ Primitives (all vertical extrusions, which is what a ground robot's world mostly
   at the door, as on the robot;
 - solids: a circle or rotated rectangle footprint extruded from z0 to z1 (pillars, table tops, posts,
   counters, bags, banner panels); furniture macros ("high_table", "stool", "chair", "banner", "bag",
-  "bin", "desk", "screen", "pillar") expand into several solids;
+  "bin", "desk", "screen", "pillar", and for offices "office_desk", "office_chair", "round_table", "monitor")
+  expand into several solids;
 - people: standing (pos + facing) or walking (a loop of waypoints, speed, pauses); drawn as billboards;
 - animals: a dog on a leash, walking with its holder (a person id); a low obstacle the person checks miss.
 
@@ -250,6 +251,47 @@ def _expand(o: Dict[str, Any], n: int) -> List[Solid]:
     if t == "bollard":  # dark grey steel bollard
         return [Solid("circle", x, y, 0.0, 0.75, "bollard", r=0.085, name=name),
                 Solid("circle", x, y, 0.0, 0.04, "bollard", r=0.16, name=name, obstacle=False)]
+    if t == "office_desk":  # sit-stand desk: a white top on two T-legs (a column and a foot at each end)
+        sx, sy = o.get("size", [1.6, 0.8])
+        h = o.get("h", 0.74)
+        out = [Solid("rect", x, y, h - 0.03, h, o.get("top", "desk_white"), hw=sx / 2, hd=sy / 2, yaw=yaw, name=name)]
+        if sx >= 0.5 and sy >= 0.4:
+            for lx in (-sx / 2 + 0.12, sx / 2 - 0.12):
+                px, py = at(lx, 0.0)
+                out.append(Solid("rect", px, py, 0.04, h - 0.03, o.get("legs", "steel"), hw=0.04, hd=0.035, yaw=yaw, name=name, obstacle=False))
+                out.append(Solid("rect", px, py, 0.0, 0.04, o.get("legs", "steel"), hw=0.035, hd=sy / 2 - 0.06, yaw=yaw, name=name, obstacle=False))
+        return out
+    if t == "office_chair":  # swivel chair, seat facing local +x: chrome star base, white frame, mesh seat and back
+        mesh, frame = o.get("mesh", "chair_mesh"), o.get("frame", "chair_white")
+        bx, by = at(-0.22, 0.0)
+        out = [Solid("circle", x, y, 0.03, 0.42, "chrome", r=0.03, name=name, obstacle=False)]
+        for k in range(5):  # the star base: five spokes with a castor at each end
+            a5 = yaw + k * 2 * math.pi / 5
+            out.append(Solid("rect", x + 0.15 * math.cos(a5), y + 0.15 * math.sin(a5), 0.04, 0.08, "chrome", hw=0.15, hd=0.018,
+                             yaw=a5, name=name, obstacle=False))
+            out.append(Solid("circle", x + 0.3 * math.cos(a5), y + 0.3 * math.sin(a5), 0.0, 0.05, "black", r=0.025, name=name,
+                             obstacle=False))
+        out += [Solid("rect", x, y, 0.42, 0.5, mesh, hw=0.24, hd=0.24, yaw=yaw, cap=mesh, name=name),
+                Solid("rect", bx, by, 0.52, 1.02, mesh, hw=0.025, hd=0.21, yaw=yaw, name=name, obstacle=False)]
+        for ly in (-0.235, 0.235):  # the white frame around the back, and the armrests
+            px, py = at(-0.22, ly)
+            out.append(Solid("rect", px, py, 0.45, 1.04, frame, hw=0.035, hd=0.025, yaw=yaw, name=name, obstacle=False))
+            px, py = at(-0.02, ly + (0.03 if ly > 0 else -0.03))
+            out.append(Solid("rect", px, py, 0.62, 0.66, frame, hw=0.17, hd=0.03, yaw=yaw, name=name, obstacle=False))
+        return out
+    if t == "round_table":  # white round table on a chrome column and a round foot
+        r, h = o.get("r", 0.5), o.get("h", 0.74)
+        return [Solid("circle", x, y, h - 0.03, h, o.get("top", "desk_white"), r=r, name=name),
+                Solid("circle", x, y, 0.03, h - 0.03, "chrome", r=0.04, name=name, obstacle=False),
+                Solid("circle", x, y, 0.0, 0.03, "chrome", r=min(0.3, r * 0.6), name=name, obstacle=False)]
+    if t == "monitor":  # computer screen on a desk at height h, screen facing local +y
+        w = o.get("width", 0.6)
+        h = o.get("h", 0.74)
+        sx, sy = at(0.0, -0.06)
+        return [Solid("rect", sx, sy, h, h + 0.02, "steel", hw=0.11, hd=0.09, yaw=yaw, name=name, obstacle=False),
+                Solid("rect", sx, sy, h + 0.02, h + 0.2, "steel", hw=0.025, hd=0.015, yaw=yaw, name=name, obstacle=False),
+                Solid("rect", x, y, h + 0.12, h + 0.12 + o.get("height", 0.36), "monitor_back", hw=w / 2, hd=0.015, yaw=yaw,
+                      front="monitor", name=name)]
     if t == "box":
         sx, sy = o.get("size", [1.0, 1.0])
         z = o.get("z", [0.0, 1.0])

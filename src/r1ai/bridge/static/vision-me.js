@@ -30,9 +30,9 @@ export function setupMe({ $, css, post, q, headers, PZ, BONES, busyElsewhere, to
   let clf = new PZ.PoseClassifier(), trig = null, lastPose = null, sending = false;
   let frames = 0, fpsT = performance.now();
 
-  function place() {  // wide: just right of the left column (AI card, drive pad), so it covers neither
+  function place() {  // wide: just right of the drive pad, so it doesn't cover it
     if (panel.hidden || innerWidth <= 760) { panel.style.left = ""; return; }
-    const right = Math.max(...["aiPanel", "drivePanel"].map((id) => $(id)).filter((e) => e && !e.hidden && e.offsetParent).map((e) => e.getBoundingClientRect().right), 0);
+    const right = Math.max(...["drivePanel"].map((id) => $(id)).filter((e) => e && !e.hidden && e.offsetParent).map((e) => e.getBoundingClientRect().right), 0);
     panel.style.left = Math.round(Math.min(right + 12, innerWidth - panel.offsetWidth - 16)) + "px";
   }
   addEventListener("resize", place);

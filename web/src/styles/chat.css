@@ -1,0 +1,129 @@
+/*
+ * The AI chat (components/AiPanel.tsx): a composer bottom left in the deck and the thread floating above it over the
+ * picture. The drive readout (#cmd) on the Robot card is styled here too. The thread is absolutely placed, so a long
+ * conversation never changes --deck (the drawer and the large map are sized from it).
+ */
+#chatDock { justify-self: start; align-self: end; width: min(640px, calc(50vw - 120px));  /* clear of STOP at the centre */ display: grid; justify-items: center; gap: 8px; pointer-events: none; }
+#chatDock > * { pointer-events: auto; }
+#aiPanel { position: relative; width: 100%; }
+
+/* --- composer */
+.composer {
+  display: grid; border-radius: 24px; background: rgba(30, 30, 29, 0.9); color: var(--color-foreground);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.09), 0 12px 40px rgba(0, 0, 0, 0.45);
+  -webkit-backdrop-filter: blur(20px) saturate(1.2); backdrop-filter: blur(20px) saturate(1.2);
+  transition: box-shadow 160ms var(--ease-out);
+}
+.composer:focus-within { box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.2), 0 12px 40px rgba(0, 0, 0, 0.45); }
+#aiPanel.danger .composer { box-shadow: 0 0 0 1.5px var(--color-danger), 0 12px 40px rgba(0, 0, 0, 0.45); }
+#pilotGoal { width: 100%; min-width: 0; height: 48px; padding: 14px 20px 4px; border: 0; outline: 0; background: transparent; font: 500 15px/1.3 var(--font-sans); }
+#pilotGoal::placeholder, #pilotStopWhen::placeholder { color: var(--color-default-400); }
+.composer .bar { display: flex; align-items: center; gap: 6px; padding: 6px 8px 8px 12px; }
+.composer .grow { flex: 1; min-width: 0; }
+.composer .modes { display: flex; gap: 4px; }
+.composer .until { display: flex; align-items: center; gap: 8px; margin: 10px 10px 0; padding: 4px 4px 4px 12px; border-radius: 14px; background: rgba(255, 255, 255, 0.05); }
+.composer .until .lbl { font: 600 11px/1 var(--font-sans); color: var(--muted); white-space: nowrap; }
+#pilotStopWhen { flex: 1; min-width: 0; height: 28px; border: 0; outline: 0; background: transparent; font: 500 13px/1 var(--font-sans); }
+.composer .x { display: grid; place-items: center; width: 26px; height: 26px; border: 0; border-radius: 50%; background: transparent; color: var(--muted); cursor: pointer; }
+
+.chip {
+  display: inline-flex; align-items: center; gap: 4px; height: 30px; padding: 0 12px; border-radius: 999px; white-space: nowrap; cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.1); background: transparent; color: var(--color-default-500); font: 600 12px/1 var(--font-sans);
+  transition: background 120ms, color 120ms;
+}
+.chip[aria-pressed="true"] { background: rgba(255, 255, 255, 0.12); border-color: transparent; color: var(--color-foreground); }
+.chip.ghost { border-color: transparent; }
+.round { display: grid; place-items: center; width: 36px; height: 36px; flex: none; padding: 0; border: 0; border-radius: 50%; cursor: pointer; }
+.round.ghost { background: transparent; color: var(--color-default-500); }
+.round.send { background: var(--color-foreground); color: var(--color-background); transition: opacity 120ms, transform 120ms; }
+#pilotGo:not([data-ready]) { opacity: 0.35; }
+.round.send:not(:disabled):active { transform: scale(0.94); }
+.round:disabled { cursor: progress; }
+@media (hover: hover) and (pointer: fine) {
+  .chip:not([aria-pressed="true"]):hover, .round.ghost:hover, .composer .x:hover { background: rgba(255, 255, 255, 0.07); color: var(--color-foreground); }
+}
+.chip:focus-visible, .round:focus-visible, .disclose:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 2px; }
+
+/* engine and automatic looks */
+.opts { position: relative; }
+.opts .menu { position: absolute; right: 0; bottom: calc(100% + 10px); z-index: 30; width: 270px; padding: 6px; display: grid; gap: 1px; border-radius: 14px; }
+.opts .mh { padding: 8px 10px 4px; font: 600 11px/1 var(--font-sans); color: var(--color-default-400); }
+.opts .menu button, .opts .menu .row { display: flex; align-items: center; gap: 8px; min-height: 34px; padding: 0 10px; border: 0; border-radius: 9px;
+  background: transparent; color: var(--color-foreground); font: 600 13px/1 var(--font-sans); text-align: left; cursor: pointer; }
+.opts .menu .row input { margin: 0 2px 0 0; accent-color: var(--color-foreground); }
+.opts .ck { width: 14px; flex: none; }
+.opts .sub { margin-left: auto; color: var(--color-default-400); font-weight: 500; font-size: 11.5px; white-space: nowrap; }
+.opts .sep { height: 1px; margin: 4px 6px; background: rgba(255, 255, 255, 0.08); }
+@media (hover: hover) and (pointer: fine) { .opts .menu button:hover, .opts .menu .row:hover { background: rgba(255, 255, 255, 0.07); } }
+
+/* --- thread */
+.thread {
+  position: absolute; left: 0; right: 0; bottom: calc(100% + 12px); max-height: min(46vh, 480px); overflow-y: auto; overscroll-behavior: contain;
+  display: flex; flex-direction: column; gap: 8px; padding: 28px 2px 2px; pointer-events: none; scrollbar-width: none;
+  -webkit-mask-image: linear-gradient(transparent, #000 28px); mask-image: linear-gradient(transparent, #000 28px);
+}
+.thread::-webkit-scrollbar { display: none; }
+.thread > * { pointer-events: auto; }
+.msg { max-width: 86%; padding: 10px 14px; font-size: 13.5px; line-height: 1.5; overflow-wrap: anywhere;
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px); }
+@media (prefers-reduced-motion: no-preference) { .msg { animation: msgIn 200ms var(--ease-out); } }
+@keyframes msgIn { from { opacity: 0; transform: translateY(6px); } }
+.msg.you { align-self: flex-end; border-radius: 20px 20px 6px 20px; background: rgba(66, 64, 61, 0.92); color: var(--color-foreground); }
+.msg.you .tag { display: block; margin-bottom: 2px; font: 600 10.5px/1.3 var(--font-sans); letter-spacing: 0.04em; color: var(--color-default-400); }
+.msg.ai { align-self: flex-start; border-radius: 20px 20px 20px 6px; background: rgba(24, 24, 23, 0.88); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.06); }
+
+.msg .line { display: flex; align-items: baseline; gap: 8px; }
+.msg.line.r-bad, .msg .line.r-bad { color: var(--color-danger-700); }
+.msg.line.r-muted { color: var(--color-default-500); }
+.msg .dot { width: 7px; height: 7px; flex: none; border-radius: 50%; background: var(--color-default-400); transform: translateY(-1px); }
+.msg .dot.p-looking { background: var(--accent); }
+.msg .dot.p-moving { background: var(--color-success-700); }
+.msg .dot.p-waiting, .msg .dot.slow { background: var(--color-warning); }
+.msg .r-ok .dot { background: var(--color-teal-600); }
+.msg .r-warn .dot { background: var(--color-warning); }
+.msg .r-bad .dot { background: var(--color-danger); }
+.msg .thinking { color: var(--color-default-500); }
+.msg .thinking.slow { color: var(--color-warning); }
+@media (prefers-reduced-motion: no-preference) { .msg .dot.p-looking, .msg .dot.p-starting { animation: breathe 1.3s ease-in-out infinite; } }
+
+.msg .summary { margin: 0; font-size: 14.5px; line-height: 1.5; text-wrap: pretty; }
+.msg .facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-top: 8px; font-size: 12px; color: var(--color-default-500); }
+.msg .facts .bad { color: var(--color-danger-700); font-weight: 600; }
+.msg .verdict { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; font: 700 10.5px/1 var(--font-sans); letter-spacing: 0.05em; text-transform: uppercase; }
+.msg .verdict.go { background: var(--color-success-100); color: var(--color-success-700); }
+.msg .verdict.hold { background: var(--color-danger); color: var(--color-danger-foreground); }
+.msg .hazards { margin: 8px 0 0; padding-left: 18px; color: var(--color-danger-700); font-weight: 600; font-size: 12.5px; }
+.msg .meta { font-size: 11px; color: var(--color-default-400); }
+.msg > .meta:first-child { margin-bottom: 2px; }
+.msg .details { margin-top: 6px; font-size: 12.5px; color: var(--color-default-500); }
+.msg .details p { margin: 0 0 6px; }
+.msg .details ul { margin: 0 0 6px; padding-left: 18px; }
+.disclose { display: inline-flex; align-items: center; gap: 3px; margin-top: 6px; padding: 2px 0; border: 0; background: transparent; color: var(--color-default-400);
+  font: 600 11.5px/1 var(--font-sans); cursor: pointer; }
+.disclose svg { transition: transform 160ms var(--ease-out); }
+.disclose[aria-expanded="true"] svg { transform: rotate(180deg); }
+@media (hover: hover) and (pointer: fine) { .disclose:hover { color: var(--color-foreground); } }
+.msg .steps { margin: 6px 0 0; padding-left: 22px; max-height: 11em; overflow-y: auto; display: grid; gap: 4px; font-size: 12px; color: var(--color-default-500); }
+.msg .steps b { color: var(--color-foreground); font-weight: 600; }
+.msg .steps .bad { color: var(--color-danger-700); font-weight: 600; }
+.msg .probs { display: inline-flex; flex-wrap: wrap; gap: 4px; margin-left: 6px; vertical-align: 1px; }
+.msg .prob { padding: 1px 6px; border-radius: 999px; background: rgba(255, 255, 255, 0.06); font: 600 10.5px/1.5 var(--font-sans); }
+.msg .prob.bad { background: var(--color-danger-50); color: var(--color-danger-700); }
+.msg .prob.good { color: var(--color-success-700); }
+
+/* --- the drive readout on the Robot card's Drive row (Deck.tsx): quiet until a key is held */
+#cmd { height: 24px; padding: 0 10px; display: inline-flex; align-items: center; gap: 7px; border-radius: 999px;
+  font: 600 11px/1 var(--font-mono); letter-spacing: 0.02em; color: var(--color-default-400); white-space: nowrap; text-shadow: 0 1px 6px rgba(0, 0, 0, 0.6); }
+#cmd.live { color: var(--color-background); background: var(--color-foreground); text-shadow: none; }
+#cmd .dot { width: 6px; height: 6px; border-radius: 50%; background: var(--faint); }
+#cmd.live .dot { background: var(--color-success-100); }
+
+@media (max-width: 760px) {
+  #chatDock { width: 100%; }
+  #pilotGoal { font-size: 16px; }  /* iOS zooms into smaller inputs */
+  .composer .bar { flex-wrap: wrap; }
+  .composer .modes { order: 1; }
+  .chip { height: 34px; }
+  .round { width: 40px; height: 40px; }
+  .msg { max-width: 92%; }
+}

@@ -7,7 +7,6 @@ import { startMaps } from "./lib/maps";
 import { initAi, initPilot, initSequences } from "./lib/pilot";
 import { useStore } from "./lib/store";
 import { setClean, setDrawer, setView, uiStore } from "./lib/ui";
-import { AiPanel } from "./components/AiPanel";
 import { Acts } from "./components/Acts";
 import { Camera } from "./components/Camera";
 import { Deck } from "./components/Deck";
@@ -70,7 +69,6 @@ export function App() {
       <Alarm />
       <div id="hud">
         <TopBar />
-        <div className="col" id="colL"><AiPanel /></div>
         <RightColumn />
         <Acts />
         <Deck />

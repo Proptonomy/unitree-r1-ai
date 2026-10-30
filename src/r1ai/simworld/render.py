@@ -151,7 +151,6 @@ class Renderer:
         self.r_ceil = np.array([r.ceiling if r.ceiling is not None else np.inf for r in self.regions], np.float32)
         self.r_light = np.array([LIGHT.get(r.light, 1.0) for r in self.regions], np.float32)
         self.r_marble = np.array([r.floor == "marble" for r in self.regions])
-        self.r_wood = np.array([r.floor == "wood" for r in self.regions])
         self.r_sun = np.array([r.light == "sun" for r in self.regions])
         self.r_spacing = np.array([r.lights if r.lights else (0.0, 0.0) for r in self.regions], np.float32)
         self.default_region = nreg - 1
@@ -433,20 +432,6 @@ class Renderer:
         foot = self._kfoot
         if name == "wood_wall":
             return _wood_stone(u, z, 0.95, foot)
-        if name == "dark_wood":  # dark stained oak panelling and beams (scanned office scenes)
-            return _dark_wood(u, z, foot)
-        if name == "window":  # a window in a painted wall: sill below 0.85 m, head above 2.3 m
-            out = np.empty((len(u), 3), np.float32)
-            out[:] = (0.91, 0.89, 0.85)
-            out[z < 0.08] = (0.76, 0.74, 0.70)
-            g = (z >= 0.85) & (z <= 2.3)
-            if g.any():
-                gk = np.nonzero(g)[0]
-                out[gk] = self._painted_window(name, u[gk], z[gk] + 0.75, seg[gk], ii[gk], jj[gk], t_w[gk], dx, dy, ox, oy)
-                L = self.w_len[seg[gk]]
-                frame = (u[gk] < 0.06) | (u[gk] > L - 0.06) | (np.abs(u[gk] - L / 2) < 0.03) | (z[gk] < 0.9) | (z[gk] > 2.25) | (np.abs(z[gk] - 1.95) < 0.025)
-                out[gk[frame]] = (0.12, 0.12, 0.13)  # dark window frames, a mullion and a transom
-            return out
         if name == "stone_wall":
             return _sample_wrap(tx.stone(), u, z, tx.STONE_M, foot)
         if name == "painted":  # painted indoor drywall with an 8 cm skirting board at the floor (scanned office scenes)
@@ -555,15 +540,13 @@ class Renderer:
         y = oy + r * dy[jj]
         reg = self.region_index(x, y)
         foot = self.floor_foot[ii]
-        marble, wood = self.r_marble[reg], self.r_wood[reg]
+        marble = self.r_marble[reg]
         rgb = np.empty((len(ii), 3), np.float32)
-        mi, gi, wi = np.nonzero(marble)[0], np.nonzero(~marble & ~wood)[0], np.nonzero(wood)[0]
+        mi, gi = np.nonzero(marble)[0], np.nonzero(~marble)[0]
         if len(mi):
             rgb[mi] = _marble(x[mi], y[mi], foot[mi])
         if len(gi):
             rgb[gi] = _granite(x[gi], y[gi], foot[gi])
-        if len(wi):
-            rgb[wi] = _wood(x[wi], y[wi], foot[wi])
         fx, fy = (x - self.ao_x0) / self.ao_res - 0.5, (y - self.ao_y0) / self.ao_res - 0.5
         ao = _bilinear(self._ao_with(persons, animals), fx, fy)
         if self.sun_map is not None:  # sun shadows only where the sun shines
@@ -571,13 +554,12 @@ class Renderer:
             if sunlit.any():
                 ao[sunlit] *= _bilinear(self.sun_map, fx[sunlit], fy[sunlit])
         rgb *= (ao * self.r_light[reg])[:, None]
-        glossy = np.nonzero(marble | wood)[0]
-        if len(glossy):  # lacquered oak is satin: a weaker, blurrier reflection than polished marble
-            self._reflect(P, D, rgb, glossy, ii, jj, r, x, y, dx, dy, reg, gloss=np.where(wood[glossy], 0.35, 1.0).astype(np.float32))
+        if len(mi):
+            self._reflect(P, D, rgb, mi, ii, jj, r, x, y, dx, dy, reg)
         P[ii, jj] = rgb
 
-    def _reflect(self, P, D, rgb, mi, ii, jj, r, x, y, dx, dy, reg, gloss=None) -> None:
-        """Polished marble (gloss 1) or satin wood: a reflection of what stands on it, and highlights of the downlights."""
+    def _reflect(self, P, D, rgb, mi, ii, jj, r, x, y, dx, dy, reg) -> None:
+        """Polished marble: a glossy reflection of what stands on it, and highlights of the downlights."""
         ii, jj, r, x, y, reg = ii[mi], jj[mi], r[mi], x[mi], y[mi], reg[mi]
         tau = -self.row_tan[ii]  # > 0
         dh = D[self.horizon_row, jj]
@@ -589,9 +571,8 @@ class Renderer:
             d = np.maximum(np.where(np.isfinite(dd), dd, 60.0), r + 0.05)
         s2 = tau - 2 * self.h / d
         rowf = (self.el_hi - np.arctan(s2)) * self.ppr - 0.5
-        g = np.ones(len(ii), np.float32) if gloss is None else gloss
-        refl = _blurred_rows(P, rowf, jj, spread=(1.5 + 0.08 * (d - r) * self.ppr / np.maximum(d, 1.0)) / np.sqrt(g))
-        fres = self.floor_fresnel[ii] * np.clip((d - r) / 0.3, 0, 1) * g  # nothing to reflect right at an object's foot
+        refl = _blurred_rows(P, rowf, jj, spread=1.5 + 0.08 * (d - r) * self.ppr / np.maximum(d, 1.0))
+        fres = self.floor_fresnel[ii] * np.clip((d - r) / 0.3, 0, 1)  # nothing to reflect right at an object's foot
         out = rgb[mi] * (0.92 * (1 - fres))[:, None] + refl * (fres * 0.85)[:, None]
         # glossy highlights of the downlights: where the mirrored ray meets the ceiling, if no wall is nearer
         H = self.r_ceil[reg]
@@ -893,38 +874,6 @@ def _marble(x, y, foot) -> np.ndarray:
     g = np.minimum(gx, gy)  # distance to the nearest grout line
     grout = np.clip(1 - g / foot, 0, 1) * np.clip(0.004 / foot, 0.15, 1)
     return rgb * (1 - 0.35 * grout)[:, None]
-
-
-WOOD_PLANK = (0.19, 2.0)  # m, oak floor planks (width across x, length along y)
-
-
-def _wood(x, y, foot) -> np.ndarray:
-    """Oak planks running along y, joints staggered, a tone and a grain per plank (colour from the Framdrift scan)."""
-    w, ln = WOOD_PLANK
-    col = np.floor(x / w).astype(np.int32)
-    shift = ((col * 40503 + 977) & 1023).astype(np.float32) / 1023.0 * ln
-    ys = y + shift
-    row = np.floor(ys / ln).astype(np.int32)
-    hsh = (col * 7919 + row * 104729) & 1023
-    tone = (0.82 + 0.36 / 1023.0 * hsh).astype(np.float32)
-    fx = x - col * np.float32(w)
-    grain = np.sin(fx * 90.0 + np.sin(ys * 1.7 + hsh) * 2.5 + hsh) * np.sin(fx * 23.0 + hsh * 0.37)
-    fade = np.clip(0.012 / np.maximum(foot, 1e-4), 0, 1)  # grain averages out where a pixel covers several lines
-    k = tone * (1.0 + 0.10 * grain * fade)
-    rgb = np.array([0.36, 0.25, 0.18], np.float32)[None, :] * k[:, None]
-    jx = np.minimum(fx, w - fx)
-    jy = np.abs(((ys + ln / 2) % ln) - ln / 2)
-    f = np.maximum(foot, 1e-3) * 1.5
-    cover = np.clip((0.002 - np.minimum(jx, jy)) / f + 0.5, 0, 1) * np.minimum(1.0, 0.004 / f + 0.2)
-    return rgb * (1 - 0.5 * cover)[:, None]
-
-
-def _dark_wood(u, z, foot) -> np.ndarray:
-    """Dark stained oak, vertical grain."""
-    grain = np.sin(u * 70.0 + np.sin(z * 2.3 + u * 5.0) * 3.0) * np.sin(u * 17.0)
-    fade = np.clip(0.01 / np.maximum(foot, 1e-4), 0, 1)
-    k = 1.0 + 0.12 * grain * fade
-    return np.array([0.24, 0.15, 0.10], np.float32)[None, :] * k[:, None].astype(np.float32)
 
 
 def _granite(x, y, foot) -> np.ndarray:

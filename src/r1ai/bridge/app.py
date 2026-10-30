@@ -199,7 +199,6 @@ def create_app(
     pilot_max_step_m: Optional[float] = None,
     pilot_settle_s: float = 0.5,
     allow_performances: bool = False,
-    build_3d: bool = False,
 ) -> FastAPI:
     limits = limits or Limits()
     web_cache = web_cache or WEB_CACHE
@@ -219,8 +218,6 @@ def create_app(
 
     @contextlib.asynccontextmanager
     async def lifespan(_app: FastAPI):
-        if build_3d:
-            start_build_3d()
         yield
         shutting_down.set()
         memory.shutdown()
@@ -794,9 +791,6 @@ done
         swap_backend(new_be, SimCamera(new_be))  # type: ignore[arg-type]
         app.state.sim_scene = getattr(new_be, "scene", None)
         memory.reset()
-        if build_3d:  # the reset ended the recording; build the new scene's map from scratch
-            recon.shutdown()
-            start_build_3d()
         return {"scene": name, "title": getattr(app.state.sim_scene, "name", name), "switched": True}
 
     @app.post("/api/arm-action", dependencies=[Depends(auth)])
@@ -1312,34 +1306,10 @@ done
     @app.post("/api/memory/reset", dependencies=[Depends(auth)])
     def memory_reset() -> Dict[str, object]:
         memory.reset()
-        if build_3d:  # a reset clears the map, not the wish to build one
-            recon.shutdown()
-            start_build_3d()
         return memory.snapshot()
 
     # -- 3D from the keyframes: the /map3d page, live depth worker, MapAnything runs (separate processes) ---------
     recon = mount_recon(app, memory, auth)
-
-    def start_build_3d() -> Optional[str]:
-        """Build 3D by default (bridge --build-3d, the CLI's default): record keyframes and run the live depth worker with
-        the best model installed, so the 3D view and the memory map fill in as the robot walks. Returns why not, if not."""
-        from ..recon.routes import moge_missing
-        from ..recon.session import Session
-
-        if camera is None:
-            return "no camera"
-        why = recon.live_check()
-        if why:  # no depth extra: don't record frames nobody turns into 3D
-            print("r1ai bridge: not building 3D: %s" % why)
-            return why
-        snap = memory.set_recording(True)
-        if not snap.get("session"):
-            return "no session"
-        model = "moge" if moge_missing() is None else "metric"
-        recon.start_live(Session(Path(snap["session"])), model, idle_exit_s=0)
-        return None
-
-    app.state.start_build_3d = start_build_3d
     app.state.recon = recon
 
     @app.post("/api/mode", dependencies=[Depends(auth)])

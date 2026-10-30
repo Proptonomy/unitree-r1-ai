@@ -212,8 +212,7 @@ t0 = Date.now();
 await page.locator("#analyze").click().catch(() => {});
 await sleep(4000);
 ok("ai:analyze posts", since(t0, "/api/analyze").length >= 1, (await page.locator("#aiStatus").textContent().catch(() => "")).trim().slice(0, 120));
-await page.locator("#pilotGoal").fill("a person");
-await page.locator('[data-pmode="find"]').click();
+await page.locator("#pilotGoal").fill("find a person");
 t0 = Date.now();
 await page.locator("#pilotGo").click();
 await sleep(3000);
@@ -224,7 +223,6 @@ await shot("pilot");
 t0 = Date.now();
 await page.locator("#pilotStop").dispatchEvent("click"); await sleep(1200);  // hidden once the run has ended
 ok("pilot:stop", since(t0, "/api/stop").length >= 1, (await page.locator("#pilotStatus").textContent().catch(() => "")).trim().slice(0, 140));
-await page.locator('[data-pmode="walk"]').click();
 await page.locator("#pilotGoal").fill("");
 
 // --- objects: click the biggest person box, the popup, Look at, then Follow and space

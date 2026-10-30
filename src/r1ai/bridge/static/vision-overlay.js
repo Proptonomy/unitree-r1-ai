@@ -522,8 +522,6 @@ P("objWalk").onclick = () => {
   if (document.body.classList.contains("clean")) dispatchEvent(new CustomEvent("r1:showhud"));  // show the HUD: the pilot log is in the AI card
   const card = $("aiPanel");
   if (card.classList.contains("folded")) card.querySelector(".fold").click();
-  const walkMode = document.querySelector('[data-pmode="walk"]');
-  if (walkMode && walkMode.getAttribute("aria-pressed") !== "true") walkMode.click();  // not the turn-only Find mode
   const goalInput = $("pilotGoal");
   goalInput.value = goal;
   goalInput.dataset.targetBox = JSON.stringify({

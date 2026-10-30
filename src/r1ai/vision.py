@@ -69,6 +69,13 @@ class GoalStep(BaseModel):
 class ChatTurn(BaseModel):
     kind: str = Field(description="'command' if the person wants the robot to go somewhere, find, follow, explore, stop or do something; 'question' if they only ask something.")
     answer: str = Field(description="For a question: the answer, one to three short sentences. Empty for a command.")
+    action: str = Field(description="For a command, one of: walk (go to something), find (only turn until it is straight ahead), "
+                        "explore (walk around the rooms), gesture (one of the robot's gestures), stop. Empty for a question.")
+    goal: str = Field(description="For walk, find or explore: what to walk to or look for, as a short noun phrase (e.g. 'the glass door'); "
+                      "empty to just explore. Empty otherwise.")
+    until: str = Field(description="A condition that should end the run, as a short yes/no statement about the camera image "
+                       "(e.g. 'a person is in view'), if the person gave one; empty otherwise.")
+    gesture: str = Field(description="For a gesture: its name, exactly as in the robot's gesture list. Empty otherwise.")
 
 
 class ObjectDescription(BaseModel):
@@ -79,14 +86,18 @@ class ObjectDescription(BaseModel):
 # The chat: one message from the person driving, while the robot may be walking. A command replaces the pilot's run;
 # a question is answered from what the robot knows (its memory, its runs, the current frame) and the run carries on.
 CHAT_SYSTEM = """You are the voice of a small humanoid robot (Unitree R1, about 1.2 m tall) in a chat with the person driving it.
-Decide whether their message is a command (go, walk, find, look for, follow, explore, come back, stop, turn: anything the
-robot should do, also when asked politely like "can you go to the kitchen?") or a question (how many, what, where, did you,
+Decide whether their message is a command (go, walk, find, look for, follow, explore, come back, stop, turn, wave or another
+gesture: anything the robot should do, also when asked politely like "can you go to the kitchen?") or a question (how many, what, where, did you,
 have you, why: they want to know something). Answer questions briefly and honestly. What you have seen while walking
 ("how many people have you seen", "where was the chair") comes from the memory map in the facts, not from the image:
 the image is only what the head camera sees right now. Say when the facts don't cover it, and never invent sightings,
-counts or places. Give positions as the map's x, y in metres."""
+counts or places. Give positions as the map's x, y in metres. For a command, say what to do: walk to a thing, find it (turn
+on the spot only), explore, one of the listed gestures, or stop; and the condition that should end the run, if they gave one
+("explore until you see a person" -> explore, until "a person is in view")."""
 CHAT_PROMPT = """What the robot knows:
 {context}
+
+The robot's gestures: {gestures}.
 
 The person writes: {text}"""
 _QUESTION = re.compile(r"^(how|what|where|when|which|who|whom|why|did|do|does|have|has|had|is|are|was|were|am)\b", re.I)
@@ -97,6 +108,39 @@ def guess_chat_kind(text: str) -> str:
     """Without the model: a message that opens like a question and asks for no action is a question."""
     t = text.strip()
     return "question" if _QUESTION.match(t) and not _COMMAND.search(t) else "command"
+
+
+# Plain commands are read here, without the model (instant): a gesture's name, stop, "walk to ...", "find ...",
+# "explore ...", each with an optional "... until <condition>".
+_POLITE = re.compile(r"^(?:(?:hey |hi |ok |okay )?(?:r1|robot)[,!:]?\s+)?(?:please\s+|(?:can|could|would|will) you\s+)?", re.I)
+_UNTIL = re.compile(r"\s+(?:until|till|and stop when|stop when)\s+", re.I)
+_STOP = re.compile(r"^(?:stop|halt|cancel|freeze|stand still)\b", re.I)
+_EXPLORE = re.compile(r"^(?:explore|roam|wander(?: around)?|walk around|look around)\b", re.I)
+_FIND = re.compile(r"^(?:find(?! out)|look for|search for|search|locate|turn to(?:wards?)?|face)\b", re.I)
+_WALK = re.compile(r"^(?:(?:walk|go|head|move|drive|come|run)\s+(?:over\s+)?(?:to(?:wards?)?|up to|into)|approach)\b", re.I)
+GESTURE_WORDS = {"handshake": "shake_hand", "shake hands": "shake_hand", "shake my hand": "shake_hand", "highfive": "high_five",
+                 "raise your hands": "hands_up", "raise your right hand": "right_hand_up", "give me a hug": "hug", "wave hello": "wave",
+                 "wave at me": "wave", "wave to me": "wave", "say hi": "wave", "say hello": "wave", "clap your hands": "clap"}
+
+
+def parse_command(text: str, gestures: List[str]) -> Optional[Dict[str, str]]:
+    """A plain command as {action, goal, until, gesture}, or None when it takes the model to tell (questions, free text)."""
+    t = _POLITE.sub("", text.strip().rstrip("?!. ")).strip()
+    t = re.sub(r"[,\s]+please$", "", t, flags=re.I)
+    words = re.sub(r"[^a-z ]", " ", t.lower().replace("-", " ")).split()
+    flat = " ".join(words)
+    names = {g.replace("_", " "): g for g in gestures}
+    g = names.get(flat) or GESTURE_WORDS.get(flat)
+    if g in gestures:
+        return {"action": "gesture", "goal": "", "until": "", "gesture": g}
+    if _STOP.match(t):
+        return {"action": "stop", "goal": "", "until": "", "gesture": ""}
+    head, until = (_UNTIL.split(t, maxsplit=1) + [""])[:2]
+    for action, rx in (("explore", _EXPLORE), ("find", _FIND), ("walk", _WALK)):
+        m = rx.match(head)
+        if m:
+            return {"action": action, "goal": head[m.end():].strip(" ,"), "until": until.strip(), "gesture": ""}
+    return None
 
 
 # Describe gets its own system prompt: the scene prompt asks for distances, and a crop from a fisheye can't give one
@@ -285,14 +329,23 @@ class SceneAnalyzer:
             meta["fallback"] = "retried on %s after %s" % (MODELS["auto"], type(e).__name__)
         return dict(meta, analysis=parsed.model_dump(), mode="pilot")
 
-    def chat(self, text: str, context: str) -> Dict[str, Any]:
-        """A chat message: command or question, and the answer to a question, with the fast model and the current frame."""
+    def chat(self, text: str, context: str, gestures: Optional[List[str]] = None) -> Dict[str, Any]:
+        """A chat message: command or question, and the answer to a question, with the fast model and the current frame.
+        A command comes back with what to do: action (walk, find, explore, gesture, stop), goal, until, gesture."""
         model = MODELS["auto"]
-        parsed, meta = self._generate(model, 512, CHAT_PROMPT.format(context=context, text=text), ChatTurn,
-                                      minimal_thinking="lite" in model, system=CHAT_SYSTEM, max_output_tokens=600)
+        gestures = list(gestures or [])
+        prompt = CHAT_PROMPT.format(context=context, text=text, gestures=", ".join(gestures) or "none")
+        parsed, meta = self._generate(model, 512, prompt, ChatTurn, minimal_thinking="lite" in model, system=CHAT_SYSTEM,
+                                      max_output_tokens=600)
         out = parsed.model_dump()
         kind = out["kind"] if out["kind"] in ("command", "question") else guess_chat_kind(text)
-        return dict(meta, kind=kind, answer=out["answer"].strip() if kind == "question" else "")
+        if kind == "question":
+            return dict(meta, kind=kind, answer=out["answer"].strip())
+        action = out["action"] if out["action"] in ("walk", "find", "explore", "gesture", "stop") else "walk"
+        if action == "gesture" and out["gesture"] not in gestures:
+            action = "walk"
+        return dict(meta, kind=kind, answer="", action=action, goal=out["goal"].strip() if action != "gesture" else "",
+                    until=out["until"].strip(), gesture=out["gesture"] if action == "gesture" else "")
 
     def describe(self, jpeg: bytes, label: str = "") -> Dict[str, Any]:
         """Name and describe one clicked object (a crop of the frame), with the fast model. One at a time."""

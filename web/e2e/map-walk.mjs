@@ -57,7 +57,6 @@ const smallAction = await card.getByRole("button", { name: "Walk to", exact: tru
 assert(smallAction && smallAction.y >= smallMap.y && smallAction.y + smallAction.height < smallMap.y + smallMap.height,
   "Small map Walk to must stay visible without scrolling");
 await page.screenshot({ path: `${shots}/map-walk-memory-desktop.png` });
-await page.locator('[data-pmode="find"]').click();
 await page.locator("#engineMenu").click();
 await page.locator('[data-engine="gemini"]').click();
 await page.evaluate(() => { document.querySelector("#pilotGoal").dataset.targetBox = JSON.stringify({ x: 0.1, y: 0.1, w: 0.2, h: 0.2 }); });

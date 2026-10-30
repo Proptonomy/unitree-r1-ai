@@ -339,11 +339,26 @@ def test_chat_tells_questions_from_commands_without_the_model(sim):
     assert not sim.state()["moving"]
 
 
+def test_chat_reads_plain_commands_without_the_model(sim):
+    c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=ScriptedAnalyzer([])))
+    say = lambda t: {k: v for k, v in c.post("/api/chat", json={"text": t}).json().items() if k in ("kind", "action", "goal", "until", "gesture")}
+    assert say("wave") == {"kind": "command", "action": "gesture", "goal": "", "until": "", "gesture": "wave"}
+    assert say("Can you shake hands, please?")["gesture"] == "shake_hand"
+    assert say("high five")["action"] == "walk"  # not one of this robot's gestures
+    assert say("walk to the glass door") == {"kind": "command", "action": "walk", "goal": "the glass door", "until": "", "gesture": ""}
+    assert say("find a person until it waves") == {"kind": "command", "action": "find", "goal": "a person", "until": "it waves", "gesture": ""}
+    assert say("Explore until you see a fridge") == {"kind": "command", "action": "explore", "goal": "", "until": "you see a fridge", "gesture": ""}
+    assert say("stop")["action"] == "stop"
+    assert say("find out how many people you saw")["action"] == "walk"  # not a plain command: the fallback guess
+    assert say("the glass door") == {"kind": "command", "action": "walk", "goal": "the glass door", "until": "", "gesture": ""}
+    assert not sim.state()["moving"]  # the chat only reads; the viewer does what it says
+
+
 def test_chat_context_lists_what_the_robot_knows(sim, monkeypatch):
     from r1ai import vision
 
     seen = {}
-    monkeypatch.setattr(vision.SceneAnalyzer, "chat", lambda self, text, ctx: seen.update(ctx=ctx) or {"kind": "question", "answer": "Two."})
+    monkeypatch.setattr(vision.SceneAnalyzer, "chat", lambda self, text, ctx, gestures=None: seen.update(ctx=ctx) or {"kind": "question", "answer": "Two."})
     an = vision.SceneAnalyzer(SimCamera(sim, 160, 100))
     c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=an))
     c.post("/api/memory/landmark", json={"label": "person", "bearing_deg": 0, "distance_m": 2.0, "source": "detector"})

@@ -21,7 +21,7 @@ from typing import Any, Dict, List, Optional
 import numpy as np
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import FileResponse, Response, StreamingResponse
+from fastapi.responses import FileResponse, HTMLResponse, Response, StreamingResponse
 from pydantic import BaseModel
 
 from .. import kinematics
@@ -59,8 +59,13 @@ LOW_BATTERY_PILOT = 10  # percent: below this the AI pilot doesn't start or keep
 WEB_CACHE = Path(os.environ.get("R1AI_WEB_CACHE") or Path.home() / ".cache" / "r1ai" / "web")
 MEDIA_TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".wasm": "application/wasm", ".json": "application/json",
                ".html": "text/html", ".woff2": "font/woff2", ".woff": "font/woff", ".svg": "image/svg+xml", ".png": "image/png"}
-# The viewer: a React app (web/), built into static/app and committed so the bridge needs no Node.
-APP = STATIC / "app"
+# The viewer: a Vite + React app in web/. `npm run dev` there serves it (hot reload, proxying this bridge); a build
+# (`npm run build` -> web/dist, not committed) is served here at / when it exists.
+VIEWER_DEV = "http://127.0.0.1:5190/"
+
+
+def viewer_dir() -> Path:
+    return Path(os.environ.get("R1AI_VIEWER_DIR") or Path(__file__).resolve().parents[3] / "web" / "dist")
 
 
 def _file_under(root: Path, rel: str) -> Optional[Path]:
@@ -296,18 +301,23 @@ def create_app(
             raise HTTPException(409, backend.refusal(code) or "robot refused the walk command (code %s, mode %s)" % (code, st.get("mode")))
         return cmd
 
-    # The viewer (web/, built into static/app). No token on the page and its bundle, like /static: the files
-    # are the viewer's own code; every API call from it carries the token.
+    # The viewer's build (web/dist), when there is one. No token on the page and its bundle, like /static: the
+    # files are the viewer's own code; every API call from it carries the token.
     @app.get("/", include_in_schema=False)
-    def index() -> FileResponse:
-        f = _file_under(APP, "index.html")
+    def index(request: Request) -> Response:
+        f = _file_under(viewer_dir(), "index.html")
         if f is None:
-            raise HTTPException(404, "the viewer is not built; run npm run build in web/")
+            return HTMLResponse(
+                "<!doctype html><title>R1 bridge</title><body style='font:15px system-ui;margin:40px'>"
+                "<p>This is the bridge. The viewer is the Vite app in <code>web/</code>: <code>scripts/robot.sh viewer</code>, "
+                "or <code>cd web &amp;&amp; R1AI_BRIDGE_URL=http://127.0.0.1:%d npm run dev</code>, then open "
+                "<a href='%s'>%s</a>. (<code>npm run build</code> makes a copy this bridge serves here.)</p>"
+                % (request.url.port or 8765, VIEWER_DEV, VIEWER_DEV), status_code=404)
         return FileResponse(f, media_type="text/html", headers={"Cache-Control": "no-cache"})
 
     @app.get("/assets/{path:path}", include_in_schema=False)
     def app_asset(path: str) -> FileResponse:
-        f = _file_under(APP / "assets", path)
+        f = _file_under(viewer_dir() / "assets", path)
         if f is None or f.suffix not in MEDIA_TYPES:
             raise HTTPException(404, "not found")
         # the file names carry a content hash, so they never change

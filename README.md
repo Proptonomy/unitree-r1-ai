@@ -69,10 +69,10 @@ uv run r1ai bridge --backend webrtc --robot-ip <robot IP>    # or --serial <seri
 
 ## The viewer
 
-<http://127.0.0.1:8765>: the live camera fills the window, with the controls on top of it. It is a React app in
-[`web/`](web/) in the Proptonomy design system (dark theme, Manrope, the same component rules), built into
-`src/r1ai/bridge/static/app/` and committed, so the bridge needs no Node. Works on a phone too: the video and status on top, the pad and
-STOP at the thumbs.
+<http://127.0.0.1:5190>: the live camera fills the window, with the controls on top of it. It is a Vite + React app in
+[`web/`](web/) in the Proptonomy design system (dark theme, Manrope, the same component rules); `scripts/robot.sh start`
+and `sim` start it next to the bridge. Works on a phone too (`npm run dev -- --host`, with a bridge token): the video and
+status on top, the pad and STOP at the thumbs.
 
 ![Click a detected person: the viewer gives its direction and rough distance, with Look at, Walk to, Describe, Remember and Follow](docs/img/objects.jpg)
 
@@ -366,9 +366,9 @@ uv sync --all-extras
 uv run pytest -q              # 139 tests (2026-10-24): simulator, stubbed robot libraries, and a real MCP client
 ```
 
-The viewer (`web/`, Vite + React + TypeScript + Tailwind): `cd web && npm install && npm run build` rewrites the committed bundle in
-`src/r1ai/bridge/static/app/`; `npm run dev` serves it with hot reload on :5190 against a running bridge (`R1AI_BRIDGE_URL`,
-default :8765). Commit the rebuilt bundle with the source.
+The viewer (`web/`, Vite + React + TypeScript + Tailwind): `cd web && npm install && npm run dev` serves it with hot reload on
+:5190 against a running bridge (`R1AI_BRIDGE_URL`, default :8765). Nothing built is committed. `npm run build` writes
+`web/dist`, which the bridge then also serves on its own port (a viewer without Node running).
 
 CI runs the tests on Python 3.11 and 3.12 with the exact versions in `uv.lock`. After changing dependencies, run `uv lock` and commit `uv.lock`. Notes for coding agents: [AGENTS.md](AGENTS.md).
 

@@ -8,5 +8,6 @@ build/
 .deps/
 autowalk-runs/
 
-# the viewer's build tools (web/); the built bundle in src/r1ai/bridge/static/app is committed
+# the viewer's build tools and build (web/): run it with npm run dev, or npm run build for the bridge to serve
 web/node_modules/
+web/dist/

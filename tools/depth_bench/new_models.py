@@ -105,14 +105,23 @@ class UniK3D:
 class Yolo:
     """YOLO26-depth: the predictor stretches the frame to imgsz x imgsz (as trained) and resizes the output back."""
 
-    def __init__(self, dev, size="n", imgsz=768):
+    def __init__(self, dev, size="n", imgsz=768, pad=False):
         from ultralytics import YOLO
         self.m = YOLO(str(ROOT / f"yolo26{size}-depth.pt"))
-        self.imgsz, self.dev = imgsz, dev
+        self.imgsz, self.dev, self.pad = imgsz, dev, pad
 
     def __call__(self, v):
-        r = self.m.predict(np.ascontiguousarray(v["rect"][..., ::-1]), imgsz=self.imgsz, device=self.dev, verbose=False)[0]
-        return r.depth.data.float().cpu().numpy()
+        img = np.ascontiguousarray(v["rect"][..., ::-1])
+        if self.pad:  # keep the aspect ratio: pad the frame to a square (edge rows repeated), crop the depth back
+            h, w = img.shape[:2]
+            top = (w - h) // 2
+            img = np.pad(img, ((top, w - h - top), (0, 0), (0, 0)), mode="edge")
+        r = self.m.predict(img, imgsz=self.imgsz, device=self.dev, verbose=False)[0]
+        d = r.depth.data.float().cpu().numpy()
+        if self.pad:
+            import cv2
+            d = cv2.resize(d, (w, w), interpolation=cv2.INTER_LINEAR)[top:top + h]
+        return d
 
 
 class DA3:
@@ -143,7 +152,11 @@ MODELS = {
     "unik3d_s_rect_100k": (UniK3D, {"mode": "rect", "pixels": 100_000}),
     "unik3d_s_raw": (UniK3D, {"mode": "raw"}),
     "unik3d_s_raw_nocam": (UniK3D, {"mode": "raw_nocam"}),
+    "yolo26n_384": (Yolo, {"size": "n", "imgsz": 384}),
+    "yolo26n_640": (Yolo, {"size": "n", "imgsz": 640}),
     "yolo26n_768": (Yolo, {"size": "n", "imgsz": 768}),
+    "yolo26n_512_pad": (Yolo, {"size": "n", "imgsz": 512, "pad": True}),
+    "yolo26n_640_pad": (Yolo, {"size": "n", "imgsz": 640, "pad": True}),
     "yolo26n_512": (Yolo, {"size": "n", "imgsz": 512}),
     "yolo26s_768": (Yolo, {"size": "s", "imgsz": 768}),
     "da3s_504": (DA3, {"res": 504}),
@@ -153,7 +166,8 @@ WINDOWS = {"da3s_mv4": 4, "da3s_mv8": 8}  # causal multi-view windows on DA3 Sma
 LABELS = {"moge300": "MoGe-2 ViT-S 300 tokens (live)", "unik3d_s_rect": "UniK3D ViT-S, rectified + pinhole",
           "unik3d_s_rect_100k": "UniK3D ViT-S, rectified, 100k px",
           "unik3d_s_raw": "UniK3D ViT-S, raw fisheye + our lens", "unik3d_s_raw_nocam": "UniK3D ViT-S, raw fisheye, no camera",
-          "yolo26n_768": "YOLO26n-depth 768", "yolo26n_512": "YOLO26n-depth 512", "yolo26s_768": "YOLO26s-depth 768",
+          "yolo26n_768": "YOLO26n-depth 768", "yolo26n_384": "YOLO26n-depth 384", "yolo26n_640": "YOLO26n-depth 640", "yolo26n_512_pad": "YOLO26n-depth 512, padded square",
+          "yolo26n_640_pad": "YOLO26n-depth 640, padded square", "yolo26n_512": "YOLO26n-depth 512", "yolo26s_768": "YOLO26s-depth 768",
           "da3s_504": "DA3 Small, 1 view, 504", "da3s_336": "DA3 Small, 1 view, 336",
           "da3s_mv4": "DA3 Small, 4-keyframe window", "da3s_mv8": "DA3 Small, 8-keyframe window"}
 

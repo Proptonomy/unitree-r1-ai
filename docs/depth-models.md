@@ -301,3 +301,34 @@ What this means:
   `KMP_DUPLICATE_LIB_OK=TRUE` on the Mac (a second libomp); UniK3D's camera module computes in float64, which ONNX Runtime and
   the NPU refuse, so `export_new.py` casts it to float32; DA3's RoPE uses `torch.cartesian_prod` (no ONNX export, replaced by
   a meshgrid). xFormers isn't available on the Mac; both fall back to plain attention.
+
+### Retest, one model per process (2026-10-31, 01:00)
+
+The first run timed every model interleaved with MoGe in one process while the laptop sat at load 110–125. This retest
+starts a fresh process per model with nothing else heavy running (load 23–38), 3 warm-up and 20 timed calls on the lobby
+frames (`new_models.py`'s models; median ms). Accuracy was re-predicted and re-scored from scratch and matches the first
+run. YOLO26n was also tried at 384 and 640, and on a padded square instead of the stretched one it was trained on.
+
+| model | Mac GPU | Mac CPU (4 threads) | LiDAR floor+walls | obstacles < 3 m | floor plane inliers | lobby |
+|---|---:|---:|---:|---:|---:|---:|
+| **MoGe-2 ViT-S 300 (live)** | 43.8 | 413 | **3.7 %** | **17.6 cm** | **0.79** | 3.0 % |
+| YOLO26n-depth 384 | **11.5** | **43** | 11.5 % | 53.0 cm | 0.77 | 10.5 % |
+| YOLO26n-depth 512 | 13.8 | 89 | 8.3 % | 21.3 cm | 0.54 | 10.2 % |
+| YOLO26n-depth 640 | 15.2 | 131 | 8.9 % | 25.6 cm | 0.56 | 10.3 % |
+| YOLO26n-depth 768 | 18.8 | 187 | 8.4 % | 23.4 cm | 0.56 | 11.6 % |
+| YOLO26n-depth 512, padded square | – | – | 16.3 % | 33.7 cm | 0.41 | 12.7 % |
+| YOLO26s-depth 768 | 25.7 | 279 | 9.8 % | 33.1 cm | 0.53 | 11.2 % |
+| UniK3D ViT-S, rectified | 78.0 | 357 | 4.2 % | 29.6 cm | 0.79 | 2.7 % |
+| UniK3D ViT-S, rectified, 100k px | 51.4 | 226 | 5.6 % | 31.7 cm | 0.79 | 2.8 % |
+| DA3 Small 336 | 47.0 | 394 | 7.6 % | 27.5 cm | 0.74 | 5.6 % |
+| DA3 Small 504 | 66.0 | 986 | 6.4 % | 23.5 cm | 0.75 | 3.3 % |
+
+Alone, MoGe takes 44 ms, not the 72 ms of the loaded run, so the "YOLO is 3× faster" ratio holds: 512 is 3.2× faster
+on the GPU and 4.6× on the CPU. **YOLO26n 512 is the only candidate that is much faster and still close on obstacle
+distance** (21 vs 18 cm within 3 m), but its scene shape is 2.2× worse and only half its floor points lie on one plane
+(MoGe four in five), which is what bends walls in the fused map. Padding to keep the aspect ratio makes it clearly worse:
+the model expects the stretched square it was trained on. 384 is fast but its distances fall apart.
+
+**Decision:** MoGe-2 stays the live model on the laptop (44 ms of a ~120 ms frame). YOLO26n 512 is the candidate for
+the robot itself, where speed decides and MoGe needed NPU workarounds: a clean RK3588 build (compiler and simulator),
+not yet timed on the chip; best used for the obstacle check (distances), not for the map's shape.

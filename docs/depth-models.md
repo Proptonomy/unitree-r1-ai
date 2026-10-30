@@ -204,6 +204,9 @@ on the stand), median absolute error:
   dependencies pull in gradio and don't lock); install it with
   `uv pip install scipy && uv pip install --no-deps git+https://github.com/microsoft/MoGe.git git+https://github.com/EasternJournalist/utils3d.git`.
   A plain `uv sync` removes it again.
+- The bridge builds 3D by default: at start (and after a map switch or memory reset) it records keyframes and runs the live
+  worker with the best installed model until it shuts down, so the 3D view and the memory map fill in as the robot walks.
+  `r1ai bridge --no-build-3d` turns that off; without the `depth` extra it stays off and records nothing.
 - In the live worker on the Mac: depth 59 ms, map fusion 107 ms (rays every 4th pixel instead of 3rd, halving it), about 250 ms per view in total.
 - NPU: a head-cut 300-token build compiles without the register warnings (`rknn/convert_head300.py`); time it on the
   robot next (the 600-token build took 289 ms on 3 cores).

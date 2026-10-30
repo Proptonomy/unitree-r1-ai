@@ -210,3 +210,94 @@ on the stand), median absolute error:
 - In the live worker on the Mac: depth 59 ms, map fusion 107 ms (rays every 4th pixel instead of 3rd, halving it), about 250 ms per view in total.
 - NPU: a head-cut 300-token build compiles without the register warnings (`rknn/convert_head300.py`); time it on the
   robot next (the 600-token build took 289 ms on 3 cores).
+
+## New candidates: UniK3D, YOLO26-depth, Depth Anything 3 (2026-10-31)
+
+Question: does any newer small model beat the live MoGe-2 ViT-S at 300 tokens on speed without losing distance accuracy?
+Licences ignored (the robot isn't commercial): UniK3D is CC BY-NC, YOLO26 AGPL-3.0, DA3 Small Apache-2.0.
+Script: `tools/depth_bench/new_models.py` (predict, score, consistency, timing, memory) and `export_new.py` +
+`rknn/convert_any.py` + `rknn/cmp_sim.py` for the NPU check. Same data and scores as above: the robot frame against the LiDAR
+(floor + walls, then distance after the live layer's floor scaling, camera 1.29 m), and the 11-keyframe lobby walk against
+MapAnything. The baseline is the live layer's own `Depth("moge")` and reproduces the numbers above (LiDAR 3.7 %, lobby 3.0 %,
+obstacles 18 cm), so the harness matches.
+
+Inputs as they would run live: MoGe 518×336 → 196×308; UniK3D at its lowest trained size (resolution level 0: 200–240 k
+pixels, 364×560 for our frame), plus one run at 100 k pixels (below its trained range) for speed; YOLO26 stretched to a
+square as trained (768) and at 512; DA3 Small at its default 504 (322×504) and 336. UniK3D gets our camera (pinhole for the
+rectified frame; for the raw 1280×720 / 800×450 fisheye our equidistant lens as `Fisheye624` with zero distortion, or nothing).
+Its raw-fisheye points are sampled into the rectified 518×336 view (same 20° pitch, so z carries over) to be scored on the
+same pixels. DA3 gets no camera: it only uses intrinsics together with poses, and the robot has none.
+
+**Accuracy** (LiDAR: AbsRel after one scale per frame; distance: median absolute error after floor scaling; lobby: AbsRel
+vs MapAnything after one scale per frame, and the camera height (truth 1.05 m) and floor tilt error from the model's own metres):
+
+| model | LiDAR floor + walls | floor | walls | δ<1.25 | raw m vs LiDAR | obstacles < 3 m | 0.3–1 m | 1–2 m | 2–3 m | lobby | lobby cam height / tilt |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **MoGe-2 ViT-S 300 (live)** | **3.7 %** | 3.8 % | 2.6 % | 96 % | ×1.09 | **18 cm** | 16 cm | **15 cm** | 35 cm | 3.0 % | 1.18 m / 4.3° |
+| UniK3D ViT-S, rectified | 4.2 % | 3.4 % | 2.9 % | 97 % | ×1.21 | 30 cm | 14 cm | 20 cm | 50 cm | **2.7 %** | **1.09 m** / 6.2° |
+| UniK3D ViT-S, rectified, 100 k px | 5.6 % | 3.7 % | 3.1 % | 96 % | ×1.21 | 32 cm | 17 cm | 23 cm | 46 cm | 2.8 % | 1.09 m / 7.4° |
+| UniK3D ViT-S, raw fisheye + our lens | 5.6 % | 4.6 % | 3.9 % | 95 % | ×1.29 | 35 cm | 16 cm | 22 cm | 52 cm | 6.6 % | 1.41 m / 2.9° |
+| UniK3D ViT-S, raw fisheye, no camera | 8.6 % | 6.7 % | 7.2 % | 94 % | ×1.59 | 34 cm | 33 cm | 26 cm | 38 cm | 11.3 % | 2.25 m / 13.4° |
+| YOLO26n-depth 768 | 8.4 % | 8.8 % | 7.6 % | 92 % | ×1.99 | 23 cm | 21 cm | 21 cm | 52 cm | 11.6 % | 3.07 m / 10.0° |
+| YOLO26n-depth 512 | 8.3 % | 9.5 % | 6.5 % | 94 % | ×1.89 | 21 cm | 22 cm | 20 cm | 30 cm | 10.2 % | 6.2 m / 9.6° |
+| YOLO26s-depth 768 | 9.8 % | 9.1 % | 7.3 % | 90 % | ×1.77 | 33 cm | 32 cm | 27 cm | 42 cm | 11.2 % | 2.10 m / 12.7° |
+| DA3 Small 504, one view | 6.4 % | 5.5 % | 7.1 % | 91 % | relative | 24 cm | **9 cm** | 18 cm | 34 cm | 3.3 % | relative / 4.3° |
+| DA3 Small 336, one view | 7.6 % | 5.2 % | 6.8 % | 92 % | relative | 28 cm | 15 cm | 19 cm | 33 cm | 5.7 % | relative / 1.5° |
+| DA3 Small 504, 4-keyframe window | – | – | – | – | – | – | – | – | – | 3.2 % | relative / 4.1° |
+| DA3 Small 504, 8-keyframe window | – | – | – | – | – | – | – | – | – | 3.2 % | relative / 4.1° |
+
+(Windows: the newest keyframe plus the 3 or 7 before it, keeping the newest frame's depth, as the live worker would. The
+robot hung still for the LiDAR frame, so there is no multi-view LiDAR test.)
+
+**Speed, memory, consistency, NPU** (Mac M1 Max, **load average 110–125** from other work during every run, so the
+milliseconds are pessimistic; each model was timed interleaved with MoGe-2 300 in the same process, median of 20 after
+warm-up, and the ratio to MoGe in the same round is the fairer number. CPU: 4 threads; DA3 runs under its own float16 autocast even on the CPU, so its CPU times are pessimistic. Memory: fresh process per model, 5
+frames on MPS; the MPS number is the allocator's pool, which grows in steps, so read it as coarse. Parameters: YOLO26n 6.4 M,
+YOLO26s 13.2 M, the ViT-S models about 35 M each. Consistency: the lobby keyframes warped into each other with
+MapAnything's poses after the live layer's floor scaling, median relative disagreement (MapAnything against itself: 0.5 %),
+and the spread of each frame's raw scale to MapAnything):
+
+| model | Mac GPU | Mac CPU | peak RSS / MPS pool | frames disagree | raw scale spread | RK3588 build (FP16, Rockchip simulator) |
+| --- | ---: | ---: | ---: | ---: | ---: | --- |
+| **MoGe-2 ViT-S 300 (live)** | 72 ms (×1) | 527 ms (×1) | 0.44 / 1.20 GB | 2.4 % | 3.7 % | built and timed on the robot (see above) |
+| UniK3D ViT-S, rectified | 147 ms (×2.1) | 830 ms (×1.6) | 0.60 / 1.35 GB | 2.1 % | 4.3 % | builds, simulator matches ONNX (corr 0.99999), but 25 k `REGTASK` register-width warnings (the fault class that broke MoGe's last resize on the chip) and Atan/Acos fall back to the CPU |
+| UniK3D ViT-S, rectified, 100 k px | 97 ms (×1.3) | 501 ms (×0.9) | 0.62 / 1.30 GB | 2.1 % | 3.3 % | as above |
+| UniK3D ViT-S, raw fisheye + our lens | 156 ms (×2.2) | 796 ms (×1.6) | 0.68 / 1.26 GB | 2.1 % | 5.8 % | as above |
+| **YOLO26n-depth 512** | **26 ms (×0.35)** | **153 ms (×0.33)** | 0.54 / 0.09 GB | 5.2 % | 16 % | **builds clean: no REGTASK, simulator matches ONNX (corr 0.9999, median 0.6 %)**; plain CNN, Ultralytics also exports `format="rknn"` |
+| YOLO26n-depth 768 | 32 ms (×0.46) | 302 ms (×0.54) | 0.51 / 1.12 GB | 4.3 % | 9.1 % | same network |
+| YOLO26s-depth 768 | 35 ms (×0.48) | 353 ms (×0.67) | 0.66 / 1.13 GB | 4.7 % | 5.2 % | same family, not built |
+| DA3 Small 504, one view | 135 ms (×1.9) | 1.76 s (×3.4) | 0.70 / 1.24 GB | **1.6 %** | 7.1 % | not built: exports to ONNX (after replacing `cartesian_prod`) and runs in ONNX Runtime, but rknn-toolkit2 2.3.2 crashes on the RoPE gathers (`gather_to_conv` IndexError; with that rule off, its own shape inference fails on the same gather), also after onnxslim. Needs the RoPE tables baked in as constants first |
+| DA3 Small 336, one view | 110 ms (×1.6) | 906 ms (×1.7) | 0.82 / 0.27 GB | 3.0 % | 6.7 % | as above |
+| DA3 Small 504, 4-keyframe window | 272 ms (×3.8) | 9.1 s (×16) | 0.86 / 1.35 GB | 2.0 % | 7.2 % | variable view count: not an NPU candidate |
+| DA3 Small 504, 8-keyframe window | 551 ms (×7.8) | – | 0.80 / 2.17 GB | 1.6 % | 7.7 % | as above |
+
+What this means:
+- **Keep MoGe-2 ViT-S 300 as the live model.** Nothing new is both faster and as accurate. It has the lowest obstacle error
+  (18 cm within 3 m), the best LiDAR score, and is the only model with a working build on the robot's NPU.
+- **YOLO26n-depth is the only faster one**: 2.8× faster on the Mac GPU and 3× on the CPU at 512, and the cleanest NPU story
+  (a plain CNN that compiles without warnings and matches in the simulator). But its shape is 2–3× worse (8.3 % vs 3.7 %
+  against the LiDAR, 10 % vs 3.0 % on the lobby), its own metres are useless on this camera (camera height 3–6 m instead
+  of 1.05; it has no FOV input), its floor fit holds only 54 % inliers (MoGe 79 %), and its scale wanders 16 % between
+  keyframes. After floor scaling the obstacle error is 21 cm against MoGe's 18 cm, so it is a usable fallback where speed
+  is all that matters (e.g. if the NPU's MoGe build stays too slow), not a replacement. On the NPU it is the likeliest to
+  be fast (6.4 M parameters, convolutions only), but its exported head ends in a full-size resize and an exp, the same tail
+  that went wrong on the chip for MoGe; no register warnings this time, still check it on the robot before trusting it. Its keyframes disagree by 5 % when
+  warped into each other (MoGe 2.4 %), which would blur the fused map.
+- **UniK3D ViT-S** has the best lobby shape (2.7 %) and the best raw scale (1.09 m camera height), but it is 2× slower
+  (its smallest trained input is 3.5× MoGe's pixels), its floor and walls disagree in scale (×1.19 vs ×1.26), so after
+  floor scaling obstacles come out 30 cm off (+18 % too far), and its NPU build has the register warnings that broke MoGe.
+  **On the raw fisheye it is worse than on the rectified frame** (LiDAR 5.6 vs 4.2 %, lobby 6.6 vs 2.7 %) at the same cost,
+  and much worse without our lens model (8.6 %, 11 %): rectifying first (19 ms on the Mac, 66 ms on the robot) is cheaper than
+  that loss. Its one real win: the best 0.3–1 m error of the metric models (14 cm; only DA3 is lower).
+- **Depth Anything 3 Small** is relative, slower (×1.9 on the GPU, ×3.4 on the CPU) and worse on the LiDAR (6.4 %). Its near
+  range is the best of everything (9 cm at 0.3–1 m) and its frames agree best after floor scaling (1.6 %), but at 2–3× the
+  obstacle error beyond 1 m. **Multi-view does not help the live worker**: frames from one call share a scale (spread 0.8–1.1 %
+  inside a window, against 7 % for single views), but the live worker keeps only the newest frame of each sliding window, and
+  those still differ in scale by 7–8 % between windows; the live floor scaling already removes most of that (frames disagree
+  1.6–2.0 % with windows, 1.6 % without). Lobby accuracy is the same (3.2 vs 3.3 %) at 4–8× the time. A window would only pay
+  off if a whole window's depths were fused together, as a batch step, not per keyframe.
+- Every model still reads obstacles 12–23 % too far after floor scaling on this one frame (MoGe +12 %), as noted above.
+- Setup quirks: UniK3D and DA3 install with `--no-deps` plus their real dependencies (see the script's docstring); DA3 needs
+  `KMP_DUPLICATE_LIB_OK=TRUE` on the Mac (a second libomp); UniK3D's camera module computes in float64, which ONNX Runtime and
+  the NPU refuse, so `export_new.py` casts it to float32; DA3's RoPE uses `torch.cartesian_prod` (no ONNX export, replaced by
+  a meshgrid). xFormers isn't available on the Mac; both fall back to plain attention.

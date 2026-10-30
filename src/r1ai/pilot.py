@@ -323,12 +323,12 @@ class PilotRunner:
                     except Exception:
                         pass
                 cur_bearing = a.get("goal_bearing_deg")
-                if self._mode == "walk" and last_turn and prev_bearing is not None and isinstance(cur_bearing, (int, float)):
+                if self._mode == "walk" and not a.get("planned_path") and last_turn and prev_bearing is not None and isinstance(cur_bearing, (int, float)):
                     measured_shift = prev_bearing - float(cur_bearing)
                     if last_turn * measured_shift > 0 and abs(last_turn) >= 8.0 and prev_bearing * float(cur_bearing) > 0:
                         obs_gain = min(max(measured_shift / last_turn, 0.6), 1.5)
                         turn_gain = 0.75 * turn_gain + 0.25 * obs_gain
-                prev_bearing = float(cur_bearing) if isinstance(cur_bearing, (int, float)) else None
+                prev_bearing = float(cur_bearing) if (isinstance(cur_bearing, (int, float)) and not a.get("planned_path")) else None
                 # scan toward where the goal was last seen, so a goal that slipped out of view is found again quickly
                 if a.get("goal_bearing") in ("left", "slightly_left"):
                     scan_sign = 1.0
@@ -353,7 +353,7 @@ class PilotRunner:
                         move = dict(move, turn_deg=round(cal_deg if move["turn_deg"] > 0 else -cal_deg, 1))
                         why += " (cal %.2fx)" % turn_gain
                 turn = (move or {}).get("turn_deg", 0.0)
-                if turn and last_turn and turn * last_turn < 0 and "obstacle" not in why:
+                if turn and last_turn and turn * last_turn < 0 and "obstacle" not in why and not a.get("planned_path"):
                     reversals += 1
                     damped = max(TURN_MIN, abs(turn) * REVERSE_DAMPING ** reversals)
                     if damped < abs(turn):

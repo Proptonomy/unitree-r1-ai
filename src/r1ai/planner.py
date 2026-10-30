@@ -340,8 +340,8 @@ def plan_to_target(
     true_dist = math.hypot(gx - rx, gy - ry)
     standoff_dist = math.hypot(end_x - rx, end_y - ry)
 
-    # Check if we have arrived at the standoff point or within 0.80 m of the object
-    if standoff_dist <= 0.42 or true_dist <= 0.82:
+    # Check if we have arrived at the standoff point or within 0.90 m of the object centre
+    if standoff_dist <= 0.55 or true_dist <= 0.90:
         g_bear = _wrap_deg(math.degrees(math.atan2(gy - ry, gx - rx)) - yaw_deg)
         if abs(g_bear) > 18.0:
             act = "turn_left" if g_bear > 0 else "turn_right"

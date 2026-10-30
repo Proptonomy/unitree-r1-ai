@@ -159,6 +159,37 @@ Although `GET_ARM_SDK_STATUS` over WebRTC returns `3203`, the R1 AIR **does** ha
 ### Audio & speaker playback on the robot
 - `audio_player_service.py` plays `.wav` files from `/unitree/data/audio_hub/audiolib/audiofiles/<uuid>.wav` via `rt/api/voice/request` (`VOICE_SERVICE_API_ID_PLAY_WAV_FILE = 1009`, `STOP_PLAYING = 1004`), and `megaphone.py` (`api_id` `4001` enter, `4002` exit, `4003` upload base64 WAV chunks) streams audio directly through `pyaudio` to the default ALSA output device.
 
+### Fans and cooling (tested 2026-10-30, robot at `10.68.10.69`)
+Goal was to quiet the fan while the robot hangs idle. Result: **the audible fan is not controllable from software.**
+It keeps the same noise in damping mode (so it is not motor whine), and none of the three software fan controls changes it.
+It is most likely wired straight to power; finding it needs ears next to the torso, battery and head with the covers off.
+
+What exists and how to drive it:
+- **SoC fan** (`/sys/class/hwmon/hwmon7`, name `pwmfan`, thermal `cooling_device3`). `pwm1` = 0..255, normal polarity
+  (device tree cooling levels 0/150/200/255, 50 µs period). It is **not bound to any thermal zone**, so the kernel never
+  turns it on; it sits at 0. Idle temperatures are 44–48 °C against a 75 °C passive trip (cpufreq throttling only).
+  Setting `pwm1=150` made no audible difference (either not fitted or drowned out). Restore with `echo 0 > .../pwm1`.
+- **Two main-board fans via the MCU** (`basic_service`): DDS request on `rt/api/basic_demarcate/request`,
+  `api_id = 1001` (`RPC::ID_AUXILIARY_CALI`), parameter `{"mode": "fan1"|"fan2", "data": "<n>"}`, with `data` as a **string**.
+  `basic.log` confirms delivery (`mode:fan1,data:10` → `external fan1 EN,cmd:10`). The values are one-shot latches with an unknown scale. The vendor
+  `publisher` tool's examples are fan1=40 and fan2=70 (the boot defaults are unknown; a reboot resets the MCU).
+  0, 10, 20 and 40 on both fans made **no audible change**. The same service also does joint/IMU calibration (`basic_demarcate`,
+  `auxiliarycali`, `powerswitch`, `clearalllimberr`...), so never scan API ids or send unknown modes there.
+  Don't run `basic_service/publisher` without reading it first: it can write `rt/lowcmd`.
+- `rt/lf/mainboardstate` (`unitree_hg MainBoardState_`): `fan_state` reads `[0]*6` regardless of the commands (no tach
+  reported on the AIR), `temperature[0]` ≈ 39 °C board, `value[0..2]` ≈ 36.3 V, 36.3 V, 1.3 A at idle.
+  `basic_service/basic_protect.json` has a startup `fan` block (`enable: false`); it only sets fan values at boot.
+- `fan_frequency` strings in `r1_controller`, `battery_guard` and `motion_switcher` are a shared message field, not a control path.
+- The motion mode reads over `rt/api/motion_switcher` api 1001 → `{"form":"0","name":"ai"}`.
+
+Note: during the test, other fan commands (fan1/fan2 = 20, then 0) arrived from somewhere off the robot. They did not come from a
+process or SSH session on the robot; probably another client on DDS/WebRTC. If fan values look odd, check
+`grep -a "mode:fan" /unitree/module/basic_service/basic.log`.
+
+Raw request from the robot (cyclonedds Python + Unitree's IDL from `r1_arm_example`, the env above). The
+`unitree_dds_wrapper.client.Client` helper hung; plain `DataWriter`/`DataReader` on `unitree_api.msg.dds_.Request_`/`Response_`
+works if you wait about 2.5 s for discovery before writing, and resend on a timeout.
+
 ### Hardware & community notes from RoboLegion Discord & Wiki (2026-10-25)
 - **Mainboard & MCUs:**
   - Main compute: Rockchip **RK3588** (`Linux 5.10.176-rt86+`). Has an onboard gigabit Ethernet switch IC and 4 unused internal USB 2.0 headers.

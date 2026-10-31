@@ -97,6 +97,7 @@ class Memory:
             self._odom_T: Optional[tuple] = None  # map pose = rotate(dyaw) * odom pose + (tx, ty), while odometry is used
             self._odom_src: Optional[str] = None
             self._odom_t = 0.0
+            self._odom_last: Optional[tuple] = None  # map x, y of the last odometry reading
             self.pose_source = "dead_reckoning"
             self._moving = False
             self._cmd = (0.0, 0.0, 0.0)
@@ -169,9 +170,9 @@ class Memory:
                 self._moving = self._odom_moving(odom, bool(vx or vy or wz))
                 self._last_imu = imu_yaw  # dead reckoning re-anchors on the next new IMU reading after odometry
             else:
-                if self._odom_T is not None:  # odometry just went away: carry on from where it left the map pose
-                    self._odom_T = None
-                    self._yaw0 = None
+                if self.pose_source == "odom":  # odometry just went away: dead reckoning carries on from its pose. The
+                    self._yaw0 = None  # anchor is kept: the robot's estimator runs on through a Wi-Fi gap, so when its
+                    # readings return, the map snaps back onto them and the gap's dead-reckoning error is dropped
                 self.pose_source = "dead_reckoning"
                 if imu_yaw is not None and imu_yaw != self._last_imu:
                     if self._yaw0 is None:
@@ -196,9 +197,10 @@ class Memory:
             self._keyframe(now, pose)
 
     def _from_odom(self, od: Dict[str, Any], now: float) -> None:
-        """Map pose from an odometry reading (under the lock). The transform is chosen afresh whenever odometry
-        (re)appears, its source changes, or it jumps further than the robot can walk (the estimator restarted), so
-        that the map pose carries on from where it is."""
+        """Map pose from an odometry reading (under the lock). The transform is chosen at the first reading, when its
+        source changes, and when it jumps further than the robot can walk in the time since the last reading (the
+        estimator restarted): then the map pose carries on from where it is. Across a mere gap in the readings it is
+        kept, so the robot's own estimate (better than our dead reckoning through the gap) wins again."""
         ox, oy, oyaw = float(od["x"]), float(od["y"]), float(od["yaw"])
         src = str(od.get("source") or "")
         for _ in range(2):
@@ -210,12 +212,14 @@ class Memory:
             dyaw, tx, ty = self._odom_T
             c, s = math.cos(dyaw), math.sin(dyaw)
             x, y = c * ox - s * oy + tx, s * ox + c * oy + ty
-            if self.pose_source == "odom" and math.hypot(x - self.x, y - self.y) > ODOM_JUMP_M + ODOM_JUMP_MPS * max(now - self._odom_t, 0.0):
+            last = self._odom_last
+            if last is not None and math.hypot(x - last[0], y - last[1]) > ODOM_JUMP_M + ODOM_JUMP_MPS * max(now - self._odom_t, 0.0):
                 self._odom_T = None  # re-anchor once
+                self._odom_last = None
                 continue
             break
         self.x, self.y, self.yaw = x, y, _wrap(oyaw + dyaw)
-        self._odom_t = now
+        self._odom_t, self._odom_last = now, (x, y)
         self.pose_source = "odom"
 
     @staticmethod

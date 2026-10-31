@@ -363,8 +363,11 @@ each top-level module, median of 20; laptop load about 50):
 
 - **Dropping the two unused heads saves about 30 %**: 50–61 ms → 35–41 ms over three alternating runs, with depth
   **identical** (max difference 0). MoGe skips any head that isn't there: `del model.normal_head, model.mask_head` after
-  loading. Not yet done in `recon/live.py` (it only matters with `--model moge` now that YOLO26n is the default). The NPU
-  build already leaves both heads out: it is cut at the points head and the metric scale.
+  loading. **Done in `recon/live.py` (2026-10-31)**: the live `Depth("moge")` call went from about 54 to 38 ms on the Mac
+  GPU (median of 6 alternating rounds of 20 frames, load about 40). Checked on 51 frames from 20 recorded walks: inside
+  the rectified view depth is bit-identical and the mask removed no pixel there; it only marks the black border outside
+  the fisheye's view, which the live layer drops with the rectifier's `valid` anyway. (It matters with `--model moge`;
+  YOLO26n is the default.) The NPU build already leaves both heads out: it is cut at the points head and the metric scale.
 - **Half-precision weights: no reliable gain** on MPS (56 vs 56 ms in one run, 45 vs 50–61 ms in another, depth within
   0.07 %). The model is small enough that the GPU waits on dispatch more than on arithmetic. `use_fp16` itself only
   autocasts on CUDA.

@@ -1310,7 +1310,8 @@ done
 
     @app.get("/api/pilot", dependencies=[Depends(auth)])
     def pilot_status() -> Dict[str, object]:
-        return pilot.status()
+        # default_engine: what a run without an explicit engine uses ("jev" needs the OpenRouter key)
+        return dict(pilot.status(), default_engine="jev" if jev is not None and jev.available() else "gemini")
 
     @app.get("/api/pilot/photo.jpg", dependencies=[Depends(auth)])
     def pilot_photo() -> Response:

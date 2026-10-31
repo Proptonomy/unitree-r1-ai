@@ -13,7 +13,7 @@ topdown.json/png (floor, clutter, straight walls) is scored against the true lay
 - wall recall: true wall cells in the observed region within 0.2 m / 0.35 m of a predicted wall (also without glass);
 - floor IoU: predicted floor vs true free cells in the observed region; main direction error vs the building's.
 
-usage: floorplan_bench.py record <out dir> | run <session> <model> [plan_every] | score <session copy> | all <out dir>
+usage: floorplan_bench.py record <out dir> | run <session> <model> [plan_every] [suffix [live flags...]] | score <session copy> | all <out dir>
 """
 import heapq
 import json
@@ -196,8 +196,9 @@ def record(out: Path, odom_errors: bool, seed: int = 11) -> Path:
 
 
 # -- runs and scores -------------------------------------------------------------------------------------------------
-def run_model(session: Path, model: str, plan_every: int = 0) -> Path:
-    tag = model + (f"-p{plan_every}" if plan_every else "")
+def run_model(session: Path, model: str, plan_every: int = 0, extra: list = (), suffix: str = "") -> Path:
+    """The live worker on a copy of the session; `extra` are more live-worker flags, `suffix` tells such a run apart."""
+    tag = model + (f"-p{plan_every}" if plan_every else "") + (f"-{suffix}" if suffix else "")
     dst = session.parent / f"{session.name}--{tag}"
     if dst.exists():
         shutil.rmtree(dst)
@@ -205,6 +206,7 @@ def run_model(session: Path, model: str, plan_every: int = 0) -> Path:
     cmd = [str(REPO / ".venv/bin/python"), "-m", "r1ai.recon.live", str(dst), "--model", model, "--fresh"]
     if plan_every:
         cmd += ["--plan-every", str(plan_every)]
+    cmd += list(extra)
     t0 = time.time()
     out = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, check=True).stdout
     res = json.loads(out[out.index("{"):])
@@ -309,6 +311,7 @@ if __name__ == "__main__":
         out = Path(args[0]).expanduser()
         print(record(out / "truth", odom_errors=False), record(out / "odom", odom_errors=True))
     elif cmd == "run":
-        print(run_model(Path(args[0]).expanduser(), args[1], int(args[2]) if len(args) > 2 else 0))
+        # run <session> <model> [plan_every] [suffix [live flags...]]
+        print(run_model(Path(args[0]).expanduser(), args[1], int(args[2]) if len(args) > 2 else 0, args[4:], args[3] if len(args) > 3 else ""))
     elif cmd == "score":
         print(json.dumps(score(Path(args[0]).expanduser()), indent=1))

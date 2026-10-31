@@ -138,6 +138,9 @@ measurement on Mathias's request; nothing else on the robot changed). CPU steps 
 | map update (dense log-odds grid) | 315 ms | 127 ms |
 
 About 0.7 s per frame step after step; about 2 frames/s if the CPU steps of one frame run while the NPU does the next.
+**Note (31 Oct):** that map update and rectify were `robot_bench.py`'s own copies (an `np.unique` per update, a 200-try
+RANSAC floor fit, an old NumPy rectify), not the live worker's code, which had already dropped them; see "Camera to map
+on the robot's budget" below for today's code and `pipeline_bench.py`, which times the shipped code instead.
 INT8 is faster (209 ms) but 34 % off on the chip. DA2 Small FP16 at 518×336 takes 419 ms.
 
 **The NPU fault.** The first FP16 build returned depth around 0.1 m instead of 1–2.5 m on the robot, while Rockchip's
@@ -510,3 +513,73 @@ streamed), and as a single view on the LiDAR frame (the robot hung still, so no 
   per-frame obstacle depth. Not tried yet: the MLX port (`uqer1244/mlx_lingbot-map`, int8/int4 weights), which may be
   faster on Apple Silicon, and a long real walk against the LiDAR map once one is recorded.
 - On the interactive page: a LingBot-Map table, its LiDAR row and chart point, and its per-frame depth on the lobby walk.
+
+## Camera to map on the robot's budget (2026-10-31, 03:40)
+
+Question: how much faster can one keyframe get from camera to map, with the robot's CPU in mind (RK3588: 4 A76 + 4 A55
+cores, already at load ≈ 8–11 from `state_estimator` and `r1_controller`; the network goes on the NPU)?
+
+**The benchmark, rebuilt.** `tools/depth_bench/pipeline_bench.py` times the live worker's own functions
+(`r1ai.recon.live`), single-threaded, in follow mode (a keyframe every 0.5 s while walking, each one the newest when it
+is processed), on 60 keyframes of the floor-plan bench's sim walk. It runs on the robot unchanged (Python 3.8, NumPy, PIL,
+a copy of `src/r1ai`; `--depth rknn:yolo26n_512_fp16.rknn` for the NPU). The old robot figures came from a separate copy
+of the pipeline that had drifted from the live code, which is why its 315 ms map update no longer describes what runs.
+
+**Mac, one core** (M1 Max, load 18–28 from other work; medians, ms per keyframe, the network not included):
+
+| step | before (30 Oct worker) | now | now, no point chunks |
+| --- | ---: | ---: | ---: |
+| decode JPEG | 2.6 (1280×720) | 1.6 (decoded at 640×360) | 1.7 |
+| rectify (OpenCV) | 1.1 | 1.1 | 1.1 |
+| floor scale + points | 7.1 | 6.9 | 7.1 |
+| point chunk (`/map3d` only) | 4.9 | 4.8 | 1.0 |
+| depth thumbnail (viewer's depth camera) | 21.9 | 7.7 | 7.8 |
+| map update (log-odds grid, free space) | 28.6 | 20.6 | 20.6 |
+| fused map + top-down files, per frame | 24.6 (every frame) | 12.4 (every 2nd) | 12.2 |
+| **total** | **90.8** | **55.0** | **51.4** |
+
+What changed (`src/r1ai/recon/live.py`, `obstacle.py`):
+- **Half-size decode**: a 1280×720 JPEG is decoded straight to 640×360 (`Image.draft`, DCT scaling). The 518×336 view
+  needs 181 px per radian at its centre; the half-size fisheye still has 251, and towards the edges both sizes are
+  upsampled. After floor scaling, YOLO depth differs from the full-size decode by 1.7 % (median per frame), against 0.9 %
+  from shifting the same frame by one pixel. On the robot this step was 13 ms, so the saving is larger there.
+- **Depth thumbnail**: the Turbo colours from a 256-entry table instead of a 6th-order polynomial per pixel, and PNG at
+  zlib level 1 (2.5 ms against 20 ms, twice the bytes: ~50 KB).
+- **Fewer free-space updates, the same carving**: rays 4 px apart are closer together than a 5 cm voxel near the camera,
+  so there only every 2nd ray (to 0.85 m) or every 4th ray (to 0.42 m) in both directions carves; beyond that all do.
+  31 % fewer grid updates per frame; per frame 0.08 % of the voxels the full carving reaches are missed, and after 60
+  frames the occupied voxels differ by 0.07 %. The grid update itself is now in place (no temporaries), 7.8 → 6.5 ms.
+- **Map files at most once a second** (`--out-every`, the viewer polls them every 1.5 s), plus once more when the
+  keyframes stop, so the last frames always reach the map. The depth thumbnail is still written for every newest frame.
+- **`--no-chunks`**: the per-keyframe point chunks only feed `/map3d`; the viewer's 3D view reads `fused.bin`.
+
+**Tried and dropped: carving along fewer rays everywhere** (free space along every 8th pixel's ray, hits along every
+4th). The map update drops from 24 to 8 ms, but phantom depth is then no longer carved away: walls 117 cm from the truth
+(was 50), wall precision 0.25 (was 0.34), floor IoU 0.61 (was 0.67). Free-space carving is what cleans YOLO's noise.
+
+**Quality** (floor-plan bench, YOLO26n, same walks as above):
+
+| walk | code | wall precision 20 / 35 cm | wall to truth | wall recall 35 cm | floor IoU | floor outside truth |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| exact poses | before | 0.34 / 0.43 | 50 cm | 0.18 | 0.67 | 18.2 % |
+| exact poses | half decode only | 0.46 / 0.55 | 30 cm | 0.26 | 0.67 | 18.1 % |
+| exact poses | now | 0.46 / 0.55 | 30 cm | 0.26 | 0.67 | 18.1 % |
+| sim odometry | before | 0.28 / 0.39 | 60 cm | 0.17 | 0.65 | 19.0 % |
+| sim odometry | now | 0.33 / 0.39 | 70 cm | 0.18 | 0.64 | 19.1 % |
+
+So the map is as good as before: better on one walk, mixed on the other (YOLO's frame-to-frame noise moves single walls
+by 10–20 cm between runs).
+
+**On the robot (projection, not measured: the robot was offline).** The 30 Oct robot steps ran 2.5–3.5× slower than the
+Mac's single core. At that ratio the CPU part is about 130–180 ms per keyframe with OpenCV. Without OpenCV, the NumPy
+rectify costs about 12 ms on the Mac (≈ 35–45 ms on the robot); `opencv-python-headless` has an aarch64 wheel for the
+robot's Python 3.8, and nearest-neighbour sampling would be 1.4 ms but changes the image, so it is not used. The network
+is the other half: MoGe-2 600 tokens takes 289 ms on the NPU (measured); YOLO26n 512 has a clean FP16 build
+(`rknn_2026-10-31/yolo26n_512_fp16.rknn`, simulator matches ONNX) and is a plain CNN, so it should take a fraction of
+that, but it is untimed. With the network on the NPU and the CPU steps of one frame overlapping the next frame's network,
+the CPU part sets the pace: about 5–7 keyframes/s, more than the 2 per second the robot records while walking.
+
+Next on the robot, in order: `robot_bench.py` (grab + NPU: YOLO26n 512, MoGe-2 300 and 600) and `pipeline_bench.py
+--depth rknn:yolo26n_512_fp16.rknn` with a copy of `src/r1ai`, both under `/root/r1exp`; check YOLO's NPU output
+against ONNX before trusting its time (its tail is a full-size resize and an exp, the step that broke MoGe's first build).
+

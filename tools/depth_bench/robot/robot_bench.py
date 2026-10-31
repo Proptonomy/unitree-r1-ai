@@ -1,5 +1,9 @@
 """Per-stage timing of the depth pipeline on the R1 itself (python3.8, numpy, PIL, rknnlite).
 
+Superseded for the CPU stages by ../pipeline_bench.py, which times the live worker's own code: the map update here is a
+30 Oct copy (np.unique per update, a 200-try RANSAC floor fit) that live.py no longer runs, so its map_* figures overstate
+today's cost. Keep using this for the frame grab and the NPU networks.
+
 Run: cd /root/r1exp && OPENBLAS_NUM_THREADS=1 PYTHONPATH=/root/r1exp/py:/root/r1exp \
      CYCLONEDDS_URI=file:///unitree/etc/cyclonedds_noshm.xml nice -n 10 python3 robot_bench.py
 """
@@ -147,16 +151,21 @@ def main():
     pin = rect.pinhole
     host = MogeHost(pin.f, 518, 336)
     results = {}
-    for name, path, inp in (("moge_s600_fp16", "moge2_vits_600_head_fp16.rknn", x), ("moge_s600_i8", "moge2_vits_600_head_i8.rknn", x),
-                            ("da2_s_fp16", "da2_metric_fp16.rknn", r518[None])):
+    # YOLO26n-depth 512 (the live default; rknn_2026-10-31/): float NCHW, RGB / 255, the view stretched to a square
+    y512 = (np.asarray(Image.fromarray(r518).resize((512, 512), Image.BILINEAR), np.float32).transpose(2, 0, 1)[None] / 255.0).copy()
+    x300 = np.asarray(Image.fromarray(r518).resize((294, 196), Image.BILINEAR, reducing_gap=None))[None]  # 300 tokens of 14 px
+    for name, path, inp, fmt in (("moge_s600_fp16", "moge2_vits_600_head_fp16.rknn", x, "nhwc"), ("moge_s600_i8", "moge2_vits_600_head_i8.rknn", x, "nhwc"),
+                                 ("moge_s300_fp16", "moge2_vits_300_head_fp16.rknn", x300, "nhwc"),
+                                 ("yolo26n_512_fp16", "yolo26n_512_fp16.rknn", y512, "nchw"),
+                                 ("da2_s_fp16", "da2_metric_fp16.rknn", r518[None], "nhwc")):
         if not os.path.exists(path):
             continue
         for core in ("NPU_CORE_0", "NPU_CORE_0_1_2"):
             r = RKNNLite(verbose=False)
             assert r.load_rknn(path) == 0
             assert r.init_runtime(core_mask=getattr(RKNNLite, core)) == 0
-            o = r.inference(inputs=[inp], data_format="nhwc")
-            out["npu"][f"{name}|{core}"] = timed(lambda: r.inference(inputs=[inp], data_format="nhwc"))
+            o = r.inference(inputs=[inp], data_format=fmt)
+            out["npu"][f"{name}|{core}"] = timed(lambda: r.inference(inputs=[inp], data_format=fmt))
             print(name, core, out["npu"][f"{name}|{core}"], flush=True)
             results[name] = o
             r.release()

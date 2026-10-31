@@ -103,3 +103,63 @@ def test_fused_map_carves_noise_and_keeps_the_wall(tmp_path):
     across = [w for w in meta["walls"] if abs(w[0] - 3.0) < 0.2 and abs(w[2] - 3.0) < 0.2]
     assert sum(abs(w[3] - w[1]) for w in across) > 2.0, meta["walls"]
     assert img[-3:, col - 2:col + 3, 3].max() < 240  # right in front of the robot: floor, not obstacle
+
+
+def test_load_frame_decodes_a_full_size_jpeg_at_half_size(tmp_path):
+    from PIL import Image
+    from r1ai.recon.live import load_frame
+    Image.new("RGB", (1280, 720), (90, 120, 150)).save(tmp_path / "a.jpg")
+    Image.new("RGB", (800, 450), (90, 120, 150)).save(tmp_path / "b.jpg")
+    Image.new("RGB", (1280, 720), (90, 120, 150)).save(tmp_path / "c.png")
+    assert load_frame(tmp_path / "a.jpg").shape == (360, 640, 3)
+    assert load_frame(tmp_path / "a.jpg", half=False).shape == (720, 1280, 3)
+    assert load_frame(tmp_path / "b.jpg").shape == (450, 800, 3)  # the sim's smaller frames stay as they are
+    assert load_frame(tmp_path / "c.png").shape == (720, 1280, 3)
+
+
+def test_fused_map_carves_the_same_voxels_with_fewer_rays_near_the_camera(tmp_path):
+    from r1ai.recon.geometry import camera_to_map, make_pinhole
+    from r1ai.recon.live import FusedMap
+    s = make_session(tmp_path)
+    (s.path / "live").mkdir(exist_ok=True)
+    pin = make_pinhole(518, 336, 110)
+    fd = floor_depth(pin)
+    depth = np.where(np.isfinite(fd), np.minimum(fd, 3.0), 3.0)
+    rgb, valid = np.full((pin.height, pin.width, 3), 200, np.uint8), np.ones((pin.height, pin.width), bool)
+    T = camera_to_map(0.0, 0.0, 0.0, pin.pitch_deg, pin.height_m)
+    grids, n = {}, {}
+    for thin in (False, True):
+        f = FusedMap(s)
+        calls = []
+        update = f.g.update_keys
+        f.g.update_keys = lambda keys, lv, *a, **k: (calls.append(len(keys)), update(keys, lv, *a, **k))
+        f.integrate(depth, valid, rgb, pin, T, thin_near=thin)
+        grids[thin], n[thin] = f.g.grid.copy(), calls[0]  # the free-space update comes first
+    assert n[True] < 0.85 * n[False]
+    free_full, free_thin = grids[False] < 0, grids[True] < 0
+    assert (free_full & ~free_thin).sum() < 0.005 * free_full.sum()  # (almost) every voxel still carved
+    assert np.array_equal(grids[False] > 0, grids[True] > 0)  # the same hits
+
+
+def test_run_writes_the_last_frames_into_the_map_although_outputs_are_throttled(tmp_path, monkeypatch):
+    import json
+    from r1ai.recon import live
+    from r1ai.recon.geometry import unpack_points
+
+    class FlatDepth:  # every pixel 2 m away: no torch in the tests
+        device = "cpu"
+
+        def __init__(self, *a, **k):
+            pass
+
+        def __call__(self, rgb):
+            return np.full(rgb.shape[:2], 2.0, np.float32)
+
+    monkeypatch.setattr(live, "Depth", FlatDepth)
+    s = make_session(tmp_path, n=6)
+    out = live.run(s.path, kind="yolo", out_every_s=3600.0, chunks=False)  # one output while running, at the first frame
+    assert out["frames_done"] == 6 and out["points"] == 0  # no chunks
+    status = json.loads((s.path / "live" / "status.json").read_text())
+    assert status["state"] == "done" and status["fused_frames"] == 6
+    pts, _ = unpack_points((s.path / "live" / "fused.bin").read_bytes())
+    assert pts[:, 0].max() > 1.5 + 1.0  # the last keyframe is 1.5 m along x, and it looks 2 m further

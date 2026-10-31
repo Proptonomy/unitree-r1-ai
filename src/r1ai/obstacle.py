@@ -621,7 +621,10 @@ class DenseVoxelGrid:
             return
         flat = (k[:, 0] * s1 + k[:, 1]) * s2 + k[:, 2]
         f = self.grid.reshape(-1)
-        f[flat] = np.clip(f[flat] + lv, l_min, l_max)
+        v = f[flat]  # one gather, then in place: no temporaries the size of the key list
+        v += np.float32(lv)
+        np.clip(v, l_min, l_max, out=v)
+        f[flat] = v
 
     def integrate_depth(self, depth: np.ndarray, valid: np.ndarray, pin: Pinhole, c2w: np.ndarray, stride: int = 3) -> int:
         """Carve free space along camera rays and mark endpoints as occupied, with z measured above the fitted floor."""

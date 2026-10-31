@@ -37,6 +37,7 @@ uv pip install --python .venv/bin/python --no-deps git+https://github.com/micros
 | `export_new.py <name>` | ONNX of a candidate at its live input, checked against PyTorch; `rknn/convert_any.py` builds it for the RK3588 (FP16) and runs Rockchip's simulator, `rknn/cmp_sim.py` compares that with ONNX Runtime |
 | `build_viz_new.py <published viz dir> [out dir] [extra scores.json]` | the page's data for the 31 Oct models (YOLO26 sizes, MoGe-2 300, UniK3D, DA3): LiDAR images, per-frame depth, speed per tile, sizes table |
 | `lingbot_eval.py <checkpoint> [start frames] [--dtype fp16] [--frames dir]` | LingBot-Map (streaming 3D) on the lobby walk and the LiDAR frame: depth, keyframe consistency, camera poses vs MapAnything, streaming speed |
+| `pipeline_bench.py <session> [--depth cache\|torch:yolo\|rknn:<file>] [--no-cv2]` | one keyframe from camera to map with the live worker's own code (`r1ai.recon.live`), single-threaded, in follow mode: decode, rectify, points, chunk, depth thumbnail, map update, map files; variants before (30 Oct) / now / robot (no chunks). Runs on the robot too (python3.8, numpy, PIL; a copy of `src/r1ai`) |
 | `profile_moge.py [frame]` | where MoGe-2 300 spends its time per module, with and without the unused normal/mask heads, and half-precision weights |
 
 ## The NPU build (`rknn/`)

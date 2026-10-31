@@ -1340,14 +1340,28 @@ done
                 depth, kind = Depth("moge"), "moge"  # steady scale from look to look (locate.py)
             except Exception:
                 depth, kind = Depth("yolo"), "yolo"
-            ideal = getattr(backend, "name", "") == "sim" and getattr(backend, "profile_name", "ideal") != "r1air"
+            is_sim = getattr(backend, "name", "") == "sim"
+            ideal = is_sim and getattr(backend, "profile_name", "ideal") != "r1air"
             model = sim_pinhole(1280, 800) if ideal else r1_fisheye(1280, 720)
-            task_ctx["locator"] = Locator(model, depth, kind)
+            # the real head camera is 6.2 cm ahead of the pelvis; the sim's sits right above it (press.py)
+            task_ctx["locator"] = Locator(model, depth, kind, cam_forward_m=0.0 if is_sim else 0.062)
         return task_ctx["locator"]
 
     def _wait_moves(cancel: threading.Event, seconds: float) -> bool:
         """True when the time passed, False on cancel (a STOP)."""
         return not cancel.wait(seconds + max(0.4, pilot_settle_s))
+
+    def _task_move(vals: Dict[str, float]) -> float:
+        """seq_move, waiting out a gap in the robot's state (it arrives about once a second over Wi-Fi, with the odd longer
+        gap) like the pilot does: up to three tries a second apart, only for that refusal."""
+        for i in range(4):
+            try:
+                return seq_move(vals)
+            except HTTPException as e:
+                if "fresh" not in str(e.detail) or i == 3:
+                    raise
+                time.sleep(1.0)
+        return 0.0
 
     def skill_pilot(step: Dict[str, Any], cancel: threading.Event) -> Dict[str, Any]:
         mode = "find" if step["skill"] == "find" else "walk"
@@ -1360,45 +1374,239 @@ done
         res = str(pilot.status().get("result") or "")
         return {"ok": "reached" in res or res.startswith("found"), "detail": res}
 
+    def _task_pose():
+        """(x, y, heading deg, world or None): the sim's true pose and walls; on a robot the memory's pose, no walls."""
+        if getattr(backend, "name", "") == "sim" and hasattr(backend, "world"):
+            pz = backend.state().get("pose") or {}
+            return float(pz.get("x", 0.0)), float(pz.get("y", 0.0)), float(pz.get("heading_deg", 0.0)), backend.world()
+        pz = memory.snapshot()["pose"]
+        return float(pz["x"]), float(pz["y"]), float(pz["yaw_deg"]), None
+
+    def _go_to(cancel: threading.Event, gx: float, gy: float, gh_deg: float, plan: bool) -> bool:
+        """Walk to map point (gx, gy) and turn to heading gh_deg; along an A* path around walls and known obstacles when
+        plan, else straight (the last centimetres: the planner keeps more margin from walls than the arm reaches).
+        False on STOP."""
+        from ..planner import astar_plan, build_costmap
+
+        rx, ry, ydeg, world = _task_pose()
+        pts = [(gx, gy)]
+        if plan and math.hypot(gx - rx, gy - ry) > 0.5:
+            occ = [] if world else memory.occupancy.occupied_cells()
+            cm = build_costmap(rx, ry, math.radians(ydeg), world=world, occ_cells=occ, goal_xy=(gx, gy))
+            pts = astar_plan(cm, rx, ry, gx, gy)[1:][:8] or pts
+            if math.hypot(pts[-1][0] - gx, pts[-1][1] - gy) > 0.02:
+                pts.append((gx, gy))  # the planner stops at its margin; the rest goes straight
+        for wx, wy in pts:
+            rx, ry, ydeg, _ = _task_pose()
+            dist = math.hypot(wx - rx, wy - ry)
+            if dist < 0.03:
+                continue
+            turn = (math.degrees(math.atan2(wy - ry, wx - rx)) - ydeg + 180.0) % 360.0 - 180.0
+            if abs(turn) > 3.0 and not _wait_moves(cancel, _task_move({"turn_deg": turn})):
+                return False
+            if not _wait_moves(cancel, _task_move({"forward_m": min(dist, 1.0)})):
+                return False
+        return _turn_to(cancel, gh_deg)
+
+    def _turn_to(cancel: threading.Event, heading_deg: float, tol: float = 3.0) -> bool:
+        """Turn to a map heading, checking the pose after each turn (turns are open loop, about +-30 %); False on STOP."""
+        for _ in range(4):
+            _, _, ydeg, _ = _task_pose()
+            turn = (heading_deg - ydeg + 180.0) % 360.0 - 180.0
+            if abs(turn) <= tol:
+                return True
+            if not _wait_moves(cancel, _task_move({"turn_deg": turn})):
+                return False
+        return True
+
     def skill_reach(step: Dict[str, Any], cancel: threading.Event) -> Dict[str, Any]:
-        """Small steps until the target's measured 3D point is inside the right arm's reach (press.reach_box)."""
-        from ..press import reach_box
+        """Get the target (a button, a switch) inside the right arm's reach (press.reach_box), in three phases:
+        1. far fix: from about 1-1.8 m, the wall from where the floor ends in the image (locate.wall_from_scan, no depth
+           model; monocular depth only as a fallback) and the target where the camera ray meets it; two looks averaged,
+           then again from straight in front, 1 m out (head-on, an error in the wall's distance only changes the depth,
+           which the press's push absorbs). In the sim within 1-7 cm of the true button;
+        2. go: plan a path (A*, around walls and known obstacles) to where to stand (locate.standoff: facing the wall,
+           the target at press.reach_centre) and face the wall;
+        3. close check: one look, used only if it agrees with the far fix (carried by the robot's own pose) within 8 cm,
+           since up close the model sometimes boxes something else; one small correction if the target isn't inside
+           the reach box yet."""
+        from ..locate import pixel_ray, ray_on_plane, standoff, wall_from_scan
+        from ..press import reach_box, reach_centre
 
         if camera is None or jev is None or not jev.available():
             return {"ok": False, "detail": "needs the camera and the Jev model (OpenRouter key)"}
         rb = reach_box()
-        aim = ((rb["x_min"] + rb["x_max"]) / 2, (rb["y_min"] + rb["y_max"]) / 2)
+        aim = reach_centre()[:2]
         loc = _task_locator()
-        backed = False
-        for _ in range(8):
-            if cancel.is_set():
-                return {"ok": False, "detail": "stopped"}
+        trace: List[str] = []  # what each look measured and where the robot went, for the task log
+
+        def fail(detail: str) -> Dict[str, Any]:
+            return {"ok": False, "detail": detail, "trace": trace}
+
+        def to_body(pt_map, n_map=None):
+            rx, ry, ydeg, _ = _task_pose()
+            c, s_ = math.cos(math.radians(ydeg)), math.sin(math.radians(ydeg))
+            rel = np.asarray(pt_map[:2]) - (rx, ry)
+            pb = np.array([c * rel[0] + s_ * rel[1], -s_ * rel[0] + c * rel[1], pt_map[2]])
+            if n_map is None:
+                return pb
+            return pb, np.array([c * n_map[0] + s_ * n_map[1], -s_ * n_map[0] + c * n_map[1], 0.0])
+
+        def to_map(pb):
+            rx, ry, ydeg, _ = _task_pose()
+            c, s_ = math.cos(math.radians(ydeg)), math.sin(math.radians(ydeg))
+            return [rx + c * pb[0] - s_ * pb[1], ry + s_ * pb[0] + c * pb[1], float(pb[2])]
+
+        prev = task_ctx.get("reach")  # the fix from the try before a missed press
+        if not (prev and prev.get("label") == step["target"] and time.time() - prev["at"] < 120.0):
+            prev = None
+
+        def look():
+            """(box, rgb, bearing deg) or None."""
             seen = jev.locate_target(step["target"])
             rgb = camera.frame()
             if not seen.get("visible") or rgb is None:
-                return {"ok": False, "detail": "can't see %s" % step["target"]}
-            p, info = loc.point(rgb, seen["box"])
-            if p is None:
-                if "farther" in info.get("why", "") and not backed:  # too close to scale the depth: one short step back
-                    backed = True
-                    if not _wait_moves(cancel, seq_move({"forward_m": -0.3})):
-                        return {"ok": False, "detail": "stopped"}
+                return None
+            bx = seen["box"]
+            d = pixel_ray(loc.model.scaled(rgb.shape[1], rgb.shape[0]), (bx["x"] + bx["w"] / 2) * rgb.shape[1], (bx["y"] + bx["h"] / 2) * rgb.shape[0])
+            return bx, rgb, -math.degrees(math.atan2(d[0], d[2]))
+
+        def turn(deg: float) -> bool:
+            return _wait_moves(cancel, _task_move({"turn_deg": max(-60.0, min(60.0, deg))}))
+
+        def far_fix(tries: int) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+            """Two looks at the target and its wall from about 0.8-1.9 m, averaged: (point, normal) in the map frame."""
+            fixes: List[Tuple[np.ndarray, np.ndarray]] = []
+            backed = False
+            for _ in range(tries):
+                if cancel.is_set():
+                    return None
+                lk = look()
+                if lk is None:
+                    trace.append("can't see %s" % step["target"])
+                    return None
+                bx, rgb, bearing = lk
+                if abs(bearing) > 30.0:  # near the lens' edge the view is too distorted to measure: face it first
+                    trace.append("target %+.0f deg off to the side: turning to it" % bearing)
+                    if not turn(bearing):
+                        return None
                     continue
-                return {"ok": False, "detail": info.get("why", "couldn't measure it")}
-            task_ctx["target"] = {"point": [float(v) for v in p], "at": time.time(), "label": step["target"]}
-            if not rb["z_min"] <= p[2] <= rb["z_max"]:
-                return {"ok": False, "detail": "%s is %.2f m up: the arm reaches %.2f-%.2f m" % (step["target"], p[2], rb["z_min"], rb["z_max"]),
-                        "point_body": [round(float(v), 3) for v in p]}
-            if rb["x_min"] <= p[0] <= rb["x_max"] and rb["y_min"] <= p[1] <= rb["y_max"]:
-                return {"ok": True, "detail": "within reach: %.2f m ahead, %+.2f m left, %.2f m up" % tuple(p),
-                        "point_body": [round(float(v), 3) for v in p], "height_m": round(float(p[2]), 3)}
-            turn = math.degrees(math.atan2(p[1], p[0]) - math.atan2(aim[1], aim[0]))
-            fwd = math.hypot(p[0], p[1]) - math.hypot(*aim)
-            if abs(turn) > 4.0 and not _wait_moves(cancel, seq_move({"turn_deg": max(-45.0, min(45.0, turn))})):
-                return {"ok": False, "detail": "stopped"}
-            if abs(fwd) > 0.03 and not _wait_moves(cancel, seq_move({"forward_m": max(-0.3, min(0.6, fwd))})):
-                return {"ok": False, "detail": "stopped"}
-        return {"ok": False, "detail": "couldn't get %s within reach in 8 tries" % step["target"]}
+                # the wall from the floor edge (no depth model), the target where the camera ray meets it; depth as a
+                # fallback
+                ideal_ = getattr(backend, "profile_name", "r1air") != "r1air" and getattr(backend, "name", "") == "sim"
+                wl = wall_from_scan(obs_fast.scan(rgb, camera_kind="pinhole" if ideal_ else "equidistant"), bearing)
+                q = ray_on_plane(loc.model, rgb.shape[:2], bx, wl[0], wl[1], loc.cam_forward_m) if wl is not None else None
+                if q is not None and 0.8 <= math.hypot(q[0], q[1]) <= 1.9:
+                    p, info = q, {"normal_body": [float(wl[1][0]), float(wl[1][1])], "scale_from": "floor", "from": "floor edge"}
+                else:
+                    p, info = loc.point(rgb, bx)
+                if p is None:
+                    if "farther" in info.get("why", "") and not backed:  # too close to scale the depth: one step back
+                        backed = True
+                        trace.append("too close to measure: a step back")
+                        if not _wait_moves(cancel, _task_move({"forward_m": -0.3})):
+                            return None
+                        continue
+                    trace.append(info.get("why", "couldn't measure it"))
+                    return None
+                dist = math.hypot(p[0], p[1])
+                trace.append("look: (%.2f, %+.2f, %.2f) %s%s" % (p[0], p[1], p[2], info.get("from") or info.get("scale_from", ""), ", wall" if info.get("normal_body") else ""))
+                if dist > 1.9:  # too far for a good fix: walk to about 1.3 m from it, around obstacles
+                    k = (dist - 1.3) / dist
+                    g = to_map(np.array([p[0] * k, p[1] * k, 0.0]))
+                    _, _, ydeg, _ = _task_pose()
+                    if not _go_to(cancel, g[0], g[1], ydeg + math.degrees(math.atan2(p[1], p[0])), plan=True):
+                        return None
+                    continue
+                if not info.get("normal_body") or (info.get("scale_from") != "floor" and dist < 0.9):
+                    continue  # a carried depth scale is fine from about 1 m; closer, a wall filling the view isn't
+                rx, ry, ydeg, _ = _task_pose()
+                c, s_ = math.cos(math.radians(ydeg)), math.sin(math.radians(ydeg))
+                n = info["normal_body"]
+                fixes.append((np.array(to_map(p)), np.array([c * n[0] - s_ * n[1], s_ * n[0] + c * n[1]])))
+                if len(fixes) == 2:
+                    break
+            if not fixes:
+                return None
+            if len(fixes) == 2 and np.linalg.norm(fixes[0][0] - fixes[1][0]) < 0.1:
+                pt, nn = (fixes[0][0] + fixes[1][0]) / 2, fixes[0][1] + fixes[1][1]
+            else:
+                pt, nn = fixes[-1]
+            return pt, nn / np.linalg.norm(nn)
+
+        # 1. far fix, then a second one from straight in front of it, about 1 m out: seen obliquely, a small error in the
+        # wall's distance slides the point sideways along the ray; head-on it only changes the depth, which the press's
+        # push absorbs. Skipped on the retry after a missed press: the fix still holds
+        if prev:
+            point_m, n_m = prev["point"], prev["normal"]
+        else:
+            fx = far_fix(6)
+            if fx is None:
+                return fail("couldn't measure %s and its wall from a distance" % step["target"])
+            point_m, n_m = fx
+            trace.append("fix: (%.2f, %.2f, %.2f) on a wall facing %+.0f deg (map)" % (point_m[0], point_m[1], point_m[2], math.degrees(math.atan2(n_m[1], n_m[0]))))
+            pb, nb = to_body(point_m, n_m)
+            sx, sy, sh = standoff(pb, [nb[0], nb[1]], (1.0, aim[1]))
+            g = to_map(np.array([sx, sy, 0.0]))
+            _, _, ydeg, _ = _task_pose()
+            if not _go_to(cancel, g[0], g[1], ydeg + math.degrees(sh), plan=True):
+                return fail("stopped")
+            fx = far_fix(4)
+            if fx is not None and np.linalg.norm(fx[0] - point_m) < 0.25:
+                point_m, n_m = fx
+                trace.append("head-on fix: (%.2f, %.2f, %.2f) on a wall facing %+.0f deg (map)" % (point_m[0], point_m[1], point_m[2], math.degrees(math.atan2(n_m[1], n_m[0]))))
+
+        # 2. go
+        for rnd in range(2):
+            pb, nb = to_body(point_m, n_m)
+            sx, sy, sh = standoff(pb, [nb[0], nb[1]], aim)
+            g = to_map(np.array([sx, sy, 0.0]))
+            _, _, ydeg, _ = _task_pose()
+            if not _go_to(cancel, g[0], g[1], ydeg + math.degrees(sh), plan=rnd == 0):
+                return fail("stopped")
+            ax_, ay_, ah_, _ = _task_pose()
+            trace.append("stand at (%.2f, %.2f) %+.0f deg: now at (%.2f, %.2f) %+.0f deg" % (g[0], g[1], (ydeg + math.degrees(sh) + 180) % 360 - 180, ax_, ay_, ah_))
+
+            # 3. close check. Up close the distance to the wall comes from where the floor ends in the image (the camera's
+            # height and tilt are known: the obstacle scan, no depth model); the target is where the close look's ray
+            # meets the wall there (works from about 0.8 m; at the press distance the wall's foot is out of view). Else a
+            # close look onto the far-measured wall if it agrees within 8 cm, else the far fix
+            pb, nb = to_body(point_m, n_m)
+            lk = look()
+            src = "far fix"
+            q_wall = None
+            if lk is not None:
+                ideal_ = getattr(backend, "profile_name", "r1air") != "r1air" and getattr(backend, "name", "") == "sim"
+                sc_ = obs_fast.scan(lk[1], camera_kind="pinhole" if ideal_ else "equidistant")
+                b_ = math.radians(lk[2])
+                r_ = sc_.raw_at(lk[2])
+                if r_ < 1.5:
+                    fp = np.array([r_ * math.cos(b_) + loc.cam_forward_m, r_ * math.sin(b_), 0.0])  # where the wall meets the floor
+                    q_wall = ray_on_plane(loc.model, lk[1].shape[:2], lk[0], fp, nb, loc.cam_forward_m)
+            if q_wall is not None and np.linalg.norm(q_wall - pb) < 0.25:
+                pb, src = q_wall, "close look onto the wall at %.2f m (floor edge)" % r_
+                point_m = np.array(to_map(pb))
+            elif lk is not None:
+                q = ray_on_plane(loc.model, lk[1].shape[:2], lk[0], np.array([pb[0], pb[1], point_m[2]]), nb, loc.cam_forward_m)
+                if q is not None and np.linalg.norm(q - pb) < 0.08:
+                    pb, src = (pb + q) / 2, "far fix + close look"
+                elif q is not None:
+                    trace.append("close look disagrees by %.0f cm: kept the far fix" % (100 * np.linalg.norm(q - pb)))
+            trace.append("target at (%.2f, %+.2f, %.2f) from the %s" % (pb[0], pb[1], pb[2], src))
+            task_ctx["reach"] = {"label": step["target"], "at": time.time(), "point": np.asarray(point_m), "normal": n_m}
+            if rb["x_min"] - 0.01 <= pb[0] <= rb["x_max"] + 0.01 and rb["y_min"] - 0.01 <= pb[1] <= rb["y_max"] + 0.01:
+                z = float(pb[2])
+                if z < rb["z_min"] - 0.05 or z > rb["z_max"] + 0.05:
+                    return dict(fail("%s is %.2f m up: the arm reaches %.2f-%.2f m" % (step["target"], z, rb["z_min"], rb["z_max"])),
+                                point_body=[round(float(v), 3) for v in pb])
+                # within a button's size of the band (measurements are a few cm off): aim at its edge
+                pt = np.array([min(max(pb[0], rb["x_min"]), rb["x_max"]), min(max(pb[1], rb["y_min"]), rb["y_max"]),
+                               min(max(z, rb["z_min"]), rb["z_max"])])
+                task_ctx["target"] = {"point": [float(v) for v in pt], "at": time.time(), "label": step["target"]}
+                return {"ok": True, "detail": "within reach: %.2f m ahead, %+.2f m left, %.2f m up" % tuple(pt),
+                        "point_body": [round(float(v), 3) for v in pt], "height_m": round(float(pt[2]), 3), "trace": trace}
+            point_m = np.array(to_map(pb))  # the close look's correction, for the second round
+        return fail("couldn't get %s within reach" % step["target"])
 
     def skill_press(step: Dict[str, Any], cancel: threading.Event) -> Dict[str, Any]:
         """The right arm aimed at the point reach just measured (a generated custom motion; rooted)."""
@@ -1407,6 +1615,10 @@ done
         t = task_ctx.get("target")
         if not t or time.time() - t["at"] > 30.0:
             return {"ok": False, "detail": "no fresh 3D fix of the target (reach runs right before press)"}
+        if not getattr(backend, "rooted", False):
+            if getattr(backend, "name", "") != "sim":
+                return {"ok": False, "detail": "pressing needs Rooted on (custom arm motions); turn it on in the viewer"}
+            set_rooted(RootedReq(rooted=True))  # the simulator: harmless, and where to try it
         try:
             m = press_motion_to(tuple(t["point"]))
         except ValueError as e:

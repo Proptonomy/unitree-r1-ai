@@ -230,7 +230,7 @@ class TaskRunner:
             r = {"ok": False, "detail": "%s: %s" % (type(e).__name__, getattr(e, "detail", None) or e)}
         r = dict(r, ok=bool(r.get("ok")))
         self._log(dict(step=i + 1, skill=step["skill"], what=describe([step]), seconds=round(time.time() - t0, 1),
-                       **{k: v for k, v in r.items() if k in ("ok", "detail", "p", "point_body", "height_m")}))
+                       **{k: v for k, v in r.items() if k in ("ok", "detail", "p", "point_body", "height_m", "trace")}))
         return r
 
     def _run(self, steps: List[Dict[str, Any]]) -> None:

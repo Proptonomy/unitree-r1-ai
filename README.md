@@ -221,8 +221,10 @@ walk to the elevator → reach the elevator call button → press the elevator c
 ```
 
 - **find / walk_to**: the AI pilot above (turn only / walk), with all its rules;
-- **reach**: measures where the button is in 3D (Jev's box + monocular depth, scaled on the floor while it is still in
-  view, `src/r1ai/locate.py`) and takes small steps until it is inside the right arm's reach;
+- **reach**: measures where the button is in 3D and walks to where the arm can press it (`src/r1ai/locate.py`): the
+  wall from where the floor ends in the image (no depth model; monocular depth only as a fallback), the button where
+  the camera ray to Jev's box meets that wall, measured twice: once from where the walk stopped, then head-on from 1 m
+  out. Then an A* path to the spot in front of it, facing the wall, turns checked against the robot's pose;
 - **press**: a custom arm motion aimed at that point (`src/r1ai/press.py`, installed on the robot through the rooted
   taught-motion path; Rooted must be on);
 - **check**: a yes/no question to Jev about the camera image; if it fails right after a press, reach + press run once more;
@@ -230,8 +232,13 @@ walk to the elevator → reach the elevator call button → press the elevator c
 
 Common phrasings are planned by rules (`src/r1ai/tasks.py`, no model call); anything else goes to the fast Gemini model,
 and every plan is validated before a step runs. `POST /api/task` with `{"text": ...}` or `{"steps": [...]}`,
-`GET /api/task` for progress, STOP ends it. Pressing is built and tested in the simulator (an elevator with a call
-button whose ring lights when the hand reaches it); on the real AIR, reach and button force are not tested yet.
+`GET /api/task` for progress, STOP ends it.
+
+In the simulator (`framdrift_3etg`: an elevator with a call button whose ring lights only when the hand reaches it) the
+sentence above succeeded in 4 of 4 runs (seeds 7-10, 60-77 s each, two of them on the automatic second press); the
+head-on fix was within 2 cm of the true button. The pilot's walk ends in front of a goal on a wall (the obstacle in its
+direction within 1.6 m is the goal itself). On the real AIR none of this is tested yet: reach and push force, the 6.2 cm
+camera offset, and whether the floor edge is found on a real floor.
 
 ## Routines: dances and kung fu
 

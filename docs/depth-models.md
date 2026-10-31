@@ -514,6 +514,52 @@ streamed), and as a single view on the LiDAR frame (the robot hung still, so no 
   faster on Apple Silicon, and a long real walk against the LiDAR map once one is recorded.
 - On the interactive page: a LingBot-Map table, its LiDAR row and chart point, and its per-frame depth on the lobby walk.
 
+## Depth Anything 3: every size, and up close (2026-10-31, 13:20)
+
+Only DA3 Small had been tested. Now Base, Large 1.1, Mono Large and Metric Large too (Metric: metres = output × focal /
+300, focal in pixels at the processed size), all at 504 px, on the same checks as above (`new_models.py predict/score/
+consistency/timing`, names `da3b_504`, `da3l_504`, `da3mono_l_504`, `da3metric_l_504`, `da3metric_l_336`). Giant (1.1 B
+parameters) left out. Mac GPU timed in one process with MoGe-2 300 at load 12–19 (MoGe 34 ms in the same rounds).
+
+| model | params | Mac GPU | LiDAR floor + walls | raw metres vs LiDAR | obstacles < 3 m | 0.3–1 m | lobby | keyframes disagree | own camera height (1.05 m) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **MoGe-2 ViT-S 300** | 35 M | **34 ms** | **3.7 %** | ×1.09 | **18 cm** | 16 cm | **3.0 %** | 2.4 % | 1.18 m |
+| DA3 Small | 34 M | 70 ms (×2.0) | 6.4 % | up to scale | 24 cm | **9 cm** | 3.3 % | **1.6 %** | – |
+| DA3 Base | 135 M | 128 ms (×3.8) | 7.2 % | up to scale | 29 cm | 20 cm | 3.9 % | 2.0 % | – |
+| DA3 Large 1.1 | 411 M | 339 ms (×10) | 5.1 % | up to scale | 24 cm | 18 cm | 3.6 % | 2.8 % | – |
+| DA3 Mono Large | 334 M | 248 ms (×7.2) | 8.3 % | up to scale | 35 cm | 13 cm | 9.6 % (floor tilted 19°) | 3.2 % | – |
+| DA3 Metric Large | 334 M | 254 ms (×7.3) | 7.9 % | **×1.00** | 29 cm | 28 cm | 4.6 % | 2.8 % | 1.24 m |
+| DA3 Metric Large, 336 px | 334 M | 137 ms (×4.0) | 7.5 % | ×1.01 | 30 cm | 29 cm | 5.2 % | 2.7 % | 1.22 m |
+
+**Up close** (`tools/depth_bench/close_range.py`): the bridge's own `Locator` (floor scale at the first look, then
+carried) on the simulator's elevator call button from 1.3 m down to 0.3 m, at the offsets and headings the reach step
+really ends up at, with the button's true box (so the error is the depth model's alone). 3D error:
+
+| model | 1.3 m | 1.0 m | 0.6 m | 0.45 m | 0.3 m |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| MoGe-2 ViT-S 300 | 5 cm | 9 cm | 13 cm | 47 cm | 49 cm |
+| YOLO26n-depth 512 | 37 cm | 19 cm | 31 cm | 2 cm | 34 cm |
+| DA3 Small / Base / Large 1.1 | 5–9 cm | 29–70 cm | 72–98 cm | 70–102 cm | 93–145 cm |
+| DA3 Mono Large | 5 cm | 18 cm | 40 cm | 28 cm | 67 cm |
+| **DA3 Metric Large, floor-scaled** | **2 cm** | **10 cm** | **5 cm** | **2 cm** | **12 cm** |
+| DA3 Metric Large, its own metres (no floor fit) | 22 cm | 4 cm | 4 cm | 4 cm | 19 cm |
+
+- **MoGe-2 stays the best general model** (LiDAR, obstacles, lobby, and 2–10× faster than any DA3). Bigger DA3 is not
+  better on this camera: Base is worse than Small, Large 1.1 is the best DA3 on the LiDAR (5.1 %) at 10× MoGe's time,
+  Mono Large bends the floor.
+- **DA3 Metric Large is the one new thing worth having**: the first model whose own metres match the LiDAR (×1.00 on the
+  real robot frame) and the only one that stays within a few cm of a wall filling the view. Every scale-free model
+  (MoGe, DA3 Small/Base/Large) reads a close wall far too far once the floor's scale no longer applies; a metric model
+  with a fixed focal-based scale doesn't have that failure. YOLO26n's 2 cm at 0.45 m is luck (19–37 cm at the other
+  spots).
+- Where it fits: the reach step's cross-check on the laptop (the bridge runs there; 0.25 s per look, a few looks per
+  press), not the live map (7× MoGe's time, rougher shape) and not the robot's NPU (DA3's RoPE gathers crash
+  rknn-toolkit2, above). Today's reach doesn't use depth up close (floor edge + camera ray, within 2 cm in the sim); on
+  real floors, where the floor edge may be harder to find, Metric Large is the fallback to try. Simulator frames only so
+  far; its own metres were 17 % long at 1.3 m on rendered frames, though right on the real one.
+- On the interactive page: "Depth Anything 3: every size" and "Up close: locating the elevator button"
+  (`build_viz_da3.py` builds `viz/da3.json`).
+
 ## Camera to map on the robot's budget (2026-10-31, 03:40)
 
 Question: how much faster can one keyframe get from camera to map, with the robot's CPU in mind (RK3588: 4 A76 + 4 A55

@@ -400,3 +400,37 @@ than YOLO26n-depth on speed. The cheapest speedup found is the head drop above.
 
 The same Ultralytics package also has detection, segmentation, pose and open-vocabulary models that could serve other
 parts of the robot: docs/vision-models.md.
+
+
+## YOLO26-depth: all five sizes (2026-10-31)
+
+Every YOLO26-depth size (n, s, m, l, x) at 512 and 768 px (stretched to a square, as trained), scored like the candidates
+above (`new_models.py`; LiDAR frame, distance after the live floor scaling, lobby walk, keyframe consistency). All eleven
+were timed **interleaved in one process** so they shared the laptop's load (GPU run at load 58–74, CPU at
+43–59; MoGe already without its unused heads), median of 20 after warm-up; peak RAM is a fresh process per model.
+
+| model | params | Mac GPU (× MoGe) | Mac CPU, 4 threads (× MoGe) | LiDAR floor + walls | obstacles < 3 m | lobby | keyframes disagree | floor points on one plane | peak RAM |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| **YOLO26n-depth 512** | 6.4 M | 26 ms (×0.44) | 120 ms (×0.62) | 8.3 % | 21 cm | 10.2 % | 5.3 % | 54 % | 0.59 GB |
+| YOLO26n-depth 768 | 6.4 M | 36 ms (×0.58) | 204 ms (×1.05) | 8.4 % | 23 cm | 11.6 % | 4.3 % | 56 % | 0.59 GB |
+| YOLO26s-depth 512 | 13.2 M | 28 ms (×0.43) | 153 ms (×0.79) | 13.9 % | 55 cm | 12.6 % | 6.0 % | 69 % | 0.65 GB |
+| YOLO26s-depth 768 | 13.2 M | 40 ms (×0.64) | 284 ms (×1.22) | 9.8 % | 33 cm | 11.2 % | 4.7 % | 53 % | 0.65 GB |
+| YOLO26m-depth 512 | 23.3 M | 36 ms (×0.58) | 250 ms (×1.28) | 11.4 % | 45 cm | 8.3 % | 4.8 % | 71 % | 0.76 GB |
+| YOLO26m-depth 768 | 23.3 M | 58 ms (×0.97) | 391 ms (×1.98) | 10.2 % | 37 cm | 9.8 % | 4.5 % | 78 % | 0.75 GB |
+| YOLO26l-depth 512 | 27.7 M | 39 ms (×0.66) | 314 ms (×1.58) | 8.2 % | 23 cm | 14.9 % | 6.5 % | 64 % | 0.78 GB |
+| YOLO26l-depth 768 | 27.7 M | 67 ms (×1.20) | 532 ms (×2.68) | 7.0 % | 22 cm | 10.8 % | 5.0 % | 64 % | 0.78 GB |
+| YOLO26x-depth 512 | 57.0 M | 68 ms (×1.17) | 500 ms (×2.32) | 8.6 % | 24 cm | 8.1 % | 4.8 % | 65 % | 0.82 GB |
+| YOLO26x-depth 768 | 57.0 M | 143 ms (×2.35) | 709 ms (×3.72) | 8.9 % | 32 cm | 10.5 % | 4.2 % | 75 % | 0.96 GB |
+| **MoGe-2 ViT-S 300 (heads dropped)** | 35.1 M | 57 ms (×1.00) | 208 ms (×1.00) | 3.7 % | 18 cm | 3.0 % | 2.4 % | 79 % | – |
+
+- **Bigger is not better on this camera.** No size beats the nano on obstacle distance (21 cm at 512), and none gets near
+  MoGe-2 (3.7 % on the LiDAR, 18 cm, 3.0 % on the lobby). The best YOLO LiDAR score is l at 768 (7.0 %) at 2.6× the nano's
+  time; the best lobby score is x at 512 (8.1 %), 2.6× slower. s at 512 is the worst of all (13.9 %, 55 cm). The limit is the
+  scene (a wide rectified fisheye, a low camera) more than the network's size.
+- **512 beats 768 for the nano** on obstacles (21 vs 23 cm) and time (26 vs 36 ms GPU, 120 vs 204 ms CPU); 768 helps the
+  larger sizes a little on the LiDAR, not on obstacles. YOLO26n-depth 512 stays the right YOLO for the live default.
+- Every size keeps only 53–78 % of floor points on one plane (MoGe 79 %) and disagrees 4–7 % between keyframes (MoGe 2.4 %),
+  which is what makes the YOLO floor plan rougher.
+- The interactive page (https://claude.ai/artifact/6S4x6YwicSZzYnPGSdk2hr) now has these sizes in the LiDAR grid, the
+  speed/accuracy chart, the network table, a sizes table, and per-frame depth for MoGe-2 300, the five sizes, UniK3D and
+  DA3, each tile with its time per frame (`build_viz_new.py` builds that data; `index.html` is the page).

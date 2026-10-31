@@ -151,7 +151,7 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
   <header>
     <span class="eyebrow">Unitree R1 AIR · one fisheye camera · lobby walk, 24 Oct 2026</span>
     <h1>R1 Depth Lab</h1>
-    <p class="lead">Six ways to turn the robot's single camera into 3D, run on the same 11 keyframes of the real lobby walk and placed with the same camera poses. The reference is MapAnything, which sees all 11 views together. Drag the 3D view to orbit, scroll to zoom, and switch models to compare.</p>
+    <p class="lead">Six ways to turn the robot's single camera into 3D, run on the same 11 keyframes of the real lobby walk and placed with the same camera poses. The reference is MapAnything, which sees all 11 views together. Drag the 3D view to orbit, scroll to zoom, and switch models to compare. Added 31 Oct: MoGe-2 at 300 tokens, all five YOLO26-depth sizes, UniK3D and Depth Anything 3 (LiDAR check, speed and the per-frame depth below).</p>
     <div class="verdict">
       <div><b>3.8 %</b><span>depth error of the robot's own NPU build on the room's floor and walls, checked against an iPhone LiDAR scan</span></div>
       <div><b>0.98</b><span>of the reference's obstacle cells found by the NPU FP16 build (simulated)</span></div>
@@ -172,7 +172,7 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
 
     <h3 class="sub">Speed and accuracy</h3>
     <p class="note">Each dot is one model on one machine: time per frame on a log scale, against its error on the room's floor and walls. Lower left is better. The dashed line links the models nothing beats on both.</p>
-    <div class="legend sa-key"><span class="sw robot"></span><span>Robot NPU (measured on the robot)</span><span class="sw mac"></span><span>Mac GPU (M1 Max, busy)</span></div>
+    <div class="legend sa-key"><span class="sw robot"></span><span>Robot NPU (measured on the robot)</span><span class="sw mac"></span><span>Mac GPU (M1 Max, busy)</span><span>· YOLO26 points: the five sizes at 512 px, the live input</span></div>
     <div class="sa-wrap"><svg id="saChart" viewBox="0 0 760 400" role="img" aria-label="Scatter chart of time per frame against depth error for each model; the table below lists the same numbers"></svg><div id="saTip" class="sa-tip" hidden></div></div>
     <div class="tablebox"><table>
       <thead><tr><th>Model</th><th>Runs on</th><th>Time per frame</th><th>Views / s</th><th>Error, floor + walls</th><th>Floor</th><th>Walls</th><th>Within 25 %</th><th>Raw metres<br>vs LiDAR</th><th>Verdict</th></tr></thead>
@@ -180,8 +180,8 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
     </table></div>
     <p class="note">Error is AbsRel after one scale per frame (shape), on pixels whose LiDAR ray lands on the floor or a wall of the map (52 % of the image). The rest of the image holds the glass wall the LiDAR saw through and chairs moved since the scan, where every model scores 11-14 %. "Raw metres" shows how far the model's own scale is off (1.125 = 12.5 % too far), a fixed factor a one-time calibration removes. Mac times are network only, on a busy M1 Max; robot times are the network on the NPU. One frame, one room: treat close scores as ties.</p>
 
-    <h3 class="sub">Which model runs live: MoGe-2 ViT-S at 300 tokens</h3>
-    <p class="note">Speed first, but the distance to things matters too. Fewer tokens make MoGe-2 faster; past a point it loses detail. The live 3D layer and Build 3D now use 300 tokens: faster than 600 and the most accurate on both checks.</p>
+    <h3 class="sub">Which model runs live: YOLO26n-depth 512 since 31 Oct (MoGe-2 ViT-S 300 before)</h3>
+    <p class="note">Speed first, but the distance to things matters too. On 30 Oct the live layer moved to MoGe-2 at 300 tokens: faster than 600 and the most accurate on both checks (the token sweep below). On 31 Oct Mathias made YOLO26n-depth at 512 the default for speed: about 3× faster, 21 cm median error on obstacles against MoGe's 18 cm, but a rougher room shape (YOLO26 sizes further down). MoGe stays one option away (<code>--model moge</code>).</p>
     <div class="tablebox"><table>
       <thead><tr><th>MoGe-2 ViT-S tokens</th><th>Network input</th><th>Mac GPU</th><th>Error vs MapAnything<br>(lobby walk)</th><th>Error vs LiDAR<br>(floor + walls)</th></tr></thead>
       <tbody id="tokTable"></tbody>
@@ -191,6 +191,14 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
       <tbody id="distTable"></tbody>
     </table></div>
     <p class="note">Distances are what the robot actually uses: the model's depth rescaled by the live layer from the floor (camera height known), compared with the LiDAR on the same frame. Every model reads objects about 10–12 % too far here (the bias column), so obstacle margins should allow for it until a walking test settles it. Depth Anything V2 is about 20 ms faster per frame, but at about one keyframe a second that buys little, and its distance error close by is twice MoGe-2's.</p>
+
+    <h3 class="sub">YOLO26-depth: five sizes, two inputs (31 Oct)</h3>
+    <p class="note">Every YOLO26-depth size at 512 and 768 px (stretched to a square, as trained), against MoGe-2 300 on the same checks: error on the LiDAR frame's floor and walls, obstacle distance after the live floor scaling, error on the lobby walk against MapAnything, and how much the lobby keyframes disagree when warped into each other. All eleven were timed interleaved in one process, so they shared the same laptop load. A bigger network doesn't help on this camera: none beats the nano on obstacles, and none comes close to MoGe-2.</p>
+    <div class="tablebox"><table>
+      <thead><tr><th>Model</th><th>Params</th><th>Mac GPU</th><th>Mac CPU<br>(4 threads)</th><th>LiDAR<br>floor + walls</th><th>Obstacles<br>&lt; 3 m</th><th>Lobby</th><th>Keyframes<br>disagree</th><th>Floor points<br>on one plane</th><th>Peak RAM</th></tr></thead>
+      <tbody id="yoloTable"></tbody>
+    </table></div>
+    <p class="note" id="yoloNote"></p>
   </section>
 
   <section aria-labelledby="h3d">
@@ -219,6 +227,7 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
     <label class="ringtoggle"><input type="checkbox" class="ringsBox" checked> 1 m / 2 m floor rings (robot standing: camera 1.05 m up)</label>
     <div class="thumbs" id="thumbs" role="group" aria-label="Keyframe"></div>
     <div class="grid" id="frameGrid"></div>
+    <p class="note">The time on each tile is that model's depth network per frame, on the machine named. The numbers come from different runs on a busy laptop (the robot's own NPU where it says so), so compare within a run in the tables above.</p>
   </section>
 
   <section aria-labelledby="hocc">
@@ -339,24 +348,27 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
   // the speed / accuracy scatter (log time, one y axis, direct labels, Pareto front)
   (function chart() {
     const svg = $("saChart"), W = 760, H = 400, L = 58, R = 24, T = 18, B = 52;
-    const xmin = Math.log10(20), xmax = Math.log10(12000), ymax = 9;
+    const xmin = Math.log10(15), xmax = Math.log10(12000), ymax = 15;
     const X = (v) => L + ((Math.log10(v) - xmin) / (xmax - xmin)) * (W - L - R);
     const Y = (v) => T + (1 - v / ymax) * (H - T - B);
     const NS = "http://www.w3.org/2000/svg";
     let s = "";
     for (const t of [30, 100, 300, 1000, 3000, 10000]) s += `<line class="g" x1="${X(t)}" x2="${X(t)}" y1="${T}" y2="${H - B}"/><text class="tk" x="${X(t)}" y="${H - B + 18}" text-anchor="middle">${ms(t)}</text>`;
-    for (const v of [0, 2, 4, 6, 8]) s += `<line class="g" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/><text class="tk" x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${v} %</text>`;
+    for (const v of [0, 3, 6, 9, 12, 15]) s += `<line class="g" x1="${L}" x2="${W - R}" y1="${Y(v)}" y2="${Y(v)}"/><text class="tk" x="${L - 8}" y="${Y(v) + 4}" text-anchor="end">${v} %</text>`;
     s += `<line class="ax" x1="${L}" x2="${W - R}" y1="${Y(0)}" y2="${Y(0)}"/>`;
     s += `<line class="live" x1="${X(1000)}" x2="${X(1000)}" y1="${T}" y2="${H - B}"/><text class="tk lv" x="${X(1000) + 6}" y="${T + 12}">1 view per second</text>`;
     s += `<text class="at" x="${(L + W - R) / 2}" y="${H - 10}" text-anchor="middle">Time per frame (log scale)</text>`;
     s += `<text class="at" transform="translate(16 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle">Error on floor + walls</text>`;
     const front = sa.rows.filter((r) => r.pareto).sort((a, b) => a.ms - b.ms);
     s += `<polyline class="front" points="${front.map((r) => X(r.ms) + "," + Y(100 * r.absrel)).join(" ")}"/>`;
-    const off = { npu_fp16: [-12, 22, "end"], mac600: [-10, -12, "end"], moge_s: [10, -12, "start"], moge_b: [0, -14, "middle"], moge_l: [10, 16, "start"], depthpro: [-10, -12, "end"], da2: [10, 4, "start"] };
+    const off = { npu_fp16: [12, 20, "start"], mac600: [-10, -12, "end"], moge_s: [10, -12, "start"], moge_b: [0, -14, "middle"], moge_l: [10, 16, "start"], depthpro: [-10, -12, "end"], da2: [0, 22, "middle"],
+      moge300: [-10, 18, "end"], yolo26n_512: [-10, 4, "end"], yolo26s_512: [10, 4, "start"], yolo26m_512: [10, 4, "start"],
+      yolo26l_512: [0, -14, "middle"], yolo26x_512: [10, 4, "start"] };
+    const shortLab = { mac600: "MoGe-2 ViT-S 600" };
     for (const r of sa.rows) {
       const cx = X(r.ms), cy = Y(100 * r.absrel), o = off[r.id] || [10, 4, "start"];
       s += `<g class="pt" data-id="${r.id}" tabindex="0"><circle class="hit" cx="${cx}" cy="${cy}" r="16"/><circle class="dot ${r.platform}" cx="${cx}" cy="${cy}" r="7"/>
-        <text class="lab" x="${cx + o[0]}" y="${cy + o[1]}" text-anchor="${o[2]}">${r.label}${r.platform === "robot" ? " (robot)" : ""}</text></g>`;
+        <text class="lab" x="${cx + o[0]}" y="${cy + o[1]}" text-anchor="${o[2]}">${r.short || shortLab[r.id] || r.label}${r.platform === "robot" ? " (robot)" : ""}</text></g>`;
     }
     svg.innerHTML = s;
     const tip = $("saTip");
@@ -380,8 +392,8 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
   $("tokTable").innerHTML = Object.entries(lc.tokens).map(([k, v]) => `<tr${k === tokBest ? ' class="pick"' : ""}><td>${k}${k === tokBest ? ' <span class="pill">live</span>' : ""}</td>
     <td>${v.net_input[0]} × ${v.net_input[1]}</td><td>${Math.round(v.ms)} ms</td>
     <td class="${cls(v.lobby_absrel, 0.035, 0.05)}">${(100 * v.lobby_absrel).toFixed(1)} %</td><td class="${cls(v.lidar_static_absrel, 0.04, 0.055)}">${(100 * v.lidar_static_absrel).toFixed(1)} %</td></tr>`).join("");
-  const dLabel = { moge_s_200: "MoGe-2 ViT-S, 200 tokens", moge_s_300: "MoGe-2 ViT-S, 300 tokens", moge_s_600: "MoGe-2 ViT-S, 600 tokens", da2_metric: "Depth Anything V2 Small" };
-  $("distTable").innerHTML = Object.entries(lc.distance).map(([k, v]) => `<tr${k === "moge_s_300" ? ' class="pick"' : ""}><td>${dLabel[k] || k}</td>
+  const dLabel = { moge_s_200: "MoGe-2 ViT-S, 200 tokens", moge_s_300: "MoGe-2 ViT-S, 300 tokens", moge_s_600: "MoGe-2 ViT-S, 600 tokens", da2_metric: "Depth Anything V2 Small", yolo26n_512: "YOLO26n-depth 512" };
+  $("distTable").innerHTML = Object.entries(lc.distance).map(([k, v]) => `<tr${k === "yolo26n_512" ? ' class="pick"' : ""}><td>${dLabel[k] || k}${k === "yolo26n_512" ? ' <span class="pill">live</span>' : ""}</td>
     <td class="${cls(v.obstacles_3m.median_cm, 20, 28)}">${Math.round(v.obstacles_3m.median_cm)} cm</td><td>${Math.round(v["0.3-1.0 m median_cm"])} cm</td>
     <td>${Math.round(v["1.0-2.0 m median_cm"])} cm</td><td>${Math.round(v["2.0-3.0 m median_cm"])} cm</td><td>+${v.obstacles_3m.bias_pct.toFixed(0)} %</td></tr>`).join("");
 
@@ -393,7 +405,13 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
     moge_b: ["mid", "Slower and no more accurate on this frame"],
     moge_l: ["mid", "Slower and no more accurate on this frame"],
     depthpro: ["poor", "Too slow for live use (6 s per frame); fine for offline reference"],
-    da2: ["poor", "Fastest, but twice the error and its raw metres are 3× too far"],
+    da2: ["poor", "Fast, but twice the error and its raw metres are 3× too far"],
+    moge300: ["good", "Best score here; the live model until 31 Oct, now one option away (--model moge). 54 → 38 ms with its unused heads dropped"],
+    yolo26n_512: ["mid", "Live default since 31 Oct: the fastest, and 21 cm on obstacles (MoGe 18), but twice MoGe's shape error"],
+    yolo26s_512: ["poor", "Slower than n and worse here"],
+    yolo26m_512: ["poor", "Slower than n and worse here"],
+    yolo26l_512: ["poor", "Slower than n, no better"],
+    yolo26x_512: ["poor", "2.6× slower than n, no better"],
   };
   $("saTable").innerHTML = byAcc.map((r) => {
     const [c, v] = verdict[r.id] || ["", ""];
@@ -402,6 +420,18 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
       <td>${(100 * r.delta1).toFixed(0)} %</td><td>×${r.scale.toFixed(3)}</td><td class="vd ${c}">${v}</td></tr>`;
   }).join("") + sa.extra.map((x) => `<tr class="extra"><td>${x.label}</td><td><span class="plat robot">${x.where}</span></td><td>${ms(x.ms)}</td><td>${(1000 / x.ms).toFixed(1)}</td>
       <td colspan="5">–</td><td class="vd poor">${x.note}</td></tr>`).join("");
+
+  // ---------- YOLO26 sizes
+  const ys = await (await fetch("viz/yolo_sizes.json")).json();
+  const pct = (v, d = 1) => (100 * v).toFixed(d) + " %";
+  $("yoloTable").innerHTML = ys.rows.map((r) => `<tr${r.key === "yolo26n_512" ? ' class="pick"' : ""}><td>${r.label}${r.key === "yolo26n_512" ? ' <span class="pill">live</span>' : ""}</td>
+    <td>${r.params_m} M</td><td>${Math.round(r.mac_gpu_ms)} ms <small>×${r.mac_gpu_x_moge.toFixed(2)}</small></td><td>${Math.round(r.mac_cpu_ms)} ms <small>×${r.mac_cpu_x_moge.toFixed(2)}</small></td>
+    <td class="${cls(r.lidar, 0.045, 0.07)}">${pct(r.lidar)}</td><td class="${cls(r.obstacles_cm, 20, 28)}">${Math.round(r.obstacles_cm)} cm</td>
+    <td class="${cls(r.lobby, 0.04, 0.07)}">${pct(r.lobby)}</td><td class="${cls(r.disagree, 0.03, 0.045)}">${pct(r.disagree)}</td>
+    <td>${Math.round(100 * r.floor_inliers)} %</td><td>${r.rss_mb ? (r.rss_mb / 1024).toFixed(2) + " GB" : "–"}</td></tr>`).join("");
+  $("yoloNote").textContent = `×: time relative to MoGe-2 300 in the same rounds. Laptop load during timing: GPU ${ys.load.mps.join(" / ")}, CPU ${ys.load.cpu.join(" / ")} (1/5/15 min), ` +
+    `so read the ratios more than the milliseconds. MoGe-2 here already has its unused normal and mask heads dropped. Peak RAM: a fresh process per model, Python and PyTorch included. ` +
+    `"Floor points on one plane": the share of floor pixels the live layer's floor fit accepts; low values bend walls in the map.`;
 
   // ---------- speed: networks
   const nets = [
@@ -412,6 +442,8 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
     ["MoGe-2 ViT-L", net.moge_l_full_mps_params_m, net.moge_l_full_mps, "–", "–"],
     ["Depth Pro", net.depthpro_mps_params_m, net.depthpro_mps, "–", "too large"],
     ["Depth Anything V2 Small", net.da2_s_mps_params_m, net.da2_s_mps, "–", `${Math.round(rn["da2_s_fp16|NPU_CORE_0_1_2"].median)} ms FP16 (3 cores), 518×336 input`],
+    ...ys.rows.filter((r) => r.key === "moge300" || r.key.endsWith("_512")).map((r) => [r.label + " (31 Oct)", r.params_m, r.mac_gpu_ms, `${Math.round(r.mac_cpu_ms)} ms (4 cores)`,
+      r.key === "yolo26n_512" ? "not timed; builds clean, simulator matches" : r.key === "moge300" ? "300-token build compiles; not timed yet" : "–"]),
   ];
   $("netTable").innerHTML = nets.map((n) => `<tr><td>${n[0]}</td><td>${n[1]} M params</td>
     <td>${Math.round(n[2]).toLocaleString()} ms</td><td>${n[3]}</td><td>${n[4]}</td></tr>`).join("");
@@ -439,14 +471,17 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
      <figcaption><b>${m.label}</b></figcaption></figure>`).join("");
 
   // ---------- frames
+  const fm = await (await fetch("viz/frame_models.json")).json();
+  const frameModels = meta.models.concat(fm.extra);
+  const speedTag = (k) => { const s = fm.speed[k]; return s ? `<span title="${s.where}">${ms(s.ms)} · ${s.where}</span>` : ""; };
   let frame = meta.frames[Math.min(6, meta.frames.length - 1)];
   $("thumbs").innerHTML = meta.frames.map((f) =>
     `<button class="thumb" type="button" data-f="${f}" aria-pressed="${f === frame}" aria-label="Keyframe ${+f}">
        <img src="viz/img/${f}_rgb.jpg" alt=""></button>`).join("");
   function drawFrame() {
     const tiles = [`<figure>${ringed(`<img src="viz/img/${frame}_rgb.jpg" alt="Camera image, keyframe ${+frame}">`, "rect_standing")}<figcaption><b>Camera (rectified, 110°)</b><span>keyframe ${+frame}</span></figcaption></figure>`]
-      .concat(meta.models.map((m) => `<figure>${ringed(`<img src="viz/img/${frame}_${m.key}.png" alt="Depth from ${m.label}" loading="lazy">`, "rect_standing")}
-        <figcaption><b>${m.label}</b></figcaption></figure>`));
+      .concat(frameModels.map((m) => `<figure>${ringed(`<img src="viz/img/${frame}_${m.key}.png" alt="Depth from ${m.label}" loading="lazy">`, "rect_standing")}
+        <figcaption><b>${m.label}</b>${speedTag(m.key)}</figcaption></figure>`));
     $("frameGrid").innerHTML = tiles.join("");
     document.querySelectorAll(".thumb").forEach((b) => b.setAttribute("aria-pressed", b.dataset.f === frame));
   }

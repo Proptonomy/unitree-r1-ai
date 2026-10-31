@@ -1,7 +1,7 @@
 """New single-camera depth models against the live one (MoGe-2 ViT-S, 300 tokens), 2026-10-31.
 
 Candidates: UniK3D ViT-S (rectified frame, and the raw fisheye frame with and without our lens model), YOLO26-depth
-n and s, Depth Anything 3 Small (one view, and causal windows of 4 and 8 keyframes). Same data and scores as the
+n, s, m, l and x (512 and 768 px), Depth Anything 3 Small (one view, and causal windows of 4 and 8 keyframes). Same data and scores as the
 earlier bench (docs/depth-models.md):
 - lobby walk (11 keyframes): floor truth (camera 1.05 m up) and shape vs MapAnything, via bench.py;
 - the robot frame vs Njal's iPhone LiDAR: AbsRel after one scale on floor + walls (as token_sweep.py / real_metrics.py)
@@ -159,6 +159,7 @@ MODELS = {
     "yolo26n_640_pad": (Yolo, {"size": "n", "imgsz": 640, "pad": True}),
     "yolo26n_512": (Yolo, {"size": "n", "imgsz": 512}),
     "yolo26s_768": (Yolo, {"size": "s", "imgsz": 768}),
+    **{f"yolo26{z}_{i}": (Yolo, {"size": z, "imgsz": i}) for z in "smlx" for i in (512, 768) if (z, i) != ("s", 768)},
     "da3s_504": (DA3, {"res": 504}),
     "da3s_336": (DA3, {"res": 336}),
 }
@@ -168,6 +169,7 @@ LABELS = {"moge300": "MoGe-2 ViT-S 300 tokens (live)", "unik3d_s_rect": "UniK3D 
           "unik3d_s_raw": "UniK3D ViT-S, raw fisheye + our lens", "unik3d_s_raw_nocam": "UniK3D ViT-S, raw fisheye, no camera",
           "yolo26n_768": "YOLO26n-depth 768", "yolo26n_384": "YOLO26n-depth 384", "yolo26n_640": "YOLO26n-depth 640", "yolo26n_512_pad": "YOLO26n-depth 512, padded square",
           "yolo26n_640_pad": "YOLO26n-depth 640, padded square", "yolo26n_512": "YOLO26n-depth 512", "yolo26s_768": "YOLO26s-depth 768",
+          **{f"yolo26{z}_{i}": f"YOLO26{z}-depth {i}" for z in "smlx" for i in (512, 768)},
           "da3s_504": "DA3 Small, 1 view, 504", "da3s_336": "DA3 Small, 1 view, 336",
           "da3s_mv4": "DA3 Small, 4-keyframe window", "da3s_mv8": "DA3 Small, 8-keyframe window"}
 
@@ -256,6 +258,8 @@ def score():
     seen = np.isfinite(lid) & (lid > 0.3) & (lid < 5) & lv["valid"]
     res = {}
     for name in [*MODELS, *WINDOWS]:
+        if not path(name, frames[0]["name"]).exists():  # not predicted in this run
+            continue
         r = {"label": LABELS[name]}
         if path(name, "lidar").exists():
             d = np.load(path(name, "lidar")).astype(np.float64)
@@ -325,6 +329,8 @@ def consistency():
     dpin = make_pinhole(W, H, 110.0, r1_fisheye(800, 450))
     valid = [f["valid"] for f in frames]
     for name in [*MODELS, *WINDOWS]:
+        if not path(name, frames[0]["name"]).exists():
+            continue
         D = [np.load(path(name, f["name"])).astype(np.float64) for f in frames]
         s = np.array([bench.shape_err(d, f)[3] for d, f in zip(D, frames)])  # per-frame median(ref / pred)
         r = {"label": LABELS[name], "scale_cv": round(float(s.std() / s.mean()), 4)}

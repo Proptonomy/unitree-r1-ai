@@ -131,6 +131,10 @@
 .batt.warn .fill { background: var(--color-warning); }
 .batt.bad .fill { background: var(--color-danger-foreground); }
 .batt.stale { opacity: 0.55; }
+/* simulator: the battery chip is a button that charges it */
+button.batt.charge { border: 0; font: inherit; color: inherit; cursor: pointer; }
+@media (hover: hover) and (pointer: fine) { button.batt.charge:not(:disabled):hover { background: rgba(58, 57, 55, 0.92); } }
+button.batt.charge:disabled { cursor: progress; }
 .vbatt { display: none; position: absolute; z-index: 3; top: calc(var(--vr-top, 0px) + 8px); right: calc(var(--vr-right, 0px) + 8px); }
 
 /* --- cards */

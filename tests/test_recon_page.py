@@ -304,20 +304,29 @@ def test_floor_rings_endpoint(tmp_path):
     assert c.get("/api/camera/floor_rings", params={"radii": "abc"}).status_code == 400
 
 
-def test_live_auto_model_prefers_moge_when_installed(recon_client, monkeypatch):
+def test_live_auto_model_prefers_yolo_then_moge(recon_client, monkeypatch):
     c, s, launched = recon_client
+    model = lambda: launched[-1][0][launched[-1][0].index("--model") + 1]  # noqa: E731
+    monkeypatch.setattr(recon_routes, "yolo_missing", lambda: None)
     monkeypatch.setattr(recon_routes, "moge_missing", lambda: None)
     assert c.post("/api/recon/live", json={"on": True}).json()["started"]
-    assert launched[-1][0][launched[-1][0].index("--model") + 1] == "moge"
+    assert model() == "yolo"  # YOLO26n-depth: the fastest, close on obstacle distance
+    c.post("/api/recon/live", json={"on": False})
+    monkeypatch.setattr(recon_routes, "yolo_missing", lambda: "no ultralytics")
+    assert c.post("/api/recon/live", json={"on": True, "model": "auto"}).json()["started"]
+    assert model() == "moge"
     c.post("/api/recon/live", json={"on": False})
     monkeypatch.setattr(recon_routes, "moge_missing", lambda: recon_routes.MOGE_INSTALL)
     assert c.post("/api/recon/live", json={"on": True, "model": "auto"}).json()["started"]
-    assert launched[-1][0][launched[-1][0].index("--model") + 1] == "metric"  # falls back instead of failing
+    assert model() == "metric"  # falls back instead of failing
+    c.post("/api/recon/live", json={"on": False})
+    r = c.post("/api/recon/live", json={"on": True, "model": "yolo"})
+    assert r.status_code == 501 and "no ultralytics" in r.json()["detail"]
 
 
 def test_bridge_builds_3d_by_default_and_after_a_reset(tmp_path, monkeypatch):
     monkeypatch.setenv("R1AI_SESSIONS_DIR", str(tmp_path))
-    monkeypatch.setattr(recon_routes, "moge_missing", lambda: None)
+    monkeypatch.setattr(recon_routes, "yolo_missing", lambda: None)
     sim = SimRobot()
     launched = []
     try:
@@ -327,7 +336,7 @@ def test_bridge_builds_3d_by_default_and_after_a_reset(tmp_path, monkeypatch):
         with TestClient(app) as c:  # the lifespan starts it
             snap = c.get("/api/memory").json()
             assert snap["recording"] and snap["session"]
-            assert len(launched) == 1 and launched[0][launched[0].index("--model") + 1] == "moge"
+            assert len(launched) == 1 and launched[0][launched[0].index("--model") + 1] == "yolo"
             assert launched[0][launched[0].index("--idle-exit") + 1] == "0"  # waits out standstills
             assert Path(snap["session"]).name in launched[0][3]
             c.post("/api/memory/reset")

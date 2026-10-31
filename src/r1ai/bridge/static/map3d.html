@@ -119,8 +119,9 @@
       <h2>Live rough 3D (laptop)</h2>
       <div class="row">
         <select id="live-model" aria-label="Depth model">
-          <option value="auto">Best available (MoGe-2 ViT-S, 300 tok)</option>
-          <option value="moge">MoGe-2 ViT-S (300 tok, 110° FOV)</option>
+          <option value="auto">Default (YOLO26n-depth 512 when installed)</option>
+          <option value="yolo">YOLO26n-depth 512 (fastest; rougher shape)</option>
+          <option value="moge">MoGe-2 ViT-S (300 tok, 110° FOV; truest shape)</option>
           <option value="metric">DA2 Metric Indoor Small (faster, 2× the error)</option>
           <option value="relative">DA2 Relative Small (floor-anchored)</option>
         </select>

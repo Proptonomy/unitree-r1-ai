@@ -43,10 +43,19 @@ from .geometry import Pinhole, Rectifier, backproject, camera_to_map, floor_dept
 from .session import Session
 
 MODELS = {
+    "yolo": "yolo26n-depth.pt",
     "metric": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
     "relative": "depth-anything/Depth-Anything-V2-Small-hf",
     "moge": "Ruicheng/moge-2-vits-normal",
 }
+LICENCES = {"yolo": "AGPL-3.0", "metric": "Apache-2.0", "relative": "Apache-2.0", "moge": "Apache-2.0"}
+SCALED = ("metric", "moge", "yolo")  # depth up to one scale (fitted on the floor); "relative" is inverse depth
+# YOLO26n-depth at 512 (the live default, docs/depth-models.md 2026-10-31): 14 ms on the Mac GPU against MoGe-2's 44, 89 ms
+# on the CPU against 413, 21 cm median distance error to obstacles within 3 m after floor scaling (MoGe 18 cm); its scene
+# shape is about twice as rough (bent floors), so MoGe stays the choice for a tidy offline map. Stretched to a square, as
+# it was trained: padding to keep the aspect ratio is clearly worse.
+YOLO_IMGSZ = 512
+MODEL_DIR = Path.home() / ".cache" / "r1ai" / "models"
 W, H = 518, 336
 # MoGe-2 ViT-S token count. 300 is the measured sweet spot (tools/depth_bench, docs/depth-models.md): 55 ms on an M1 Max
 # against 73 ms at 600, with the best scores against MapAnything (3.0 %) and the iPhone LiDAR (3.7 %) and 15-18 cm
@@ -68,7 +77,7 @@ def floor_scale(pred: np.ndarray, valid: np.ndarray, pin: Pinhole, kind: str) ->
     if n < 200:
         return None, {"floor_px": n}
     truth, p = fd[region], pred[region]
-    if kind in ("metric", "moge"):
+    if kind in SCALED:
         s = float(np.median(truth / p))
         inl = float(np.mean(np.abs(p * s / truth - 1) < 0.15))
         return pred * s, {"scale": round(s, 3), "floor_inliers": round(inl, 2), "floor_px": n}
@@ -115,7 +124,7 @@ def frame_points(rgb: np.ndarray, valid: np.ndarray, pred: np.ndarray, pin: Pinh
     """Points of one keyframe in the map frame. Pass `out` (a dict) to also get the metric depth map back as out["depth"]."""
     depth, info = floor_scale(pred, valid, pin, kind)
     if depth is None:
-        if kind not in ("metric", "moge"):
+        if kind not in SCALED:
             return np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint8), info
         depth, info["scale"] = pred, 1.0  # metric model as-is when the floor isn't in view
     if out is not None:
@@ -133,7 +142,7 @@ def frame_points(rgb: np.ndarray, valid: np.ndarray, pred: np.ndarray, pin: Pinh
 
 
 class Depth:
-    """Depth Anything V2 Small (metric or relative) or MoGe-2 ViT-S at a fixed 518 x 336."""
+    """YOLO26n-depth, Depth Anything V2 Small (metric or relative) or MoGe-2 ViT-S at a fixed 518 x 336."""
 
     def __init__(self, kind: str = "metric", device: Optional[str] = None) -> None:
         import torch
@@ -146,7 +155,13 @@ class Depth:
         self.device = device
         if device == "cpu":
             torch.set_num_threads(max(1, (os.cpu_count() or 4) // 4))
-        if kind == "moge":
+        if kind == "yolo":
+            from ultralytics import YOLO
+            from ultralytics.utils.downloads import attempt_download_asset
+
+            MODEL_DIR.mkdir(parents=True, exist_ok=True)  # first use downloads the weights (12 MB) from Ultralytics' releases
+            self.model = YOLO(attempt_download_asset(str(MODEL_DIR / self.model_id)))
+        elif kind == "moge":
             from moge.model.v2 import MoGeModel
 
             self.model = MoGeModel.from_pretrained(self.model_id).to(device).eval()
@@ -159,6 +174,15 @@ class Depth:
 
     def __call__(self, rgb: np.ndarray) -> np.ndarray:
         torch = self.torch
+        if self.kind == "yolo":
+            r = self.model.predict(np.ascontiguousarray(rgb[..., ::-1]), imgsz=YOLO_IMGSZ, device=self.device, verbose=False)[0]
+            d = r.depth.data.float().cpu().numpy()
+            if d.shape != rgb.shape[:2]:
+                import cv2
+
+                d = cv2.resize(d, (rgb.shape[1], rgb.shape[0]), interpolation=cv2.INTER_LINEAR)
+            d[~np.isfinite(d) | (d <= 0)] = np.nan
+            return d
         if self.kind == "moge":
             x = torch.from_numpy(rgb).to(self.device).permute(2, 0, 1).float() / 255.0
             with torch.no_grad():
@@ -407,7 +431,7 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
         device: Optional[str] = None, fresh: bool = False, idle_exit_s: float = 0.0) -> Dict[str, Any]:
     session = Session(session_dir)
     cloud = LiveCloud(session, voxel, fresh)
-    base = {"model": MODELS[kind], "licence": "Apache-2.0", "kind": kind, "pid": os.getpid(), "running": True,
+    base = {"model": MODELS[kind], "licence": LICENCES[kind], "kind": kind, "pid": os.getpid(), "running": True,
             "note": "rough: monocular depth, floor-anchored scale, dead-reckoned poses"}
     cloud.status(**base, state="loading model")
     t0 = time.time()
@@ -492,10 +516,10 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
 
 
 def main(argv=None) -> int:
-    ap = argparse.ArgumentParser(description="rough live 3D from a session's keyframes (Depth Anything V2 Small)")
+    ap = argparse.ArgumentParser(description="rough live 3D from a session's keyframes (YOLO26n-depth by default)")
     ap.add_argument("session", type=Path)
     ap.add_argument("--follow", action="store_true", help="keep going as new keyframes arrive")
-    ap.add_argument("--model", choices=sorted(MODELS), default="metric")
+    ap.add_argument("--model", choices=sorted(MODELS), default="yolo")
     ap.add_argument("--voxel", type=float, default=0.05)
     ap.add_argument("--max-range", type=float, default=6.0)
     ap.add_argument("--device", default=None)

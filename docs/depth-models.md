@@ -332,3 +332,15 @@ the model expects the stretched square it was trained on. 384 is fast but its di
 **Decision:** MoGe-2 stays the live model on the laptop (44 ms of a ~120 ms frame). YOLO26n 512 is the candidate for
 the robot itself, where speed decides and MoGe needed NPU workarounds: a clean RK3588 build (compiler and simulator),
 not yet timed on the chip; best used for the obstacle check (distances), not for the map's shape.
+
+**Update (2026-10-31, 01:10): YOLO26n-depth 512 is now the live default** (Mathias's call: speed first).
+`r1ai.recon.live --model yolo`, and `auto` (the bridge's build-3D-by-default worker, the 3D page) picks it when
+Ultralytics is installed (it is in the `depth` extra; the weights, 12 MB, download to `~/.cache/r1ai/models` on first
+use), else MoGe-2, else DA2 metric. The whole worker on the 129-keyframe Framdrift walk: depth 32 ms against MoGe's 97 ms
+in the same (loaded) conditions. The price shows in the floor plan: with the simulator's true walls drawn over both
+(blue; the walk's dead-reckoned poses are the same for both), MoGe's walls mostly sit on the real ones and its main
+direction (14°) matches the building, while YOLO's floor and walls spill outside the rooms (distances read long further
+out) and its main direction comes out at 1°. Use `--model moge` (or the 3D page's MoGe option) when the map's shape
+matters more than speed.
+
+![MoGe (left) and YOLO26n (right) live floor plans with the true walls in blue](img/live-map-moge-vs-yolo.png)

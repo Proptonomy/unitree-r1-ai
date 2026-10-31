@@ -249,6 +249,7 @@ def create_app(
     app = FastAPI(title="r1ai bridge", lifespan=lifespan)
     app.state.backend, app.state.camera, app.state.arms, app.state.limits = backend, camera, arms, limits
     app.state.sim_scene = getattr(backend, "scene", None)
+    app.state.sim_camera_clean = bool(getattr(backend, "camera_clean", False))  # kept when the sim is rebuilt
     app.state.memory = memory
     last_walk: Dict[str, object] = {}
 
@@ -733,7 +734,8 @@ done
             from ..backends.sim import make_sim
             from ..camera import SimCamera
 
-            new_be = make_sim("r1air", battery_pct=100.0, scene=getattr(app.state, "sim_scene", None))
+            new_be = make_sim("r1air", battery_pct=100.0, scene=getattr(app.state, "sim_scene", None),
+                              camera_clean=app.state.sim_camera_clean)
             new_cam: Optional[Camera] = SimCamera(new_be)  # type: ignore[arg-type]
         else:
             import subprocess
@@ -815,7 +817,7 @@ done
         sequences.cancel()
         pilot.cancel()
         arms.release()
-        new_be = make_sim("r1air", battery_pct=100.0, scene=name)
+        new_be = make_sim("r1air", battery_pct=100.0, scene=name, camera_clean=app.state.sim_camera_clean)
         swap_backend(new_be, SimCamera(new_be))  # type: ignore[arg-type]
         app.state.sim_scene = getattr(new_be, "scene", None)
         memory.reset()

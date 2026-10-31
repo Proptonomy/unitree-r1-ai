@@ -14,7 +14,9 @@ What is modelled, and where the numbers come from (all overridable in R1AirProfi
 - forward distance within about +-10%, with a little sideways drift;
 - state (IMU, joints, mode, battery) arrives ~1 Hz with jitter and the odd longer gap, like rt/lf/lowstate
   over Wi-Fi; "connected" means a packet younger than STATE_FRESH_S, as in webrtc.py;
-- video ~15 fps with ~150 ms latency, 1280x720 fisheye (146 deg), 1.05 m high, 20 deg down;
+- video ~15 fps with ~150 ms latency, 1280x720 fisheye (146 deg), 1.05 m high, 20 deg down, with the real camera's
+  look on top (simworld/camera_fx.py: less fine grain, blotchy colour noise, blue shadows, the violet band at the
+  top-left lens rim, H.264 macroblocks); camera_clean=True (`--sim-camera-clean`) leaves those out;
 - battery drains (~1 %/min standing, ~2.5 %/min walking; guesses). Below 5 % the sim refuses walks with code
   LOW_BATTERY and says so (POST /api/sim/charge refills it). What the real AIR does on a nearly empty battery is
   not known (it may sit down, refuse, or just stop answering the sticks); this is the sim's choice, so a user
@@ -49,6 +51,7 @@ from ..joints import ARM_SDK_JOINTS, NEUTRAL_POSE
 from ..performances import PERFORMANCES
 from ..simworld import render as rd
 from ..simworld import scene as sc
+from ..simworld.camera_fx import CameraFx
 from .base import Backend
 from .webrtc import (
     CUSTOM_YAML_PRESETS,
@@ -219,6 +222,7 @@ class R1AirSim(Backend):
         start_thread: bool = True,
         rate_hz: float = 50.0,
         camera: rd.FisheyeModel = rd.FisheyeModel(),
+        camera_clean: bool = False,
     ) -> None:
         self.profile = profile
         self.scene = scene or sc.load()
@@ -226,6 +230,10 @@ class R1AirSim(Backend):
         self.clock, self._sleep = clock, sleep
         self.gestures: List[str] = list(GESTURE_ACTIONS)
         self.camera_model = camera
+        self.camera_clean = bool(camera_clean)
+        self._camera_fx: Optional[CameraFx] = None
+        # the camera artifacts' own generator, so the seeded sequence everything else draws from is unchanged
+        self._fx_rng = np.random.default_rng(None if seed is None else seed + 7919)
         self._lock = threading.Lock()
         self._render_lock = threading.Lock()
         now = clock()
@@ -835,7 +843,10 @@ class R1AirSim(Backend):
             now = self.clock()
             if self._renderer is None:
                 self._renderer = rd.Renderer(self.scene, self.camera_model)
-                self._sensor = rd.Sensor(self._renderer, np.random.default_rng(int(self.rng.integers(1 << 30))))
+                # with the camera artifacts, the sensor's per-pixel grain is finer than the real camera keeps (its MJPG
+                # and H.264 smooth it away; CameraFx adds the coarse colour noise instead)
+                grain = {} if self.camera_clean else {"noise_sigma": CameraFx.SENSOR_NOISE_SIGMA}
+                self._sensor = rd.Sensor(self._renderer, np.random.default_rng(int(self.rng.integers(1 << 30))), **grain)
             # the frame is published when rendered, so aim at video_latency_s from now in total
             lag = max(pr.video_latency_s - self._render_s, 0.0) if self._stream else pr.video_latency_s
             with self._lock:
@@ -847,7 +858,12 @@ class R1AirSim(Backend):
             P, _ = r.panorama(x, y, hd + sway, persons, animals)
             P = rd.motion_blur_columns(P, abs(wz) * (1.0 / 25.0) * r.ppr)  # ~1/25 s exposure indoors
             img = r.to_fisheye(P, d_row=-bob * r.ppr)
-            self._frame = self._sensor.develop(img)  # type: ignore[union-attr]
+            frame = self._sensor.develop(img)  # type: ignore[union-attr]
+            if not self.camera_clean:
+                if self._camera_fx is None:
+                    self._camera_fx = CameraFx(frame.shape[1], frame.shape[0], rng=self._fx_rng)
+                frame = self._camera_fx.apply(frame)
+            self._frame = frame
             self._frame_t = now
             self._render_s = 0.8 * self._render_s + 0.2 * (time.monotonic() - t0)
             return self._frame

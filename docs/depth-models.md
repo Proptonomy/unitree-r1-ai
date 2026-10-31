@@ -557,6 +557,10 @@ really ends up at, with the button's true box (so the error is the depth model's
   rknn-toolkit2, above). Today's reach doesn't use depth up close (floor edge + camera ray, within 2 cm in the sim); on
   real floors, where the floor edge may be harder to find, Metric Large is the fallback to try. Simulator frames only so
   far; its own metres were 17 % long at 1.3 m on rendered frames, though right on the real one.
+- Not wired into the bridge (31 Oct): the task passes 4/4 in the sim without depth up close, the package would add a
+  334 M-parameter dependency to the bridge's environment, and nothing has been tested on real frames near a wall yet. Worth
+  doing once a real-robot reach finds no floor edge. The live map stays on YOLO26n (speed: 14 vs 44 ms); the task's
+  Locator already prefers MoGe-2 (steady scale), and `--model hybrid` adds MoGe-2 for the floor plan.
 - On the interactive page: "Depth Anything 3: every size" and "Up close: locating the elevator button"
   (`build_viz_da3.py` builds `viz/da3.json`).
 

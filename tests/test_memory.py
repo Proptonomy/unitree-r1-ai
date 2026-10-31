@@ -229,6 +229,26 @@ def test_switching_between_odometry_and_dead_reckoning_never_jumps(tmp_path):
     assert max(d for d, _ in jumps) < 0.05 and max(a for _, a in jumps) < 0.02
 
 
+def test_a_gap_in_odometry_during_a_turn_leaves_no_lasting_error(tmp_path):
+    # the robot's estimator runs on through a Wi-Fi gap; dead reckoning meanwhile gets the turn 30 % wrong. When the
+    # readings return, the map must follow them again, not keep the gap's error for the rest of the walk
+    m, bot, clock = stub_memory(tmp_path)
+    ox, oy, oyaw = 2.0, -1.0, 0.3
+    bot.set_odom(ox, oy, oyaw)
+    step(m, clock)
+    x0, y0, yaw0 = pose(m)
+    m.on_walk(0.0, 0.0, 1.0, 10.0)  # commanded 1 rad/s; the body really turns 0.7 rad/s
+    for i in range(20):
+        oyaw += 0.07
+        bot.set_odom(ox, oy, oyaw, wz=0.7)
+        if 5 <= i < 15:
+            bot.st["odom"]["age_s"] = 0.9  # a 1 s gap in the middle of the turn
+        step(m, clock)
+    assert m.pose_source == "odom"
+    assert m.yaw == pytest.approx(math.atan2(math.sin(yaw0 + 1.4), math.cos(yaw0 + 1.4)), abs=1e-6)
+    assert (m.x, m.y) == pytest.approx((x0, y0), abs=1e-6)  # turning on the spot
+
+
 def test_an_odometry_reset_does_not_teleport_the_map(tmp_path):
     m, bot, clock = stub_memory(tmp_path)
     bot.set_odom(1.0, 1.0, 0.0)

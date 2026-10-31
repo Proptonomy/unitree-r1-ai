@@ -183,6 +183,11 @@ class ChatReq(BaseModel):
     text: str
 
 
+class TaskReq(BaseModel):
+    text: str = ""  # a sentence to plan (rules, else the vision model), or
+    steps: Optional[List[Dict[str, Any]]] = None  # an explicit plan (tasks.SKILLS); validated either way
+
+
 class DescribeReq(BaseModel):
     """A box in 0..1 image coordinates (x, y = top left) and the detector's label, if any."""
 
@@ -472,6 +477,7 @@ def create_app(
     def stop() -> Dict[str, object]:
         stops[0] += 1  # first, so queued walks see it
         sequences.cancel()
+        app.state.tasks.cancel()
         pilot.cancel()
         arms.release()
         memory.on_stop()
@@ -1319,6 +1325,169 @@ done
             raise HTTPException(404, "no photo captured by the pilot yet")
         return Response(last_pilot_photo[0], media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
+    # -- tasks: a sentence as a chain of skills (r1ai.tasks) ----------------------
+    # Every skill moves through the same paths as the rest of the bridge: the pilot (find, walk_to), seq_move (reach's
+    # small steps: speed caps, fresh state, STOP), the taught-motion routes (press: rooted, stop and can-move checks).
+    task_ctx: Dict[str, Any] = {}
+
+    def _task_locator():
+        if task_ctx.get("locator") is None:
+            from ..locate import Locator
+            from ..recon.geometry import r1_fisheye, sim_pinhole
+            from ..recon.live import Depth
+
+            try:
+                depth, kind = Depth("moge"), "moge"  # steady scale from look to look (locate.py)
+            except Exception:
+                depth, kind = Depth("yolo"), "yolo"
+            ideal = getattr(backend, "name", "") == "sim" and getattr(backend, "profile_name", "ideal") != "r1air"
+            model = sim_pinhole(1280, 800) if ideal else r1_fisheye(1280, 720)
+            task_ctx["locator"] = Locator(model, depth, kind)
+        return task_ctx["locator"]
+
+    def _wait_moves(cancel: threading.Event, seconds: float) -> bool:
+        """True when the time passed, False on cancel (a STOP)."""
+        return not cancel.wait(seconds + max(0.4, pilot_settle_s))
+
+    def skill_pilot(step: Dict[str, Any], cancel: threading.Event) -> Dict[str, Any]:
+        mode = "find" if step["skill"] == "find" else "walk"
+        start_pilot(PilotReq(goal=step["target"], mode=mode, replace=True, max_steps=25 if mode == "walk" else 15))
+        time.sleep(0.2)
+        while pilot.status()["running"]:
+            if cancel.wait(0.2):
+                pilot.cancel()
+                return {"ok": False, "detail": "stopped"}
+        res = str(pilot.status().get("result") or "")
+        return {"ok": "reached" in res or res.startswith("found"), "detail": res}
+
+    def skill_reach(step: Dict[str, Any], cancel: threading.Event) -> Dict[str, Any]:
+        """Small steps until the target's measured 3D point is inside the right arm's reach (press.reach_box)."""
+        from ..press import reach_box
+
+        if camera is None or jev is None or not jev.available():
+            return {"ok": False, "detail": "needs the camera and the Jev model (OpenRouter key)"}
+        rb = reach_box()
+        aim = ((rb["x_min"] + rb["x_max"]) / 2, (rb["y_min"] + rb["y_max"]) / 2)
+        loc = _task_locator()
+        backed = False
+        for _ in range(8):
+            if cancel.is_set():
+                return {"ok": False, "detail": "stopped"}
+            seen = jev.locate_target(step["target"])
+            rgb = camera.frame()
+            if not seen.get("visible") or rgb is None:
+                return {"ok": False, "detail": "can't see %s" % step["target"]}
+            p, info = loc.point(rgb, seen["box"])
+            if p is None:
+                if "farther" in info.get("why", "") and not backed:  # too close to scale the depth: one short step back
+                    backed = True
+                    if not _wait_moves(cancel, seq_move({"forward_m": -0.3})):
+                        return {"ok": False, "detail": "stopped"}
+                    continue
+                return {"ok": False, "detail": info.get("why", "couldn't measure it")}
+            task_ctx["target"] = {"point": [float(v) for v in p], "at": time.time(), "label": step["target"]}
+            if not rb["z_min"] <= p[2] <= rb["z_max"]:
+                return {"ok": False, "detail": "%s is %.2f m up: the arm reaches %.2f-%.2f m" % (step["target"], p[2], rb["z_min"], rb["z_max"]),
+                        "point_body": [round(float(v), 3) for v in p]}
+            if rb["x_min"] <= p[0] <= rb["x_max"] and rb["y_min"] <= p[1] <= rb["y_max"]:
+                return {"ok": True, "detail": "within reach: %.2f m ahead, %+.2f m left, %.2f m up" % tuple(p),
+                        "point_body": [round(float(v), 3) for v in p], "height_m": round(float(p[2]), 3)}
+            turn = math.degrees(math.atan2(p[1], p[0]) - math.atan2(aim[1], aim[0]))
+            fwd = math.hypot(p[0], p[1]) - math.hypot(*aim)
+            if abs(turn) > 4.0 and not _wait_moves(cancel, seq_move({"turn_deg": max(-45.0, min(45.0, turn))})):
+                return {"ok": False, "detail": "stopped"}
+            if abs(fwd) > 0.03 and not _wait_moves(cancel, seq_move({"forward_m": max(-0.3, min(0.6, fwd))})):
+                return {"ok": False, "detail": "stopped"}
+        return {"ok": False, "detail": "couldn't get %s within reach in 8 tries" % step["target"]}
+
+    def skill_press(step: Dict[str, Any], cancel: threading.Event) -> Dict[str, Any]:
+        """The right arm aimed at the point reach just measured (a generated custom motion; rooted)."""
+        from ..press import press_motion_to
+
+        t = task_ctx.get("target")
+        if not t or time.time() - t["at"] > 30.0:
+            return {"ok": False, "detail": "no fresh 3D fix of the target (reach runs right before press)"}
+        try:
+            m = press_motion_to(tuple(t["point"]))
+        except ValueError as e:
+            return {"ok": False, "detail": str(e)}
+        create_taught(CreateMotionReq(name=m["name"], time=m["spec"]["time"], q=m["spec"]["q"]))
+        play_taught(NameReq(name=m["name"]))
+        seconds = float(m["spec"]["time"][-1])
+        if cancel.wait(seconds + 0.5):
+            return {"ok": False, "detail": "stopped"}
+        return {"ok": True, "detail": "pressed at %.2f m ahead, %+.2f m left, %.2f m up" % tuple(m["contact_body"])}
+
+    def skill_check(step: Dict[str, Any], cancel: threading.Event) -> Dict[str, Any]:
+        if jev is None or not jev.available():
+            return {"ok": False, "detail": "needs the Jev model (OpenRouter key)"}
+        q = step["question"]
+        if cancel.wait(0.6):  # a light needs a moment after the press
+            return {"ok": False, "detail": "stopped"}
+        res = jev.ask({"yes": {"type": "noul", "instructions": "In the robot head camera image: %s?" % q,
+                               "criteria": {"true": q, "false": "not " + q}}})
+        p = float((res["answers"].get("yes") or {}).get("noul", 0.0))
+        return {"ok": p >= 0.6, "p": round(p, 2), "detail": "%s: %s (p=%.2f)" % (q, "yes" if p >= 0.6 else "no", p)}
+
+    def skill_gesture(step: Dict[str, Any], cancel: threading.Event) -> Dict[str, Any]:
+        gesture(NameReq(name=step["name"]))
+        return {"ok": not cancel.wait(3.0), "detail": step["name"]}
+
+    def skill_photo(step: Dict[str, Any], cancel: threading.Event) -> Dict[str, Any]:
+        ph = pilot_snap(step.get("target") or "photo")
+        return {"ok": ph is not None, "detail": "photo saved" if ph is not None else "no camera frame"}
+
+    def skill_wait(step: Dict[str, Any], cancel: threading.Event) -> Dict[str, Any]:
+        return {"ok": not cancel.wait(step["seconds"]), "detail": "waited %g s" % step["seconds"]}
+
+    from ..tasks import TaskError, TaskRunner, describe as describe_plan, plan_rules, validate as validate_plan
+
+    tasks = TaskRunner({"find": skill_pilot, "walk_to": skill_pilot, "reach": skill_reach, "press": skill_press,
+                        "check": skill_check, "gesture": skill_gesture, "photo": skill_photo, "wait": skill_wait},
+                       stop=seq_stop)
+    app.state.tasks = tasks
+
+    def plan_text(text: str) -> Dict[str, Any]:
+        """A sentence as a validated plan: the rules first (instant), else the vision model."""
+        gestures_ = list(getattr(backend, "gestures", GESTURES))
+        steps, planner, note = plan_rules(text, gestures_), "rules", ""
+        if steps is None:
+            from ..vision import SceneAnalyzer
+
+            if not isinstance(analyzer, SceneAnalyzer):
+                raise TaskError("planning this needs the vision model")
+            out = analyzer.plan_task(text, chat_context(), gestures_)
+            steps, planner, note = out["steps"], "model", out.get("note", "")
+        steps = validate_plan(steps, gestures_)
+        return {"steps": steps, "planner": planner, "note": note, "summary": describe_plan(steps)}
+
+    @app.post("/api/task", dependencies=[Depends(auth)])
+    def start_task(req: TaskReq) -> Dict[str, object]:
+        """Plan (or take) a chain of skills and run it in the background. GET /api/task follows it; STOP ends it."""
+        if pilot.status()["running"] or sequences.status()["running"]:
+            raise HTTPException(409, "the AI pilot or a sequence is running; stop it first")
+        try:
+            if req.steps is not None:
+                plan = {"steps": validate_plan(req.steps, list(getattr(backend, "gestures", GESTURES))), "planner": "given", "note": ""}
+                plan["summary"] = describe_plan(plan["steps"])
+            else:
+                if not req.text.strip():
+                    raise TaskError("say what to do, or give steps")
+                plan = plan_text(req.text.strip()[:300])
+            return dict(tasks.start(plan["steps"], text=req.text.strip()[:300], planner=plan["planner"]), note=plan["note"])
+        except TaskError as e:
+            raise HTTPException(400, str(e))
+
+    @app.get("/api/task", dependencies=[Depends(auth)])
+    def task_status() -> Dict[str, object]:
+        return tasks.status()
+
+    @app.post("/api/task/stop", dependencies=[Depends(auth)])
+    def task_stop() -> Dict[str, object]:
+        tasks.cancel()
+        pilot.cancel()
+        return tasks.status()
+
     # -- memory: estimated path, landmarks, keyframes for 3D -----------------------
     @app.get("/api/memory", dependencies=[Depends(auth)])
     def memory_state(path_points: int = 2000) -> Dict[str, object]:
@@ -1509,6 +1678,14 @@ done
         if not text:
             raise HTTPException(400, "empty message")
         gestures = list(getattr(backend, "gestures", GESTURES))
+        steps = plan_rules(text, gestures)  # "find the elevator and press the call button (...)": a task, no model needed
+        if steps is not None:
+            try:
+                steps = validate_plan(steps, gestures)
+                return {"kind": "command", "answer": "", "action": "task", "goal": "", "until": "", "gesture": "",
+                        "steps": steps, "summary": describe_plan(steps)}
+            except TaskError:
+                pass
         plain = parse_command(text, gestures)  # "wave", "walk to the door", "explore until ...": no model needed
         if plain is not None:
             return dict(plain, kind="command", answer="")
@@ -1522,7 +1699,14 @@ done
         if not isinstance(analyzer, SceneAnalyzer):
             return guess("I can't answer questions without the vision model.")
         try:
-            return analyzer.chat(text, chat_context(), gestures)
+            out = analyzer.chat(text, chat_context(), gestures)
+            if out.get("action") == "task":  # several steps or the arm: the planner says which
+                try:
+                    plan = plan_text(text)
+                    out.update(steps=plan["steps"], summary=plan["summary"], note=plan["note"])
+                except TaskError as e:
+                    out.update(action="walk", goal=text, note=str(e))
+            return out
         except Exception as e:  # no model, no frame: still tell commands from questions
             return dict(guess("I couldn't answer that (%s)." % str(e)[:160]), error=str(e)[:240])
 

@@ -373,3 +373,22 @@ def test_openrouter_key_comes_from_the_environment_first(monkeypatch):
     assert openrouter_key() == "sk-test"
     monkeypatch.delenv("OPENROUTER_API_KEY")
     assert openrouter_key() is None  # conftest: no lookup on this machine during tests
+
+
+def test_chat_turns_a_press_sentence_into_a_task_and_tasks_run_and_stop(sim):
+    import time as _t
+    c = TestClient(create_app(sim, SimCamera(sim, 160, 100), Limits(), analyzer=ScriptedAnalyzer([])))
+    r = c.post("/api/chat", json={"text": "Find elevator and press the fetch button (light in circle means success)"}).json()
+    assert r["action"] == "task" and [s["skill"] for s in r["steps"]] == ["walk_to", "reach", "press", "check"]
+    assert "elevator call button" in r["summary"]
+    assert c.post("/api/task", json={"steps": [{"skill": "open_door", "target": "x"}]}).status_code == 400
+    st = c.post("/api/task", json={"steps": [{"skill": "wait", "seconds": 5}]}).json()
+    assert st["running"] and st["plan"] == [{"skill": "wait", "seconds": 5.0}]
+    assert c.post("/api/task", json={"steps": [{"skill": "wait", "seconds": 1}]}).status_code == 400  # one at a time
+    c.post("/api/stop")
+    t0 = _t.time()
+    while c.get("/api/task").json()["running"] and _t.time() - t0 < 3:
+        _t.sleep(0.02)
+    st = c.get("/api/task").json()
+    assert not st["running"] and st["result"] == "stopped" and st["ok"] is False
+    assert not sim.state()["moving"]

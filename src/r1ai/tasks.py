@@ -81,7 +81,9 @@ def validate(steps: Any, gestures: Optional[List[str]] = None) -> List[Dict[str,
 
 
 # -- rules for the common phrasings --------------------------------------------------------------------------------
-_SUCCESS = re.compile(r"\(([^)]*)\)\s*$|[,;:]?\s*(?:success\s+(?:is|means|when)|it worked if|until)\s+(.+)$", re.I)
+# "(light in circle means success)", "success is ...": the check at the end. Not "until ...": that is the pilot's own stop
+# condition (vision.parse_command), so such sentences are left to it
+_SUCCESS = re.compile(r"\(([^)]*)\)\s*$|[,;:]?\s*(?:success\s+(?:is|means|when)|it worked if)\s+(.+)$", re.I)
 _SPLIT = re.compile(r"\s*(?:,\s*)?(?:\band then\b|\bthen\b|\band\b|;)\s*|\s*,\s*", re.I)
 # what people call an elevator's call button: the name a vision model knows best
 _CALL_BUTTON = re.compile(r"\b(?:fetch|summon|hall|hail|lift call|elevator call)\s+button\b", re.I)
@@ -115,6 +117,8 @@ def _check_question(success: str, press_target: str) -> str:
 def plan_rules(text: str, gestures: Optional[List[str]] = None) -> Optional[List[Dict[str, Any]]]:
     """A plan for 'find X and press Y (Z means success)' and similar chains, or None (then the model plans)."""
     t = text.strip().rstrip(".!")
+    if re.search(r"\s(?:until|till|stop when)\s", t, re.I):
+        return None
     success = ""
     m = _SUCCESS.search(t)
     if m:
@@ -254,7 +258,7 @@ class TaskRunner:
                         i = last_press - 1  # the reach right before the press
                         continue
                     ok = False
-                    result = "%s failed: %s" % (describe([step]), r.get("detail") or "no reason given")
+                    result = "%s: %s" % (describe([step]), r.get("detail") or "no reason given")
                     break
                 i += 1
             else:

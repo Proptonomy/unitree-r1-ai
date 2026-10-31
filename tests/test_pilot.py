@@ -365,3 +365,11 @@ def test_chat_context_lists_what_the_robot_knows(sim, monkeypatch):
     r = c.post("/api/chat", json={"text": "how many people have you seen?"}).json()
     assert r == {"kind": "question", "answer": "Two."}
     assert "person: seen 1 times" in seen["ctx"] and "Position:" in seen["ctx"]
+
+
+def test_openrouter_key_comes_from_the_environment_first(monkeypatch):
+    from r1ai.jev import openrouter_key
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-test")
+    assert openrouter_key() == "sk-test"
+    monkeypatch.delenv("OPENROUTER_API_KEY")
+    assert openrouter_key() is None  # conftest: no lookup on this machine during tests

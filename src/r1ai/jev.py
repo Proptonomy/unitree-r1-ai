@@ -16,6 +16,7 @@ import base64
 import os
 import re
 import time
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 _STALE_WHERE_RE = re.compile(
@@ -216,10 +217,39 @@ def to_goal_step(goal: str, answers: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+def openrouter_key() -> Optional[str]:
+    """The OpenRouter key, as scripts/robot.sh finds it: OPENROUTER_API_KEY, else the macOS Keychain item
+    `openrouter-api-key`, else the Proptonomy dev settings on this laptop. Read into this process only, never written or
+    logged. Without it the pilot falls back to Gemini (6-9 s a look instead of ~1 s), which a bridge started without
+    robot.sh used to do silently."""
+    key = os.environ.get("OPENROUTER_API_KEY")
+    if key:
+        return key
+    if os.environ.get("R1AI_NO_KEY_LOOKUP") == "1":  # tests: no key from this machine
+        return None
+    import subprocess
+    import sys
+
+    if sys.platform == "darwin":
+        try:
+            r = subprocess.run(["security", "find-generic-password", "-s", "openrouter-api-key", "-w"], capture_output=True,
+                               text=True, timeout=5)
+            if r.returncode == 0 and r.stdout.strip():
+                return r.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    settings = Path.home() / "Documents/GitHub/Proptonomy/Proptonomy.Backend/src/appsettings.Development.json"
+    try:
+        m = re.search(r'"OpenRouter"\s*:\s*\{[^}]*?"ApiKey"\s*:\s*"([^"]+)', settings.read_text(), re.S)
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+
 class JevLooker:
     def __init__(self, camera, api_key: Optional[str] = None, timeout: float = 10.0) -> None:
         self.camera = camera
-        self.api_key = api_key or os.environ.get("OPENROUTER_API_KEY")
+        self.api_key = api_key or openrouter_key()
         self.timeout = timeout
         self._http = None
         self.target_crop_b64: Optional[str] = None

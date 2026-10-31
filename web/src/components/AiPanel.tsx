@@ -353,7 +353,7 @@ function Composer() {
         if (!t) { show(`${plan}\n${errorStore.get().text || "the bridge didn't start the task"}`, undefined, false); return; }
         for (;;) {
           await new Promise((res) => setTimeout(res, 700));
-          const st = await getJson("/api/task");
+          const st = await getJson("/api/task").catch(() => null);  // a slow bridge times out: keep polling
           if (!st) continue;
           const last = (st.log || []).slice(-1)[0];
           const line = last ? `${last.step}/${st.plan.length} ${last.what}: ${last.ok ? "ok" : "no"}${last.detail ? " · " + last.detail : ""}` : "working…";

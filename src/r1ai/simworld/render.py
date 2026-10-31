@@ -304,11 +304,12 @@ class Renderer:
 
     # -- the panorama ---------------------------------------------------------------
     def panorama(self, ox: float, oy: float, yaw: float, persons: Sequence[PersonView] = (),
-                 animals: Sequence[AnimalView] = ()) -> Tuple[np.ndarray, np.ndarray]:
+                 animals: Sequence[AnimalView] = (), buttons_lit: Sequence[bool] = ()) -> Tuple[np.ndarray, np.ndarray]:
+        """buttons_lit: one flag per scene button (missing ones are unlit)."""
         with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-            return self._panorama(ox, oy, yaw, persons, animals)
+            return self._panorama(ox, oy, yaw, persons, animals, buttons_lit)
 
-    def _panorama(self, ox, oy, yaw, persons, animals) -> Tuple[np.ndarray, np.ndarray]:
+    def _panorama(self, ox, oy, yaw, persons, animals, buttons_lit=()) -> Tuple[np.ndarray, np.ndarray]:
         R, C, h = self.rows, self.cols, self.h
         ang = yaw + self.col_az
         dx, dy = np.cos(ang).astype(np.float32), np.sin(ang).astype(np.float32)
@@ -412,6 +413,8 @@ class Renderer:
             seen = (np.abs(rel) - half < self.az_max) & (dist > self.s_br + 0.02)
             for i in np.nonzero(seen)[0]:
                 self._solid(self.scene.solids[i], self.s_z1[i], self.s_light[i], P, D, ox, oy, yaw, dx, dy, t_full)
+        for bi, b in enumerate(self.scene.buttons):
+            self._button(b, bi < len(buttons_lit) and bool(buttons_lit[bi]), P, D, ox, oy, yaw, dx, dy)
         movers: List[Tuple[float, object]] = [(math.hypot(p.x - ox, p.y - oy), p) for p in list(persons) + list(animals)]
         for _, p in sorted(movers, key=lambda q: -q[0]):
             self._billboard(p, P, D, ox, oy, yaw, dx, dy)  # type: ignore[arg-type]
@@ -465,6 +468,20 @@ class Renderer:
             return self._shopfront(name, u, z, seg, ii, jj, t_w, dx, dy, ox, oy)
         if name == "door_frame":
             return np.full((len(u), 3), (0.14, 0.14, 0.16), np.float32)
+        if name == "elevator_door":  # closed brushed-steel lift doors with a centre seam, a frame, and a floor display above
+            L = self.w_len[seg]
+            out = np.empty((len(u), 3), np.float32)
+            streak = 0.62 + 0.035 * np.sin(u * 211.0) * np.sin(u * 37.0) + 0.05 * np.clip(1.0 - z / 2.1, 0, 1)
+            out[:] = streak[:, None] * np.array((0.97, 0.99, 1.03), np.float32)
+            out[np.abs(u - L / 2) < 0.006] = (0.08, 0.08, 0.09)  # the seam between the two leaves
+            frame = (u < 0.07) | (u > L - 0.07) | ((z > 2.1) & (z < 2.18)) | (z < 0.02)
+            out[frame] = (0.38, 0.39, 0.41)
+            above = z >= 2.18
+            out[above] = (0.91, 0.89, 0.85)
+            disp = above & (z > 2.24) & (z < 2.36) & (np.abs(u - L / 2) < 0.12)
+            out[disp] = (0.03, 0.03, 0.035)
+            out[disp & (np.abs(u - L / 2) < 0.025) & (np.abs(z - 2.3) < 0.04)] = (1.6, 0.45, 0.1)  # the floor number
+            return out
         if name == "curtain":
             c = tx.curtain()
             idx = ((u % 1.0) * c.shape[0]).astype(np.int64) % c.shape[0]
@@ -744,6 +761,76 @@ class Renderer:
             rgb[ci] = base * np.where(top, 1.08, 0.45)[:, None]
         P[r0 + ii, c0 + jj] = rgb * light
         D[r0 + ii, c0 + jj] = t_lo[ii, jj]
+
+    def _button(self, b, lit: bool, P, D, ox, oy, yaw, dx, dy) -> None:
+        """A push button on a wall plate: steel face with an up arrow, a light ring (dark grey, or glowing blue-white
+        with a halo when lit), drawn on the plane of its face. Only the columns and rows the plate covers are touched."""
+        nx, ny = b.normal
+        vx, vy = b.x - ox, b.y - oy
+        if nx * -vx + ny * -vy <= 0.02:  # the camera is behind (or level with) the face
+            return
+        tx_, ty_ = -ny, nx  # along the face (the same sideways axis as Button.local)
+        pw, ph = b.panel[0] / 2 + 0.03, b.panel[1] / 2 + 0.03  # the plate plus room for the halo
+        rels = []
+        for k in (-pw, pw):
+            ax, ay = vx + tx_ * k, vy + ty_ * k
+            rels.append((math.atan2(ay, ax) - yaw + math.pi) % (2 * math.pi) - math.pi)
+        lo_rel, hi_rel = min(rels), max(rels)
+        if hi_rel - lo_rel > math.pi:
+            return
+        c0 = max(int(math.floor((self.az_max - hi_rel) * self.ppr)) - 1, 0)
+        c1 = min(int(math.ceil((self.az_max - lo_rel) * self.ppr)) + 2, self.cols)
+        if c0 >= c1:
+            return
+        cdx, cdy = dx[c0:c1], dy[c0:c1]
+        den = nx * cdx + ny * cdy
+        t = np.where(den < -1e-6, (nx * vx + ny * vy) / np.where(den < -1e-6, den, -1.0), np.inf).astype(np.float32)
+        s_ = (ox + t * cdx - b.x) * tx_ + (oy + t * cdy - b.y) * ty_  # sideways on the face
+        okc = np.isfinite(t) & (np.abs(s_) <= pw)
+        if not okc.any():
+            return
+        tmin, tmax = float(t[okc].min()), float(t[okc].max())
+        zc = b.z + b.panel_dz
+        h = self.h
+        els = [math.atan2(z - h, tt) for z in (zc - ph, zc + ph) for tt in (tmin, tmax)]
+        r0 = max(int(math.floor((self.el_hi - max(els)) * self.ppr)) - 1, 0)
+        r1 = min(int(math.ceil((self.el_hi - min(els)) * self.ppr)) + 2, self.rows)
+        if r0 >= r1:
+            return
+        tt = t[None, :]
+        z = h + self.row_tan[r0:r1, None] * tt
+        v = z - b.z
+        sv = np.broadcast_to(s_[None, :], v.shape)
+        Dsub = D[r0:r1, c0:c1]
+        front = okc[None, :] & (tt <= Dsub + 0.03)  # the wall behind is at about the same depth: allow for it
+        plate = front & (np.abs(sv) <= b.panel[0] / 2) & (np.abs(z - zc) <= b.panel[1] / 2)
+        r = np.hypot(sv, v)
+        sub = P[r0:r1, c0:c1]
+        if plate.any():
+            edge = (np.abs(sv) > b.panel[0] / 2 - 0.006) | (np.abs(z - zc) > b.panel[1] / 2 - 0.006)
+            col = np.where(edge[..., None], np.float32(0.42), (0.66 + 0.03 * np.sin(sv * 400.0))[..., None] * np.array((0.98, 0.99, 1.02), np.float32))
+            sub[plate] = col[plate]
+        ring = front & (r <= b.ring) & (r > b.radius)
+        face = front & (r <= b.radius)
+        if lit:
+            sub[ring] = (0.75, 1.7, 3.8)  # glowing: a bright light blue in the camera
+            halo = front & (r > b.ring) & (r < b.ring + 0.045)
+            if halo.any():
+                g = np.exp(-(r[halo] - b.ring) / 0.012)[:, None].astype(np.float32)
+                sub[halo] = sub[halo] * (1 - 0.5 * g) + g * np.array((0.3, 0.9, 2.4), np.float32)
+        else:
+            sub[ring] = (0.16, 0.16, 0.17)
+        if face.any():
+            # up arrow: a triangle on the face, dark on the steel
+            arrow = (v > -0.4 * b.radius) & (v < 0.55 * b.radius) & (np.abs(sv) < (0.55 * b.radius - v) * 0.75)
+            stem = (np.abs(sv) < 0.12 * b.radius) & (v <= -0.4 * b.radius + 1e-6) & (v > -0.7 * b.radius)
+            fc = np.empty(v.shape + (3,), np.float32)
+            fc[:] = (0.84, 0.85, 0.87)
+            fc[arrow | stem] = (0.1, 0.1, 0.11)
+            fc[r > b.radius - 0.003] = (0.5, 0.5, 0.52)  # the button's rim
+            sub[face] = fc[face]
+        drawn = plate | ring | face
+        Dsub[drawn] = np.broadcast_to(tt, Dsub.shape)[drawn]
 
     def _billboard(self, p, P, D, ox, oy, yaw, dx, dy) -> None:
         """A person or animal: its sprite on an upright plane facing the camera, depth-tested."""

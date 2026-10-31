@@ -79,6 +79,38 @@
     8.475
    ],
    "to": [
+    12.15,
+    8.475
+   ],
+   "z": [
+    0.0,
+    2.95
+   ],
+   "mat": "painted"
+  },
+  {
+   "name": "elevator doors",
+   "from": [
+    12.15,
+    8.475
+   ],
+   "to": [
+    13.15,
+    8.475
+   ],
+   "z": [
+    0.0,
+    2.95
+   ],
+   "mat": "elevator_door"
+  },
+  {
+   "name": "wall 2b",
+   "from": [
+    13.15,
+    8.475
+   ],
+   "to": [
     13.3,
     8.475
    ],
@@ -6715,6 +6747,27 @@
    ],
    "speed": 0.8,
    "pause_s": 3.0
+  }
+ ],
+ "buttons": [
+  {
+   "name": "elevator call",
+   "label": "call (up)",
+   "pos": [
+    11.9,
+    8.487
+   ],
+   "z": 1.0,
+   "facing_deg": 90.0,
+   "radius": 0.025,
+   "ring": 0.04,
+   "lit_s": 15.0,
+   "panel": [
+    0.12,
+    0.3
+   ],
+   "panel_dz": 0.02,
+   "comment": "Elevator call panel left of the lift doors in wall 2 (the south wall of the east office), facing north. Not from the scan: added for the press-the-call-button task."
   }
  ]
 }

@@ -49,6 +49,7 @@ from PIL import Image
 
 from ..joints import ARM_SDK_JOINTS, NEUTRAL_POSE
 from ..performances import PERFORMANCES
+from .. import press as _press
 from ..simworld import render as rd
 from ..simworld import scene as sc
 from ..simworld.camera_fx import CameraFx
@@ -98,6 +99,8 @@ DEFAULT_TAUGHT_ACTIONS: List[Dict[str, Any]] = [
 ]
 
 ROBOT_RADIUS = 0.25
+BUTTON_SLACK_M = 0.01  # a touch counts within the button's radius plus this, sideways
+BUTTON_DEPTH_M = 0.02  # ... and from the face up to this far into it
 
 MODE_FSM: Dict[str, int] = {"damp": 1, "stance": 4, "locomotion": 830, "lie_to_stand": 701, "stand_to_lie": 702}
 
@@ -255,6 +258,9 @@ class R1AirSim(Backend):
         self.rooted: bool = False
         self._arm_cmd: Dict[str, float] = dict(NEUTRAL_POSE)
         self._arm_weight: float = 0.0
+        # push buttons (scene.buttons): until when each ring is lit, and the hand's last world point
+        self._button_lit_until: List[float] = [-1e9] * len(self.scene.buttons)
+        self._hand_prev: Optional[np.ndarray] = None
         self._walkers = [_Walker(p, p.pos[0], p.pos[1], p.facing, base_facing=p.facing,
                                  next_wave=now + float(self.rng.uniform(1.0, 4.0))) for p in self.scene.people]
         by_id = {w.p.id: w for w in self._walkers}
@@ -343,6 +349,8 @@ class R1AirSim(Backend):
             if self.soc <= 0.0:
                 self.mode = "damp"
             self._imu_bias += math.radians(0.05) * math.sqrt(dt) * float(self.rng.standard_normal())
+            if self.scene.buttons:
+                self._check_buttons(now)
             if self._gesture is not None and now - self._gesture[1] > self._gesture[2]:
                 self._gesture = None
             if self._taught is not None and now - self._taught[1] > self._taught[2]:
@@ -353,6 +361,46 @@ class R1AirSim(Backend):
             self._record(now)
             if now >= self._next_packet:
                 self._packet(now)
+
+    def _hand_world(self, now: float) -> np.ndarray:
+        """The right hand's contact point (press.hand_point) in the world: the robot's pose plus the arm's FK."""
+        q = self._joints(now)
+        hb = _press._fk([q[n] for n in _press.ARM])[0]
+        c, s = math.cos(self.heading), math.sin(self.heading)
+        return np.array([self.x + c * hb[0] - s * hb[1], self.y + s * hb[0] + c * hb[1], hb[2]])
+
+    def _check_buttons(self, now: float) -> None:
+        """Light a button's ring when the right hand reaches its face (under the lock, every tick).
+
+        Only while the arm is driven: a custom/taught motion playing, or arm streaming (Rooted, weight > 0). A
+        touch is the hand's point reaching the face plane, or up to BUTTON_DEPTH_M into it, within the button's
+        radius plus BUTTON_SLACK_M sideways; a hand that crosses the plane between two ticks counts where it
+        crossed. The sim doesn't stop the hand at the wall.
+        """
+        active = (self._taught is not None and self._taught[0] in self._custom_trajs) or (self.rooted and self._arm_weight > 0.0)
+        if not active:
+            self._hand_prev = None
+            return
+        cur = self._hand_world(now)
+        prev = self._hand_prev if self._hand_prev is not None else cur
+        self._hand_prev = cur
+        for i, b in enumerate(self.scene.buttons):
+            d1, s1, v1 = b.local(*cur)
+            d0, s0, v0 = b.local(*prev)
+            hit = None
+            if -BUTTON_DEPTH_M <= d1 <= 0.0:
+                hit = (s1, v1)
+            elif d0 > 0.0 > d1:  # crossed the face (and the depth band) within one tick
+                k = d0 / (d0 - d1)
+                hit = (s0 + (s1 - s0) * k, v0 + (v1 - v0) * k)
+            if hit is not None and math.hypot(*hit) <= b.radius + BUTTON_SLACK_M:
+                self._button_lit_until[i] = now + b.lit_s
+
+    def buttons_lit(self) -> Dict[str, bool]:
+        """Simulator truth, for tests only: which buttons' rings are lit now. The pilot must judge from the camera."""
+        now = self.clock()
+        with self._lock:
+            return {b.name: now < self._button_lit_until[i] for i, b in enumerate(self.scene.buttons)}
 
     def _odom_step(self, dx: float, dy: float, h0: float, dyaw: float, dt: float, now: float) -> None:
         """Integrate the odometry estimate from what the body really did this step (under the lock)."""
@@ -851,11 +899,12 @@ class R1AirSim(Backend):
             lag = max(pr.video_latency_s - self._render_s, 0.0) if self._stream else pr.video_latency_s
             with self._lock:
                 x, y, hd, wz, bob, sway = self._pose_at(now - lag)
+                lit = [now < t for t in self._button_lit_until]
             persons = self.people_views()
             animals = self.animal_views()
             r = self._renderer
             t0 = time.monotonic()
-            P, _ = r.panorama(x, y, hd + sway, persons, animals)
+            P, _ = r.panorama(x, y, hd + sway, persons, animals, buttons_lit=lit)
             P = rd.motion_blur_columns(P, abs(wz) * (1.0 / 25.0) * r.ppr)  # ~1/25 s exposure indoors
             img = r.to_fisheye(P, d_row=-bob * r.ppr)
             frame = self._sensor.develop(img)  # type: ignore[union-attr]

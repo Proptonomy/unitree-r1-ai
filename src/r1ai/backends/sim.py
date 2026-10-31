@@ -314,13 +314,15 @@ def _render(ox: float, oy: float, yaw: float, pitch_down: float, width: int, hei
 PROFILES = ("r1air", "ideal")
 
 
-def make_sim(profile: str = "r1air", seed: Optional[int] = None, battery_pct: Optional[float] = None, scene: Optional[str] = None) -> Backend:
-    """The simulator for `--sim-profile`: "r1air" (as measured on our robot) or "ideal" (the old perfect one)."""
+def make_sim(profile: str = "r1air", seed: Optional[int] = None, battery_pct: Optional[float] = None, scene: Optional[str] = None,
+             camera_clean: bool = False) -> Backend:
+    """The simulator for `--sim-profile`: "r1air" (as measured on our robot) or "ideal" (the old perfect one).
+    camera_clean: the r1air camera without the real camera's artifacts (simworld/camera_fx.py)."""
     if profile == "ideal":
         return SimRobot()
     if profile == "r1air":
         from ..simworld.scene import load
         from .sim_r1air import R1AirSim
 
-        return R1AirSim(scene=load(scene), seed=seed, battery_pct=battery_pct)
+        return R1AirSim(scene=load(scene), seed=seed, battery_pct=battery_pct, camera_clean=camera_clean)
     raise ValueError("unknown simulator profile %r (one of %s)" % (profile, ", ".join(PROFILES)))

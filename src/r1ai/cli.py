@@ -20,7 +20,8 @@ def _bridge(args: argparse.Namespace) -> None:
     if args.backend == "sim":
         from .backends.sim import make_sim
 
-        backend = make_sim(args.sim_profile, seed=args.sim_seed, battery_pct=args.sim_battery, scene=args.sim_scene)
+        backend = make_sim(args.sim_profile, seed=args.sim_seed, battery_pct=args.sim_battery, scene=args.sim_scene,
+                           camera_clean=args.sim_camera_clean)
     elif args.backend == "webrtc":
         from .backends.webrtc import UnitreeR1WebRTC
 
@@ -93,6 +94,9 @@ def main(argv: Optional[List[str]] = None) -> None:
     b.add_argument("--sim-seed", type=int, help="seed for the simulator's randomness (r1air), for repeatable runs")
     b.add_argument("--sim-battery", type=float, help="battery percent at start (r1air; default 85)")
     b.add_argument("--sim-scene", help="scene JSON for the r1air simulator (default: the built-in venue lobby)")
+    b.add_argument("--sim-camera-clean", action="store_true",
+                   help="r1air camera without the real camera's artifacts (colour noise, blue shadows, lens-rim leak, H.264 "
+                   "blocks; simworld/camera_fx.py), e.g. for depth and floor-plan benches")
     b.add_argument("--iface", help="network interface on the robot network, e.g. en5 or eth0 (unitree backend)")
     b.add_argument("--robot-ip", help="robot's IP on your Wi-Fi (webrtc backend; also UNITREE_ROBOT_IP). Omit when on the robot's own hotspot")
     b.add_argument("--serial", help="robot serial number, to find it on the Wi-Fi instead of --robot-ip (webrtc backend)")

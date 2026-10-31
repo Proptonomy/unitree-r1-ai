@@ -13,6 +13,7 @@ uv run r1ai bridge                                   # r1air, random
 uv run r1ai bridge --sim-seed 7 --sim-battery 30     # repeatable; start at 30 %
 uv run r1ai bridge --sim-scene lobby                 # the lobby alone (default: venue = lobby + plaza)
 uv run r1ai bridge --sim-scene my_lobby.json         # another scene (format below)
+uv run r1ai bridge --sim-camera-clean                # camera without the real camera's artifacts (below)
 ```
 
 `state()["pose"]` (and the MCP `look` summary) carries the simulator's true pose. `state()["odom"]` is the robot's own
@@ -63,6 +64,28 @@ real plaza. Walls are mipmapped so far facades blur instead of moiré.
 
 Measured on an M1 Max (panorama at 0.85 of the fisheye's resolution): 66-86 ms per frame (12-15 fps)
 in-process, depending on the view (the lobby with its reflections is the slowest).
+
+### The real camera's look (`simworld/camera_fx.py`, on by default)
+
+![real | sim before | sim after](img/sim-camera-artifacts.png)
+
+Compared with real frames (the WebRTC session `~/.r1ai/sessions/20261030-163451`, the videohub grabs in
+`tools/depth_bench/robot/run1|run2`, the lobby autowalk `autowalk-runs/20261024-171834`), the sim's frames were too
+clean in five ways. `CameraFx` adds them after the sensor, so `video_frame()`, the JPEG stream and everything
+that reads frames (obstacles, the 3D map, the pilot) see them. Measured after the bridge's JPEG, in still scenes:
+
+| Artifact | Real | Sim clean | Sim now |
+|---|---|---|---|
+| Fine luma grain (high-pass std, flat areas) | 0.4-0.9 | 1.2-1.6 | 0.5-1.0 (the sensor's grain is 1.0 instead of 2.2) |
+| Coarse colour noise (chroma std frame to frame) | 2.5-3.8 | 0.6-1.2 | 2.1-4.3 (Y/Cb/Cr noise at 1/4 resolution) |
+| Blue shadows (B-G in the darker half) | +12..+14 | -13..+4 | +5..+21 |
+| Violet band on the lens rim, top-left (and faint down the left edge) | every frame, ~(60, 28, 250) | none | blended in at the traced path |
+| H.264 macroblocks (luma jump at 16 px boundaries / average) | 1.6 | 1.3-1.4 | 1.5-1.9 (smooth 16x16 blocks pulled halfway to their mean) |
+
+Not added, as no real frame shows them yet: dropped or repeated frames, smearing or extra blur while moving (no
+real frames recorded while walking). ~6 ms per frame on the Mac, deterministic with `--sim-seed` (its own
+generator, so the sim's motion is the same with or without it). `--sim-camera-clean` (`R1AirSim(camera_clean=True)`,
+`make_sim(..., camera_clean=True)`) leaves it all out, e.g. for depth and floor-plan benches.
 
 ## Scene (`simworld/scenes/venue.json` = `lobby.json` + `plaza.json`)
 

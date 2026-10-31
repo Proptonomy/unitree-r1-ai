@@ -42,7 +42,7 @@ MAX_LIVE_BYTES = 32 << 20
 class LiveReq(BaseModel):
     on: bool
     name: Optional[str] = None
-    model: str = "auto"  # auto: best_live_model() (YOLO26n-depth, else MoGe-2 ViT-S, else DA2 metric)
+    model: str = "auto"  # auto: best_live_model() (YOLO26n-depth, else MoGe-2, else DA2 metric); "hybrid" on request
 
 
 class RunReq(BaseModel):
@@ -88,7 +88,9 @@ def yolo_missing() -> Optional[str]:
 
 
 def best_live_model() -> str:
-    """The live worker's default: YOLO26n-depth (fastest, close on obstacle distance), else MoGe-2, else DA2 metric."""
+    """The live worker's default: YOLO26n-depth (fastest, close on obstacle distance), else MoGe-2, else DA2 metric.
+    The hybrid (YOLO26n every keyframe, MoGe-2 every third for the floor plan) is asked for by name: with MoGe-2's unused
+    heads dropped it costs more per frame than MoGe-2 alone (docs/depth-models.md, floor plans 2026-10-31)."""
     return "yolo" if yolo_missing() is None else ("moge" if moge_missing() is None else "metric")
 
 
@@ -291,13 +293,14 @@ def mount_recon(app: FastAPI, memory, auth, procs: Optional[ReconProcesses] = No
 
     @app.post("/api/recon/live", dependencies=[Depends(auth)])
     def live_toggle(body: LiveReq) -> Dict[str, Any]:
-        if body.model not in ("auto", "yolo", "metric", "relative", "moge"):
-            raise HTTPException(400, "model must be auto, yolo, metric, relative or moge")
+        if body.model not in ("auto", "hybrid", "yolo", "metric", "relative", "moge"):
+            raise HTTPException(400, "model must be auto, hybrid, yolo, metric, relative or moge")
         if body.model == "auto":
             body.model = best_live_model()
         s = session_or_404(body.name)
         if body.on:
-            why = procs.live_check() or {"moge": moge_missing, "yolo": yolo_missing}.get(body.model, lambda: None)()
+            why = procs.live_check() or {"moge": moge_missing, "yolo": yolo_missing,
+                                         "hybrid": lambda: yolo_missing() or moge_missing()}.get(body.model, lambda: None)()
             if why:
                 raise HTTPException(501, why)
             started = procs.start_live(s, body.model)

@@ -43,18 +43,22 @@ from .geometry import Pinhole, Rectifier, backproject, camera_to_map, floor_dept
 from .session import Session
 
 MODELS = {
+    "hybrid": "yolo26n-depth.pt + Ruicheng/moge-2-vits-normal",
     "yolo": "yolo26n-depth.pt",
     "metric": "depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf",
     "relative": "depth-anything/Depth-Anything-V2-Small-hf",
     "moge": "Ruicheng/moge-2-vits-normal",
 }
-LICENCES = {"yolo": "AGPL-3.0", "metric": "Apache-2.0", "relative": "Apache-2.0", "moge": "Apache-2.0"}
+LICENCES = {"hybrid": "AGPL-3.0 + Apache-2.0", "yolo": "AGPL-3.0", "metric": "Apache-2.0", "relative": "Apache-2.0", "moge": "Apache-2.0"}
 SCALED = ("metric", "moge", "yolo")  # depth up to one scale (fitted on the floor); "relative" is inverse depth
 # YOLO26n-depth at 512 (the live default, docs/depth-models.md 2026-10-31): 14 ms on the Mac GPU against MoGe-2's 44, 89 ms
 # on the CPU against 413, 21 cm median distance error to obstacles within 3 m after floor scaling (MoGe 18 cm); its scene
 # shape is about twice as rough (bent floors), so MoGe stays the choice for a tidy offline map. Stretched to a square, as
 # it was trained: padding to keep the aspect ratio is clearly worse.
 YOLO_IMGSZ = 512
+# hybrid: YOLO26n on every keyframe (the 3D view, obstacles, the depth thumbnail) and MoGe-2 on every PLAN_EVERY-th one
+# into a second grid that only draws the floor plan, whose straight walls need MoGe's truer shape
+PLAN_EVERY = 3
 MODEL_DIR = Path.home() / ".cache" / "r1ai" / "models"
 W, H = 518, 336
 # MoGe-2 ViT-S token count. 300 is the measured sweet spot (tools/depth_bench, docs/depth-models.md): 55 ms on an M1 Max
@@ -287,8 +291,9 @@ class FusedMap:
         self.frames += 1
         return int(len(Pc))
 
-    def snapshot(self, threshold: float = 0.5, max_points: int = 400_000) -> int:
-        """Write the occupied voxels (log-odds above threshold) to live/fused.bin; returns how many."""
+    def snapshot(self, threshold: float = 0.5, max_points: int = 400_000, topdown: bool = True) -> int:
+        """Write the occupied voxels (log-odds above threshold) to live/fused.bin, and the top-down unless another
+        map draws it (the hybrid's plan); returns how many."""
         g = self.g
         if self.box is None:
             return 0
@@ -303,7 +308,8 @@ class FusedMap:
         tmp = self.dir / "fused.tmp"
         tmp.write_bytes(pack_points(pts, self.col[idx]))
         tmp.replace(self.dir / "fused.bin")
-        self.topdown(threshold)
+        if topdown:
+            self.topdown(threshold)
         return len(pts)
 
     def topdown(self, threshold: float = 0.5, band: Tuple[float, float] = (0.10, 1.60), pool: int = 2,
@@ -434,20 +440,27 @@ class LiveCloud:
 
 
 def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: float = 0.05, max_range: float = 6.0,
-        device: Optional[str] = None, fresh: bool = False, idle_exit_s: float = 0.0) -> Dict[str, Any]:
+        device: Optional[str] = None, fresh: bool = False, idle_exit_s: float = 0.0, plan_every: int = PLAN_EVERY) -> Dict[str, Any]:
     session = Session(session_dir)
     cloud = LiveCloud(session, voxel, fresh)
     base = {"model": MODELS[kind], "licence": LICENCES[kind], "kind": kind, "pid": os.getpid(), "running": True,
             "note": "rough: monocular depth, floor-anchored scale, dead-reckoned poses"}
     cloud.status(**base, state="loading model")
     t0 = time.time()
-    depth = Depth(kind, device)
+    hybrid = kind == "hybrid"
+    fkind = "yolo" if hybrid else kind  # the model of the main map (every keyframe)
+    depth = Depth(fkind, device)
+    plan_depth = Depth("moge", device) if hybrid else None
     base.update(device=depth.device, seconds_model_load=round(time.time() - t0, 1))
+    if hybrid:
+        base["plan_every"] = plan_every
     rect = None
     times = []
     last_new = time.time()
     infos: Dict[str, Any] = {}
     fused = FusedMap(session)
+    plan = FusedMap(session) if hybrid else None  # a second grid (~70 MB) fed only with MoGe-2 depth: the floor plan
+    processed = 0
     prev_pose: Optional[Dict[str, float]] = None
     skipped = 0
     last_snap = 0.0
@@ -482,7 +495,7 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
             pred = depth(rgb)
             t3 = time.time()
             got: Dict[str, Any] = {}
-            pts, cols, info = frame_points(rgb, valid, pred, rect.pinhole, kind, k, max_range, out=got)
+            pts, cols, info = frame_points(rgb, valid, pred, rect.pinhole, fkind, k, max_range, out=got)
             # what the viewer shows (depth thumbnail, fused map, top-down, status) is written for the newest frame, and
             # at most once a second while catching up: each file costs about as much as fusing a frame
             out_now = j == len(todo) - 1 or time.time() - last_snap >= 1.0
@@ -490,17 +503,25 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
                 cloud.save_depth(k["i"], got["depth"], valid)
             n = cloud.add(k["i"], pts, cols)
             t4 = time.time()
+            c2w = camera_to_map(k["x"], k["y"], k["yaw"], rect.pinhole.pitch_deg, rect.pinhole.height_m)
             if "depth" in got:
-                fused.integrate(got["depth"], valid, rgb, rect.pinhole, camera_to_map(k["x"], k["y"], k["yaw"], rect.pinhole.pitch_deg, rect.pinhole.height_m))
-                if out_now:
-                    infos_fused, last_snap = fused.snapshot(), time.time()
-                else:
-                    infos_fused = None
-            else:
-                infos_fused = None
+                fused.integrate(got["depth"], valid, rgb, rect.pinhole, c2w)
             t5 = time.time()
+            if plan is not None and processed % max(1, plan_every) == 0:
+                got_plan: Dict[str, Any] = {}
+                frame_points(rgb, valid, plan_depth(rgb), rect.pinhole, "moge", k, max_range, out=got_plan)
+                if "depth" in got_plan:
+                    plan.integrate(got_plan["depth"], valid, rgb, rect.pinhole, c2w)
+            processed += 1
+            t6 = time.time()
+            infos_fused = None
+            if out_now and fused.frames:
+                infos_fused, last_snap = fused.snapshot(topdown=plan is None), time.time()
+            if out_now and plan is not None and plan.frames:
+                plan.topdown()
+            t7 = time.time()
             times.append({"rectify_ms": (t2 - t1) * 1e3, "depth_ms": (t3 - t2) * 1e3, "points_ms": (t4 - t3) * 1e3,
-                          "fuse_ms": (t5 - t4) * 1e3, "total_ms": (t5 - t1) * 1e3})
+                          "fuse_ms": (t5 - t4 + t7 - t6) * 1e3, "plan_ms": (t6 - t5) * 1e3, "total_ms": (t7 - t1) * 1e3})
             infos = dict(info, i=k["i"], new_points=n, fused_points=infos_fused)
             last_new = time.time()
             if out_now:
@@ -532,12 +553,14 @@ def main(argv=None) -> int:
     ap.add_argument("--fresh", action="store_true", help="drop live/ and start over")
     ap.add_argument("--idle-exit", type=float, default=0.0, help="with --follow: stop after this many seconds without new keyframes")
     ap.add_argument("--nice", type=int, default=10)
+    ap.add_argument("--plan-every", type=int, default=PLAN_EVERY, help="hybrid: MoGe-2 for the floor plan on every N-th keyframe")
     args = ap.parse_args(argv)
     try:
         os.nice(args.nice)
     except OSError:
         pass
-    out = run(args.session.expanduser(), args.follow, args.model, args.voxel, args.max_range, args.device, args.fresh, args.idle_exit)
+    out = run(args.session.expanduser(), args.follow, args.model, args.voxel, args.max_range, args.device, args.fresh, args.idle_exit,
+              args.plan_every)
     print(json.dumps(out, indent=1))
     return 0
 

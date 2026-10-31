@@ -312,6 +312,13 @@ def test_live_auto_model_prefers_yolo_then_moge(recon_client, monkeypatch):
     assert c.post("/api/recon/live", json={"on": True}).json()["started"]
     assert model() == "yolo"  # YOLO26n-depth: the fastest, close on obstacle distance
     c.post("/api/recon/live", json={"on": False})
+    assert c.post("/api/recon/live", json={"on": True, "model": "hybrid"}).json()["started"]
+    assert model() == "hybrid"  # on request: YOLO26n every keyframe, MoGe-2 for the floor plan
+    c.post("/api/recon/live", json={"on": False})
+    monkeypatch.setattr(recon_routes, "moge_missing", lambda: recon_routes.MOGE_INSTALL)
+    r = c.post("/api/recon/live", json={"on": True, "model": "hybrid"})
+    assert r.status_code == 501 and "MoGe" in r.json()["detail"]  # the hybrid needs both
+    monkeypatch.setattr(recon_routes, "moge_missing", lambda: None)
     monkeypatch.setattr(recon_routes, "yolo_missing", lambda: "no ultralytics")
     assert c.post("/api/recon/live", json={"on": True, "model": "auto"}).json()["started"]
     assert model() == "moge"
@@ -327,6 +334,7 @@ def test_live_auto_model_prefers_yolo_then_moge(recon_client, monkeypatch):
 def test_bridge_builds_3d_by_default_and_after_a_reset(tmp_path, monkeypatch):
     monkeypatch.setenv("R1AI_SESSIONS_DIR", str(tmp_path))
     monkeypatch.setattr(recon_routes, "yolo_missing", lambda: None)
+    monkeypatch.setattr(recon_routes, "moge_missing", lambda: None)
     sim = SimRobot()
     launched = []
     try:

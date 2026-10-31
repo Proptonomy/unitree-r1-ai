@@ -434,3 +434,42 @@ were timed **interleaved in one process** so they shared the laptop's load (GPU 
 - The interactive page (https://claude.ai/artifact/6S4x6YwicSZzYnPGSdk2hr) now has these sizes in the LiDAR grid, the
   speed/accuracy chart, the network table, a sizes table, and per-frame depth for MoGe-2 300, the five sizes, UniK3D and
   DA3, each tile with its time per frame (`build_viz_new.py` builds that data; `index.html` is the page).
+
+## Floor plans per model against the simulator's true layout (2026-10-31, 02:20)
+
+`tools/depth_bench/floorplan_bench.py` records one deterministic walk in the R1 AIR simulator (Framdrift 3rd floor,
+no people, fake clock): A* on the true layout through the rooms, a full turn at each stop, ~1,225 keyframes recorded by
+the bridge's own Memory. Twice: with exact poses (the sim's odometry errors at zero: only depth differs) and with the
+sim's odometry errors (what the robot would have). Each model then runs the live worker on its own copy, and its
+floor plan (straight walls, floor, clutter) is scored against the true walls and furniture rasterised at 10 cm, inside
+the region it mapped. Precision: share of the drawn wall length within 20 / 35 cm of something real; recall: share of
+the real walls and furniture there within 35 cm of a drawn wall.
+
+| exact poses | wall precision 20 / 35 cm | wall recall 35 cm | wall to truth (median) | main direction error |
+|---|---:|---:|---:|---:|
+| YOLO26n-depth 512 | 0.34 / 0.43 | 0.18 | 50 cm | 3.8° |
+| **MoGe-2 300** | 0.58 / 0.70 | 0.28 | 14 cm | 2.2° |
+| DA2 metric | 0.47 / 0.60 | 0.35 | 30 cm | 0.2° |
+| hybrid, MoGe every 2nd | 0.59 / 0.72 | 0.31 | 20 cm | 2.2° |
+| hybrid, MoGe every 3rd | 0.67 / 0.77 | 0.33 | 10 cm | 2.2° |
+| hybrid, MoGe every 4th | 0.66 / 0.76 | 0.29 | 10 cm | 1.2° |
+
+With the sim's odometry errors: YOLO 0.28 / 0.39 (60 cm), MoGe 0.46 / 0.64 (30 cm), hybrid every 3rd 0.48 / 0.63
+(22 cm). Floor IoU is 0.65-0.69 for every model (the floor spills ~18 % past the walls for all of them: not a depth
+difference).
+
+**Speed, the whole worker per keyframe** (first 250 keyframes, each mode twice back to back, load 31-38, MoGe-2 without
+its unused heads): YOLO26n 68-77 ms, MoGe-2 76-84 ms, hybrid every 4th 84-86 ms, every 3rd 91-96 ms.
+
+What this says:
+- The floor plan's straight walls need MoGe's shape: YOLO's walls are 2-3× further from the real ones.
+- The hybrid draws as good a floor plan as MoGe alone, but costs more per frame than MoGe alone now that MoGe skips its
+  unused heads (~38 ms): it runs both networks plus a second grid. It stays available (`--model hybrid`,
+  `--plan-every N`) and is not the automatic default.
+- MoGe alone is ~10 % slower per frame than YOLO alone on the Mac and better on everything else here (and on obstacle
+  distance against the LiDAR, 18 vs 21 cm). YOLO's case is the robot's NPU, where MoGe needed workarounds.
+- Building this bench found two bugs, both fixed: the floor plan's main direction was pinned to 0° by grid aliasing
+  (every map was rotated by the building's angle), and the memory map re-anchored odometry after every gap in its
+  readings, locking in dead-reckoning heading errors (median pose error 6.1 m on this walk, now 0.53 m).
+
+![Floor plans of YOLO26n, MoGe-2, DA2 metric and the hybrid (every 3rd), exact poses; blue: the true walls and furniture](img/floorplan-models-vs-truth.png)

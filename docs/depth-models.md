@@ -608,6 +608,30 @@ other place more cores help; that matters when keyframes queue up, not for one k
 On the robot (2.5–3.5× the Mac's single core on 30 Oct) that is roughly 40–70 ms on the frame loop plus a second core
 for the files: projected, not measured.
 
+### The network, the points and overlapping keyframes (31 Oct, 04:35)
+
+- **YOLO26n through Core ML on the Mac**: the live worker exports YOLO26n-depth to ONNX once
+  (`~/.cache/r1ai/models/yolo26n-depth-512.onnx`) and runs it with ONNX Runtime's Core ML provider (`MLComputeUnits:
+  ALL`, which puts it on the GPU through Apple's stack): **9.5 ms against 15.3 ms** in PyTorch on MPS, the same depth
+  (median difference 0.0001 %; the upsampling to 518×336 copies Ultralytics' `align_corners=True`). Neural Engine only
+  is slower (40 ms); ONNX Runtime on one CPU core takes 274 ms, so off the Mac PyTorch stays. `R1AI_YOLO_TORCH=1`
+  forces PyTorch. (coremltools 9 can't convert the model directly: its torch frontend fails on a cast.)
+- **Calling YOLO's model directly instead of `predict()`** saves only 0.5 ms: not done.
+- **Points on the kept pixels only**: the per-frame point cloud uses every 2nd pixel, and now only those are
+  back-projected and edge-tested (against their full-size neighbours, `edge_mask_sub`), with the same points as before:
+  6.7 → 5 ms. Not worth Rust.
+- **Overlap**: the next keyframe's decode, rectify and network run on a second thread while the current one is fused
+  (`--no-overlap` turns it off). One keyframe's latency stays the same; keyframes per second nearly double. The whole
+  floor-plan walk (1,225 keyframes, Mac load ≈ 5): **50.0 s → 26.5 s**.
+- **384 px input instead of 512**: on the Mac GPU only 11.3 against 12.6 ms, and walls 42 cm from the truth against 30;
+  512 stays the default (`--yolo-imgsz 384` for trying it on the robot's NPU, where size matters more).
+
+Floor plan with all of it (exact poses): wall precision 0.46 / 0.55, walls 30 cm from the truth, floor IoU 0.67, as
+before. CPU stages on one Mac core (pipeline_bench.py, network not included): frame loop 16.1 ms (13.5 without point
+chunks), the writer thread 18 ms on another core. One keyframe from camera to map on the Mac: decode + rectify 3.5,
+network 12.6, points and the rest on the loop ≈ 15, map update 4.6: **about 35 ms** (load ≈ 7; 84 ms this morning at
+load ≈ 17).
+
 Next on the robot, in order: `robot_bench.py` (grab + NPU: YOLO26n 512, MoGe-2 300 and 600) and `pipeline_bench.py
 --depth rknn:yolo26n_512_fp16.rknn` with a copy of `src/r1ai`, both under `/root/r1exp`; check YOLO's NPU output
 against ONNX before trusting its time (its tail is a full-size resize and an exp, the step that broke MoGe's first build).

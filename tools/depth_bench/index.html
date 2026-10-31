@@ -172,7 +172,7 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
 
     <h3 class="sub">Speed and accuracy</h3>
     <p class="note">Each dot is one model on one machine: time per frame on a log scale, against its error on the room's floor and walls. Lower left is better. The dashed line links the models nothing beats on both.</p>
-    <div class="legend sa-key"><span class="sw robot"></span><span>Robot NPU (measured on the robot)</span><span class="sw mac"></span><span>Mac GPU (M1 Max, busy)</span><span>· YOLO26 points: the five sizes at 512 px, the live input</span></div>
+    <div class="legend sa-key"><span class="sw robot"></span><span>Robot NPU (measured on the robot)</span><span class="sw mac"></span><span>Mac GPU (M1 Max, busy)</span><span>· YOLO26 points: the five sizes at 512 px, the live input · Depth Anything 3 at 504 px</span></div>
     <div class="sa-wrap"><svg id="saChart" viewBox="0 0 760 400" role="img" aria-label="Scatter chart of time per frame against depth error for each model; the table below lists the same numbers"></svg><div id="saTip" class="sa-tip" hidden></div></div>
     <div class="tablebox"><table>
       <thead><tr><th>Model</th><th>Runs on</th><th>Time per frame</th><th>Views / s</th><th>Error, floor + walls</th><th>Floor</th><th>Walls</th><th>Within 25 %</th><th>Raw metres<br>vs LiDAR</th><th>Verdict</th></tr></thead>
@@ -418,9 +418,10 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
     s += `<text class="at" transform="translate(16 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle">Error on floor + walls</text>`;
     const front = sa.rows.filter((r) => r.pareto).sort((a, b) => a.ms - b.ms);
     s += `<polyline class="front" points="${front.map((r) => X(r.ms) + "," + Y(100 * r.absrel)).join(" ")}"/>`;
-    const off = { npu_fp16: [12, 20, "start"], mac600: [-10, -12, "end"], moge_s: [10, -12, "start"], moge_b: [-10, 4, "end"], moge_l: [10, 16, "start"], depthpro: [-10, -12, "end"], da2: [0, 22, "middle"],
+    const off = { npu_fp16: [12, 20, "start"], mac600: [-10, -12, "end"], moge_s: [-10, -12, "end"], moge_b: [-10, 4, "end"], moge_l: [10, 16, "start"], depthpro: [-10, -12, "end"], da2: [0, 22, "middle"],
       moge300: [-10, 18, "end"], yolo26n_512: [-10, 4, "end"], yolo26s_512: [10, 4, "start"], yolo26m_512: [10, 4, "start"],
-      yolo26l_512: [0, -14, "middle"], yolo26x_512: [10, 4, "start"], lingbot_single: [0, -14, "middle"] };
+      yolo26l_512: [0, -14, "middle"], yolo26x_512: [10, 4, "start"], lingbot_single: [0, -14, "middle"],
+      da3l_504: [10, 18, "start"], da3metric_l_504: [-10, -8, "end"], da3mono_l_504: [10, 16, "start"] };
     const shortLab = { mac600: "MoGe-2 ViT-S 600" };
     for (const r of sa.rows) {
       const cx = X(r.ms), cy = Y(100 * r.absrel), o = off[r.id] || [10, 4, "start"];
@@ -431,7 +432,7 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
     const tip = $("saTip");
     const show = (g) => {
       const r = sa.rows.find((x) => x.id === g.dataset.id); if (!r) return;
-      tip.innerHTML = `<b>${r.label}</b><span>${r.where}</span><span>${ms(r.ms)} per frame · ${(1000 / r.ms).toFixed(1)} views/s</span><span>Error ${(100 * r.absrel).toFixed(2)} % (floor ${(100 * r.floor).toFixed(1)}, walls ${(100 * r.walls).toFixed(1)})</span><span>Raw metres ×${r.scale.toFixed(3)}</span>`;
+      tip.innerHTML = `<b>${r.label}</b><span>${r.where}</span><span>${ms(r.ms)} per frame · ${(1000 / r.ms).toFixed(1)} views/s</span><span>Error ${(100 * r.absrel).toFixed(2)} % (floor ${(100 * r.floor).toFixed(1)}, walls ${(100 * r.walls).toFixed(1)})</span><span>${r.relative ? "Raw depth up to scale (no metres)" : "Raw metres ×" + r.scale.toFixed(3)}</span>`;
       const box = svg.getBoundingClientRect(), c = g.querySelector(".dot").getBoundingClientRect();
       tip.hidden = false;
       tip.style.left = Math.min(box.width - tip.offsetWidth - 4, Math.max(4, c.left - box.left + 14)) + "px";
@@ -469,13 +470,18 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
     yolo26m_512: ["poor", "Slower than n and worse here"],
     yolo26l_512: ["poor", "Slower than n, no better"],
     yolo26x_512: ["poor", "2.6× slower than n, no better"],
+    da3s_504: ["poor", "2× MoGe-2 300's time and 1.7× its error; the best near range (9 cm at 0.3–1 m) but up to scale"],
+    da3b_504: ["poor", "Slower than Small and worse"],
+    da3l_504: ["mid", "The best DA3 here, still worse than MoGe-2 at 10× its time"],
+    da3mono_l_504: ["poor", "Slow, and bends the lobby floor (19°)"],
+    da3metric_l_504: ["mid", "Its own metres match the LiDAR (×1.00) and it stays within cm of a close wall (button test below); rough shape, 7× MoGe's time"],
     lingbot_single: ["mid", "A streaming 3D model run on one frame: good shape, but 10–20× slower than MoGe; its strength is poses and consistent keyframes (below)"],
   };
   $("saTable").innerHTML = byAcc.map((r) => {
     const [c, v] = verdict[r.id] || ["", ""];
     return `<tr><td>${r.label}${r.pareto ? ' <span class="pill">front</span>' : ""}</td><td><span class="plat ${r.platform}">${r.where}</span></td><td>${ms(r.ms)}</td><td>${(1000 / r.ms).toFixed(1)}</td>
       <td class="${cls(r.absrel, 0.045, 0.07)}">${(100 * r.absrel).toFixed(1)} %</td><td>${(100 * r.floor).toFixed(1)} %</td><td>${(100 * r.walls).toFixed(1)} %</td>
-      <td>${(100 * r.delta1).toFixed(0)} %</td><td>×${r.scale.toFixed(3)}</td><td class="vd ${c}">${v}</td></tr>`;
+      <td>${(100 * r.delta1).toFixed(0)} %</td><td>${r.relative ? "up to scale" : "×" + r.scale.toFixed(3)}</td><td class="vd ${c}">${v}</td></tr>`;
   }).join("") + sa.extra.map((x) => `<tr class="extra"><td>${x.label}</td><td><span class="plat robot">${x.where}</span></td><td>${ms(x.ms)}</td><td>${(1000 / x.ms).toFixed(1)}</td>
       <td colspan="5">–</td><td class="vd poor">${x.note}</td></tr>`).join("");
 

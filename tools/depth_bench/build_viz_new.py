@@ -8,6 +8,7 @@ Writes into <viz dir> (default viz/):
   published copies)
 - yolo_sizes.json: every YOLO26 size and input with speed, accuracy, consistency and memory
 - frame_models.json: time per frame for every model in "Depth per frame", and the extra tiles
+- lingbot.json: LingBot-Map (lingbot_eval.py) next to MoGe-2 300, YOLO26n 512 and DA3 Small, when its results exist
 
 usage: build_viz_new.py <current dir> [viz dir] [extra scores.json ...]
   (the extra scores.json are new_models.py runs whose model folders are linked into out/new, e.g. UniK3D and DA3)
@@ -32,6 +33,10 @@ FRAME_EXTRA = [("moge300", "MoGe-2 ViT-S, 300 tokens (live until 31 Oct)"),
                *[(f"yolo26{z}_512", f"YOLO26{z}-depth 512" + (" (live since 31 Oct)" if z == "n" else "")) for z in "nsmlx"],
                ("unik3d_s_rect", "UniK3D ViT-S"), ("da3s_504", "Depth Anything 3 Small")]
 LIDAR_ROWS = ["moge300", *[f"yolo26{z}_512" for z in "nsmlx"]]
+LINGBOT = NEW / "lingbot_fp16_mps.json"  # lingbot_eval.py --dtype fp16 (same accuracy as fp32, faster)
+if LINGBOT.exists():
+    FRAME_EXTRA.append(("lingbot_s2", "LingBot-Map, streaming"))
+    LIDAR_ROWS.append("lingbot_single")
 
 
 def turbo(x):
@@ -122,7 +127,16 @@ def main():
     # the speed / accuracy chart and table: MoGe 300 and the five sizes at 512 (the live input)
     sa = json.loads((CUR / "speed_accuracy.json").read_text())
     sa["rows"] = [r for r in sa["rows"] if r["id"] not in LIDAR_ROWS]
+    lb = json.loads(LINGBOT.read_text()) if LINGBOT.exists() else None
     for k in LIDAR_ROWS:
+        if k == "lingbot_single":
+            s = lb["lidar_single_view"]
+            sa["rows"].append({"id": k, "label": "LingBot-Map, one view", "short": "LingBot-Map", "platform": "mac",
+                               "where": "Mac GPU (fp16, one frame)", "ms": s["timing"]["scale_step_ms"], "img": k,
+                               "absrel": s["floor+walls"]["absrel_shape"], "delta1": s["floor+walls"]["delta1"],
+                               "scale": s["floor+walls"]["scale_ratio"], "floor": s["floor"]["absrel_shape"],
+                               "walls": s["walls"]["absrel_shape"], "all": all_px[k]})
+            continue
         s = scores[k]["lidar"]
         sa["rows"].append({"id": k, "label": "MoGe-2 ViT-S, 300 tokens" if k == "moge300" else f"YOLO26{k[6]}-depth 512",
                            "short": "MoGe-2 ViT-S 300" if k == "moge300" else f"YOLO26{k[6]}", "platform": "mac",
@@ -150,6 +164,28 @@ def main():
              "unik3d_s_rect": {"ms": 78.0, "where": "Mac GPU, alone"}, "da3s_504": {"ms": 66.0, "where": "Mac GPU, alone"}}
     for k in ["moge300", *[f"yolo26{z}_512" for z in "nsmlx"]]:
         speed[k] = {"ms": tg[k]["ms_median"], "where": "Mac GPU, interleaved"}
+    if lb:
+        speed["lingbot_s2"] = {"ms": float(np.median(lb["lingbot_s2"]["timing"]["stream_ms"])), "where": "Mac GPU fp16, per streamed frame"}
+        # LingBot-Map next to the models it would replace or join
+        cons_old = {}
+        for p in EXTRA_SCORES:
+            c = p.parent / "consistency.json"
+            if c.exists():
+                cons_old.update(json.loads(c.read_text()))
+        cmp = []
+        for k, label in (("moge300", "MoGe-2 ViT-S 300"), ("yolo26n_512", "YOLO26n-depth 512"), ("da3s_504", "Depth Anything 3 Small, one view")):
+            c = cons.get(k) or cons_old.get(k, {})
+            cmp.append({"key": k, "label": label, "lobby": scores[k]["lobby"]["absrel_scaled"],
+                        "disagree": c.get("floor_scaled", {}).get("warp_median_rel"), "scale_spread": c.get("scale_cv"),
+                        "lidar": scores[k]["lidar"]["floor+walls"]["absrel_shape"], "obstacles_cm": scores[k]["distance"]["obstacles_3m"]["median_cm"],
+                        "ms": speed.get(k, {}).get("ms"), "poses": None})
+        l2, ls = lb["lingbot_s2"], lb["lidar_single_view"]
+        cmp.append({"key": "lingbot", "label": "LingBot-Map, streaming", "lobby": l2["lobby"]["absrel_scaled"],
+                    "disagree": l2["consistency"]["floor_scaled_warp_median_rel"], "scale_spread": l2["consistency"]["raw_scale_cv"],
+                    "lidar": ls["floor+walls"]["absrel_shape"], "obstacles_cm": ls["distance"]["obstacles_3m_median_cm"],
+                    "ms": speed["lingbot_s2"]["ms"], "poses": l2["pose_vs_mapanything"], "focal_px": l2["focal_px_med"],
+                    "stream_long": lb.get("stream_long"), "single_ms": ls["timing"]["scale_step_ms"], "peak_rss_gb": lb.get("peak_rss_gb")})
+        (VIZ / "lingbot.json").write_text(json.dumps({"rows": cmp}, indent=1))
     (VIZ / "frame_models.json").write_text(json.dumps({"speed": speed, "extra": [{"key": k, "label": l} for k, l in FRAME_EXTRA]}, indent=1))
     print("wrote", VIZ)
 

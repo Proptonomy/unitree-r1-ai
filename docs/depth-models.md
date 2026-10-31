@@ -473,3 +473,40 @@ What this says:
   readings, locking in dead-reckoning heading errors (median pose error 6.1 m on this walk, now 0.53 m).
 
 ![Floor plans of YOLO26n, MoGe-2, DA2 metric and the hybrid (every 3rd), exact poses; blue: the true walls and furniture](img/floorplan-models-vs-truth.png)
+
+## LingBot-Map: streaming 3D reconstruction (2026-10-31)
+
+[LingBot-Map](https://github.com/Robbyant/lingbot-map) (Robbyant, Apache-2.0; `robbyant/lingbot-map`, 4.6 GB checkpoint, about
+1.2 B parameters) is a different kind of model from the depth networks above: it takes frames one by one, keeps the earlier
+ones in a KV cache, and returns depth **and** the camera pose for every frame, like MapAnything but online. Run with
+`tools/depth_bench/lingbot_eval.py` (own venv; FlashInfer is CUDA-only, so `use_sdpa`; its 3D RoPE table is complex128,
+which MPS can't hold, so the script casts it to complex64) on the lobby walk's 11 keyframes (2 or 8 frames to start, the rest
+streamed), and as a single view on the LiDAR frame (the robot hung still, so no multi-view test there).
+
+| model | lobby shape | keyframes disagree | raw scale spread | camera poses vs MapAnything | LiDAR floor + walls | obstacles < 3 m | Mac GPU per frame |
+| --- | ---: | ---: | ---: | --- | ---: | ---: | ---: |
+| MoGe-2 ViT-S 300 | 3.0 % | 2.4 % | 3.7 % | none (needs odometry) | **3.7 %** | **18 cm** | 38–57 ms |
+| YOLO26n-depth 512 (live default) | 10.2 % | 5.3 % | 16.6 % | none | 8.3 % | 21 cm | **26 ms** |
+| Depth Anything 3 Small, one view | 3.3 % | 1.6 % | 7.1 % | none | 6.4 % | 24 cm | 66 ms |
+| **LingBot-Map, streaming (2 start frames)** | **2.7 %** | **1.3 %** | **2.9 %** | **4.8 cm RMSE over 2.1 m, 0.8° (max 1.5°)** | 5.3 % (one view) | 25 cm (one view) | 0.7–1.0 s (fp16) |
+| LingBot-Map, streaming (8 start frames) | 2.8 % | 1.4 % | 2.2 % | 4.6 cm, 0.6° (max 1.3°) | – | – | 8.0 s for the 8, then 1.1 s (fp32) |
+
+- **Poses**: camera positions after one similarity alignment to MapAnything's (metres through MapAnything's ×1.156), and
+  rotations as each frame's turn relative to the first (the walk turns up to 32°; a near-straight walk leaves an absolute
+  alignment loose about its own line, which first showed up as a constant 17° "error"). Its own focal estimate is 182 px
+  against the true 181, with no FOV given. Depth is up to scale (camera height 0.31–0.34 "units"), so the live floor scaling
+  still applies.
+- **Best map-making numbers of anything tested**: the best lobby shape, keyframes that agree best after floor scaling,
+  the steadiest raw scale, and poses good enough to build a map without odometry. As a single-view depth model on the
+  LiDAR frame it is behind MoGe-2 (5.3 vs 3.7 %, 25 vs 18 cm on obstacles), though it has the most floor points on one
+  plane (82 %).
+- **Speed (M1 Max, MPS)**: fp16 gives the same accuracy as fp32 (to 0.01 %). One frame alone 0.67 s; streamed frames
+  0.7–1.0 s on the lobby walk and 1.1 → 1.3 s over a 24-frame walk, rising as the cache grows (every frame attends to all
+  cached ones; the model keeps a 64-frame sliding window plus the start frames). Peak RAM 8.9 GB. On a laptop already deep in
+  swap (others' work), a 64-frame run thrashed and was stopped; the timings above are from runs with memory to spare.
+- **Not a robot-NPU model**: 35× MoGe-2 ViT-S's parameters and a growing, variable-length cache; the RK3588 runs MoGe
+  in 289 ms. **Where it fits**: on the laptop as the map and pose source at keyframe rate (about one keyframe per second
+  keeps up), replacing the MapAnything pod and the dead-reckoned poses, while YOLO26n or MoGe-2 keeps doing the fast
+  per-frame obstacle depth. Not tried yet: the MLX port (`uqer1244/mlx_lingbot-map`, int8/int4 weights), which may be
+  faster on Apple Silicon, and a long real walk against the LiDAR map once one is recorded.
+- On the interactive page: a LingBot-Map table, its LiDAR row and chart point, and its per-frame depth on the lobby walk.

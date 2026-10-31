@@ -15,6 +15,9 @@ frames in between. Each variant runs on the same frames:
 - before: the 30 Oct live worker (full-size decode, free space carved along every ray from the camera, the Turbo
   polynomial and default PNG compression, the fused map and top-down rewritten for every newest frame, point chunks);
 - now: the current defaults;
+- numpy: the current defaults without the Rust kernel (r1ai.native) and without the writer thread;
+- now: the current defaults: Rust carving, map files and depth thumbnail on the writer thread (writer_ms: that thread's
+  share per frame, on another core);
 - robot: now without the point chunks (--no-chunks: only /map3d shows them).
 --no-cv2 times the NumPy rectify fallback, as on a robot without OpenCV.
 """
@@ -83,11 +86,15 @@ def main() -> int:
             np.save(cache, np.stack(preds).astype(np.float32))
 
     variants = {
-        "before": dict(half=False, thin_near=False, chunks=True, lut=False, out_every=0.0),
-        "now": dict(half=True, thin_near=True, chunks=True, lut=True, out_every=L.OUT_EVERY_S),
-        "robot": dict(half=True, thin_near=True, chunks=False, lut=True, out_every=L.OUT_EVERY_S),
+        "before": dict(half=False, thin_near=False, chunks=True, lut=False, out_every=0.0, native=False, writer=False),
+        "numpy": dict(half=True, thin_near=True, chunks=True, lut=True, out_every=L.OUT_EVERY_S, native=False, writer=False),
+        "now": dict(half=True, thin_near=True, chunks=True, lut=True, out_every=L.OUT_EVERY_S, native=True, writer=True),
+        "robot": dict(half=True, thin_near=True, chunks=False, lut=True, out_every=L.OUT_EVERY_S, native=True, writer=True),
     }
-    result = {"when": time.strftime("%Y-%m-%d %H:%M:%S"), "host": os.uname().nodename, "machine": os.uname().machine,
+    from r1ai import native
+    has_native = native.lib() is not None
+    variants = {n: v for n, v in variants.items() if has_native or not v["native"]}
+    result = {"native": has_native, "when": time.strftime("%Y-%m-%d %H:%M:%S"), "host": os.uname().nodename, "machine": os.uname().machine,
               "python": sys.version.split()[0], "load_avg": [round(x, 1) for x in os.getloadavg()], "frames": len(ks),
               "cv2": not args.no_cv2 and _has_cv2(), "keyframe_s": args.keyframe_s, "network": net_ms, "variants": {}}
     for name, v in variants.items():
@@ -101,14 +108,21 @@ def main() -> int:
 
 
 def run_variant(L, Rectifier, camera_to_map, Session, ses, ks, jpgs, preds, cam, v, keyframe_s):
+    """Median ms per step on the frame loop. With v["writer"], the map files and the depth thumbnail go to the live
+    worker's writer thread: the loop pays for the copy (frozen()), and the writing is timed apart ("writer_ms", other core)."""
     from PIL import Image
+    from r1ai import native
+
+    lib = native._LIB
+    if not v["native"]:
+        native._LIB = None  # the NumPy path
 
     tmp = Path(tempfile.mkdtemp())
     try:
         shutil.copy(ses.path / "session.json", tmp / "session.json")
         s2 = Session(tmp)
         cloud, fused, rect = L.LiveCloud(s2, 0.05), L.FusedMap(s2), Rectifier(cam, L.W, L.H)
-        T = {k: [] for k in ("decode", "rectify", "points", "chunk", "depth_png", "map_update", "map_files")}
+        T = {k: [] for k in ("decode", "rectify", "points", "chunk", "depth_png", "map_update", "map_files", "writer_png", "writer_files")}
         clock, last_out, writes = 0.0, -1e9, 0
 
         def timed(name, fn):
@@ -127,12 +141,19 @@ def run_variant(L, Rectifier, camera_to_map, Session, ses, ks, jpgs, preds, cam,
             # every variant fuses the same depth (the network ran once, on the full-size decode)
             pts, cols, _ = timed("points", lambda: L.frame_points(rgb, valid, pred, rect.pinhole, "yolo", k, 6.0, out=got))
             timed("chunk", lambda: cloud.add(k["i"], pts if v["chunks"] else pts[:0], cols if v["chunks"] else cols[:0]))
-            timed("depth_png", lambda: _save_depth(L, cloud, k["i"], got["depth"], valid, v))
+            if v["writer"]:  # the loop hands over the arrays (no copy: they are new each frame)
+                timed("writer_png", lambda: _save_depth(L, cloud, k["i"], got["depth"], valid, v))
+            else:
+                timed("depth_png", lambda: _save_depth(L, cloud, k["i"], got["depth"], valid, v))
             c2w = camera_to_map(k["x"], k["y"], k["yaw"], rect.pinhole.pitch_deg, rect.pinhole.height_m)
             timed("map_update", lambda: fused.integrate(got["depth"], valid, rgb, rect.pinhole, c2w, thin_near=v["thin_near"]))
             clock += keyframe_s
             if clock - last_out >= v["out_every"]:
-                timed("map_files", lambda: fused.snapshot())
+                if v["writer"]:
+                    fz = timed("map_files", fused.frozen)
+                    timed("writer_files", fz.snapshot)
+                else:
+                    timed("map_files", lambda: fused.snapshot())
                 last_out, writes = clock, writes + 1
         med = {k: round(float(np.median(x[2:] or x)), 2) for k, x in T.items() if x}
         # the map files are written on a share of the frames: their cost per frame is spread over the frames between
@@ -140,9 +161,12 @@ def run_variant(L, Rectifier, camera_to_map, Session, ses, ks, jpgs, preds, cam,
         med["map_files_per_write"] = med.pop("map_files", 0.0)
         med["map_files"] = round(med["map_files_per_write"] * share, 2)
         med["map_files_share"] = round(share, 2)
+        med.setdefault("depth_png", 0.0)
         med["total_ms"] = round(sum(med[k] for k in ("decode", "rectify", "points", "chunk", "depth_png", "map_update", "map_files")), 1)
+        med["writer_ms"] = round(med.pop("writer_png", 0.0) + med.pop("writer_files", 0.0) * share, 1)
         return med
     finally:
+        native._LIB = lib
         shutil.rmtree(tmp, ignore_errors=True)
 
 

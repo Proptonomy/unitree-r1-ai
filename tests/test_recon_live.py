@@ -130,11 +130,11 @@ def test_fused_map_carves_the_same_voxels_with_fewer_rays_near_the_camera(tmp_pa
     grids, n = {}, {}
     for thin in (False, True):
         f = FusedMap(s)
-        calls = []
-        update = f.g.update_keys
-        f.g.update_keys = lambda keys, lv, *a, **k: (calls.append(len(keys)), update(keys, lv, *a, **k))
+        steps = []
+        carve = f.g.carve
+        f.g.carve = lambda o, d, s_from, s_to, *a: (steps.append(int((s_to - s_from).sum())), carve(o, d, s_from, s_to, *a))
         f.integrate(depth, valid, rgb, pin, T, thin_near=thin)
-        grids[thin], n[thin] = f.g.grid.copy(), calls[0]  # the free-space update comes first
+        grids[thin], n[thin] = f.g.grid.copy(), steps[0]  # free-space steps carved
     assert n[True] < 0.85 * n[False]
     free_full, free_thin = grids[False] < 0, grids[True] < 0
     assert (free_full & ~free_thin).sum() < 0.005 * free_full.sum()  # (almost) every voxel still carved

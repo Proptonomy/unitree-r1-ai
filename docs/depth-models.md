@@ -579,6 +579,35 @@ is the other half: MoGe-2 600 tokens takes 289 ms on the NPU (measured); YOLO26n
 that, but it is untimed. With the network on the NPU and the CPU steps of one frame overlapping the next frame's network,
 the CPU part sets the pace: about 5–7 keyframes/s, more than the 2 per second the robot records while walking.
 
+### Rust and a second core (31 Oct, 04:05)
+
+**Rust, for the one loop NumPy does badly.** Free-space carving is ~330 k voxel steps per keyframe; in NumPy that is a
+chain of whole-array temporaries (ray index, step, positions, keys, bounds, flat index) before one scatter. `native/r1map`
+(Rust, a plain C ABI, loaded with `ctypes` by `r1ai/native.py`, so it needs no Python headers and works with the robot's
+Python 3.8) walks each ray once and updates the grid in place, with a per-voxel stamp so a voxel crossed by several rays
+of a frame changes once, exactly as the NumPy path does. The grid comes out bit-identical (`tests/test_native.py`, 130
+random frames). Map update **20 → 4.8 ms**. Build with `scripts/build_native.sh`; without the library everything falls
+back to NumPy (`R1AI_NATIVE=0` forces it). The other steps don't justify Rust: decode and rectify are already native
+(libjpeg-turbo, OpenCV), and the rest are a few vectorised passes over 518×336.
+
+**A second core, for the files.** The map files (fused map, top-down with straight walls) and the depth thumbnail are
+written on a writer thread from copies of the touched part of the grid (`FusedMap.frozen`, 0.9 ms), one write at a time;
+if it is still busy the round is skipped, since the next keyframe brings a newer map. The frame loop's work for a
+keyframe ends once it is in the grid. Splitting the carving itself over cores would not pay: it is memory-bound and
+already 4.8 ms. Overlapping the network (NPU on the robot, GPU on the Mac) with the previous frame's CPU steps is the
+other place more cores help; that matters when keyframes queue up, not for one keyframe's latency.
+
+**Mac, one core per thread** (pipeline_bench.py, load 22–28, ms per keyframe, network not included):
+
+| | before (30 Oct) | NumPy, today | **Rust + writer thread** | same, no point chunks |
+| --- | ---: | ---: | ---: | ---: |
+| frame loop | 87.4 | 53.7 | **19.3** | **15.7** |
+| writer thread (other core) | – | – | 19.1 | 19.2 |
+| map update inside it | 27.6 | 20.2 | 4.8 | 4.8 |
+
+On the robot (2.5–3.5× the Mac's single core on 30 Oct) that is roughly 40–70 ms on the frame loop plus a second core
+for the files: projected, not measured.
+
 Next on the robot, in order: `robot_bench.py` (grab + NPU: YOLO26n 512, MoGe-2 300 and 600) and `pipeline_bench.py
 --depth rknn:yolo26n_512_fp16.rknn` with a copy of `src/r1ai`, both under `/root/r1exp`; check YOLO's NPU output
 against ONNX before trusting its time (its tail is a full-size resize and an exp, the step that broke MoGe's first build).

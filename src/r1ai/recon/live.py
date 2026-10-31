@@ -304,13 +304,8 @@ class FusedMap:
             every4 = (iv % 4 == 0) & (iu % 4 == 0)
             s0[~every2] = int(2 * near4 / g.vox)
             s0[every2 & ~every4] = int(near4 / g.vox)
-        cnt = np.maximum(n - s0, 0)
-        ray = np.repeat(np.arange(len(n)), cnt)
-        step = np.arange(len(ray)) - np.repeat(np.cumsum(cnt) - cnt, cnt) + s0[ray]
         dirv = ((hm - o) / dist[:, None]).astype(np.float32)  # map-space step per voxel of ray length, in voxels
-        free = np.floor((o / g.vox).astype(np.float32) + dirv[ray] * step[:, None].astype(np.float32)).astype(np.int64)
-        g.update_keys(free, -0.40)
-        g.update_keys(hits, 0.85)
+        g.carve((o / g.vox).astype(np.float32), dirv, s0, np.maximum(n, s0), hits, -0.40, 0.85)
         # the free steps lie between the camera and the hits, so those bound them (no pass over the long free list)
         both = np.concatenate([hits[:, :2], np.floor(o[None, :2] / g.vox).astype(np.int64)]) - g.lo[:2]
         lo2, hi2 = np.clip(both.min(0), 0, None), np.minimum(both.max(0) + 1, g.shape[:2])
@@ -321,6 +316,25 @@ class FusedMap:
         self.col[tuple(k[inb].T)] = cols[inb]
         self.frames += 1
         return int(len(Pc))
+
+    def frozen(self) -> "FusedMap":
+        """A copy of the part of the map any view touched, for writing the files on another thread while this map takes
+        the next frames (a few ms of copying instead of the whole snapshot + top-down on the frame loop)."""
+        import copy
+
+        f = FusedMap.__new__(FusedMap)
+        f.dir, f.frames = self.dir, self.frames
+        if self.box is None:
+            f.g, f.col, f.box = self.g, self.col, None
+            return f
+        x0, x1, y0, y1 = self.box
+        g = copy.copy(self.g)
+        g.grid = self.g.grid[x0:x1, y0:y1].copy()
+        g.lo = self.g.lo + np.array([x0, y0, 0])
+        g.shape = g.grid.shape
+        g._stamp = None
+        f.g, f.col, f.box = g, self.col[x0:x1, y0:y1].copy(), [0, x1 - x0, 0, y1 - y0]
+        return f
 
     def snapshot(self, threshold: float = 0.5, max_points: int = 400_000, topdown: bool = True) -> int:
         """Write the occupied voxels (log-odds above threshold) to live/fused.bin, and the top-down unless another
@@ -472,7 +486,7 @@ class LiveCloud:
 
 def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: float = 0.05, max_range: float = 6.0,
         device: Optional[str] = None, fresh: bool = False, idle_exit_s: float = 0.0, plan_every: int = PLAN_EVERY,
-        chunks: bool = True, half_decode: bool = True, out_every_s: float = OUT_EVERY_S) -> Dict[str, Any]:
+        chunks: bool = True, half_decode: bool = True, out_every_s: float = OUT_EVERY_S, writer: bool = True) -> Dict[str, Any]:
     session = Session(session_dir)
     cloud = LiveCloud(session, voxel, fresh)
     base = {"model": MODELS[kind], "licence": LICENCES[kind], "kind": kind, "pid": os.getpid(), "running": True,
@@ -498,6 +512,27 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
     last_snap = 0.0
     last_idle_status = 0.0
     poses_seen, frames_done_once, stale = None, False, False
+    # writer: the map files (fused map, top-down with walls) and the depth thumbnail are written on a second thread from
+    # copies, so a keyframe's time on the frame loop ends when it is in the grid. One write at a time: if the last one
+    # is still busy, this round is skipped (the next keyframe brings a newer map anyway)
+    from concurrent.futures import ThreadPoolExecutor
+
+    pool = ThreadPoolExecutor(1, thread_name_prefix="r1map-writer") if writer else None
+    pending: list = []
+
+    def write(fn, *a, **k):
+        """fn(*a, **k) now, or on the writer thread; returns its result when run now."""
+        if pool is None:
+            return fn(*a, **k)
+        pending[:] = [f for f in pending if not f.done()]
+        if len(pending) < 2:
+            pending.append(pool.submit(fn, *a, **k))
+        return None
+
+    def drain() -> None:
+        for f in list(pending):
+            f.result()
+        pending.clear()
     while True:
         try:  # a new keyframe appends to poses.jsonl: look at it only when it changed, 10 times a second
             st = (session.path / "poses.jsonl").stat()
@@ -532,7 +567,7 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
             # out_every_s (the viewer polls them every 1.5 s, and together they cost more than fusing a frame), and once
             # more when the keyframes stop (flushed below)
             if "depth" in got and (j == len(todo) - 1 or time.time() - last_snap >= out_every_s):
-                cloud.save_depth(k["i"], got["depth"], valid)
+                write(cloud.save_depth, k["i"], got["depth"], valid)
             out_now = time.time() - last_snap >= out_every_s
             n = cloud.add(k["i"], pts if chunks else pts[:0], cols if chunks else cols[:0])
             t4 = time.time()
@@ -549,9 +584,9 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
             t6 = time.time()
             infos_fused = None
             if out_now and fused.frames:
-                infos_fused, last_snap = fused.snapshot(topdown=plan is None), time.time()
+                infos_fused, last_snap = write((fused.frozen() if pool else fused).snapshot, topdown=plan is None), time.time()
             if out_now and plan is not None and plan.frames:
-                plan.topdown()
+                write((plan.frozen() if pool else plan).topdown)
             t7 = time.time()
             times.append({"rectify_ms": (t2 - t1) * 1e3, "depth_ms": (t3 - t2) * 1e3, "points_ms": (t4 - t3) * 1e3,
                           "fuse_ms": (t5 - t4 + t7 - t6) * 1e3, "plan_ms": (t6 - t5) * 1e3, "total_ms": (t7 - t1) * 1e3})
@@ -566,6 +601,7 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
             break
         frames_done_once = True
         if stale and time.time() - last_snap >= out_every_s:  # frames the last output didn't include, and no newer keyframe came
+            drain()
             infos_fused, last_snap = fused.snapshot(topdown=plan is None) if fused.frames else None, time.time()
             if plan is not None and plan.frames:
                 plan.topdown()
@@ -575,6 +611,9 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
                          ms_per_frame={key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]} if times else None)
             last_idle_status = time.time()
         time.sleep(0.1)
+    drain()
+    if pool is not None:
+        pool.shutdown()
     if stale and fused.frames:
         fused.snapshot(topdown=plan is None)
         if plan is not None and plan.frames:
@@ -600,13 +639,14 @@ def main(argv=None) -> int:
     ap.add_argument("--no-chunks", action="store_true", help="no per-keyframe point chunks (only /map3d shows them; the viewer uses fused.bin)")
     ap.add_argument("--full-decode", action="store_true", help="decode 1280 x 720 keyframes at full size instead of 640 x 360")
     ap.add_argument("--out-every", type=float, default=OUT_EVERY_S, help="seconds between rewrites of the fused map and top-down")
+    ap.add_argument("--no-writer", action="store_true", help="write the map files and depth thumbnail on the frame loop, not a second thread")
     args = ap.parse_args(argv)
     try:
         os.nice(args.nice)
     except OSError:
         pass
     out = run(args.session.expanduser(), args.follow, args.model, args.voxel, args.max_range, args.device, args.fresh, args.idle_exit,
-              args.plan_every, not args.no_chunks, not args.full_decode, args.out_every)
+              args.plan_every, not args.no_chunks, not args.full_decode, args.out_every, not args.no_writer)
     print(json.dumps(out, indent=1))
     return 0
 

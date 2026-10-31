@@ -1,0 +1,14 @@
+[package]
+name = "r1map"
+version = "0.1.0"
+edition = "2021"
+description = "Native kernels for the R1 live map (r1ai.recon.live): free-space carving into the log-odds voxel grid"
+
+[lib]
+crate-type = ["cdylib"]
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"

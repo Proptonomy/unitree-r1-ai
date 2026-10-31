@@ -607,6 +607,30 @@ class DenseVoxelGrid:
         self.shape = tuple(int(round(v / vox_m)) for v in size_m)
         self.grid = np.zeros(self.shape, np.float32)
 
+    def carve(self, origin_vox: np.ndarray, dirs: np.ndarray, s_from: np.ndarray, s_to: np.ndarray, hits: np.ndarray,
+              lv_free: float = -0.40, lv_occ: float = 0.85, l_min: float = -2.0, l_max: float = 3.5) -> None:
+        """One frame's rays: lower every voxel at steps [s_from, s_to) of each ray (voxel of step s: floor(origin_vox +
+        dirs * s), float32, in voxels), then raise the hit voxels. A voxel changes at most once per pass, however many
+        rays cross it. Uses the native kernel (r1ai.native, Rust) when it is built, else NumPy; both give the same grid."""
+        from . import native
+
+        if native.lib() is not None:
+            if getattr(self, "_stamp", None) is None:
+                self._stamp, self._frame = np.zeros(self.shape, np.uint8), 0
+            k = self._frame % 127
+            if k == 0:
+                self._stamp.fill(0)  # marks 1..254 are reused every 127 frames
+            self._frame += 1
+            native.carve(self.grid, self._stamp, self.lo, origin_vox, dirs, s_from, s_to, hits, lv_free, lv_occ, l_min,
+                         l_max, 2 * k + 1, 2 * k + 2)
+            return
+        cnt = np.maximum(s_to - s_from, 0)
+        ray = np.repeat(np.arange(len(cnt)), cnt)
+        step = np.arange(len(ray)) - np.repeat(np.cumsum(cnt) - cnt, cnt) + s_from[ray]
+        free = np.floor(origin_vox.astype(np.float32) + dirs[ray] * step[:, None].astype(np.float32)).astype(np.int64)
+        self.update_keys(free, lv_free, l_min, l_max)
+        self.update_keys(hits, lv_occ, l_min, l_max)
+
     def update_keys(self, keys: np.ndarray, lv: float, l_min: float = -2.0, l_max: float = 3.5) -> None:
         if len(keys) == 0:
             return

@@ -11,3 +11,8 @@ autowalk-runs/
 # the viewer's build tools and build (web/): run it with npm run dev, or npm run build for the bridge to serve
 web/node_modules/
 web/dist/
+
+# native kernels (scripts/build_native.sh): build output
+native/r1map/target/
+native/r1map/target-linux/
+src/r1ai/_native/

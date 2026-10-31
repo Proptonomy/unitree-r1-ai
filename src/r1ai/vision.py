@@ -70,12 +70,48 @@ class ChatTurn(BaseModel):
     kind: str = Field(description="'command' if the person wants the robot to go somewhere, find, follow, explore, stop or do something; 'question' if they only ask something.")
     answer: str = Field(description="For a question: the answer, one to three short sentences. Empty for a command.")
     action: str = Field(description="For a command, one of: walk (go to something), find (only turn until it is straight ahead), "
-                        "explore (walk around the rooms), gesture (one of the robot's gestures), stop. Empty for a question.")
+                        "explore (walk around the rooms), gesture (one of the robot's gestures), stop, task (several steps in a "
+                        "row, or anything that needs the arm: pressing a button or switch, checking a result). Empty for a question.")
     goal: str = Field(description="For walk, find or explore: what to walk to or look for, as a short noun phrase (e.g. 'the glass door'); "
                       "empty to just explore. Empty otherwise.")
     until: str = Field(description="A condition that should end the run, as a short yes/no statement about the camera image "
                        "(e.g. 'a person is in view'), if the person gave one; empty otherwise.")
     gesture: str = Field(description="For a gesture: its name, exactly as in the robot's gesture list. Empty otherwise.")
+
+
+class TaskStepModel(BaseModel):
+    skill: str = Field(description="One of: find, walk_to, reach, press, check, gesture, photo, wait.")
+    target: str = Field(description="For find, walk_to, reach, press, photo: what, as a short noun phrase a camera can "
+                        "recognise (e.g. 'the elevator call button'). Empty otherwise.")
+    question: str = Field(description="For check: a yes/no statement about the camera image that is true on success "
+                          "(e.g. 'the light ring around the elevator call button is lit'). Empty otherwise.")
+    name: str = Field(description="For gesture: its name, exactly as in the robot's gesture list. Empty otherwise.")
+    seconds: float = Field(description="For wait: seconds (0-20). 0 otherwise.")
+
+
+class TaskPlanModel(BaseModel):
+    steps: List[TaskStepModel] = Field(description="The steps in order, at most 10.")
+    note: str = Field(description="If the robot can't do this (its skills don't cover it), one short sentence why; else empty.")
+
+
+TASK_PROMPT = """Plan a task for a small humanoid robot (Unitree R1, 1.2 m tall, one head camera, two arms without hands
+or fingers: it can push a button with its fist but can't grip). Its skills:
+- find <target>: turn on the spot until the target is straight ahead
+- walk_to <target>: walk until close to the target (searching for it on the way)
+- reach <target>: small steps until a button or switch is within arm's reach (always right before press)
+- press <target>: push a button or switch with the right fist (target height 0.8-1.15 m)
+- check <question>: a yes/no statement about the camera image; use it as the success test at the end
+- gesture <name>: one of: {gestures}
+- photo <target>: take a photo
+- wait <seconds>
+Use walk_to before reach when the target is somewhere else. Name targets the way a camera would recognise them
+("the elevator call button", not "the fetch button"). If the person says what success looks like, end with check.
+If the robot can't do part of it (grip, open doors, climb stairs, talk), leave that part out and say so in note.
+
+What the robot knows:
+{context}
+
+The person writes: {text}"""
 
 
 class ObjectDescription(BaseModel):
@@ -329,9 +365,20 @@ class SceneAnalyzer:
             meta["fallback"] = "retried on %s after %s" % (MODELS["auto"], type(e).__name__)
         return dict(meta, analysis=parsed.model_dump(), mode="pilot")
 
+    def plan_task(self, text: str, context: str, gestures: Optional[List[str]] = None) -> Dict[str, Any]:
+        """A sentence as a plan of skills (tasks.SKILLS), with the fast model and the current frame. Not validated here:
+        the caller runs tasks.validate on it."""
+        model = MODELS["auto"]
+        prompt = TASK_PROMPT.format(context=context, text=text, gestures=", ".join(gestures or []) or "none")
+        parsed, meta = self._generate(model, 512, prompt, TaskPlanModel, minimal_thinking="lite" in model, system=CHAT_SYSTEM,
+                                      max_output_tokens=800)
+        steps = [{k: v for k, v in st.model_dump().items() if v not in ("", 0, 0.0) or k == "skill"} for st in parsed.steps]
+        return dict(meta, steps=steps, note=parsed.note.strip())
+
     def chat(self, text: str, context: str, gestures: Optional[List[str]] = None) -> Dict[str, Any]:
         """A chat message: command or question, and the answer to a question, with the fast model and the current frame.
-        A command comes back with what to do: action (walk, find, explore, gesture, stop), goal, until, gesture."""
+        A command comes back with what to do: action (walk, find, explore, gesture, stop, task), goal, until, gesture.
+        For "task" the caller plans the steps (plan_task)."""
         model = MODELS["auto"]
         gestures = list(gestures or [])
         prompt = CHAT_PROMPT.format(context=context, text=text, gestures=", ".join(gestures) or "none")
@@ -341,7 +388,7 @@ class SceneAnalyzer:
         kind = out["kind"] if out["kind"] in ("command", "question") else guess_chat_kind(text)
         if kind == "question":
             return dict(meta, kind=kind, answer=out["answer"].strip())
-        action = out["action"] if out["action"] in ("walk", "find", "explore", "gesture", "stop") else "walk"
+        action = out["action"] if out["action"] in ("walk", "find", "explore", "gesture", "stop", "task") else "walk"
         if action == "gesture" and out["gesture"] not in gestures:
             action = "walk"
         return dict(meta, kind=kind, answer="", action=action, goal=out["goal"].strip() if action != "gesture" else "",

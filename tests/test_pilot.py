@@ -392,3 +392,17 @@ def test_chat_turns_a_press_sentence_into_a_task_and_tasks_run_and_stop(sim):
     st = c.get("/api/task").json()
     assert not st["running"] and st["result"] == "stopped" and st["ok"] is False
     assert not sim.state()["moving"]
+
+
+def test_a_goal_on_a_wall_that_blocks_the_way_counts_as_reached():
+    from r1ai.obstacle import PolarScan
+    az = [float(a) for a in range(-50, 55, 5)]
+    wall = PolarScan(az, [0.9] * len(az), [0.5] * len(az), 0.9, 0.9, 0.9)
+    look = {"action": "turn_right", "goal_visible": True, "goal_bearing": "right", "goal_bearing_deg": -24.0, "turn_deg": 24.0,
+            "path_ahead_clear_m": 0.9, "obstacle_scan": wall}
+    move, why, done = decide(dict(look), 3.0, 1.0)
+    assert done and move is None and "reached" in why
+    far = dict(look, goal_distance_m=3.0)  # a known distance: the usual rules decide, not this one
+    assert "reached" not in decide(far, 3.0, 1.0)[1]
+    out_of_view = dict(look, goal_visible=False)
+    assert not decide(out_of_view, 3.0, 1.0)[2]

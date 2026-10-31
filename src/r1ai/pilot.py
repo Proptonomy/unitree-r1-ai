@@ -72,6 +72,12 @@ FAR_CLEAR_M, FAR_STEP_M = 4.0, 1.5
 REAL_MAX_STEP_M = 0.8
 CHUNK_M = 0.5  # one walk command; the bridge caps a command at max_vx * max_duration (0.6 m by default)
 STOP_SHORT_M = 0.7
+# a goal on a wall (an elevator, a door, a panel) is itself what blocks the way: in view, within GOAL_AHEAD_DEG, with
+# the camera's obstacle scan blocked at GOAL_BLOCK_M or less in its direction, it counts as reached instead of being
+# steered around (which looped: 25 steps of "obstacle ahead, steering left" in front of the sim's elevator). Only when
+# the look gives no distance to the goal (Jev's don't); with one, the rules below stop STOP_SHORT_M short of it
+GOAL_BLOCK_M = 1.6  # raw scan range (the avoidance messages quote the inflated one, ~0.3 m less)
+GOAL_AHEAD_DEG = 45.0
 TURN_MIN, TURN_MAX = 10.0, 60.0
 SCAN_DEG = 60.0  # the camera sees ~146 deg, so 60 deg steps still overlap; 45 wasted looks
 WAIT_S = 1.0
@@ -94,6 +100,11 @@ def decide(a: Dict[str, Any], forward_left: float, scan_sign: float, max_step: f
 
     scan_raw = a.get("obstacle_scan")
     scan = PolarScan.from_dict(scan_raw) if isinstance(scan_raw, dict) else (scan_raw if isinstance(scan_raw, PolarScan) else None)
+    g_seen = a.get("goal_bearing_deg")
+    if (scan is not None and a.get("goal_visible") and isinstance(g_seen, (int, float)) and abs(g_seen) <= GOAL_AHEAD_DEG
+            and scan.raw_at(float(g_seen)) <= GOAL_BLOCK_M
+            and not isinstance(a.get("goal_distance_m"), (int, float))):  # a known distance: the rules below stop short of it
+        return None, "goal reached: it is what's ahead (%.1f m at %+.0f deg)" % (scan.raw_at(float(g_seen)), g_seen), True
     if scan is not None and (near is None or near >= PERSON_STOP_M) and not a.get("low_obstacle") and action in ("forward", "turn_left", "turn_right"):
         if isinstance(a.get("goal_bearing_deg"), (int, float)):
             g_deg: Optional[float] = float(a["goal_bearing_deg"])

@@ -130,3 +130,23 @@ def test_locator_refuses_a_close_look_without_an_earlier_scale():
     model, depth_fn = _wall_scene([0.6])
     p, info = Locator(model, depth_fn).point(np.zeros((720, 1280, 3), np.uint8), _box_for(model, np.array([0.6, 0.1, 1.0])))
     assert p is None and "farther" in info["why"]
+
+
+def test_standoff_faces_the_wall_with_the_button_at_the_arm():
+    import math
+    from r1ai.locate import standoff
+    # a button 1 m ahead and 0.5 m left on a wall facing the robot (normal -x): stand 0.27 m from it, 0.12 m to its left
+    x, y, h = standoff(np.array([1.0, 0.5, 1.0]), [-1.0, 0.0], (0.27, -0.12))
+    assert (round(x, 3), round(y, 3), round(h, 3)) == (0.73, 0.62, 0.0)
+    # the wall seen at an angle: its normal decides the heading, not the direction to the button
+    x, y, h = standoff(np.array([1.0, 0.0, 1.0]), [0.0, 1.0], (0.27, -0.12))
+    # facing -y the robot's left is +x, so it stands 0.12 m toward +x of the button
+    assert math.isclose(h, -math.pi / 2) and math.isclose(x, 1.0 + 0.12, abs_tol=1e-9) and math.isclose(y, 0.27, abs_tol=1e-9)
+
+
+def test_triangulate_finds_the_point_two_rays_meet():
+    from r1ai.locate import triangulate
+    target = np.array([1.0, 0.5, 1.0])
+    a, b = np.array([0.0, 0.0, 1.05]), np.array([0.6, -0.4, 1.05])
+    assert np.allclose(triangulate([(a, target - a), (b, target - b)]), target)
+    assert triangulate([(a, target - a), (a + [0.01, 0, 0], target - a)]) is None  # parallel: depth unknown

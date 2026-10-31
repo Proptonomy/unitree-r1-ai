@@ -14,7 +14,7 @@ frame: MoGe-2 (3.7 % spread across keyframes), not YOLO26n (17 %); docs/depth-mo
 from __future__ import annotations
 
 import math
-from typing import Any, Callable, Dict, Optional, Tuple
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -40,7 +40,8 @@ class Locator:
 
     MIN_FLOOR_INLIERS = 0.6  # below this share the "floor" pixels are mostly something else (a wall in front)
 
-    def __init__(self, model: CameraModel, depth_fn: DepthFn, kind: str = "moge") -> None:
+    def __init__(self, model: CameraModel, depth_fn: DepthFn, kind: str = "moge", cam_forward_m: float = 0.0) -> None:
+        """cam_forward_m: how far the camera sits ahead of the body centre (the real R1: 6.2 cm; the sim: 0)."""
         from .recon.live import H, W
 
         self.model = model
@@ -48,6 +49,7 @@ class Locator:
         self.kind = kind
         self.rect = Rectifier(model, W, H)
         self.scale: Optional[float] = None  # depth = prediction * scale, from the last look with the floor in view
+        self.cam_forward_m = cam_forward_m
 
     def point(self, rgb: np.ndarray, box: Dict[str, float], window: int = 3) -> Tuple[Optional[np.ndarray], Dict[str, Any]]:
         """box: {x, y, w, h} as fractions of the frame (the vision model's box). Returns (body-frame point or None, info).
@@ -83,6 +85,122 @@ class Locator:
         z = float(np.median(patch))  # z-depth along the optical axis, as the rectified view keeps the camera's axes
         p_cam = d / d[2] * z
         T = camera_to_map(0.0, 0.0, 0.0, m.pitch_deg, m.height_m)
-        p = T[:3, :3] @ p_cam + T[:3, 3]
+        p = T[:3, :3] @ p_cam + T[:3, 3] + np.array([self.cam_forward_m, 0.0, 0.0])
         info.update(distance_m=round(float(np.linalg.norm(p_cam)), 3), bearing_deg=round(math.degrees(math.atan2(p[1], p[0])), 1))
+        n = None
+        for r in (24, 14):  # a smaller patch when the larger one catches a door edge or the floor
+            n = self._wall_normal(depth, pin, iu, iv, T, r)
+            if n is not None:
+                break
+        if n is not None:
+            info["normal_body"] = [round(float(n[0]), 3), round(float(n[1]), 3)]
         return p, info
+
+    def _wall_normal(self, depth: np.ndarray, pin, iu: int, iv: int, T: np.ndarray, r: int = 24) -> Optional[np.ndarray]:
+        """The horizontal direction the surface around (iu, iv) faces, toward the camera (a plane through the patch's
+        points), as a unit (x, y) in the body frame; None when the patch isn't a flat, upright surface."""
+        v0, v1, u0, u1 = max(0, iv - r), min(pin.height, iv + r + 1), max(0, iu - r), min(pin.width, iu + r + 1)
+        d = depth[v0:v1:2, u0:u1:2]
+        ok = np.isfinite(d) & (d > 0.1)
+        if ok.sum() < 30:
+            return None
+        P = pin.rays()[v0:v1:2, u0:u1:2][ok] * d[ok][:, None] @ T[:3, :3].T  # body axes (translation doesn't matter)
+        c = P.mean(0)
+        w, vecs = np.linalg.eigh(np.cov((P - c).T))
+        n = vecs[:, 0]
+        if w[0] > 0.3 * w[1] or abs(n[2]) > 0.5:  # not flat, or a floor/ceiling rather than a wall
+            return None
+        n = n[:2] / np.linalg.norm(n[:2])
+        return n if n @ (-c[:2]) > 0 else -n  # toward the camera
+
+
+def standoff(point_body: np.ndarray, normal_body: Optional[List[float]], aim: Tuple[float, float]) -> Tuple[float, float, float]:
+    """Where to stand to press a point: (x, y, heading in radians) in the current body frame, facing the surface (against
+    its normal) with the point at `aim` = (ahead, left) of the robot (press.reach_centre). Without a normal, face the
+    point from where the robot is."""
+    p = np.asarray(point_body[:2], dtype=float)
+    if normal_body is not None:
+        f = -np.asarray(normal_body, dtype=float)
+    else:
+        f = p / (np.linalg.norm(p) or 1.0)
+    f = f / np.linalg.norm(f)
+    left = np.array([-f[1], f[0]])
+    s = p - aim[0] * f - aim[1] * left
+    return float(s[0]), float(s[1]), math.atan2(f[1], f[0])
+
+
+def ray_on_plane(model: CameraModel, rgb_shape: Tuple[int, int], box: Dict[str, float], plane_point: np.ndarray,
+                 plane_normal: np.ndarray, cam_forward_m: float = 0.0) -> Optional[np.ndarray]:
+    """Where the camera ray through the box's centre meets a known plane (both in the body frame): a target's 3D point
+    without depth. Up close, monocular depth of a wall that fills the view is far off (43 cm at 0.45 m in the sim,
+    docs), while the ray's direction stays good; the wall itself was measured from farther away."""
+    h, w = rgb_shape
+    m = model.scaled(w, h) if (w, h) != (model.width, model.height) else model
+    d = pixel_ray(m, (box["x"] + box["w"] / 2) * w, (box["y"] + box["h"] / 2) * h)
+    T = camera_to_map(0.0, 0.0, 0.0, m.pitch_deg, m.height_m)
+    o = T[:3, 3] + np.array([cam_forward_m, 0.0, 0.0])
+    db = T[:3, :3] @ d
+    n = np.asarray(plane_normal, dtype=float)
+    den = float(db @ n)
+    if abs(den) < 1e-6:
+        return None
+    t = float((np.asarray(plane_point, dtype=float) - o) @ n) / den
+    return o + t * db if t > 0 else None
+
+
+def body_ray(model: CameraModel, rgb_shape: Tuple[int, int], box: Dict[str, float], cam_forward_m: float = 0.0) -> Tuple[np.ndarray, np.ndarray]:
+    """The camera ray through the box's centre in the body frame: (origin, unit direction)."""
+    h, w = rgb_shape
+    m = model.scaled(w, h) if (w, h) != (model.width, model.height) else model
+    d = pixel_ray(m, (box["x"] + box["w"] / 2) * w, (box["y"] + box["h"] / 2) * h)
+    T = camera_to_map(0.0, 0.0, 0.0, m.pitch_deg, m.height_m)
+    return T[:3, 3] + np.array([cam_forward_m, 0.0, 0.0]), T[:3, :3] @ d
+
+
+def triangulate(rays: List[Tuple[np.ndarray, np.ndarray]], min_spread_deg: float = 8.0) -> Optional[np.ndarray]:
+    """The point closest to all rays (least squares), or None when they are too parallel to fix depth: one target seen
+    from two places. Needs no depth model, only the rays' directions and where the camera was (the robot's own pose),
+    so up close it beats monocular depth by far."""
+    if len(rays) < 2:
+        return None
+    ds = [d / np.linalg.norm(d) for _, d in rays]
+    spread = max(math.degrees(math.acos(min(1.0, abs(float(a @ b))))) for i, a in enumerate(ds) for b in ds[i + 1:])
+    if spread < min_spread_deg:
+        return None
+    A, b = np.zeros((3, 3)), np.zeros(3)
+    for (o, _), d in zip(rays, ds):
+        P = np.eye(3) - np.outer(d, d)
+        A += P
+        b += P @ o
+    return np.linalg.solve(A, b)
+
+
+def wall_from_scan(scan, bearing_deg: float, half_width_deg: float = 25.0, max_r: float = 2.5) -> Optional[Tuple[np.ndarray, np.ndarray]]:
+    """The wall in a direction from the obstacle scan's floor edge (obstacle.PolarScan: where the floor ends, from the
+    camera's known height and tilt, no depth model): a line through the edge points within half_width_deg of the
+    bearing. Returns (the point where the bearing meets it, on the floor; its normal toward the robot), both in the body
+    frame (z = 0), or None when the edge isn't one straight wall. In the sim: 2-6 cm and 5-7 deg at 1.0-1.5 m; useless
+    under ~0.8 m, where the wall's foot drops out of the view (docs)."""
+    az = np.asarray(scan.azimuths_deg, dtype=float)
+    rr = np.asarray(scan.ranges_m, dtype=float)
+    sel = (np.abs(az - bearing_deg) <= half_width_deg) & (rr < max_r)
+    if sel.sum() < 4:
+        return None
+    a = np.radians(az[sel])
+    pts = np.c_[rr[sel] * np.cos(a), rr[sel] * np.sin(a)]
+    c = pts.mean(0)
+    w, v = np.linalg.eigh(np.cov((pts - c).T))
+    along = v[:, 1]
+    n = np.array([-along[1], along[0]])
+    n = n if n @ (-c) > 0 else -n
+    if np.max(np.abs((pts - c) @ n)) > 0.08:  # not one straight wall (a corner, furniture in front)
+        return None
+    b = math.radians(bearing_deg)
+    u = np.array([math.cos(b), math.sin(b)])
+    den = float(u @ n)
+    if abs(den) < 0.2:
+        return None
+    t = float(c @ n) / den
+    if t <= 0:
+        return None
+    return np.r_[t * u, 0.0], np.r_[n, 0.0]

@@ -210,6 +210,29 @@ The rules:
 
 Every move goes through the same caps and checks as manual driving, and STOP (Space, the viewer's Stop, the MCP `stop` tool) ends the run. It won't start while a sequence runs, and the other way round. Same setup as the AI view.
 
+## Tasks (several steps in one sentence)
+
+Type a chain in the viewer's chat, e.g. **"Find the elevator and press the call button (light in circle means
+success)"**. The bridge plans it as skills and runs them one after the other; the chat shows the plan and each step:
+
+```
+walk to the elevator → reach the elevator call button → press the elevator call button
+  → check: the light ring around the elevator call button is lit
+```
+
+- **find / walk_to**: the AI pilot above (turn only / walk), with all its rules;
+- **reach**: measures where the button is in 3D (Jev's box + monocular depth, scaled on the floor while it is still in
+  view, `src/r1ai/locate.py`) and takes small steps until it is inside the right arm's reach;
+- **press**: a custom arm motion aimed at that point (`src/r1ai/press.py`, installed on the robot through the rooted
+  taught-motion path; Rooted must be on);
+- **check**: a yes/no question to Jev about the camera image; if it fails right after a press, reach + press run once more;
+- **gesture**, **photo**, **wait**.
+
+Common phrasings are planned by rules (`src/r1ai/tasks.py`, no model call); anything else goes to the fast Gemini model,
+and every plan is validated before a step runs. `POST /api/task` with `{"text": ...}` or `{"steps": [...]}`,
+`GET /api/task` for progress, STOP ends it. Pressing is built and tested in the simulator (an elevator with a call
+button whose ring lights when the hand reaches it); on the real AIR, reach and button force are not tested yet.
+
 ## Routines: dances and kung fu
 
 The R1's firmware has its own routines (Dance 1-3, Twist, Kung fu, Jeet Kune Do in the Wi-Fi library's list).

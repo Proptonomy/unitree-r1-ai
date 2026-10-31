@@ -126,3 +126,5 @@
   .round { width: 40px; height: 40px; }
   .msg { max-width: 92%; }
 }
+/* an answer can carry a task's plan and its result on separate lines */
+.msg.answer .summary { white-space: pre-line; }

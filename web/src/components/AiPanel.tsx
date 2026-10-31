@@ -7,7 +7,7 @@
 import { ArrowUp, ChevronDown, Eye, Square } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import { bridgeStore, serverNow } from "../lib/bridge";
-import { errorStore, post } from "../lib/api";
+import { errorStore, getJson, post } from "../lib/api";
 import { aiStore, analyze, pilotLine, pilotStore, startPilot, stopPilot } from "../lib/pilot";
 import { createStore, useStore } from "../lib/store";
 import { uiStore } from "../lib/ui";
@@ -65,7 +65,7 @@ aiStore.subscribe(() => {
 
 // What a command does is read from its words by the bridge (/api/chat): walk to, find (turn only), explore, a gesture
 // or stop, with an optional "until <condition>". The placeholder cycles through examples so people see what works.
-const ACTION_TAG: Record<string, string> = { walk: "Walk to", find: "Find", explore: "Explore" };
+const ACTION_TAG: Record<string, string> = { walk: "Walk to", find: "Find", explore: "Explore", task: "Task" };
 const SUGGESTIONS = [
   "Explore", "Walk to a human", "Find a door", "Wave", "Explore until you see a person", "How many people have you seen?",
   "Walk to the nearest chair", "High five", "Find the fridge", "Shake hands", "Walk to the window", "Find a person",
@@ -211,11 +211,11 @@ function LookMsg({ m, latest }: { m: Extract<Msg, { kind: "look" }>; latest: boo
 
 /** The answer to a question in the chat; a run that is going keeps going. */
 function AnswerMsg({ m }: { m: Extract<Msg, { kind: "answer" }> }) {
-  if (m.pending) return <div className="msg ai"><div className="line thinking"><span className="dot p-looking" aria-hidden /><span>Thinking…</span></div></div>;
-  return (
+  if (m.pending && !m.text) return <div className="msg ai"><div className="line thinking"><span className="dot p-looking" aria-hidden /><span>Thinking…</span></div></div>;
+  return (  // a task shows its plan while it runs (pending), with the current step underneath
     <div className="msg ai answer">
       <p className="summary">{m.text}</p>
-      {m.meta ? <div className="meta">{m.meta}</div> : null}
+      {m.meta ? <div className={"meta" + (m.pending ? " line thinking" : "")}>{m.pending ? <span className="dot p-looking" aria-hidden /> : null}{m.meta}</div> : null}
     </div>
   );
 }
@@ -341,6 +341,25 @@ function Composer() {
         const failed = !g || g.code == null;
         set((x) => (x.id === you ? x : { ...x, pending: false, text: failed ? `${label}: ${errorStore.get().text || "no answer from the bridge"}` : g.confirmed ? `${label}: done.` : `${label}: sent.` } as Msg));
         return;
+      }
+      if (action === "task" && Array.isArray(r?.steps)) {
+        // a chain of skills (find, walk, reach, press, check, ...): the bridge runs it; this message follows it
+        const plan = String(r.summary || "");
+        const show = (text: string, meta?: string, pending = true) =>
+          set((x) => (x.id === you ? { ...x, tag: "Task" } as Msg : { ...x, pending, text, meta } as Msg));
+        if (pilotStore.get().st?.running) await post("/api/stop");
+        show(plan, "starting…");
+        const t = await post("/api/task", { steps: r.steps, text: rawGoal }, 8000);
+        if (!t) { show(`${plan}\n${errorStore.get().text || "the bridge didn't start the task"}`, undefined, false); return; }
+        for (;;) {
+          await new Promise((res) => setTimeout(res, 700));
+          const st = await getJson("/api/task");
+          if (!st) continue;
+          const last = (st.log || []).slice(-1)[0];
+          const line = last ? `${last.step}/${st.plan.length} ${last.what}: ${last.ok ? "ok" : "no"}${last.detail ? " · " + last.detail : ""}` : "working…";
+          if (!st.running) { show(`${plan}\n${st.ok ? "Done ✓" : "Failed: " + st.result}`, line, false); return; }
+          show(plan, `step ${st.step}/${st.plan.length} · ${line}`);
+        }
       }
       set((x) => (x.id === you ? { ...x, tag: ACTION_TAG[action] || "Walk to", text: rawGoal } as Msg : null));
       if (action === "find") body.mode = "find";

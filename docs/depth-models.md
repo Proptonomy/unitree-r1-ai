@@ -344,3 +344,53 @@ out) and its main direction comes out at 1°. Use `--model moge` (or the 3D page
 matters more than speed.
 
 ![MoGe (left) and YOLO26n (right) live floor plans with the true walls in blue](img/live-map-moge-vs-yolo.png)
+
+## Making the depth step faster, and a Hugging Face scan (2026-10-31)
+
+Where MoGe-2 ViT-S at 300 tokens spends its time on the Mac GPU (`tools/depth_bench/profile_moge.py`: an MPS sync around
+each top-level module, median of 20; laptop load about 50):
+
+| part | ms |
+| --- | ---: |
+| ViT-S encoder | 12.8 |
+| neck | 6.9 |
+| points head (the depth) | 7.4 |
+| **normal head (unused)** | **7.2** |
+| **mask head (unused)** | **7.2** |
+| scale head | 0.4 |
+| MoGe's own pre- and post-processing in `infer()` (resize, shift solve, output resize) | 17.1 |
+| total | 59.0 |
+
+- **Dropping the two unused heads saves about 30 %**: 50–61 ms → 35–41 ms over three alternating runs, with depth
+  **identical** (max difference 0). MoGe skips any head that isn't there: `del model.normal_head, model.mask_head` after
+  loading. Not yet done in `recon/live.py` (it only matters with `--model moge` now that YOLO26n is the default). The NPU
+  build already leaves both heads out: it is cut at the points head and the metric scale.
+- **Half-precision weights: no reliable gain** on MPS (56 vs 56 ms in one run, 45 vs 50–61 ms in another, depth within
+  0.07 %). The model is small enough that the GPU waits on dispatch more than on arithmetic. `use_fp16` itself only
+  autocasts on CUDA.
+- The ViT is only a fifth of the time. Of the rest, a third is MoGe's Python-side pre/post-processing, which could be
+  trimmed (we only need depth at 518×336, with the focal known), and a quarter is the unused heads.
+- **Rust (or C) would not speed up the networks.** Their maths already runs in compiled native kernels (Metal on the Mac,
+  the NPU on the robot), and Python only passes tensors between them. Where native code can pay off is the robot's CPU
+  side: the map update was the biggest step there (315 ms on 2026-10-30, before the fusion was made 2× faster and before
+  keyframes every 0.5 s), and it is mostly scattered voxel writes. Algorithmic cuts come first (fewer free-space samples),
+  as with rectify, which an OpenCV fixed-point remap took from 47 to 2 ms on the Mac.
+- On the robot, in order: time the 300-token head-cut MoGe build and YOLO26n 512 on the NPU; overlap the CPU steps of one
+  frame with the NPU run of the next (about 2 frames/s estimated above); mixed INT8 (attention and LayerNorm kept in
+  FP16) is untested, full INT8 was faster (209 ms) but 34 % off on the chip.
+
+Hugging Face scan for newer fast, good models (2026-10-31; `depth-estimation` models by recent likes, trending and
+creation date, plus model cards; none benchmarked here):
+
+| model | what it is | worth testing? |
+| --- | --- | --- |
+| `Ruicheng/moge-3-vitl`, `moge-3-vitg` (Aug 2026) | MoGe-3: MoGe with a sparse 3D refinement step; ViT-L (370 M) and ViT-g (1.25 B) only | not for speed: MoGe-2 ViT-L already took 1.4 s here; no ViT-S released |
+| `facebook/hyden-mogev2-metric-point` (Mar 2026) | gated, no public card; name suggests a MoGe-2 metric point-map variant | ask for access, then run `new_models.py` on it |
+| `Arm/depth-anything-v3-small-mix-precision` (Sep 2026) | DA3 Small as LiteRT/ExecuTorch FP16, 158 ms on one phone Arm CPU thread at 504×378 | no: DA3 Small is relative and scored 6.4 % on the LiDAR (MoGe 3.7 %) |
+| `google/tipsv2-b14-dpt` (Apr 2026, LiteRT version too) | TIPSv2 ViT-B/14 with a DPT depth head | probably not: base-size backbone, larger than ViT-S |
+| `open-noodle/distill-any-depth-small`, DA2 ONNX re-uploads | relative depth, older architectures | no |
+| `huawei-bayerlab/marigold-v2-0`, `cyun9286/PURE`, `robbyant/lingbot-depth`, `nvidia/c-foundationstereo-s` | diffusion depth, multi-view reconstruction, RGB-D depth completion, stereo | no: not fast single-camera models |
+| AsyncMDE (arXiv 2603.10438, no HF release found) | a frozen foundation model on keyframes plus a 3.8 M-parameter fast path in between, 161 frames/s on a Jetson AGX Orin | the idea fits our keyframe worker (MoGe on keyframes, a tiny model between); no code to try yet |
+
+Nothing on Hugging Face beats MoGe-2 ViT-S on metric quality at its size, and nothing small is both faster and better
+than YOLO26n-depth on speed. The cheapest speedup found is the head drop above.

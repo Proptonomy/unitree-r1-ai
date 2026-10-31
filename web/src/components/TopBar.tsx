@@ -15,9 +15,13 @@ function Chip({ id, text, cls, title, hidden }: { id: string; text: string; cls?
   return <span id={id} className={"pill" + (cls ? " " + cls : "")} title={title} hidden={hidden}>{text}</span>;
 }
 
+// In the simulator the battery is a button: a click charges it to 100 % (POST /api/sim/charge). On the robot it is
+// only an indicator.
 export function Battery({ id, onVideo }: { id: string; onVideo?: boolean }) {
   const b = useStore(bridgeStore, (s) => s.battery);
   const lost = useStore(bridgeStore, (s) => s.lost);
+  const isSim = useStore(bridgeStore, (s) => s.state?.robot?.backend === "sim");
+  const [charging, setCharging] = useState(false);
   const pct = b && typeof b.percent === "number" ? Math.round(b.percent) : null;
   if (pct == null) return <span id={id} hidden />;
   const level = pct < 15 ? "bad" : pct <= 30 ? "warn" : "ok";
@@ -25,13 +29,19 @@ export function Battery({ id, onVideo }: { id: string; onVideo?: boolean }) {
   const label = `Battery ${pct}%` + (b.voltage_v != null ? `, ${b.voltage_v} V` : "")
     + (stale ? `, last update ${lost ? "before the link dropped" : b.age_s + " s ago"}` : "")
     + (pct < 10 ? ". The AI pilot won't walk below 10%" : "");
-  return (
-    <span id={id} role="img" aria-label={label} title={label}
-      className={(onVideo ? "batt vbatt pill " : "pill batt ") + level + (stale ? " stale" : "")}>
-      <span className="cell"><span className="fill" style={{ width: Math.max(6, Math.min(100, pct)) + "%" }} /></span>
-      <span className="pct">{pct + "%" + (pct < 15 ? " · charge soon" : "")}</span>
-    </span>
-  );
+  const cls = (onVideo ? "batt vbatt pill " : "pill batt ") + level + (stale ? " stale" : "");
+  const body = <>
+    <span className="cell"><span className="fill" style={{ width: Math.max(6, Math.min(100, pct)) + "%" }} /></span>
+    <span className="pct">{charging ? "charging…" : pct + "%" + (pct < 15 ? " · charge soon" : "")}</span>
+  </>;
+  if (!isSim) return <span id={id} role="img" aria-label={label} title={label} className={cls}>{body}</span>;
+  const charge = async () => {
+    setCharging(true);
+    try { await post("/api/sim/charge"); } finally { setCharging(false); }  // the new level arrives with the next state
+  };
+  const simLabel = label + ". Simulator: click to charge to 100%";
+  return <button type="button" id={id} aria-label={simLabel} title={simLabel} className={cls + " charge"} disabled={charging}
+    onClick={charge}>{body}</button>;
 }
 
 function WifiManager({ open, onClose }: { open: boolean; onClose: () => void }) {

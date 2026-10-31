@@ -165,6 +165,12 @@ class Depth:
             from moge.model.v2 import MoGeModel
 
             self.model = MoGeModel.from_pretrained(self.model_id).to(device).eval()
+            # We only use depth. The normal and mask heads cost a quarter of the time (7 ms each of ~56 ms on an M1 Max)
+            # and MoGe skips a head that isn't there; this checkpoint's mask is all-valid anyway, so depth is unchanged
+            # (tools/depth_bench/profile_moge.py, docs/depth-models.md).
+            for head in ("normal_head", "mask_head"):
+                if hasattr(self.model, head):
+                    delattr(self.model, head)
         else:
             from transformers import AutoModelForDepthEstimation
 

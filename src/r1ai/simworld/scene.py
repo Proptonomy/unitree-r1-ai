@@ -15,7 +15,11 @@ Primitives (all vertical extrusions, which is what a ground robot's world mostly
   "bin", "desk", "screen", "pillar", and for offices "office_desk", "office_chair", "round_table", "monitor")
   expand into several solids;
 - people: standing (pos + facing) or walking (a loop of waypoints, speed, pauses); drawn as billboards;
-- animals: a dog on a leash, walking with its holder (a person id); a low obstacle the person checks miss.
+- animals: a dog on a leash, walking with its holder (a person id); a low obstacle the person checks miss;
+- buttons: push buttons on a wall (an elevator call button): the face centre `pos` + `z`, the way the face
+  points (`facing_deg`), the button and light-ring radii, how long the ring stays lit after a press, and the
+  plate around it (`panel` width/height, `panel_dz` its centre above the button). Not obstacles: the wall
+  behind them is. The renderer draws them and the sim lights the ring when the robot's hand touches the face.
 
 A scene can `include` others (lists are joined, the first scene's start/bounds kept, bounds widened) and
 `replace` walls of an included scene by name: `venue` = `lobby` + `plaza`, joined through the facade doors.
@@ -116,6 +120,31 @@ class Person:
 
 
 @dataclass
+class Button:
+    name: str
+    label: str
+    x: float  # centre of the button's face, metres
+    y: float
+    z: float
+    facing: float  # radians: the direction the face points (its outward normal), toward whoever presses it
+    radius: float = 0.025  # the button itself
+    ring: float = 0.04  # outer radius of the light ring around it
+    lit_s: float = 15.0  # how long the ring stays lit after a press
+    panel: Tuple[float, float] = (0.12, 0.30)  # plate width, height
+    panel_dz: float = 0.0  # plate centre above the button centre
+
+    @property
+    def normal(self) -> Tuple[float, float]:
+        return math.cos(self.facing), math.sin(self.facing)
+
+    def local(self, px: float, py: float, pz: float) -> Tuple[float, float, float]:
+        """A world point in the button's frame: (depth in front of the face, sideways to the face's left, up)."""
+        nx, ny = self.normal
+        dx, dy = px - self.x, py - self.y
+        return nx * dx + ny * dy, -ny * dx + nx * dy, pz - self.z
+
+
+@dataclass
 class Scene:
     name: str
     bounds: Tuple[float, float, float, float]
@@ -129,6 +158,7 @@ class Scene:
     regions: List[Region] = field(default_factory=list)
     default_region: Region = field(default_factory=lambda: Region("default", None, 3.6))
     animals: List[Animal] = field(default_factory=list)
+    buttons: List[Button] = field(default_factory=list)
     sun: Tuple[float, float] = (math.radians(300.0), math.radians(32.0))  # azimuth toward the sun, elevation
 
     def region_at(self, x: float, y: float) -> Region:
@@ -153,6 +183,8 @@ class Scene:
                  "h": s.z1, "rgb": _map_rgb(s.mat)}
                 for s in self.solids if s.kind == "rect" and s.obstacle and s.z1 > 0.05 and s.z0 < 1.25  # what the robot can touch
             ],
+            "buttons": [{"name": b.name, "label": b.label, "pos": [b.x, b.y], "z": b.z, "facing_deg": round(math.degrees(b.facing), 1)}
+                        for b in self.buttons],
         }
 
 
@@ -351,7 +383,7 @@ def _raw(source: Union[str, Path, Dict[str, Any]]) -> Dict[str, Any]:
             if k == "walls":
                 gone = {w.get("replace") for w in v if w.get("replace")}
                 merged["walls"] = [w for w in merged.get("walls", []) if w.get("name") not in gone] + v
-            elif isinstance(v, list) and k in ("objects", "people", "animals", "regions"):
+            elif isinstance(v, list) and k in ("objects", "people", "animals", "regions", "buttons"):
                 merged[k] = merged.get(k, []) + v
             elif k == "bounds" and "bounds" in merged:
                 b0 = merged["bounds"]
@@ -365,6 +397,14 @@ def _region(r: Dict[str, Any], name: str = "default") -> Region:
     lights = r.get("lights", [2.4, 2.4])
     return Region(r.get("name", name), tuple(r["rect"]) if r.get("rect") else None, r.get("ceiling"),  # type: ignore[arg-type]
                   r.get("floor", "marble"), r.get("light", "indoor"), tuple(lights) if lights else None)  # type: ignore[arg-type]
+
+
+def _button(b: Dict[str, Any], i: int) -> Button:
+    x, y = b["pos"]
+    panel = b.get("panel", [0.12, 0.30])
+    return Button(b.get("name", "button %d" % (i + 1)), b.get("label", ""), float(x), float(y), float(b.get("z", 1.0)),
+                  math.radians(float(b.get("facing_deg", 0.0))), float(b.get("radius", 0.025)), float(b.get("ring", 0.04)),
+                  float(b.get("lit_s", 15.0)), (float(panel[0]), float(panel[1])), float(b.get("panel_dz", 0.0)))
 
 
 def look_height(look: str) -> float:
@@ -411,6 +451,7 @@ def load(source: Union[str, Path, Dict[str, Any], None] = None) -> Scene:
                                                          "lights": d.get("light_spacing", [2.4, 2.4])})),
         animals=[Animal(a.get("id", "a%d" % i), a.get("kind", "dog"), a.get("look", "dog1"), a["holder"], a.get("length", 0.6),
                         a.get("height", 0.45), a.get("leash", 1.6)) for i, a in enumerate(d.get("animals", []))],
+        buttons=[_button(b, i) for i, b in enumerate(d.get("buttons", []))],
         sun=(math.radians(d.get("sun", {}).get("azimuth_deg", 300.0)), math.radians(d.get("sun", {}).get("elevation_deg", 32.0))),
     )
 

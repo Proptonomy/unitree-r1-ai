@@ -1,8 +1,8 @@
 """Straight walls for the floor plan, from the live map's obstacle cells (live.FusedMap.topdown: depth only).
 
 walls() turns the obstacle cells into straight segments. Almost every wall is straight and most meet at right angles, so it
-first finds the room's main direction (the angle whose projections stack the hit cells into the sharpest lines, folded
-at 90 degrees), then gives each cell the local direction of the structure around it and keeps the cells that run along
+gives each cell the local direction of the structure around it, takes the room's main direction from the peak of those
+directions folded at 90 degrees, and keeps the cells that run along
 the main direction, across it, or at 45 degrees. Those are cut into segments along their line; what runs no straight
 way (chairs, plants, people) stays as clutter, drawn as cells.
 """
@@ -23,22 +23,17 @@ def _box_blur(a: np.ndarray, k: int) -> np.ndarray:
     return s[:a.shape[0], :a.shape[1]] / (n * n)
 
 
-def main_direction(xy: np.ndarray, bin_m: float = 0.05) -> float:
-    """The room's main wall direction in radians, in [0, pi/2): the angle at which projecting the wall cells along it
-    and across it stacks them into the sharpest peaks."""
-    if len(xy) < 10:
+def main_direction(along: np.ndarray, weight: np.ndarray) -> float:
+    """The room's main wall direction in radians, in [0, pi/2): the peak of the cells' local directions folded at 90
+    degrees (a histogram in 1 degree bins, weighted by how line-like each cell is, smoothed over +-3 degrees). Projecting
+    the cells onto candidate axes instead is biased: cells on a grid always stack perfectly along the grid's own axes."""
+    if len(along) < 5 or float(weight.sum()) <= 0:
         return 0.0
-
-    def score(a: float) -> float:
-        c, s = math.cos(a), math.sin(a)
-        out = 0.0
-        for proj in (xy[:, 0] * c + xy[:, 1] * s, -xy[:, 0] * s + xy[:, 1] * c):
-            b = np.floor((proj - proj.min()) / bin_m).astype(np.int64)
-            out += float((np.bincount(b).astype(np.float64) ** 2).sum())
-        return out
-
-    coarse = max(np.arange(0.0, 90.0, 5.0), key=lambda d: score(math.radians(d)))  # every 5 degrees, then 1 around the best
-    return math.radians(max(np.arange(coarse - 4.0, coarse + 5.0, 1.0), key=lambda d: score(math.radians(d))) % 90.0)
+    deg = np.degrees(along) % 90.0
+    h = np.bincount(np.floor(deg).astype(np.int64) % 90, weights=weight, minlength=90)
+    k = np.r_[h[-3:], h, h[:3]]
+    smooth = np.convolve(k, np.ones(7), mode="valid")
+    return math.radians(float(np.argmax(smooth)) + 0.5)
 
 
 def walls(occ: np.ndarray, vox: float, origin_xy: Tuple[float, float], min_len: float = 0.4, min_len_diagonal: float = 0.8,
@@ -52,7 +47,6 @@ def walls(occ: np.ndarray, vox: float, origin_xy: Tuple[float, float], min_len: 
     if len(ix) < 5:
         return [], occ.copy(), 0.0
     xy = np.c_[(ix + 0.5) * vox + origin_xy[0], (iy + 0.5) * vox + origin_xy[1]]
-    a0 = main_direction(xy, vox)
     # local direction of the structure around each cell (structure tensor of the smoothed mask)
     f = _box_blur(_box_blur(occ.astype(np.float32), 1), 1)
     gx, gy = np.gradient(f)
@@ -61,6 +55,7 @@ def walls(occ: np.ndarray, vox: float, origin_xy: Tuple[float, float], min_len: 
     normal = 0.5 * np.arctan2(2 * jxy, jxx - jyy)  # direction of the strongest change: across the wall
     coherence = np.sqrt((jxx - jyy) ** 2 + 4 * jxy ** 2) / np.maximum(jxx + jyy, 1e-9)
     along = normal + math.pi / 2
+    a0 = main_direction(along, np.clip(coherence, 0.0, 1.0))
     dirs = a0 + np.radians([0.0, 45.0, 90.0, 135.0])
     diff = np.abs(((along[:, None] - dirs[None, :]) + math.pi / 2) % math.pi - math.pi / 2)  # undirected angle difference
     k = diff.argmin(1)

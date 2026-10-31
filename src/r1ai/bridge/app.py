@@ -1385,7 +1385,7 @@ done
     def start_build_3d() -> Optional[str]:
         """Build 3D by default (bridge --build-3d, the CLI's default): record keyframes and run the live depth worker with
         the best model installed, so the 3D view and the memory map fill in as the robot walks. Returns why not, if not."""
-        from ..recon.routes import moge_missing
+        from ..recon.routes import best_live_model
         from ..recon.session import Session
 
         if camera is None:
@@ -1397,8 +1397,7 @@ done
         snap = memory.set_recording(True)
         if not snap.get("session"):
             return "no session"
-        model = "moge" if moge_missing() is None else "metric"
-        recon.start_live(Session(Path(snap["session"])), model, idle_exit_s=0)
+        recon.start_live(Session(Path(snap["session"])), best_live_model(), idle_exit_s=0)
         return None
 
     app.state.start_build_3d = start_build_3d

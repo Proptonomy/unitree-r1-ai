@@ -42,7 +42,7 @@ MAX_LIVE_BYTES = 32 << 20
 class LiveReq(BaseModel):
     on: bool
     name: Optional[str] = None
-    model: str = "auto"  # auto: MoGe-2 ViT-S when installed (the best and, at 300 tokens, still fast), else DA2 metric
+    model: str = "auto"  # auto: best_live_model() (YOLO26n-depth, else MoGe-2 ViT-S, else DA2 metric)
 
 
 class RunReq(BaseModel):
@@ -78,6 +78,18 @@ def moge_missing() -> Optional[str]:
     import importlib.util
 
     return MOGE_INSTALL if importlib.util.find_spec("moge") is None else None
+
+
+def yolo_missing() -> Optional[str]:
+    """None when the live worker can load YOLO26n-depth (Ultralytics, in the depth extra), else how to install it."""
+    import importlib.util
+
+    return "YOLO26n-depth needs Ultralytics: uv sync --extra depth" if importlib.util.find_spec("ultralytics") is None else None
+
+
+def best_live_model() -> str:
+    """The live worker's default: YOLO26n-depth (fastest, close on obstacle distance), else MoGe-2, else DA2 metric."""
+    return "yolo" if yolo_missing() is None else ("moge" if moge_missing() is None else "metric")
 
 
 def run_available() -> Optional[str]:
@@ -279,13 +291,13 @@ def mount_recon(app: FastAPI, memory, auth, procs: Optional[ReconProcesses] = No
 
     @app.post("/api/recon/live", dependencies=[Depends(auth)])
     def live_toggle(body: LiveReq) -> Dict[str, Any]:
-        if body.model not in ("auto", "metric", "relative", "moge"):
-            raise HTTPException(400, "model must be auto, metric, relative or moge")
+        if body.model not in ("auto", "yolo", "metric", "relative", "moge"):
+            raise HTTPException(400, "model must be auto, yolo, metric, relative or moge")
         if body.model == "auto":
-            body.model = "moge" if moge_missing() is None else "metric"
+            body.model = best_live_model()
         s = session_or_404(body.name)
         if body.on:
-            why = procs.live_check() or (moge_missing() if body.model == "moge" else None)
+            why = procs.live_check() or {"moge": moge_missing, "yolo": yolo_missing}.get(body.model, lambda: None)()
             if why:
                 raise HTTPException(501, why)
             started = procs.start_live(s, body.model)

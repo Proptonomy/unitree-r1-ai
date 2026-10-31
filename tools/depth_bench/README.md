@@ -36,6 +36,7 @@ uv pip install --python .venv/bin/python --no-deps git+https://github.com/micros
 | `new_models.py predict\|score\|consistency\|timing\|memory` | 2026-10-31 candidates (UniK3D, YOLO26-depth, Depth Anything 3) against MoGe-2 300: LiDAR, distance, lobby, cross-keyframe consistency, Mac timing, peak memory; `out/new/` |
 | `export_new.py <name>` | ONNX of a candidate at its live input, checked against PyTorch; `rknn/convert_any.py` builds it for the RK3588 (FP16) and runs Rockchip's simulator, `rknn/cmp_sim.py` compares that with ONNX Runtime |
 | `build_viz_new.py <published viz dir> [out dir] [extra scores.json]` | the page's data for the 31 Oct models (YOLO26 sizes, MoGe-2 300, UniK3D, DA3): LiDAR images, per-frame depth, speed per tile, sizes table |
+| `lingbot_eval.py <checkpoint> [start frames] [--dtype fp16] [--frames dir]` | LingBot-Map (streaming 3D) on the lobby walk and the LiDAR frame: depth, keyframe consistency, camera poses vs MapAnything, streaming speed |
 | `profile_moge.py [frame]` | where MoGe-2 300 spends its time per module, with and without the unused normal/mask heads, and half-precision weights |
 
 ## The NPU build (`rknn/`)

@@ -199,6 +199,14 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
       <tbody id="yoloTable"></tbody>
     </table></div>
     <p class="note" id="yoloNote"></p>
+
+    <h3 class="sub">LingBot-Map: streaming 3D reconstruction (31 Oct)</h3>
+    <p class="note">A different kind of model (Robbyant, Apache-2.0, about 1.2 B parameters): it takes the frames one by one, keeps the earlier ones in memory, and returns depth <em>and</em> the camera's pose for every frame, like MapAnything but online. Run on the lobby walk's 11 keyframes (2 frames to start, then streamed) and, as a single view, on the LiDAR frame. Camera poses are checked against MapAnything's: position after one similarity alignment, rotation as each frame's turn relative to the first.</p>
+    <div class="tablebox"><table>
+      <thead><tr><th>Model</th><th>Lobby<br>shape</th><th>Keyframes<br>disagree</th><th>Raw scale<br>spread</th><th>Camera poses<br>vs MapAnything</th><th>LiDAR<br>floor + walls</th><th>Obstacles<br>&lt; 3 m</th><th>Time per frame<br>(Mac GPU)</th></tr></thead>
+      <tbody id="lbTable"></tbody>
+    </table></div>
+    <p class="note" id="lbNote"></p>
   </section>
 
   <section aria-labelledby="h3d">
@@ -361,9 +369,9 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
     s += `<text class="at" transform="translate(16 ${(T + H - B) / 2}) rotate(-90)" text-anchor="middle">Error on floor + walls</text>`;
     const front = sa.rows.filter((r) => r.pareto).sort((a, b) => a.ms - b.ms);
     s += `<polyline class="front" points="${front.map((r) => X(r.ms) + "," + Y(100 * r.absrel)).join(" ")}"/>`;
-    const off = { npu_fp16: [12, 20, "start"], mac600: [-10, -12, "end"], moge_s: [10, -12, "start"], moge_b: [0, -14, "middle"], moge_l: [10, 16, "start"], depthpro: [-10, -12, "end"], da2: [0, 22, "middle"],
+    const off = { npu_fp16: [12, 20, "start"], mac600: [-10, -12, "end"], moge_s: [10, -12, "start"], moge_b: [-10, 4, "end"], moge_l: [10, 16, "start"], depthpro: [-10, -12, "end"], da2: [0, 22, "middle"],
       moge300: [-10, 18, "end"], yolo26n_512: [-10, 4, "end"], yolo26s_512: [10, 4, "start"], yolo26m_512: [10, 4, "start"],
-      yolo26l_512: [0, -14, "middle"], yolo26x_512: [10, 4, "start"] };
+      yolo26l_512: [0, -14, "middle"], yolo26x_512: [10, 4, "start"], lingbot_single: [0, -14, "middle"] };
     const shortLab = { mac600: "MoGe-2 ViT-S 600" };
     for (const r of sa.rows) {
       const cx = X(r.ms), cy = Y(100 * r.absrel), o = off[r.id] || [10, 4, "start"];
@@ -412,6 +420,7 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
     yolo26m_512: ["poor", "Slower than n and worse here"],
     yolo26l_512: ["poor", "Slower than n, no better"],
     yolo26x_512: ["poor", "2.6× slower than n, no better"],
+    lingbot_single: ["mid", "A streaming 3D model run on one frame: good shape, but 10–20× slower than MoGe; its strength is poses and consistent keyframes (below)"],
   };
   $("saTable").innerHTML = byAcc.map((r) => {
     const [c, v] = verdict[r.id] || ["", ""];
@@ -432,6 +441,24 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
   $("yoloNote").textContent = `×: time relative to MoGe-2 300 in the same rounds. Laptop load during timing: GPU ${ys.load.mps.join(" / ")}, CPU ${ys.load.cpu.join(" / ")} (1/5/15 min), ` +
     `so read the ratios more than the milliseconds. MoGe-2 here already has its unused normal and mask heads dropped. Peak RAM: a fresh process per model, Python and PyTorch included. ` +
     `"Floor points on one plane": the share of floor pixels the live layer's floor fit accepts; low values bend walls in the map.`;
+
+  // ---------- LingBot-Map
+  try {
+    const lb = await (await fetch("viz/lingbot.json")).json();
+    $("lbTable").innerHTML = lb.rows.map((r) => `<tr${r.key === "lingbot" ? ' class="pick"' : ""}><td>${r.label}</td>
+      <td class="${cls(r.lobby, 0.035, 0.06)}">${pct(r.lobby)}</td><td class="${cls(r.disagree, 0.02, 0.04)}">${r.disagree == null ? "–" : pct(r.disagree)}</td>
+      <td class="${cls(r.scale_spread, 0.04, 0.08)}">${r.scale_spread == null ? "–" : pct(r.scale_spread)}</td>
+      <td>${r.poses ? `${(100 * r.poses.ate_rmse_m).toFixed(1)} cm, ${r.poses.rel_rot_err_med_deg.toFixed(1)}°` : "– (none; needs odometry)"}</td>
+      <td class="${cls(r.lidar, 0.045, 0.07)}">${pct(r.lidar)}</td><td class="${cls(r.obstacles_cm, 20, 28)}">${Math.round(r.obstacles_cm)} cm</td>
+      <td>${r.ms == null ? "–" : ms(r.ms)}</td></tr>`).join("");
+    const L = lb.rows.find((r) => r.key === "lingbot");
+    $("lbNote").textContent = `Camera poses: ${(100 * L.poses.ate_rmse_m).toFixed(1)} cm position error (RMSE) over a ${L.poses.path_m} m walk, ` +
+      `${L.poses.rel_rot_err_med_deg.toFixed(1)}° median rotation error (max ${L.poses.rel_rot_err_max_deg.toFixed(1)}°) while the walk turns up to ${Math.round(L.poses.ref_turn_max_deg)}°; ` +
+      `its own focal estimate ${Math.round(L.focal_px)} px against the true 181. Depth comes out up to scale, so the live floor scaling still applies. ` +
+      `Speed (fp16 = fp32 accuracy): ${ms(L.single_ms)} for one frame, ${ms(L.ms)} per streamed frame on the lobby walk` +
+      (L.stream_long ? `, ${ms(L.stream_long.stream_ms_first10)} → ${ms(L.stream_long.stream_ms_last10)} per frame over a ${L.stream_long.frames}-frame walk (each frame attends to all earlier ones)` : "") +
+      `; ${L.peak_rss_gb} GB RAM. Too heavy for the robot's NPU (35× MoGe's parameters, a growing cache). Where it fits: poses and a consistent map at keyframe rate on the laptop, not per-frame obstacle depth.`;
+  } catch (e) { /* no LingBot data published */ }
 
   // ---------- speed: networks
   const nets = [

@@ -3,8 +3,8 @@
     uv run --extra depth python -m r1ai.recon.live ~/.r1ai/sessions/<session> [--follow] [--voxel 0.05]
 
 For every keyframe in poses.jsonl (and, with --follow, every new one as it is written):
-1. rectify the fisheye frame to a 518 x 336 pinhole, 110 degrees wide (geometry.Rectifier; same view as the
-   MapAnything step);
+1. decode the keyframe at half size (1280 x 720 JPEG -> 640 x 360, load_frame) and rectify the fisheye frame to a
+   518 x 336 pinhole, 110 degrees wide (geometry.Rectifier; same view as the MapAnything step);
 2. depth with Depth Anything V2 Small, metric indoor variant (depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf;
    the upstream checkpoint Depth-Anything-V2-Metric-Hypersim-Small is Apache-2.0 like every V2 *Small*; the Base and
    Large weights are CC-BY-NC and are not used). --model relative uses depth-anything/Depth-Anything-V2-Small-hf
@@ -66,6 +66,8 @@ W, H = 518, 336
 # median distance error to obstacles within 3 m after floor scaling. 150 tokens falls apart (6.4 % against the LiDAR).
 MOGE_TOKENS = 300
 FLOOR_MAX_M = 4.0
+# the fused map, top-down and status are rewritten at most this often (seconds) while keyframes arrive
+OUT_EVERY_S = 1.0
 
 
 def floor_scale(pred: np.ndarray, valid: np.ndarray, pin: Pinhole, kind: str) -> Tuple[Optional[np.ndarray], Dict[str, Any]]:
@@ -215,15 +217,29 @@ _TURBO = np.array([[0.13572138, 4.61539260, -42.66032258, 132.13108234, -152.942
                    [0.10667330, 12.64194608, -60.58204836, 110.36276771, -89.90310912, 27.34824973]])
 
 
+# the Turbo polynomial evaluated once for 256 levels: a frame then costs one table lookup instead of six powers and a matmul
+_TURBO_LUT = (np.clip(np.stack([np.linspace(0, 1, 256) ** i for i in range(6)], -1) @ _TURBO.T, 0, 1) * 255).astype(np.uint8)
+
+
 def depth_image(depth: np.ndarray, valid: np.ndarray) -> Image.Image:
     """Metric depth -> Turbo colours on log depth (red 0.4 m, green ~2 m, blue ~4 m, dark 8 m); dark grey where there
     is none. Log keeps a room's 1-5 m apart, which inverse depth squeezes into the dark end."""
-    d = np.where(valid & np.isfinite(depth) & (depth > 0), depth, np.nan)
-    x = 1 - np.log(np.clip(d, DEPTH_NEAR_M, DEPTH_FAR_M) / DEPTH_NEAR_M) / np.log(DEPTH_FAR_M / DEPTH_NEAR_M)
-    x = np.clip(np.nan_to_num(x, nan=0.0), 0, 1)[..., None]
-    rgb = (np.clip(np.stack([x[..., 0] ** i for i in range(6)], -1) @ _TURBO.T, 0, 1) * 255).astype(np.uint8)
-    rgb[~np.isfinite(d)] = (40, 40, 46)
+    ok = valid & np.isfinite(depth) & (depth > 0)
+    d = np.clip(np.where(ok, depth, DEPTH_FAR_M), DEPTH_NEAR_M, DEPTH_FAR_M).astype(np.float32)
+    x = 1 - np.log(d * (1 / DEPTH_NEAR_M)) * np.float32(1 / np.log(DEPTH_FAR_M / DEPTH_NEAR_M))
+    rgb = _TURBO_LUT[np.clip(x * 255 + 0.5, 0, 255).astype(np.uint8)]
+    rgb[~ok] = (40, 40, 46)
     return Image.fromarray(rgb)
+
+
+def load_frame(path: Path, half: bool = True) -> np.ndarray:
+    """A keyframe as RGB. half: a 1280 x 720 JPEG is decoded straight to 640 x 360 (DCT scaling, about 4x less work). That
+    loses nothing the 518 x 336 rectified view keeps: at its centre it needs 181 px per radian, the half-size fisheye
+    still has 251, and towards its edges both sizes are upsampled (docs/depth-models.md, speed)."""
+    im = Image.open(path)
+    if half and im.format == "JPEG" and im.size[0] >= 1280:
+        im.draft("RGB", (im.size[0] // 2, im.size[1] // 2))
+    return np.asarray(im.convert("RGB"))
 
 
 class FusedMap:
@@ -243,7 +259,11 @@ class FusedMap:
         self.box: Optional[list] = None  # [x0, x1, y0, y1] grid indices any view has touched: snapshots only look there
 
     def integrate(self, depth: np.ndarray, valid: np.ndarray, rgb: np.ndarray, pin: Pinhole, c2w: np.ndarray,
-                  stride: int = 4, max_range: float = 5.0) -> int:
+                  stride: int = 4, max_range: float = 5.0, thin_near: bool = True) -> int:
+        """Fuse one frame: hits and free space from every `stride`-th pixel. thin_near: near the camera the rays lie closer
+        together than a voxel, so there only every 2nd (every 4th) of them in both directions carves; the others start
+        carving where their neighbours would leave gaps (0.75 voxel between rays). Every voxel is still crossed, at a third
+        fewer grid updates."""
         g = self.g
         v, u = np.mgrid[0:pin.height:stride, 0:pin.width:stride]
         rays = np.stack([(u + 0.5 - pin.cx) / pin.f, (v + 0.5 - pin.cy) / pin.f, np.ones_like(u, float)], -1)
@@ -274,8 +294,19 @@ class FusedMap:
         # free space: every voxel step along each ray up to 1.5 voxels short of its hit. to_map is affine, so the steps
         # are spaced straight in map space from the camera (o); built flat (one row per step), in float32
         n = np.maximum(np.ceil((dist - 1.5 * g.vox) / g.vox), 0).astype(np.int64)
-        ray = np.repeat(np.arange(len(n)), n)
-        step = np.arange(len(ray)) - np.repeat(np.cumsum(n) - n, n)
+        s0 = np.zeros(len(n), np.int64)
+        if thin_near:
+            # rays k px apart are k / f rad apart (less towards the edges), so 0.75 voxel apart at 0.75 * vox * f / k: the
+            # every-4th rays (4 * stride px apart) alone cover up to near4, the every-2nd up to twice that
+            near4 = 0.75 * g.vox * pin.f / (4 * stride)
+            iv, iu = np.nonzero(ok)
+            every2 = (iv % 2 == 0) & (iu % 2 == 0)
+            every4 = (iv % 4 == 0) & (iu % 4 == 0)
+            s0[~every2] = int(2 * near4 / g.vox)
+            s0[every2 & ~every4] = int(near4 / g.vox)
+        cnt = np.maximum(n - s0, 0)
+        ray = np.repeat(np.arange(len(n)), cnt)
+        step = np.arange(len(ray)) - np.repeat(np.cumsum(cnt) - cnt, cnt) + s0[ray]
         dirv = ((hm - o) / dist[:, None]).astype(np.float32)  # map-space step per voxel of ray length, in voxels
         free = np.floor((o / g.vox).astype(np.float32) + dirv[ray] * step[:, None].astype(np.float32)).astype(np.int64)
         g.update_keys(free, -0.40)
@@ -430,7 +461,7 @@ class LiveCloud:
         """live/depth/<i>.png: the keyframe's metric depth as the /map3d page shows it."""
         (self.dir / "depth").mkdir(exist_ok=True)
         tmp = self.dir / "depth" / ("%06d.tmp.png" % i)
-        depth_image(depth, valid).save(tmp)
+        depth_image(depth, valid).save(tmp, compress_level=1)  # fast zlib: 3x quicker than the default, ~20 % bigger
         tmp.replace(self.dir / "depth" / ("%06d.png" % i))
 
     def status(self, **extra) -> None:
@@ -440,7 +471,8 @@ class LiveCloud:
 
 
 def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: float = 0.05, max_range: float = 6.0,
-        device: Optional[str] = None, fresh: bool = False, idle_exit_s: float = 0.0, plan_every: int = PLAN_EVERY) -> Dict[str, Any]:
+        device: Optional[str] = None, fresh: bool = False, idle_exit_s: float = 0.0, plan_every: int = PLAN_EVERY,
+        chunks: bool = True, half_decode: bool = True, out_every_s: float = OUT_EVERY_S) -> Dict[str, Any]:
     session = Session(session_dir)
     cloud = LiveCloud(session, voxel, fresh)
     base = {"model": MODELS[kind], "licence": LICENCES[kind], "kind": kind, "pid": os.getpid(), "running": True,
@@ -465,7 +497,7 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
     skipped = 0
     last_snap = 0.0
     last_idle_status = 0.0
-    poses_seen, frames_done_once = None, False
+    poses_seen, frames_done_once, stale = None, False, False
     while True:
         try:  # a new keyframe appends to poses.jsonl: look at it only when it changed, 10 times a second
             st = (session.path / "poses.jsonl").stat()
@@ -487,7 +519,7 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
                 continue
             prev_pose = {"x": k["x"], "y": k["y"], "yaw": k["yaw"]}
             t1 = time.time()
-            img = np.asarray(Image.open(session.path / k["file"]).convert("RGB"))
+            img = load_frame(session.path / k["file"], half_decode)
             if rect is None:
                 rect = Rectifier(session.camera(session.path / k["file"]), W, H)
             rgb, valid = rect(img)
@@ -496,12 +528,13 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
             t3 = time.time()
             got: Dict[str, Any] = {}
             pts, cols, info = frame_points(rgb, valid, pred, rect.pinhole, fkind, k, max_range, out=got)
-            # what the viewer shows (depth thumbnail, fused map, top-down, status) is written for the newest frame, and
-            # at most once a second while catching up: each file costs about as much as fusing a frame
-            out_now = j == len(todo) - 1 or time.time() - last_snap >= 1.0
-            if "depth" in got and out_now:
+            # the depth thumbnail is written for the newest frame; the fused map, top-down and status at most every
+            # out_every_s (the viewer polls them every 1.5 s, and together they cost more than fusing a frame), and once
+            # more when the keyframes stop (flushed below)
+            if "depth" in got and (j == len(todo) - 1 or time.time() - last_snap >= out_every_s):
                 cloud.save_depth(k["i"], got["depth"], valid)
-            n = cloud.add(k["i"], pts, cols)
+            out_now = time.time() - last_snap >= out_every_s
+            n = cloud.add(k["i"], pts if chunks else pts[:0], cols if chunks else cols[:0])
             t4 = time.time()
             c2w = camera_to_map(k["x"], k["y"], k["yaw"], rect.pinhole.pitch_deg, rect.pinhole.height_m)
             if "depth" in got:
@@ -524,6 +557,7 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
                           "fuse_ms": (t5 - t4 + t7 - t6) * 1e3, "plan_ms": (t6 - t5) * 1e3, "total_ms": (t7 - t1) * 1e3})
             infos = dict(info, i=k["i"], new_points=n, fused_points=infos_fused)
             last_new = time.time()
+            stale = not out_now
             if out_now:
                 avg = {key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]}
                 cloud.status(**base, state="running", last=infos, ms_per_frame=avg, frames_total=len(frames),
@@ -531,12 +565,21 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
         if not follow or (idle_exit_s and time.time() - last_new > idle_exit_s):
             break
         frames_done_once = True
+        if stale and time.time() - last_snap >= out_every_s:  # frames the last output didn't include, and no newer keyframe came
+            infos_fused, last_snap = fused.snapshot(topdown=plan is None) if fused.frames else None, time.time()
+            if plan is not None and plan.frames:
+                plan.topdown()
+            infos["fused_points"], stale = infos_fused, False
         if todo or time.time() - last_idle_status >= 5.0:  # idle: the status changes little, so every 5 s
             cloud.status(**base, state="waiting for keyframes", last=infos, skipped_still=skipped, fused_frames=fused.frames,
                          ms_per_frame={key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]} if times else None)
             last_idle_status = time.time()
         time.sleep(0.1)
-    summary = dict(base, running=False, state="done", last=infos,
+    if stale and fused.frames:
+        fused.snapshot(topdown=plan is None)
+        if plan is not None and plan.frames:
+            plan.topdown()
+    summary = dict(base, running=False, state="done", last=infos, fused_frames=fused.frames,
                    ms_per_frame={key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]} if times else None)
     cloud.status(**summary)
     return dict(summary, points=cloud.points, frames_done=len(cloud.done))
@@ -554,13 +597,16 @@ def main(argv=None) -> int:
     ap.add_argument("--idle-exit", type=float, default=0.0, help="with --follow: stop after this many seconds without new keyframes")
     ap.add_argument("--nice", type=int, default=10)
     ap.add_argument("--plan-every", type=int, default=PLAN_EVERY, help="hybrid: MoGe-2 for the floor plan on every N-th keyframe")
+    ap.add_argument("--no-chunks", action="store_true", help="no per-keyframe point chunks (only /map3d shows them; the viewer uses fused.bin)")
+    ap.add_argument("--full-decode", action="store_true", help="decode 1280 x 720 keyframes at full size instead of 640 x 360")
+    ap.add_argument("--out-every", type=float, default=OUT_EVERY_S, help="seconds between rewrites of the fused map and top-down")
     args = ap.parse_args(argv)
     try:
         os.nice(args.nice)
     except OSError:
         pass
     out = run(args.session.expanduser(), args.follow, args.model, args.voxel, args.max_range, args.device, args.fresh, args.idle_exit,
-              args.plan_every)
+              args.plan_every, not args.no_chunks, not args.full_decode, args.out_every)
     print(json.dumps(out, indent=1))
     return 0
 

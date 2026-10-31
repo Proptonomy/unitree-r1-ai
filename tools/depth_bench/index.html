@@ -207,6 +207,22 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
       <tbody id="lbTable"></tbody>
     </table></div>
     <p class="note" id="lbNote"></p>
+
+    <h3 class="sub">Depth Anything 3: every size (31 Oct)</h3>
+    <p class="note">Depth Anything 3 (ByteDance) comes in Small, Base and Large (any-view: depth plus camera, up to scale), Mono Large (single image, relative) and Metric Large (single image, metres from the focal length: depth × focal / 300). All at 504 px on the same checks as above, next to MoGe-2 300 and the live YOLO26n. Giant (1.1 B parameters) was left out: far too heavy for a keyframe a second.</p>
+    <div class="tablebox"><table>
+      <thead><tr><th>Model</th><th>Params</th><th>Mac GPU</th><th>LiDAR<br>floor + walls</th><th>Raw metres<br>vs LiDAR</th><th>Obstacles<br>&lt; 3 m</th><th>0.3–1 m</th><th>Lobby</th><th>Keyframes<br>disagree</th><th>Own camera height<br>(truth 1.05 m)</th></tr></thead>
+      <tbody id="da3Table"></tbody>
+    </table></div>
+    <p class="note" id="da3Note"></p>
+
+    <h3 class="sub">Up close: locating the elevator button</h3>
+    <p class="note">The press task needs the button's 3D point within a few centimetres: the arm's reach is 24–30 cm ahead of the robot. The simulator's elevator, seen from 1.3 m down to 0.3 m in front of the button, at the offsets and headings the robot really ends up at. The bridge's own locator: depth scaled on the floor at the first look, then that scale carried, because up close the wall hides the floor. The button's box is its true position in the image, so the error is the depth model's alone. 3D error in cm:</p>
+    <div class="tablebox"><table>
+      <thead id="closeHead"></thead>
+      <tbody id="closeTable"></tbody>
+    </table></div>
+    <p class="note" id="closeNote"></p>
   </section>
 
   <section aria-labelledby="h3d">
@@ -492,6 +508,32 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
       (L.stream_long ? `, ${ms(L.stream_long.stream_ms_first10)} → ${ms(L.stream_long.stream_ms_last10)} per frame over a ${L.stream_long.frames}-frame walk (each frame attends to all earlier ones)` : "") +
       `; ${L.peak_rss_gb} GB RAM. Too heavy for the robot's NPU (35× MoGe's parameters, a growing cache). Where it fits: poses and a consistent map at keyframe rate on the laptop, not per-frame obstacle depth.`;
   } catch (e) { /* no LingBot data published */ }
+
+  // ---------- Depth Anything 3, every size, and the close-range button test
+  try {
+    const d3 = await (await fetch("viz/da3.json")).json();
+    $("da3Table").innerHTML = d3.rows.map((r) => `<tr${r.key === "yolo26n_512" ? ' class="pick"' : ""}><td>${r.label}</td><td>${r.params_m} M</td>
+      <td>${r.mac_gpu_ms == null ? "–" : ms(r.mac_gpu_ms)}${r.x_moge ? ` <small>×${r.x_moge.toFixed(1)}</small>` : ""}</td>
+      <td class="${cls(r.lidar, 0.045, 0.07)}">${pct(r.lidar)}</td><td>${r.metric ? "×" + r.raw_scale.toFixed(2) : "up to scale"}</td>
+      <td class="${cls(r.obstacles_cm, 20, 28)}">${Math.round(r.obstacles_cm)} cm</td><td class="${cls(r.near_cm, 12, 20)}">${Math.round(r.near_cm)} cm</td>
+      <td class="${cls(r.lobby, 0.035, 0.06)}">${pct(r.lobby)}</td><td class="${cls(r.disagree, 0.02, 0.04)}">${r.disagree == null ? "–" : pct(r.disagree)}</td>
+      <td>${r.metric ? r.cam_height.toFixed(2) + " m" : "–"}</td></tr>`).join("");
+    const g = (k) => d3.rows.find((r) => r.key === k) || {};
+    const M = g("da3metric_l_504"), Lg = g("da3l_504"), Mo = g("moge300");
+    $("da3Note").textContent = `×: time relative to MoGe-2 300 in the same rounds (YOLO26n from the earlier quiet retest). ` +
+      `None of them beats MoGe-2 on the LiDAR frame (${pct(Mo.lidar)}); the best is Large 1.1 at ${pct(Lg.lidar)}, ${Lg.x_moge ? Lg.x_moge.toFixed(1) + "× MoGe's time" : "slower"}. ` +
+      `Metric Large is the first model whose own metres match the LiDAR (×${M.raw_scale.toFixed(2)}; MoGe ×${Mo.raw_scale.toFixed(2)}) and puts the lobby camera at ${M.cam_height.toFixed(2)} m, ` +
+      `but its shape is rougher (${pct(M.lidar)}) and its obstacles come out ${Math.round(M.obstacles_cm)} cm off after floor scaling. ` +
+      `Bigger is not better on this camera: Base is no better than Small, and Mono Large bends the lobby floor. None builds for the robot's NPU yet (the RoPE gathers crash rknn-toolkit2), so any DA3 runs on the laptop.`;
+    const c = d3.close;
+    $("closeHead").innerHTML = `<tr><th>Model</th>${c.dists.map((x) => `<th>${x.toFixed(2)} m</th>`).join("")}</tr>`;
+    $("closeTable").innerHTML = c.rows.map((r) => `<tr${r.key === "da3metric_l_504" ? ' class="pick"' : ""}><td>${r.label}</td>` +
+      r.err_cm.map((e) => `<td class="${cls(e, 6, 15)}">${e == null ? "–" : Math.round(e) + " cm"}</td>`).join("") + "</tr>").join("");
+    $("closeNote").textContent = `Green: within 6 cm (the reach box is 6 cm deep), red: 15 cm or more. MoGe-2, YOLO26n and the other DA3 models are 28–145 cm off at 0.45 or 0.3 m: a wall that fills the view ` +
+      `comes out far too far once the floor's scale no longer applies (YOLO's 2 cm at 0.45 m is luck; it is 31–37 cm off at three of the five spots). DA3 Metric Large stays within 2–12 cm all the way in; with its own metres and no floor fit at all it is 4 cm off from 1 m down to 0.45 m (22 cm at 1.3 m on these rendered frames, while on the real robot frame its own metres matched the LiDAR). ` +
+      `Today the task doesn't use depth here (it takes the wall from the floor edge and intersects the camera ray with it), and that held within 2 cm in the simulator; ` +
+      `Metric Large is the candidate check for real floors, where the floor edge may be harder to find. Simulator frames only; not yet tried on the real camera up close.`;
+  } catch (e) { /* no DA3 data published */ }
 
   // ---------- speed: networks
   const nets = [

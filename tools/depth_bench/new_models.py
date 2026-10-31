@@ -1,7 +1,7 @@
 """New single-camera depth models against the live one (MoGe-2 ViT-S, 300 tokens), 2026-10-31.
 
 Candidates: UniK3D ViT-S (rectified frame, and the raw fisheye frame with and without our lens model), YOLO26-depth
-n, s, m, l and x (512 and 768 px), Depth Anything 3 Small (one view, and causal windows of 4 and 8 keyframes). Same data and scores as the
+n, s, m, l and x (512 and 768 px), Depth Anything 3 Small (one view, and causal windows of 4 and 8 keyframes), Base, Large 1.1, Mono Large and Metric Large. Same data and scores as the
 earlier bench (docs/depth-models.md):
 - lobby walk (11 keyframes): floor truth (camera 1.05 m up) and shape vs MapAnything, via bench.py;
 - the robot frame vs Njal's iPhone LiDAR: AbsRel after one scale on floor + walls (as token_sweep.py / real_metrics.py)
@@ -129,15 +129,18 @@ class DA3:
     newest frame's depth is kept (what the live worker would do). No poses are given (the robot has no odometry),
     and DA3 only uses intrinsics together with poses, so it estimates its own camera. Its depth is relative."""
 
-    def __init__(self, dev, res=504):
+    def __init__(self, dev, res=504, repo="DA3-SMALL", metric=False):
         from depth_anything_3.api import DepthAnything3
-        self.m = DepthAnything3.from_pretrained("depth-anything/DA3-SMALL").to(dev).eval()
-        self.res = res
+        self.m = DepthAnything3.from_pretrained(f"depth-anything/{repo}").to(dev).eval()
+        self.res, self.metric = res, metric
 
     def __call__(self, v):
         views = v if isinstance(v, list) else [v]
         p = self.m.inference([x["rect"] for x in views], process_res=self.res)
-        d = torch.from_numpy(np.asarray(p.depth[-1], np.float32))[None, None]
+        d = np.asarray(p.depth[-1], np.float32)
+        if self.metric:  # DA3METRIC: metres = output * focal (px, at the processed size) / 300
+            d = d * (views[-1]["f"] * d.shape[1] / W) / 300.0
+        d = torch.from_numpy(d)[None, None]
         return torch.nn.functional.interpolate(d, size=(H, W), mode="bilinear", align_corners=False)[0, 0].numpy()
 
     def all(self, views):
@@ -162,6 +165,11 @@ MODELS = {
     **{f"yolo26{z}_{i}": (Yolo, {"size": z, "imgsz": i}) for z in "smlx" for i in (512, 768) if (z, i) != ("s", 768)},
     "da3s_504": (DA3, {"res": 504}),
     "da3s_336": (DA3, {"res": 336}),
+    "da3b_504": (DA3, {"res": 504, "repo": "DA3-BASE"}),
+    "da3l_504": (DA3, {"res": 504, "repo": "DA3-LARGE-1.1"}),
+    "da3mono_l_504": (DA3, {"res": 504, "repo": "DA3MONO-LARGE"}),
+    "da3metric_l_504": (DA3, {"res": 504, "repo": "DA3METRIC-LARGE", "metric": True}),
+    "da3metric_l_336": (DA3, {"res": 336, "repo": "DA3METRIC-LARGE", "metric": True}),
 }
 WINDOWS = {"da3s_mv4": 4, "da3s_mv8": 8}  # causal multi-view windows on DA3 Small 504 (lobby walk only)
 LABELS = {"moge300": "MoGe-2 ViT-S 300 tokens (live)", "unik3d_s_rect": "UniK3D ViT-S, rectified + pinhole",
@@ -171,6 +179,8 @@ LABELS = {"moge300": "MoGe-2 ViT-S 300 tokens (live)", "unik3d_s_rect": "UniK3D 
           "yolo26n_640_pad": "YOLO26n-depth 640, padded square", "yolo26n_512": "YOLO26n-depth 512", "yolo26s_768": "YOLO26s-depth 768",
           **{f"yolo26{z}_{i}": f"YOLO26{z}-depth {i}" for z in "smlx" for i in (512, 768)},
           "da3s_504": "DA3 Small, 1 view, 504", "da3s_336": "DA3 Small, 1 view, 336",
+          "da3b_504": "DA3 Base, 1 view, 504", "da3l_504": "DA3 Large 1.1, 1 view, 504",
+          "da3mono_l_504": "DA3 Mono Large, 504", "da3metric_l_504": "DA3 Metric Large, 504", "da3metric_l_336": "DA3 Metric Large, 336",
           "da3s_mv4": "DA3 Small, 4-keyframe window", "da3s_mv8": "DA3 Small, 8-keyframe window"}
 
 

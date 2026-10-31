@@ -394,3 +394,6 @@ creation date, plus model cards; none benchmarked here):
 
 Nothing on Hugging Face beats MoGe-2 ViT-S on metric quality at its size, and nothing small is both faster and better
 than YOLO26n-depth on speed. The cheapest speedup found is the head drop above.
+
+The same Ultralytics package also has detection, segmentation, pose and open-vocabulary models that could serve other
+parts of the robot: docs/vision-models.md.

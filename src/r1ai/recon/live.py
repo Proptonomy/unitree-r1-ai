@@ -39,7 +39,7 @@ from typing import Any, Dict, Optional, Tuple
 import numpy as np
 from PIL import Image
 
-from .geometry import Pinhole, Rectifier, backproject, camera_to_map, floor_depth, pack_points, transform, unpack_points, voxel_keys
+from .geometry import Pinhole, Rectifier, camera_to_map, floor_depth, pack_points, transform, unpack_points, voxel_keys
 from .session import Session
 
 MODELS = {
@@ -125,6 +125,23 @@ def edge_mask(depth: np.ndarray, rel: float = 0.08) -> np.ndarray:
     return ~jump
 
 
+def edge_mask_sub(depth: np.ndarray, stride: int, rel: float = 0.08) -> np.ndarray:
+    """edge_mask(depth, rel)[::stride, ::stride] without testing the pixels in between: each kept pixel against its
+    full-size neighbours above, below, left and right."""
+    d = np.where(np.isfinite(depth), depth, 1e6)
+    c = d[::stride, ::stride]
+    jump = np.zeros(c.shape, bool)
+    for axis in (0, 1):
+        n = d.shape[axis]
+        idx = np.arange(0, n, stride)
+        nxt = np.take(d, np.minimum(idx + 1, n - 1), axis=axis)  # the last pixel compares with itself: no jump
+        prv = np.take(d, np.maximum(idx - 1, 0), axis=axis)
+        sl = (slice(None), slice(None, None, stride)) if axis == 0 else (slice(None, None, stride), slice(None))
+        nxt, prv = nxt[sl], prv[sl]
+        jump |= (np.abs(nxt - c) / np.maximum(c, 1e-3) > rel) | (np.abs(c - prv) / np.maximum(prv, 1e-3) > rel)
+    return ~jump
+
+
 def frame_points(rgb: np.ndarray, valid: np.ndarray, pred: np.ndarray, pin: Pinhole, kind: str, pose: Dict[str, float],
                  max_range: float = 6.0, stride: int = 2, out: Optional[Dict[str, Any]] = None) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
     """Points of one keyframe in the map frame. Pass `out` (a dict) to also get the metric depth map back as out["depth"]."""
@@ -135,14 +152,13 @@ def frame_points(rgb: np.ndarray, valid: np.ndarray, pred: np.ndarray, pin: Pinh
         depth, info["scale"] = pred, 1.0  # metric model as-is when the floor isn't in view
     if out is not None:
         out["depth"] = depth
-    keep = valid & np.isfinite(depth) & (depth > 0.2) & (depth < max_range) & edge_mask(depth)
-    sub = np.zeros_like(keep)
-    sub[::stride, ::stride] = True
-    keep &= sub
-    pts_c = backproject(np.where(keep, depth, 0), pin)[keep]
+    # every stride-th pixel only, picked before any per-pixel work (the edge test still looks at full-size neighbours)
+    d = depth[::stride, ::stride]
+    keep = valid[::stride, ::stride] & np.isfinite(d) & (d > 0.2) & (d < max_range) & edge_mask_sub(depth, stride)
+    pts_c = pin.rays()[::stride, ::stride][keep] * d[keep][:, None]
     T = camera_to_map(pose["x"], pose["y"], pose["yaw"], pin.pitch_deg, pin.height_m)
     pts = transform(T, pts_c).astype(np.float32)
-    cols = rgb[keep]
+    cols = rgb[::stride, ::stride][keep]
     above = pts[:, 2] < 3.0  # nothing above 3 m: ceilings and the sky through glass are mostly wrong
     return pts[above], cols[above], info
 
@@ -150,11 +166,12 @@ def frame_points(rgb: np.ndarray, valid: np.ndarray, pred: np.ndarray, pin: Pinh
 class Depth:
     """YOLO26n-depth, Depth Anything V2 Small (metric or relative) or MoGe-2 ViT-S at a fixed 518 x 336."""
 
-    def __init__(self, kind: str = "metric", device: Optional[str] = None) -> None:
+    def __init__(self, kind: str = "metric", device: Optional[str] = None, imgsz: int = YOLO_IMGSZ) -> None:
         import torch
 
         self.torch = torch
         self.kind = kind
+        self.imgsz = imgsz  # YOLO's square input
         self.model_id = MODELS[kind]
         if device is None:
             device = "mps" if torch.backends.mps.is_available() else ("cuda" if torch.cuda.is_available() else "cpu")
@@ -167,6 +184,9 @@ class Depth:
 
             MODEL_DIR.mkdir(parents=True, exist_ok=True)  # first use downloads the weights (12 MB) from Ultralytics' releases
             self.model = YOLO(attempt_download_asset(str(MODEL_DIR / self.model_id)))
+            self.ort = _coreml_session(self.model, imgsz) if device == "mps" and os.environ.get("R1AI_YOLO_TORCH") != "1" else None
+            self.ort_in = self.ort.get_inputs()[0].name if self.ort is not None else None
+            self._up: Dict[Tuple[int, int], Tuple[np.ndarray, np.ndarray]] = {}
         elif kind == "moge":
             from moge.model.v2 import MoGeModel
 
@@ -186,8 +206,24 @@ class Depth:
 
     def __call__(self, rgb: np.ndarray) -> np.ndarray:
         torch = self.torch
+        if self.kind == "yolo" and self.ort is not None:
+            import cv2
+
+            n = self.imgsz
+            x = cv2.resize(rgb, (n, n), interpolation=cv2.INTER_LINEAR)  # stretched, as predict() does
+            x = (x.astype(np.float32) * np.float32(1 / 255)).transpose(2, 0, 1)[None]
+            out = np.asarray(self.ort.run(None, {self.ort_in: np.ascontiguousarray(x)})[0], np.float32).reshape(n, n)
+            h, w = rgb.shape[:2]
+            if (h, w) not in self._up:  # bilinear with align_corners=True, as Ultralytics' postprocess
+                gx = np.arange(w, dtype=np.float32) * np.float32((n - 1) / max(w - 1, 1))
+                gy = np.arange(h, dtype=np.float32) * np.float32((n - 1) / max(h - 1, 1))
+                self._up[(h, w)] = (np.broadcast_to(gx, (h, w)).copy(), np.broadcast_to(gy[:, None], (h, w)).copy())
+            mx, my = self._up[(h, w)]
+            d = cv2.remap(out, mx, my, cv2.INTER_LINEAR, borderMode=cv2.BORDER_REPLICATE)
+            d[~np.isfinite(d) | (d <= 0)] = np.nan
+            return d
         if self.kind == "yolo":
-            r = self.model.predict(np.ascontiguousarray(rgb[..., ::-1]), imgsz=YOLO_IMGSZ, device=self.device, verbose=False)[0]
+            r = self.model.predict(np.ascontiguousarray(rgb[..., ::-1]), imgsz=self.imgsz, device=self.device, verbose=False)[0]
             d = r.depth.data.float().cpu().numpy()
             if d.shape != rgb.shape[:2]:
                 import cv2
@@ -209,6 +245,30 @@ class Depth:
         if out.shape[-2:] != (rgb.shape[0], rgb.shape[1]):
             out = torch.nn.functional.interpolate(out[:, None], size=rgb.shape[:2], mode="bilinear", align_corners=False)[:, 0]
         return out[0].float().cpu().numpy()
+
+
+def _coreml_session(model, imgsz: int = YOLO_IMGSZ):
+    """YOLO26n-depth as ONNX on Core ML (the Mac's GPU through Apple's own stack): ~8 ms a frame against ~15 ms in PyTorch
+    on MPS, same output. Exported once next to the weights (MODEL_DIR/yolo26n-depth-512.onnx). None when ONNX Runtime
+    or its Core ML provider is missing, or the export fails: PyTorch then runs it as before."""
+    try:
+        import onnxruntime as ort
+    except ImportError:
+        return None
+    if "CoreMLExecutionProvider" not in ort.get_available_providers():
+        return None
+    onnx_path = MODEL_DIR / ("yolo26n-depth-%d.onnx" % imgsz)
+    try:
+        if not onnx_path.exists():
+            out = Path(model.export(format="onnx", imgsz=imgsz, simplify=False, dynamic=False, verbose=False))
+            shutil.move(str(out), onnx_path)
+        so = ort.SessionOptions()
+        so.log_severity_level = 3
+        sess = ort.InferenceSession(str(onnx_path), so, providers=[
+            ("CoreMLExecutionProvider", {"ModelFormat": "MLProgram", "MLComputeUnits": "ALL"}), "CPUExecutionProvider"])
+    except Exception:  # noqa: BLE001 - any export/runtime trouble: stay on PyTorch
+        return None
+    return sess
 
 
 DEPTH_NEAR_M, DEPTH_FAR_M = 0.4, 8.0
@@ -486,7 +546,8 @@ class LiveCloud:
 
 def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: float = 0.05, max_range: float = 6.0,
         device: Optional[str] = None, fresh: bool = False, idle_exit_s: float = 0.0, plan_every: int = PLAN_EVERY,
-        chunks: bool = True, half_decode: bool = True, out_every_s: float = OUT_EVERY_S, writer: bool = True) -> Dict[str, Any]:
+        chunks: bool = True, half_decode: bool = True, out_every_s: float = OUT_EVERY_S, writer: bool = True,
+        overlap: bool = True, yolo_imgsz: int = YOLO_IMGSZ) -> Dict[str, Any]:
     session = Session(session_dir)
     cloud = LiveCloud(session, voxel, fresh)
     base = {"model": MODELS[kind], "licence": LICENCES[kind], "kind": kind, "pid": os.getpid(), "running": True,
@@ -495,9 +556,12 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
     t0 = time.time()
     hybrid = kind == "hybrid"
     fkind = "yolo" if hybrid else kind  # the model of the main map (every keyframe)
-    depth = Depth(fkind, device)
+    depth = Depth(fkind, device, yolo_imgsz)
     plan_depth = Depth("moge", device) if hybrid else None
-    base.update(device=depth.device, seconds_model_load=round(time.time() - t0, 1))
+    base.update(device=depth.device, seconds_model_load=round(time.time() - t0, 1),
+                net="onnx-coreml" if getattr(depth, "ort", None) is not None else "torch")
+    if fkind == "yolo":
+        base["yolo_imgsz"] = yolo_imgsz
     if hybrid:
         base["plan_every"] = plan_every
     rect = None
@@ -518,6 +582,7 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
     from concurrent.futures import ThreadPoolExecutor
 
     pool = ThreadPoolExecutor(1, thread_name_prefix="r1map-writer") if writer else None
+    net_pool = ThreadPoolExecutor(1, thread_name_prefix="r1map-net") if overlap else None
     pending: list = []
 
     def write(fn, *a, **k):
@@ -546,21 +611,36 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
             continue
         poses_seen = sig
         frames = session.keyframes()
-        todo = [k for k in frames if k["i"] not in cloud.done]
-        for j, k in enumerate(todo):
+        todo = []
+        for k in frames:
+            if k["i"] in cloud.done:
+                continue
             if not moved_enough(prev_pose, k):  # standing still: nothing new to see
                 cloud.add(k["i"], np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint8))
                 skipped += 1
                 continue
             prev_pose = {"x": k["x"], "y": k["y"], "yaw": k["yaw"]}
+            todo.append(k)
+        if todo and rect is None:
+            rect = Rectifier(session.camera(session.path / todo[0]["file"]), W, H)
+
+        def prepare(k):
+            """Decode, rectify and the depth network for one keyframe (on the net thread, one keyframe ahead)."""
             t1 = time.time()
-            img = load_frame(session.path / k["file"], half_decode)
-            if rect is None:
-                rect = Rectifier(session.camera(session.path / k["file"]), W, H)
-            rgb, valid = rect(img)
+            rgb, valid = rect(load_frame(session.path / k["file"], half_decode))
             t2 = time.time()
-            pred = depth(rgb)
-            t3 = time.time()
+            return rgb, valid, depth(rgb), t1, t2, time.time()
+
+        # overlap: the next keyframe's decode, rectify and network run while this one is fused (the network and the
+        # image steps release the GIL; on the robot the network is on the NPU). Keyframes stay in order
+        nxt = net_pool.submit(prepare, todo[0]) if (todo and net_pool) else None
+        for j, k in enumerate(todo):
+            if net_pool is not None:
+                rgb, valid, pred, t1, t2, t3 = nxt.result()
+                if j + 1 < len(todo):
+                    nxt = net_pool.submit(prepare, todo[j + 1])
+            else:
+                rgb, valid, pred, t1, t2, t3 = prepare(k)
             got: Dict[str, Any] = {}
             pts, cols, info = frame_points(rgb, valid, pred, rect.pinhole, fkind, k, max_range, out=got)
             # the depth thumbnail is written for the newest frame; the fused map, top-down and status at most every
@@ -614,6 +694,8 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
     drain()
     if pool is not None:
         pool.shutdown()
+    if net_pool is not None:
+        net_pool.shutdown()
     if stale and fused.frames:
         fused.snapshot(topdown=plan is None)
         if plan is not None and plan.frames:
@@ -640,13 +722,16 @@ def main(argv=None) -> int:
     ap.add_argument("--full-decode", action="store_true", help="decode 1280 x 720 keyframes at full size instead of 640 x 360")
     ap.add_argument("--out-every", type=float, default=OUT_EVERY_S, help="seconds between rewrites of the fused map and top-down")
     ap.add_argument("--no-writer", action="store_true", help="write the map files and depth thumbnail on the frame loop, not a second thread")
+    ap.add_argument("--yolo-imgsz", type=int, default=YOLO_IMGSZ, help="YOLO26n-depth's square input (512; 384 is faster)")
+    ap.add_argument("--no-overlap", action="store_true", help="don't run the next keyframe's network while this one is fused")
     args = ap.parse_args(argv)
     try:
         os.nice(args.nice)
     except OSError:
         pass
     out = run(args.session.expanduser(), args.follow, args.model, args.voxel, args.max_range, args.device, args.fresh, args.idle_exit,
-              args.plan_every, not args.no_chunks, not args.full_decode, args.out_every, not args.no_writer)
+              args.plan_every, not args.no_chunks, not args.full_decode, args.out_every, not args.no_writer, not args.no_overlap,
+              args.yolo_imgsz)
     print(json.dumps(out, indent=1))
     return 0
 

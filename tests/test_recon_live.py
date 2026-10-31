@@ -163,3 +163,36 @@ def test_run_writes_the_last_frames_into_the_map_although_outputs_are_throttled(
     assert status["state"] == "done" and status["fused_frames"] == 6
     pts, _ = unpack_points((s.path / "live" / "fused.bin").read_bytes())
     assert pts[:, 0].max() > 1.5 + 1.0  # the last keyframe is 1.5 m along x, and it looks 2 m further
+
+
+def test_edge_mask_on_kept_pixels_equals_the_full_mask_subsampled():
+    from r1ai.recon.live import edge_mask, edge_mask_sub
+    rng = np.random.default_rng(1)
+    for shape in ((336, 518), (335, 517), (7, 9)):
+        d = rng.uniform(0.5, 5, shape)
+        d[rng.random(shape) < 0.05] = np.nan
+        d[rng.random(shape) < 0.1] *= 1.5
+        for s in (1, 2, 3):
+            assert np.array_equal(edge_mask(d)[::s, ::s], edge_mask_sub(d, s))
+
+
+@pytest.mark.parametrize("overlap", [True, False])
+def test_run_fuses_every_keyframe_with_and_without_overlap(tmp_path, monkeypatch, overlap):
+    import json
+    from r1ai.recon import live
+
+    class FlatDepth:
+        device = "cpu"
+
+        def __init__(self, *a, **k):
+            pass
+
+        def __call__(self, rgb):
+            return np.full(rgb.shape[:2], 2.0, np.float32)
+
+    monkeypatch.setattr(live, "Depth", FlatDepth)
+    s = make_session(tmp_path, n=6)
+    out = live.run(s.path, kind="yolo", overlap=overlap)
+    assert out["frames_done"] == 6
+    status = json.loads((s.path / "live" / "status.json").read_text())
+    assert status["fused_frames"] == 6 and out["points"] > 0

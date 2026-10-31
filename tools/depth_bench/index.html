@@ -246,7 +246,13 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
 
   <section aria-labelledby="hspeed">
     <h2 id="hspeed">Speed: one frame from camera to map</h2>
-    <p class="lead">Every step a frame goes through, timed on the robot itself on 30 Oct at 23:05 while it hung on its stand with the walking controller running (load ≈ 11 on 7 cores). CPU steps ran single-threaded at low priority so they don't take time from the controller. The small grey figure is the same step on the Mac (one core), for comparison.</p>
+    <p class="lead">Every step a keyframe goes through on its way into the map. First today's live code on one Mac core, before and after the 31 Oct speed work; then the robot itself, measured on 30 Oct with the earlier code and MoGe-2 on its NPU.</p>
+    <h3 class="sub">Today's live code, one Mac core (31 Oct)</h3>
+    <p class="note">Timed with <code>tools/depth_bench/pipeline_bench.py</code>, which runs the live worker's own functions (so these figures can't drift from what ships), single-threaded, on 60 keyframes of the simulator walk, as when following a walk: a keyframe every 0.5 s, each the newest when it is processed. The depth network is left out (on the robot it runs on the NPU). Bars: now; small print: the 30 Oct worker on the same frames.</p>
+    <div class="stages" id="nowStages"></div>
+    <p class="note" id="nowNote"></p>
+    <h3 class="sub">On the robot (30 Oct, the earlier code)</h3>
+    <p class="note">Timed on the robot itself on 30 Oct at 23:05 while it hung on its stand with the walking controller running (load ≈ 11 on 7 cores). CPU steps ran single-threaded at low priority so they don't take time from the controller; the small grey figure is the same step on the Mac (one core). The map update here was the bench's own copy of the code, which had drifted from the live worker (a sort per update, a 200-try floor fit): today's live map update takes 21 ms on one Mac core, against the 127 ms the Mac took for that copy.</p>
     <div class="legend" id="whereKey"></div>
     <div class="stages" id="stages"></div>
     <p class="note" id="stageNote"></p>
@@ -315,6 +321,33 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
   $("stageNote").textContent = `Map update on the robot: rays and free space ${med("map_rays_free_space")} ms, floor fit ${med("map_floor_fit")} ms, ` +
     `move into the map ${med("map_to_map")} ms, voxel update ${med("map_grid_update")} ms (Mac: ${parts.rays_free_space} / ${parts.floor_fit} / ${parts.to_map} / ${parts.grid_update} ms). ` +
     `Medians of 20 runs (5 for the map). The robot's CPU steps take 2–4 × the Mac's.`;
+
+  // ---------- speed: today's code, before / now (pipeline_bench.py, one Mac core)
+  try {
+    const pb = await (await fetch("viz/pipeline.json")).json();
+    const b = pb.variants.before, n = pb.variants.now, r = pb.variants.robot;
+    const steps = [
+      ["decode", "Decode JPEG", "now 640×360 straight from the 1280×720 JPEG (was full size)"],
+      ["rectify", "Rectify fisheye", "OpenCV remap to the 518×336 pinhole view"],
+      ["points", "Floor scale + points", "metric scale from the floor, back-projection"],
+      ["chunk", "Point chunk", "only the /map3d page uses it; --no-chunks drops it"],
+      ["depth_png", "Depth thumbnail", "the viewer's depth camera: colour table + fast PNG (was a polynomial per pixel)"],
+      ["map_update", "Update the 3D map", "log-odds voxels; near the camera only every 2nd/4th ray carves free space"],
+      ["map_files", "Map files", "fused map + top-down + walls, now at most once a second (was every frame)"],
+    ];
+    const maxB = Math.max(...steps.map(([k]) => b[k]));
+    $("nowStages").innerHTML = steps.map(([k, name, note]) => `<div class="stage">
+        <div class="name">${name}<small>${note}</small></div><span class="where cpu">CPU</span>
+        <div class="track" aria-hidden="true"><div class="bar cpu" style="width:${(100 * n[k] / maxB).toFixed(1)}%"></div></div>
+        <div class="val">${n[k].toFixed(1)} ms<small>before ${b[k].toFixed(1)} ms</small></div></div>`).join("") +
+      `<div class="stage total"><div class="name"><b>One keyframe, CPU part</b><small>before ${b.total_ms.toFixed(0)} ms · without point chunks ${r.total_ms.toFixed(0)} ms</small></div><span></span><span></span>
+        <div class="val">${n.total_ms.toFixed(0)} ms<small>${Math.round(100 * (1 - n.total_ms / b.total_ms))} % less</small></div></div>`;
+    const q = pb.quality;
+    $("nowNote").textContent = `Same maps: on the simulator floor-plan bench (YOLO26n, exact poses) wall precision ${q.before.p20} → ${q.now.p20} within 20 cm, ` +
+      `walls ${q.before.cm} → ${q.now.cm} cm from the truth, floor IoU ${q.before.iou} → ${q.now.iou}; with the sim's odometry errors ${q.odom_before.cm} → ${q.odom_now.cm} cm, a wash. ` +
+      `Carving free space along fewer rays everywhere was tried and dropped: 3× faster map update, but walls 117 cm off, because carving is what removes phantom depth. ` +
+      `Mac load ${pb.load_avg.join(" / ")}. The robot's single core ran 2.5–3.5× slower than the Mac's on 30 Oct, so this is about 130–180 ms on the robot (projected, not measured; the robot was offline).`;
+  } catch (e) { $("nowNote").textContent = "No timing data published."; }
 
   // ---------- floor rings (same projection as the robot viewer: r1ai.recon.geometry.floor_ring)
   const ringData = await (await fetch("viz/rings.json")).json();
@@ -470,7 +503,7 @@ body.no-rings .ringwrap svg, body.no-rings .ringwrap .rl { display: none; }
     ["Depth Pro", net.depthpro_mps_params_m, net.depthpro_mps, "–", "too large"],
     ["Depth Anything V2 Small", net.da2_s_mps_params_m, net.da2_s_mps, "–", `${Math.round(rn["da2_s_fp16|NPU_CORE_0_1_2"].median)} ms FP16 (3 cores), 518×336 input`],
     ...ys.rows.filter((r) => r.key === "moge300" || r.key.endsWith("_512")).map((r) => [r.label + " (31 Oct)", r.params_m, r.mac_gpu_ms, `${Math.round(r.mac_cpu_ms)} ms (4 cores)`,
-      r.key === "yolo26n_512" ? "not timed; builds clean, simulator matches" : r.key === "moge300" ? "300-token build compiles; not timed yet" : "–"]),
+      r.key === "yolo26n_512" ? "not timed yet; FP16 build ready, simulator matches (robot_bench.py times it)" : r.key === "moge300" ? "300-token build compiles; not timed yet" : "–"]),
   ];
   $("netTable").innerHTML = nets.map((n) => `<tr><td>${n[0]}</td><td>${n[1]} M params</td>
     <td>${Math.round(n[2]).toLocaleString()} ms</td><td>${n[3]}</td><td>${n[4]}</td></tr>`).join("");

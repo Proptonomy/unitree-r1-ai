@@ -26,4 +26,6 @@ Everything of ours is marked `r1ai` in the code; `git log -- sim/mujoco-web` aft
 - `src/main.ts`: Follow mode wired in (keys and pad sticks ignored while following), 830 as the default policy, the
   empty-folder notice, `window.r1sim` for tests.
 - `src/ui/panel.ts`: `el` / `button` / `block` exported.
-- New: `src/r1ai/` (Follow mode, arm-SDK joint table), `e2e/follow.mjs`, `README-r1ai.md`, this file.
+- `src/core/drivers/index.ts`: packs with an `r1wbc:` block (family `r1ai_wbc`, made by `tools/wbc/make_pack.py`) run
+  with our driver, `src/r1ai/wbc.ts`; `src/main.ts` adds `window.r1sim.remote(combo)` for tests.
+- New: `src/r1ai/` (Follow mode, arm-SDK joint table, our leg policy's driver), `e2e/wbc.mjs`, `e2e/follow.mjs`, `README-r1ai.md`, this file.

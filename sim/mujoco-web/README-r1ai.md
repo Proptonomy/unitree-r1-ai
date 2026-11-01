@@ -36,6 +36,12 @@ R1 AIR without a policy and says where the packs go.
 
 Defaults: the R1 AIR body (20 DOF), FSM 830 `locomotion_20dofs/locomotion_20dofs` (the AIR's walk), flat terrain.
 
+**Our own leg policy** (tools/wbc) runs here too: `cd tools/wbc && .venv/bin/python make_pack.py policies/r1wbc_v1.onnx`
+writes it into the pack folder; reload and pick `r1ai_wbc/r1wbc_v1` under Policy. The sticks (or the bridge, in
+Follow mode) walk it; the **Moves** buttons (or L1 + D-pad on a gamepad) change height and lean: reach low, stretch
+up, stand. It stays picked while following, and the arm stream blends in on top of it instead of switching to 831.
+`e2e/wbc.mjs` checks it; results in tools/wbc/README.md.
+
 ## Follow mode
 
 On by default whenever the bridge answers (the **Follow** button turns it off; then the sim's own keys and gamepad

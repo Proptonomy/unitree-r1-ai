@@ -205,9 +205,11 @@ class App {
     this.send({ t: "init", robot: prefs.robot,
                 terrain: this.panel.terrain, policy: prefs.policy ?? WALK_POLICY, packsUrl: "/r1ai/packs",
                 packsSeen: (() => { try { return localStorage.getItem(PACKS_SIG_KEY) ?? undefined; } catch { return undefined; } })() });
-    // for tests and the console: the latest status / inspector snapshot and Follow's state
+    // for tests and the console: the latest status / inspector snapshot and Follow's state; `remote` presses a
+    // remote combo of the running policy (as its panel button does)
     (window as unknown as { r1sim: unknown }).r1sim = {
       status: () => this.status, inspect: () => this.lastInspect, follow: () => this.follow.snapshot(),
+      remote: (combo: string) => this.send({ t: "remote", combo }),
     };
     this.send({ t: "inspect", on: true });   // left column always streams
     this.renderLoop();

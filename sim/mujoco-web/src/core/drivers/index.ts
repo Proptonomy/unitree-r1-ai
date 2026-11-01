@@ -16,6 +16,7 @@ import { G1FaceupDriver, G1Squat2StandDriver } from "./g1_faceup";
 import { G1JumpDriver } from "./g1_jump";
 import { makeR1FwDriver } from "./r1_fw";
 import { makeGo2FwDriver } from "./go2_fw";
+import { makeR1WbcDriver } from "../../r1ai/wbc";
 
 export type { BaseDriver };
 
@@ -26,6 +27,8 @@ export async function makeDriver(cfg: EvalConfig, spec: RobotSpec, eng: Engine):
 
   // R1 ai_sport firmware policies (registry/r1, see r1_fw.ts)
   if (cfg.r1?.firmware) return makeR1FwDriver(cfg, spec, eng);
+  // r1ai: our own leg policy (tools/wbc/make_pack.py, src/r1ai/wbc.ts)
+  if (cfg.r1wbc) return makeR1WbcDriver(cfg, spec, eng);
   // Go2 mcf firmware policies (registry/go2, see go2_fw.ts)
   if (cfg.go2?.firmware) return makeGo2FwDriver(cfg, spec, eng);
 

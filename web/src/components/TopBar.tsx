@@ -1,4 +1,4 @@
-// The status bar: telemetry chips on the left (link, battery, mode, tilt, what is driving the robot right now),
+// The status bar: telemetry chips on the left (link, battery, CPU/RAM, mode, tilt, what is driving the robot right now),
 // tools on the right. vision-overlay.js adds its own tools (Objects, Skeletons, Wave back, Me) into #overlayTools.
 // Settings that are set once (floor rings, hide HUD, Wi-Fi) live behind the gear, not on the bar.
 import { ArrowLeftRight, Box, Code2, Settings, Video } from "lucide-react";
@@ -42,6 +42,49 @@ export function Battery({ id, onVideo }: { id: string; onVideo?: boolean }) {
   const simLabel = label + ". Simulator: click to charge to 100%";
   return <button type="button" id={id} aria-label={simLabel} title={simLabel} className={cls + " charge"} disabled={charging}
     onClick={charge}>{body}</button>;
+}
+
+// CPU and RAM of the robot (the bridge reads /proc over one ssh session every 2 s), or of this machine in the simulator,
+// labelled "host" there. The robot's CPU already runs at a load of about 8 on 8 cores (docs/robot.md), so the chip
+// colours by measured use: amber from 75 % CPU or 80 % RAM, red from 90 %. Detail (cores, load, processes) in the tooltip.
+const fin = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const cpuLevel = (v: number | null) => (v == null ? "" : v >= 90 ? "bad" : v >= 75 ? "warn" : "ok");
+const memLevel = (v: number | null) => (v == null ? "" : v >= 90 ? "bad" : v >= 80 ? "warn" : "ok");
+export function SysLoad() {
+  const l = useStore(bridgeStore, (s) => s.state?.sysload);
+  const lost = useStore(bridgeStore, (s) => s.lost);
+  if (!l) return <span id="sysload" hidden />;
+  const host = l.source !== "robot";
+  const cpu = fin(l.cpu_pct), mem = fin(l.mem_pct);
+  const cores: (number | null)[] = Array.isArray(l.per_core) ? l.per_core.map(fin) : [];
+  const levels = [cpuLevel(cpu), memLevel(mem)];
+  const level = levels.includes("bad") ? "bad" : levels.includes("warn") ? "warn" : levels.includes("ok") ? "ok" : "";
+  const stale = lost || !l.ok;
+  const pct = (v: number | null) => (v == null ? "n/a" : Math.round(v) + "%");
+  const gb = (mb: unknown) => (fin(mb) == null ? "?" : ((mb as number) / 1024).toFixed(1));
+  const load: number[] = Array.isArray(l.load) ? l.load.map(fin).filter((v: number | null) => v != null) : [];
+  const top: { name: string; pct: number }[] = Array.isArray(l.top) ? l.top.filter((p: Json) => fin(p?.pct) != null) : [];
+  const title = [
+    host ? `This machine's CPU ${pct(cpu)}, not the robot's: the simulator runs here` : `Robot CPU ${pct(cpu)}, read over one ssh session every 2 s`,
+    load.length === 3 ? `Load average ${load.map((v) => v.toFixed(1)).join(" · ")} on ${l.ncpu ?? "?"} cores` + (host ? "" : " (about 8 is the robot's normal)") : "",
+    cores.length ? "Per core: " + cores.map((v) => (v == null ? "?" : Math.round(v))).join(" ") + " %" : "",
+    mem != null ? `RAM ${gb(l.mem_used_mb)} of ${gb(l.mem_total_mb)} GB used (${pct(mem)})` : "",
+    top.length ? `Busiest processes over ${fin(l.top_window_s) ?? 10} s (% of one core):\n` + top.map((p) => `  ${p.name} ${Math.round(p.pct)}%`).join("\n") : "",
+    lost ? "Last numbers before the link to the bridge dropped"
+      : !l.ok ? (l.error ? `No data: ${l.error}. Retrying` : "Waiting for the first reading")
+      : fin(l.age_s) != null ? `Updated ${l.age_s} s ago` : "",
+  ].filter(Boolean).join("\n");
+  return (
+    <span id="sysload" role="img" aria-label={title} title={title} className={"pill " + level + (stale ? " stale" : "")}>
+      {host ? <span className="src">host</span> : null}
+      {cores.length ? (
+        <span className="cores" aria-hidden>
+          {cores.map((v, i) => <i key={i} className={cpuLevel(v)} style={{ height: Math.max(1, Math.round(((v ?? 0) / 100) * 12)) + "px" }} />)}
+        </span>
+      ) : null}
+      CPU <span className="num" style={{ minWidth: "4ch" }}>{pct(cpu)}</span> · RAM <span className="num" style={{ minWidth: "4ch" }}>{pct(mem)}</span>
+    </span>
+  );
 }
 
 function WifiManager({ open, onClose }: { open: boolean; onClose: () => void }) {
@@ -271,6 +314,7 @@ const Chips = memo(function Chips() {
           : <>connected · <span className="num" style={{ minWidth: "3ch" }}>{ms}</span> ms</>}
       </span>
       <Battery id="battery" />
+      <SysLoad />
       <Chip id="mode" text={"mode " + (r.mode ?? r.fsm_id ?? "?")} cls={r.mode === "locomotion" ? "ok" : ""} />
       <Chip id="armsPill" text={lost ? "arms: unknown" : arms.blocked_by ? `arms stopped: ${arms.blocked_by} too close` : arms.active ? `arms: bridge ${(arms.weight * 100) | 0}%` : "arms: robot"}
         cls={lost || arms.blocked_by ? "bad" : arms.active ? "ok" : ""} />

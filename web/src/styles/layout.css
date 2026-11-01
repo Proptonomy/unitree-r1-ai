@@ -135,6 +135,13 @@
 button.batt.charge { border: 0; font: inherit; color: inherit; cursor: pointer; }
 @media (hover: hover) and (pointer: fine) { button.batt.charge:not(:disabled):hover { background: rgba(58, 57, 55, 0.92); } }
 button.batt.charge:disabled { cursor: progress; }
+/* CPU/RAM: a bar per core (12 px is 100 %), coloured like the chip's dot; dimmed when the numbers are old */
+#sysload .src { font-size: 10px; letter-spacing: 0.075em; text-transform: uppercase; font-weight: 700; }
+#sysload .cores { display: inline-flex; align-items: flex-end; gap: 1px; height: 12px; }
+#sysload .cores i { width: 3px; border-radius: 1px; background: var(--color-success-700); }
+#sysload .cores i.warn { background: var(--color-warning); }
+#sysload .cores i.bad { background: var(--color-danger-foreground); }
+#sysload.stale { opacity: 0.55; }
 .vbatt { display: none; position: absolute; z-index: 3; top: calc(var(--vr-top, 0px) + 8px); right: calc(var(--vr-right, 0px) + 8px); }
 
 /* --- cards */

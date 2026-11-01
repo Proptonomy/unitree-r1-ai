@@ -176,6 +176,14 @@ Although `GET_ARM_SDK_STATUS` over WebRTC returns `3203`, the R1 AIR **does** ha
 - **NPU idle**: RK3588 NPU (3 cores, about 6 TOPS) at 0% load; `librknnrt` 2.3.2 and the RKNPU 0.8.2 driver are installed. There is no
   `rknnlite` Python package yet. The CPU already runs at load ≈8 on 8 cores (`state_estimator` 120%, `r1_controller` 75%), so on-robot vision
   should run on the NPU, not the CPU. 5.7 GB of RAM and 32 GB of disk are free, and the robot has internet over Wi-Fi.
+- **CPU/RAM in the viewer** (`src/r1ai/sysload.py`, `/api/state` → `sysload`, the CPU/RAM chip next to the battery): on the Wi-Fi
+  backend the bridge keeps one `ssh root@<robot>` session open running a `sh` loop at nice 19, which prints the `cpu` lines of
+  `/proc/stat`, `/proc/loadavg` and `MemTotal`/`MemAvailable` every 2 s, plus one `awk` pass over `/proc/<pid>/stat` every 10 s
+  for the busiest processes; usage is computed from deltas in the bridge. Nothing is installed; the loop dies with the session,
+  which is closed when nobody has polled `/api/state` for 15 s.
+  Cost measured in a Linux container with 400 processes: ~0.7 ms per 2 s round, ~8 ms per process scan (a shell loop took ~85 ms,
+  hence awk), ~1 kB/2 s plus ~10 kB/10 s over Wi-Fi. If ssh fails it retries after 2–30 s and the chip shows n/a.
+  The chip turns amber from 75 % CPU or 80 % RAM and red from 90 %; in the simulator it shows the laptop's numbers, labelled "host".
 - A DDS participant from off the robot with the wrong certificates keeps trying to join (`Remote secure participant ... not allowed`).
 
 ### Fans and cooling (tested 2026-10-30, robot at `10.68.10.69`)

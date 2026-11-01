@@ -39,6 +39,7 @@ from ..performances import MIN_BATTERY_PCT as PERF_MIN_BATTERY_PCT
 from ..pilot import FAR_STEP_M, REAL_MAX_STEP_M, PilotRunner
 from ..sequence import SequenceError, SequenceRunner
 from ..sequence import validate as validate_sequence
+from ..sysload import SysLoad
 
 STATIC = Path(__file__).parent / "static"
 SEQUENCES = Path(__file__).resolve().parents[3] / "sequences"  # repo-root sequences/*.json
@@ -243,6 +244,17 @@ def create_app(
         arms.start()
         memory.start()
 
+    # CPU and RAM for the top bar: the robot's over one ssh session on the Wi-Fi backend, this machine's in the
+    # simulator. Asks for the current backend every second, so a backend switch is followed.
+    def sysload_target() -> Optional[str]:
+        if backend.name == "sim":
+            return ""
+        return (getattr(backend, "_robot_ip", None) or None) if backend.name == "webrtc" else None
+
+    sysload = SysLoad(sysload_target)
+    if start_threads:
+        sysload.start()
+
     shutting_down = threading.Event()
 
     @contextlib.asynccontextmanager
@@ -251,6 +263,7 @@ def create_app(
             start_build_3d()
         yield
         shutting_down.set()
+        sysload.shutdown()
         memory.shutdown()
         app.state.recon.shutdown()
         try:
@@ -266,6 +279,7 @@ def create_app(
     app.state.sim_scene = getattr(backend, "scene", None)
     app.state.sim_camera_clean = bool(getattr(backend, "camera_clean", False))  # kept when the sim is rebuilt
     app.state.memory = memory
+    app.state.sysload = sysload
     last_walk: Dict[str, object] = {}
 
     def auth(request: Request, token_q: Optional[str] = Query(None, alias="token")) -> None:
@@ -373,6 +387,7 @@ def create_app(
             "rooted": bool(getattr(backend, "rooted", False)),
             "arms": arms.status(),
             "last_walk": dict(last_walk),
+            "stops": stops[0],  # changes on every STOP (last_walk survives one), for followers like sim/mujoco-web
             "limits": limits.as_dict(),
             "allow_modes": allow_modes,
             "camera": camera is not None,
@@ -381,6 +396,7 @@ def create_app(
             # external AI calls in flight right now (vision model, Jev), for a "waiting on the AI" indicator
             "activity": [a for a in (analyzer.activity() if analyzer is not None and hasattr(analyzer, "activity") else None,
                                      pilot.activity()) if a],
+            "sysload": sysload.status(),  # null when there is nothing to measure (the cable backend)
             "now": round(time.time(), 2),
         }
 

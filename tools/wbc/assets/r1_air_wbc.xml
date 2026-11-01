@@ -1,0 +1,186 @@
+<mujoco model="r1_air_wbc">
+  <compiler angle="radian" meshdir="meshes"/>
+
+  <option cone="elliptic" iterations="3" ls_iterations="5">
+    <flag eulerdamp="disable"/>
+  </option>
+
+  <size nkey="1"/>
+
+  <worldbody>
+    <geom name="floor" size="0 0 0.05" type="plane"/>
+    <light pos="0 0 3" type="directional"/>
+    <body name="pelvis_link">
+      <inertial pos="0.0292837 0.00140572 0.131946" quat="0.999972 -0.000913184 0.00529569 0.00530276" mass="9.13719" diaginertia="0.245596 0.235001 0.0276327"/>
+      <joint name="floating_base_joint" type="free"/>
+      <geom size="0.07 0.19" pos="0 0 0.14" quat="0 1 0 0" type="capsule" contype="0" conaffinity="0" group="2" rgba="0.75 0.78 0.85 1" mass="0"/>
+      <geom size="0.045 0.08" pos="0 0 -0.06" quat="0.707107 0.707107 0 0" type="capsule" contype="0" conaffinity="0" group="2" rgba="0.75 0.78 0.85 1" mass="0"/>
+      <site name="imu" size="0.01" pos="0.0762025 2.2e-05 -0.0884315"/>
+      <body name="left_hip_pitch_link" pos="0.0325 0.0704672 -0.0902351" quat="0.976296 -0.21644 0 0">
+        <inertial pos="-0.003907 0.0415 -0.043716" quat="0.977607 0.186708 0.0209888 0.0947863" mass="0.935482" diaginertia="0.00105051 0.000997373 0.000565117"/>
+        <joint name="left_hip_pitch_joint" range="-2.93215 2.54818" actuatorfrcrange="-60 60" armature="0.01" damping="0.001" frictionloss="0.1" axis="0 1 0"/>
+        <body name="left_hip_roll_link" pos="0.0248 0.045 -0.053" quat="0.976296 0.21644 0 0">
+          <inertial pos="-0.008002 -0.00206 -0.032798" quat="0.917982 -0.152984 0.363871 0.0387668" mass="0.207609" diaginertia="0.000298715 0.000236156 0.000181129"/>
+          <joint name="left_hip_roll_joint" range="-1.0472 1.74533" actuatorfrcrange="-60 60" armature="0.01" damping="0.001" frictionloss="0.1" axis="1 0 0"/>
+          <body name="left_hip_yaw_link" pos="-0.0194507 -0.0006 -0.0618">
+            <inertial pos="-0.010059 -0.004848 -0.093609" quat="0.64872 0.0354742 0.0856084 0.755364" mass="1.73967" diaginertia="0.0083895 0.00828665 0.00127385"/>
+            <joint name="left_hip_yaw_joint" range="-2.7402 2.7402" actuatorfrcrange="-60 60" armature="0.01" damping="0.001" frictionloss="0.1"/>
+            <geom size="0.04 0.0808698" pos="-0.0115 0.00935 -0.0795" quat="0.995756 0.0580553 0.071405 0" type="capsule" contype="0" conaffinity="0" group="2" rgba="0.75 0.78 0.85 1" mass="0"/>
+            <body name="left_knee_link" pos="-0.02315 0.01866 -0.159301">
+              <inertial pos="-0.00946428 -0.0182147 -0.135746" quat="0.678998 -0.0104211 0.029549 0.733471" mass="2.37477" diaginertia="0.0128449 0.0125305 0.00195841"/>
+              <joint name="left_knee_joint" range="-0.174533 2.42601" actuatorfrcrange="-60 60" armature="0.01" damping="0.001" frictionloss="0.1" axis="0 1 0"/>
+              <geom size="0.035 0.155071" pos="-0.0084 -0.0103 -0.1545" quat="0.99908 -0.0332413 0.0271094 0" type="capsule" contype="0" conaffinity="0" group="2" rgba="0.75 0.78 0.85 1" mass="0"/>
+              <body name="left_ankle_pitch_link" pos="-0.0168139 -0.0205811 -0.309175">
+                <inertial pos="-0.000104 0 -0.00772" quat="0.707107 0 0 0.707107" mass="0.071231" diaginertia="1.2e-05 7e-06 7e-06"/>
+                <joint name="left_ankle_pitch_joint" range="-0.87266 0.57596" actuatorfrcrange="-50 50" armature="0.01" damping="0.001" frictionloss="0.1" axis="0 1 0"/>
+                <body name="left_ankle_roll_link">
+                  <inertial pos="0.0296647 0 -0.0326975" quat="0 0.737468 0 0.675382" mass="0.481688" diaginertia="0.00126935 0.00121244 0.000230475"/>
+                  <joint name="left_ankle_roll_joint" range="-0.2618 0.2618" actuatorfrcrange="-50 50" armature="0.01" damping="0.001" frictionloss="0.1" axis="1 0 0"/>
+                  <geom name="left_foot_0" size="0.01" pos="-0.04 0.025 -0.045" contype="0" conaffinity="0" rgba="0.9 0.3 0.2 1"/>
+                  <geom name="left_foot_1" size="0.01" pos="-0.04 -0.025 -0.045" contype="0" conaffinity="0" rgba="0.9 0.3 0.2 1"/>
+                  <geom name="left_foot_2" size="0.01" pos="0.115 0.025 -0.045" contype="0" conaffinity="0" rgba="0.9 0.3 0.2 1"/>
+                  <geom name="left_foot_3" size="0.01" pos="0.115 -0.025 -0.045" contype="0" conaffinity="0" rgba="0.9 0.3 0.2 1"/>
+                  <geom size="0.0775 0.035 0.005" pos="0.0375 0 -0.05" type="box" contype="0" conaffinity="0" group="2" mass="0"/>
+                  <site name="left_sole" size="0.01" pos="0.0375 0 -0.055"/>
+                  <frame pos="0.021 0.014 -0.0094"/>
+                  <frame pos="0.021 -0.014 -0.0094"/>
+                </body>
+              </body>
+              <frame pos="0.0137908 -0.0205811 -0.0965262" quat="0.999002 0 0.0446656 0">
+                <frame pos="0.013 0.0159962 -0.00404621"/>
+              </frame>
+              <frame pos="0.00785625 -0.0205811 -0.162761" quat="0.999002 0 0.0446656 0">
+                <frame pos="0.013 -0.0159933 -0.0040578"/>
+              </frame>
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="right_hip_pitch_link" pos="0.0325 -0.0704672 -0.0902351" quat="0.976296 0.21644 0 0">
+        <inertial pos="-0.003907 -0.0415 -0.043716" quat="0.977607 -0.186708 0.0209888 -0.0947863" mass="0.935482" diaginertia="0.00105051 0.000997373 0.000565117"/>
+        <joint name="right_hip_pitch_joint" range="-2.93215 2.54818" actuatorfrcrange="-60 60" armature="0.01" damping="0.001" frictionloss="0.1" axis="0 1 0"/>
+        <body name="right_hip_roll_link" pos="0.0248 -0.045 -0.053" quat="0.976296 -0.21644 0 0">
+          <inertial pos="-0.008002 0.00206 -0.032798" quat="0.917982 0.152984 0.363871 -0.0387668" mass="0.207609" diaginertia="0.000298715 0.000236156 0.000181129"/>
+          <joint name="right_hip_roll_joint" range="-1.74533 1.0472" actuatorfrcrange="-60 60" armature="0.01" damping="0.001" frictionloss="0.1" axis="1 0 0"/>
+          <body name="right_hip_yaw_link" pos="-0.0194507 0.0006 -0.0618">
+            <inertial pos="-0.010059 0.004848 -0.093609" quat="0.755364 0.0856084 0.0354742 0.64872" mass="1.73967" diaginertia="0.0083895 0.00828665 0.00127385"/>
+            <joint name="right_hip_yaw_joint" range="-2.7402 2.7402" actuatorfrcrange="-60 60" armature="0.01" damping="0.001" frictionloss="0.1"/>
+            <geom size="0.04 0.0808698" pos="-0.0115 -0.00935 -0.0795" quat="0.995756 -0.0580553 0.071405 0" type="capsule" contype="0" conaffinity="0" group="2" rgba="0.75 0.78 0.85 1" mass="0"/>
+            <body name="right_knee_link" pos="-0.02315 -0.01866 -0.159301">
+              <inertial pos="-0.00946428 0.0182147 -0.135746" quat="0.733471 0.029549 -0.0104211 0.678998" mass="2.37477" diaginertia="0.0128449 0.0125305 0.00195841"/>
+              <joint name="right_knee_joint" range="-0.17453 2.42601" actuatorfrcrange="-60 60" armature="0.01" damping="0.001" frictionloss="0.1" axis="0 1 0"/>
+              <geom size="0.035 0.155071" pos="-0.0084 0.0103 -0.1545" quat="0.99908 0.0332413 0.0271094 0" type="capsule" contype="0" conaffinity="0" group="2" rgba="0.75 0.78 0.85 1" mass="0"/>
+              <body name="right_ankle_pitch_link" pos="-0.0168139 0.0205811 -0.309175">
+                <inertial pos="-0.000104 0 -0.00772" quat="0.707107 0 0 0.707107" mass="0.071231" diaginertia="1.2e-05 7e-06 7e-06"/>
+                <joint name="right_ankle_pitch_joint" range="-0.87266 0.57596" actuatorfrcrange="-50 50" armature="0.01" damping="0.001" frictionloss="0.1" axis="0 1 0"/>
+                <body name="right_ankle_roll_link">
+                  <inertial pos="0.0296647 0 -0.0326975" quat="0 0.737468 0 0.675382" mass="0.481688" diaginertia="0.00126935 0.00121244 0.000230475"/>
+                  <joint name="right_ankle_roll_joint" range="-0.261799 0.261799" actuatorfrcrange="-50 50" armature="0.01" damping="0.001" frictionloss="0.1" axis="1 0 0"/>
+                  <geom name="right_foot_0" size="0.01" pos="-0.04 0.025 -0.045" contype="0" conaffinity="0" rgba="0.9 0.3 0.2 1"/>
+                  <geom name="right_foot_1" size="0.01" pos="-0.04 -0.025 -0.045" contype="0" conaffinity="0" rgba="0.9 0.3 0.2 1"/>
+                  <geom name="right_foot_2" size="0.01" pos="0.115 0.025 -0.045" contype="0" conaffinity="0" rgba="0.9 0.3 0.2 1"/>
+                  <geom name="right_foot_3" size="0.01" pos="0.115 -0.025 -0.045" contype="0" conaffinity="0" rgba="0.9 0.3 0.2 1"/>
+                  <geom size="0.0775 0.035 0.005" pos="0.0375 0 -0.05" type="box" contype="0" conaffinity="0" group="2" mass="0"/>
+                  <site name="right_sole" size="0.01" pos="0.0375 0 -0.055"/>
+                  <frame pos="0.021 -0.014 -0.0094"/>
+                  <frame pos="0.021 0.014 -0.0094"/>
+                </body>
+              </body>
+              <frame pos="0.0137908 0.0205811 -0.0965262" quat="0.999002 0 0.0446656 0">
+                <frame pos="0.013 -0.0159962 -0.00404621"/>
+              </frame>
+              <frame pos="0.00785625 0.0205811 -0.162761" quat="0.999002 0 0.0446656 0">
+                <frame pos="0.013 0.0159933 -0.0040578"/>
+              </frame>
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="left_shoulder_pitch_link" pos="0.0325 0.085687 0.24648" quat="0.99144 0.130561 0 0">
+        <inertial pos="0.00294386 0.0447687 -0.0228687" quat="0.933514 0.315801 -0.107611 0.131308" mass="0.83795" diaginertia="0.000664554 0.000644431 0.000530845"/>
+        <joint name="left_shoulder_pitch_joint" range="-3.1416 2.0944" actuatorfrcrange="-60 60" armature="0.01" damping="0.001" frictionloss="0.1" axis="0 1 0"/>
+        <body name="left_shoulder_roll_link" pos="0.03445 0.0471317 -0.0256931" quat="0.99144 -0.130563 0 0">
+          <inertial pos="-0.037828 0.003967 -0.066496" quat="0.704928 -0.0676665 -0.0976962 0.699252" mass="0.740212" diaginertia="0.00108994 0.000995148 0.000547915"/>
+          <joint name="left_shoulder_roll_joint" range="-0.22689 2.4784" actuatorfrcrange="-60 60" armature="0.01" damping="0.001" frictionloss="0.1" axis="1 0 0"/>
+          <geom size="0.03 0.056648" pos="-0.017 0.002 -0.054" quat="0.988245 0.0178628 0.151834 0" type="capsule" contype="0" conaffinity="0" group="2" rgba="0.75 0.78 0.85 1" mass="0"/>
+          <body name="left_shoulder_yaw_link" pos="-0.03445 0.0043 -0.10835">
+            <inertial pos="0.012113 -0.004109 -0.071067" quat="0.809648 -0.117894 -0.0901528 0.567841" mass="0.7256" diaginertia="0.000931622 0.000914293 0.000451085"/>
+            <joint name="left_shoulder_yaw_joint" range="-1.9199 1.9199" actuatorfrcrange="-33 33" armature="0.01" damping="0.001" frictionloss="0.1"/>
+            <geom size="0.028 0.0442182" pos="0.008 0.013 -0.0415" quat="0.984512 0.149311 -0.0918836 0" type="capsule" contype="0" conaffinity="0" group="2" rgba="0.75 0.78 0.85 1" mass="0"/>
+            <body name="left_elbow_link" pos="0.0161915 0.0264605 -0.0828584">
+              <inertial pos="0.121961 -0.024533 -0.01093" quat="0.627563 0.401204 0.582302 0.325768" mass="0.6551" diaginertia="0.0036169 0.00359266 0.000462446"/>
+              <joint name="left_elbow_joint" range="-0.97564 2.1852" actuatorfrcrange="-33 33" armature="0.01" damping="0.001" frictionloss="0.1" axis="0 1 0"/>
+              <geom size="0.025 0.100623" pos="0.1 -0.01 -0.005" quat="0.724462 -0.0685894 -0.685894 0" type="capsule" contype="0" conaffinity="0" group="2" rgba="0.75 0.78 0.85 1" mass="0"/>
+            </body>
+          </body>
+        </body>
+      </body>
+      <body name="right_shoulder_pitch_link" pos="0.0325 -0.0856883 0.246484" quat="0.99144 -0.130563 0 0">
+        <inertial pos="0.00294386 -0.0447687 -0.0228687" quat="0.933514 -0.315801 -0.107611 -0.131308" mass="0.83795" diaginertia="0.000664554 0.000644431 0.000530845"/>
+        <joint name="right_shoulder_pitch_joint" range="-3.1416 2.0944" actuatorfrcrange="-60 60" armature="0.01" damping="0.001" frictionloss="0.1" axis="0 1 0"/>
+        <body name="right_shoulder_roll_link" pos="0.03445 -0.0471317 -0.0256931" quat="0.99144 0.130563 0 0">
+          <inertial pos="-0.037828 -0.003967 -0.066496" quat="0.699252 -0.0976962 -0.0676665 0.704928" mass="0.740212" diaginertia="0.00108994 0.000995148 0.000547915"/>
+          <joint name="right_shoulder_roll_joint" range="-2.47849 0.2268" actuatorfrcrange="-60 60" armature="0.01" damping="0.001" frictionloss="0.1" axis="1 0 0"/>
+          <geom size="0.03 0.056648" pos="-0.017 -0.002 -0.054" quat="0.988245 -0.0178628 0.151834 0" type="capsule" contype="0" conaffinity="0" group="2" rgba="0.75 0.78 0.85 1" mass="0"/>
+          <body name="right_shoulder_yaw_link" pos="-0.03445 -0.0043 -0.10835">
+            <inertial pos="0.012113 0.004109 -0.071067" quat="0.567841 -0.0901528 -0.117894 0.809648" mass="0.7256" diaginertia="0.000931622 0.000914293 0.000451085"/>
+            <joint name="right_shoulder_yaw_joint" range="-1.9199 1.9199" actuatorfrcrange="-33 33" armature="0.01" damping="0.001" frictionloss="0.1"/>
+            <geom size="0.028 0.0442182" pos="0.008 -0.013 -0.0415" quat="0.984512 -0.149311 -0.0918836 0" type="capsule" contype="0" conaffinity="0" group="2" rgba="0.75 0.78 0.85 1" mass="0"/>
+            <body name="right_elbow_link" pos="0.0161915 -0.0264605 -0.0828584">
+              <inertial pos="0.121961 0.024533 -0.01093" quat="0.325768 0.582302 0.401204 0.627563" mass="0.6551" diaginertia="0.0036169 0.00359266 0.000462446"/>
+              <joint name="right_elbow_joint" range="-0.97564 2.1852" actuatorfrcrange="-33 33" armature="0.01" damping="0.001" frictionloss="0.1" axis="0 1 0"/>
+              <geom size="0.025 0.100623" pos="0.1 0.01 -0.005" quat="0.724462 0.0685894 -0.685894 0" type="capsule" contype="0" conaffinity="0" group="2" rgba="0.75 0.78 0.85 1" mass="0"/>
+            </body>
+          </body>
+        </body>
+      </body>
+      <frame pos="0.0762025 2.19914e-05 -0.0884315"/>
+    </body>
+  </worldbody>
+
+  <contact>
+    <pair geom1="floor" geom2="left_foot_0" name="floor_left_foot_0"/>
+    <pair geom1="floor" geom2="left_foot_1" name="floor_left_foot_1"/>
+    <pair geom1="floor" geom2="left_foot_2" name="floor_left_foot_2"/>
+    <pair geom1="floor" geom2="left_foot_3" name="floor_left_foot_3"/>
+    <pair geom1="floor" geom2="right_foot_0" name="floor_right_foot_0"/>
+    <pair geom1="floor" geom2="right_foot_1" name="floor_right_foot_1"/>
+    <pair geom1="floor" geom2="right_foot_2" name="floor_right_foot_2"/>
+    <pair geom1="floor" geom2="right_foot_3" name="floor_right_foot_3"/>
+  </contact>
+
+  <actuator>
+    <general name="left_hip_pitch" joint="left_hip_pitch_joint" ctrllimited="false" forcelimited="true" forcerange="-60 60" input="pos" biastype="affine" gainprm="80" biasprm="0 -80 -2"/>
+    <general name="left_hip_roll" joint="left_hip_roll_joint" ctrllimited="false" forcelimited="true" forcerange="-60 60" input="pos" biastype="affine" gainprm="80" biasprm="0 -80 -2"/>
+    <general name="left_hip_yaw" joint="left_hip_yaw_joint" ctrllimited="false" forcelimited="true" forcerange="-60 60" input="pos" biastype="affine" gainprm="60" biasprm="0 -60 -2"/>
+    <general name="left_knee" joint="left_knee_joint" ctrllimited="false" forcelimited="true" forcerange="-60 60" input="pos" biastype="affine" gainprm="100" biasprm="0 -100 -3"/>
+    <general name="left_ankle_pitch" joint="left_ankle_pitch_joint" ctrllimited="false" forcelimited="true" forcerange="-50 50" input="pos" biastype="affine" gainprm="80" biasprm="0 -80 -3"/>
+    <general name="left_ankle_roll" joint="left_ankle_roll_joint" ctrllimited="false" forcelimited="true" forcerange="-50 50" input="pos" biastype="affine" gainprm="40" biasprm="0 -40 -2"/>
+    <general name="right_hip_pitch" joint="right_hip_pitch_joint" ctrllimited="false" forcelimited="true" forcerange="-60 60" input="pos" biastype="affine" gainprm="80" biasprm="0 -80 -2"/>
+    <general name="right_hip_roll" joint="right_hip_roll_joint" ctrllimited="false" forcelimited="true" forcerange="-60 60" input="pos" biastype="affine" gainprm="80" biasprm="0 -80 -2"/>
+    <general name="right_hip_yaw" joint="right_hip_yaw_joint" ctrllimited="false" forcelimited="true" forcerange="-60 60" input="pos" biastype="affine" gainprm="60" biasprm="0 -60 -2"/>
+    <general name="right_knee" joint="right_knee_joint" ctrllimited="false" forcelimited="true" forcerange="-60 60" input="pos" biastype="affine" gainprm="100" biasprm="0 -100 -3"/>
+    <general name="right_ankle_pitch" joint="right_ankle_pitch_joint" ctrllimited="false" forcelimited="true" forcerange="-50 50" input="pos" biastype="affine" gainprm="80" biasprm="0 -80 -3"/>
+    <general name="right_ankle_roll" joint="right_ankle_roll_joint" ctrllimited="false" forcelimited="true" forcerange="-50 50" input="pos" biastype="affine" gainprm="40" biasprm="0 -40 -2"/>
+    <general name="left_shoulder_pitch" joint="left_shoulder_pitch_joint" ctrllimited="false" forcelimited="true" forcerange="-60 60" input="pos" biastype="affine" gainprm="50" biasprm="0 -50 -2"/>
+    <general name="left_shoulder_roll" joint="left_shoulder_roll_joint" ctrllimited="false" forcelimited="true" forcerange="-60 60" input="pos" biastype="affine" gainprm="50" biasprm="0 -50 -2"/>
+    <general name="left_shoulder_yaw" joint="left_shoulder_yaw_joint" ctrllimited="false" forcelimited="true" forcerange="-33 33" input="pos" biastype="affine" gainprm="40" biasprm="0 -40 -2"/>
+    <general name="left_elbow" joint="left_elbow_joint" ctrllimited="false" forcelimited="true" forcerange="-33 33" input="pos" biastype="affine" gainprm="40" biasprm="0 -40 -2"/>
+    <general name="right_shoulder_pitch" joint="right_shoulder_pitch_joint" ctrllimited="false" forcelimited="true" forcerange="-60 60" input="pos" biastype="affine" gainprm="50" biasprm="0 -50 -2"/>
+    <general name="right_shoulder_roll" joint="right_shoulder_roll_joint" ctrllimited="false" forcelimited="true" forcerange="-60 60" input="pos" biastype="affine" gainprm="50" biasprm="0 -50 -2"/>
+    <general name="right_shoulder_yaw" joint="right_shoulder_yaw_joint" ctrllimited="false" forcelimited="true" forcerange="-33 33" input="pos" biastype="affine" gainprm="40" biasprm="0 -40 -2"/>
+    <general name="right_elbow" joint="right_elbow_joint" ctrllimited="false" forcelimited="true" forcerange="-33 33" input="pos" biastype="affine" gainprm="40" biasprm="0 -40 -2"/>
+  </actuator>
+
+  <sensor>
+    <gyro site="imu" name="gyro"/>
+    <velocimeter site="imu" name="local_linvel"/>
+    <framelinvel objtype="site" objname="imu" name="global_linvel"/>
+    <framelinvel objtype="site" objname="left_sole" name="left_sole_linvel"/>
+    <framelinvel objtype="site" objname="right_sole" name="right_sole_linvel"/>
+  </sensor>
+
+  <keyframe>
+    <key name="stand" qpos="0 0 0.6995 1 0 0 0 -0.488676 -0.0526029 -0.196486 0.784496 -0.334107 0.00745418 -0.488676 0.0526029 0.196486 0.784496 -0.334107 -0.00745418 0 0.15 0 1.2 0 -0.15 0 1.2" ctrl="-0.488676 -0.0526029 -0.196486 0.784496 -0.334107 0.00745418 -0.488676 0.0526029 0.196486 0.784496 -0.334107 -0.00745418 0 0.15 0 1.2 0 -0.15 0 1.2"/>
+  </keyframe>
+</mujoco>

@@ -103,11 +103,28 @@ has worked in the web sim with the same files. Never from a script on our own.
 
 ## What we do with it
 
-1. **Embed the sim** in our software: vendored under our repo (MIT, pinned to upstream 319941c), served by the bridge
-   as its own page with the two isolation headers, the policy bundle loaded from `~/.cache/r1ai/policy-packs/`
-   instead of a file picker, and our controls wired in: the gamepad and keys drive it, the webcam arm pose feeds its
-   emulated arm-SDK client. Then arms while walking can be tried against the real firmware's 830 and 831 before robot
-   day, including the zeroed command.
+1. **Embedded (2026-11-01): `sim/mujoco-web`**, vendored at upstream 319941c (VENDOR.md lists our changes; how to run
+   it: its README-r1ai.md). `scripts/robot.sh physics` serves it on http://127.0.0.1:5196 with the two isolation
+   headers, proxying `/api` to the bridge on `$R1AI_PORT`. Unitree's packs go in `~/.cache/r1ai/policy-packs/`
+   (`r1-all.zip`, pack zips or extracted folders; never in git) and are imported into the browser on the first load.
+   It starts on the R1 AIR body, FSM 830 `locomotion_20dofs`, flat ground. **Follow mode** (on whenever the bridge
+   answers) makes the physics robot do what the bridge tells ours, from `GET /api/state` at ~15 Hz:
+   - every walk becomes the same remote sticks the Wi-Fi backend sends (`sticks_for`: vx 0.3 m/s is ly 0.5 for a
+     shortened time), fed to the firmware's own stick path; a STOP (the bridge's `stops` counter) centres them at once;
+   - the webcam Arms mode's targets and weight drive an emulated `rt/arm_sdk` client in the sim (target and gains
+     blended by the weight, slewed at the bridge's `max_arm_speed`); at weight 1 the sim enters 831 like the
+     firmware and returns to 830 at weight 0;
+   - the **Arms** choice compares Unitree's shipping 831 all-joint net (command overwritten with 0), a legs-only
+     1.0.2.223 net (`831_legs_new` / `r1air_armsdk_loco23000`, which walk) and staying in 830 with the arms blended.
+   Checked with Playwright (`sim/mujoco-web/e2e/follow.mjs`, headless Chrome, a spare sim bridge) on zero-weight
+   stand-in packs, because Unitree's packs were not on the laptop yet: packs imported from all three forms, a bridge
+   walk reaches 830 as stick ly 0.5 (command vx 0.5), weight 1 hands over to 831 in 1.1-1.2 s with the arms in the
+   T-pose (shoulder roll ±1.69), under the all-joint 831 the stick is held and the command stays 0 (with stand-ins
+   that only shows the plumbing: their config carries upstream's `zero_cmd` flag, which is the decoded firmware's
+   finding, not a new measurement), the legs-only net gets vx 0.5, STOP centres the sticks within 0.15 s and the release returns to 830. The physics step runs
+   14-19 times faster than real time headless on this Mac (the page keeps real time). Still to do with the real packs:
+   that 830 walks the AIR at the bridge's speed, the legs-only nets walk with the arms out, and the all-joint net
+   stands still with the sticks held: the same check without `DUMMY=1`.
 2. **Test our own policy there:** export `tools/wbc` policies as a pack (same ONNX), so a crouch or lean is seen next to
    Unitree's walking in the same physics.
 3. **Model fixes for training:** copy their motor-space ankle damping and the Air torque limits (60 / 50 / 33 N·m,

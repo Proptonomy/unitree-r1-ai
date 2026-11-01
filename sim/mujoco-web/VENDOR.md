@@ -13,4 +13,17 @@
 
 ## Our changes on top
 
-See `git log -- sim/mujoco-web` after the vendoring commit, and the list below.
+Everything of ours is marked `r1ai` in the code; `git log -- sim/mujoco-web` after the vendoring commit has the diffs.
+
+- `vite.config.ts`: port 5196 (strict), 127.0.0.1 only, `/api` proxied to our bridge (`R1AI_BRIDGE_URL`), and a
+  read-only route for the policy-pack folder (`/r1ai/packs/…`, `R1AI_POLICY_PACKS`, default
+  `~/.cache/r1ai/policy-packs/`): bundles, pack zips, extracted pack folders.
+- `src/worker/sim.worker.ts`: first-load import from that route when IndexedDB has no R1 packs; the R1 AIR model when
+  there is no policy; messages `sticks` (hold the remote sticks), `armSdk` (emulated rt/arm_sdk client between the
+  policy and the motors) and `handover` (switch policy keeping the robot's state, quietly); joint angles in the
+  inspect snapshot.
+- `src/sim/protocol.ts`: those messages and fields.
+- `src/main.ts`: Follow mode wired in (keys and pad sticks ignored while following), 830 as the default policy, the
+  empty-folder notice, `window.r1sim` for tests.
+- `src/ui/panel.ts`: `el` / `button` / `block` exported.
+- New: `src/r1ai/` (Follow mode, arm-SDK joint table), `e2e/follow.mjs`, `README-r1ai.md`, this file.

@@ -12,7 +12,9 @@ import type { TerrainName } from "./terrain";
 
 // ---- main -> worker --------------------------------------------------
 export type ToWorker =
-  | { t: "init"; robot?: string; terrain?: TerrainName; policy?: string }  // restore saved session
+  | { t: "init"; robot?: string; terrain?: TerrainName; policy?: string;  // restore saved session
+      /** r1ai: with no R1 packs in IndexedDB, import every pack this dev-server route lists (vite.config.ts) */
+      packsUrl?: string }
   | { t: "policy"; name: string }
   | { t: "cycle"; step: 1 | -1 }
   | { t: "state"; state: FsmState }
@@ -32,7 +34,15 @@ export type ToWorker =
   | { t: "remote"; combo: string }  // remote-controller combo for the active policy (e.g. 505 "R1+Up")
   /** scripted stimulus on SIM time (tests / bench replays): at `at` s after receipt set the sticks
    * (ly, lx, rx in [-1, 1], scaled by the active policy's velRange every tick) and / or press a combo */
-  | { t: "script"; steps: { at: number; stick?: [number, number, number]; combo?: string }[] };
+  | { t: "script"; steps: { at: number; stick?: [number, number, number]; combo?: string }[] }
+  // r1ai (Follow mode, src/r1ai/follow.ts) ------------------------------
+  /** hold the remote's sticks (ly, lx, rx in [-1, 1], rescaled by the active policy every tick); null centres them */
+  | { t: "sticks"; s: [number, number, number] | null }
+  /** emulated rt/arm_sdk client: weight 0..1 and arm targets by sim joint name, slewed at `maxSpeed` rad/s
+   * (`hold`: keep the arms where they are, as the bridge's self-collision filter does) */
+  | { t: "armSdk"; weight: number; q: Record<string, number>; maxSpeed: number; hold?: boolean }
+  /** switch policy the way the firmware's FSM does (keep the robot's state, no re-seat, no popup) */
+  | { t: "handover"; name: string };
 
 // ---- worker -> main --------------------------------------------------
 /** Everything the renderer needs to build the scene, copied out of the model
@@ -89,6 +99,10 @@ export interface StatusMsg {
   combos?: string[];        // remote combos the active policy reacts to (trigger buttons / pad pass-through)
   actions?: RemoteActionGroup[];            // the same combos, named and grouped for the panel
   notice?: { title?: string; text: string }; // popup shown when the policy is selected
+  /** r1ai: weight of the emulated arm-SDK client (0 = the policy owns the arms) */
+  armSdk?: number;
+  /** r1ai: what the first-load pack import found (folder shown to the user when it is empty) */
+  packsDir?: string;
 }
 
 /** Live obs/action inspector snapshot (streamed ~10 Hz while the panel is open). */
@@ -102,6 +116,7 @@ export interface InspectMsg {
   terms: { name: string; dim: number; vals: number[] }[];   // vals = first 6 of newest frame
   actions: { name: string; value: number }[];               // per driven joint
   playback: boolean;
+  jointQ?: Record<string, number>;          // r1ai: measured joint angles (Follow checks, window.r1sim)
 }
 
 export type FromWorker =

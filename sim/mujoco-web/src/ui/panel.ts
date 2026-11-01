@@ -56,7 +56,7 @@ type ElOf<S extends string> =
   TagOf<S> extends keyof HTMLElementTagNameMap ? HTMLElementTagNameMap[TagOf<S>] : HTMLElement;
 
 /** Tiny DOM builder: el("div.a.b", {title: "x"}, child, "text"). */
-function el<S extends string>(spec: S, attrs: Record<string, string> | null = null,
+export function el<S extends string>(spec: S, attrs: Record<string, string> | null = null,
                               ...kids: (Node | string)[]): ElOf<S> {
   const [tag, ...cls] = spec.split(".");
   const e = document.createElement(tag) as ElOf<S>;
@@ -67,7 +67,7 @@ function el<S extends string>(spec: S, attrs: Record<string, string> | null = nu
 }
 
 /** Button with an optional leading icon and trailing key hint. */
-function button(label: string, opts: { cls?: string; icon?: keyof typeof ICON; key?: string;
+export function button(label: string, opts: { cls?: string; icon?: keyof typeof ICON; key?: string;
                                        title?: string; onclick?: () => void } = {}): HTMLButtonElement {
   const b = el("button.btn", { type: "button" });
   if (opts.cls) b.classList.add(...opts.cls.split(" "));
@@ -79,7 +79,7 @@ function button(label: string, opts: { cls?: string; icon?: keyof typeof ICON; k
   return b;
 }
 
-function block(root: HTMLElement, title: string, meta?: Node | string): HTMLElement {
+export function block(root: HTMLElement, title: string, meta?: Node | string): HTMLElement {
   const sec = el("section.blk");
   const h = el("div.blk-h", null, el("h2", null, title));
   if (meta !== undefined) h.append(el("span.meta", null, meta));

@@ -9,6 +9,7 @@ import type { FromWorker, InspectMsg, StatusMsg, ToWorker } from "./sim/protocol
 import type { FsmState } from "./sim/fsm";
 import { TERRAINS, type TerrainName } from "./sim/terrain";
 import { Panel, type StatusRow } from "./ui/panel";
+import { Follow, WALK_POLICY } from "./r1ai/follow";
 
 /** Robot family: r1 + r1_air (EDU 24-DOF / Air 20-DOF) share one UI slot, g1 + g1_air (EDU 29-DOF / Air 23-DOF) one UI
  * slot; go2 is its own. */
@@ -103,6 +104,10 @@ class App {
   private leashCapable = false;         // active policy follows a leash pull
   private leashDrag: [number, number] | null = null;   // anchor while dragging
   private hoistOn = false;
+  /** r1ai: our bridge's controls drive the sim (src/r1ai/follow.ts) */
+  follow: Follow;
+  private lastInspect: InspectMsg | null = null;
+  private packsNoticeShown = false;
 
   /** LIDAR occupancy minimap (vision policies): canvas + caption, hidden
    * until inspect messages carry a grid. Robot at center, forward = up. */
@@ -171,6 +176,7 @@ class App {
       onHoist: (on) => this.setHoist(on),
       onRemote: (combo) => this.send({ t: "remote", combo }),
     });
+    this.follow = new Follow(document.getElementById("panel")!, (m) => this.send(m));
     this.worker.onmessage = (ev: MessageEvent<FromWorker>) => this.onWorker(ev.data);
     this.worker.onerror = (e) =>
       this.showOverlay(`sim worker crashed: ${e.message ?? e}`);
@@ -193,8 +199,13 @@ class App {
     if (prefs.terrain && (TERRAINS as readonly string[]).includes(prefs.terrain))
       this.panel.setTerrain(prefs.terrain);
     this.pad.scale = [...this.cmdMax] as Command;
+    // r1ai: our AIR's walk unless another policy was picked last time; packs come from ~/.cache/r1ai/policy-packs
     this.send({ t: "init", robot: prefs.robot,
-                terrain: this.panel.terrain, policy: prefs.policy });
+                terrain: this.panel.terrain, policy: prefs.policy ?? WALK_POLICY, packsUrl: "/r1ai/packs" });
+    // for tests and the console: the latest status / inspector snapshot and Follow's state
+    (window as unknown as { r1sim: unknown }).r1sim = {
+      status: () => this.status, inspect: () => this.lastInspect, follow: () => this.follow.snapshot(),
+    };
     this.send({ t: "inspect", on: true });   // left column always streams
     this.renderLoop();
   }
@@ -366,6 +377,7 @@ class App {
         this.applyStatus(m);
         return;
       case "inspect":
+        this.lastInspect = m;
         this.inspectorBody.innerHTML = formatInspect(m);
         this.renderLidar(m.lidar);
         return;
@@ -399,6 +411,12 @@ class App {
   private applyStatus(s: StatusMsg) {
     const prev = this.status;
     this.status = s;
+    this.follow.onStatus(s);
+    if (s.packsDir && !s.policies.length && !this.packsNoticeShown) {
+      this.packsNoticeShown = true;
+      this.showOverlay(`No policy packs yet.\n\nCopy Unitree's R1 packs (r1-all.zip, pack .zips or extracted pack ` +
+        `folders) into ${s.packsDir}/ and reload, or import them with Packs → Import .zip….`, "notice");
+    }
     if (!prev || prev.robots.join() !== s.robots.join() || prev.robot !== s.robot)
       this.panel.setRobots(s.robots, s.robot);
     const polKey = (m: StatusMsg) => m.policies.map((p) => p.name).join("|");
@@ -452,6 +470,8 @@ class App {
     rows.push(["load", s.policy === "-" ? "idle" : `${Math.min(load, 999).toFixed(0)}% of real-time budget`,
                s.policy !== "-" && load > 100]);
     rows.push(["hoist", this.hoistOn ? "on" : "off", this.hoistOn]);
+    rows.push(["follow", this.follow.row(), this.follow.active]);
+    if (s.armSdk) rows.push(["arm sdk", `weight ${s.armSdk.toFixed(2)}`, true]);
     rows.push(["pad", pad]);
     if (this.leashCapable) rows.push(["leash", "drag the robot to pull it"]);
     this.panel.setStatus(rows);
@@ -464,6 +484,7 @@ class App {
     if (mk === "shift") { if (this.keysHeld.size) this.applyKeys(true); return; }
     if (mk in App.MOVE_KEYS) {
       e.preventDefault();
+      if (this.follow.active) return;          // r1ai: the bridge drives while following
       if (!this.keysHeld.has(mk)) { this.keysHeld.add(mk); this.applyKeys(e.shiftKey); }
       return;
     }
@@ -503,7 +524,7 @@ class App {
     const tick = () => {
       const padCmd = this.pad.poll((a) => this.onPadAction(a), this.status?.combos,
                                    (combo) => this.send({ t: "remote", combo }));
-      if (padCmd) {
+      if (padCmd && !this.follow.active) {     // r1ai: the bridge drives while following
         padWasActive = true;
         const key = padCmd.map((v) => v.toFixed(2)).join(",");
         if (key !== lastPadCmd) { lastPadCmd = key; this.setCommand(padCmd); }

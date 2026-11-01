@@ -15,7 +15,9 @@ balances by itself while it walks, bends down, reaches low and stretches up. Hou
 So arms while *standing* needs no new controller, only a way to stream the arms on the robot. Arms while *walking*
 probably does: in the shipping ai_sport cores (1.0.2.154 / .181) `LocomotionArmsdk` (FSM 831) overwrites the stick
 command with 0, so with the arms streamed the robot balances but does not walk (decoded and bench-checked by
-unitree-mujoco-web: docs/community-firmware-and-sim.md). Robot day 1 checks this first. Bending and stretching change
+unitree-mujoco-web; confirmed in our physics sim with Unitree's own 831 net and config on 2026-11-02, while the
+legs-only 1.0.2.223 net walks 0.5 m/s with the arms out: docs/community-firmware-and-sim.md). Robot day 1 checks
+this first. Bending and stretching change
 the legs, which the walking policy owns: that needs a controller of our own either way.
 
 ## Built so far

@@ -117,15 +117,20 @@ has worked in the web sim with the same files. Never from a script on our own.
      firmware and returns to 830 at weight 0;
    - the **Arms** choice compares Unitree's shipping 831 all-joint net (command overwritten with 0), a legs-only
      1.0.2.223 net (`831_legs_new` / `r1air_armsdk_loco23000`, which walk) and staying in 830 with the arms blended.
-   Checked with Playwright (`sim/mujoco-web/e2e/follow.mjs`, headless Chrome, a spare sim bridge) on zero-weight
-   stand-in packs, because Unitree's packs were not on the laptop yet: packs imported from all three forms, a bridge
-   walk reaches 830 as stick ly 0.5 (command vx 0.5), weight 1 hands over to 831 in 1.1-1.2 s with the arms in the
-   T-pose (shoulder roll ±1.69), under the all-joint 831 the stick is held and the command stays 0 (with stand-ins
-   that only shows the plumbing: their config carries upstream's `zero_cmd` flag, which is the decoded firmware's
-   finding, not a new measurement), the legs-only net gets vx 0.5, STOP centres the sticks within 0.15 s and the release returns to 830. The physics step runs
-   14-19 times faster than real time headless on this Mac (the page keeps real time). Still to do with the real packs:
-   that 830 walks the AIR at the bridge's speed, the legs-only nets walk with the arms out, and the all-joint net
-   stands still with the sticks held: the same check without `DUMMY=1`.
+   Checked with Playwright (`sim/mujoco-web/e2e/follow.mjs`, headless Chrome, a spare sim bridge), **16/16 with
+   Unitree's real packs** (2026-11-02, all 87 packs of `r1-all` imported on the first load):
+   - 830 (`locomotion_20dofs/locomotion_20dofs`, the 1.0.2.154 Air default walk, forward limit 1.0 m/s): a bridge
+     walk of vx 0.3 becomes stick ly 0.5 (command vx 0.5) and the robot walks **0.59-0.61 m/s**, 1.72-1.75 m in the
+     test window. The Wi-Fi backend sends a slow walk as half stick for a shortened time, so the distance is about
+     right but the speed is twice what the bridge asked for. Worth knowing on the real robot, not fixed here;
+   - weight 1 hands over to 831 in 1.18 s with the arms in the T-pose (shoulder roll ±1.63), still standing (0.72 m);
+   - **831 all-joint, Unitree's config: the stick is held at ly 0.5, the command stays 0 and the robot stands still**
+     (speed below 0.001 m/s). The decoded finding holds in the sim with the real net;
+   - the legs-only `831_legs_new` net gets vx 0.5 and **walks 0.48-0.50 m/s with the arms out**
+     (docs/img/physics-sim-831-legs-arms-out.png);
+   - STOP centres the sticks in 0.10 s, the release returns to 830, a hand-picked policy stays while following;
+   - the physics runs 17-20 times faster than real time headless on this Mac.
+   (The earlier run on zero-weight stand-ins, `DUMMY=1`, only checked the plumbing.)
 2. **Test our own policy there:** export `tools/wbc` policies as a pack (same ONNX), so a crouch or lean is seen next to
    Unitree's walking in the same physics.
 3. **Model fixes for training:** copy their motor-space ankle damping and the Air torque limits (60 / 50 / 33 N·m,

@@ -7,7 +7,8 @@
  *  - last_walk {vx, vy, wz, duration, t} → sticks by the Wi-Fi backend's own rule (backends/webrtc.py sticks_for:
  *    axis = v / full, a forward stick under half is raised to half and the time shortened, + 0.25 s lead),
  *    held while the bridge clock `now` < t + hold, then centred;
- *  - STOP → centred at once by the bridge's stop counter `stops` (a bridge without one: at the end of the hold);
+ *  - STOP → centred at once by the bridge's stop counter `stops`; a bridge without it (older code): the robot reporting
+ *    `moving: false` (the simulator backends) ends the walk early, else the end of the hold does;
  *  - arms {active, weight, targets, blocked_by} + limits.max_arm_speed → the arm-SDK client (src/r1ai/armsdk.ts):
  *    the bridge's targets, slewed here at the bridge's max arm speed, held while its collision filter blocks.
  *
@@ -54,7 +55,7 @@ export function sticksFor(vx: number, vy: number, wz: number, duration: number):
 interface BridgeState {
   now: number;
   stops?: number;
-  robot: { backend?: string; fsm_id?: number };
+  robot: { backend?: string; moving?: boolean; fsm_id?: number };
   arms: { active: boolean; releasing: boolean; weight: number; targets: Record<string, number>; blocked_by?: string };
   last_walk: { vx?: number; vy?: number; wz?: number; duration?: number; t?: number };
   limits: { max_arm_speed?: number };
@@ -156,7 +157,9 @@ export class Follow {
     let sticks: [number, number, number] | null = null;
     if (w && [w.vx ?? 0, w.vy ?? 0, w.wz ?? 0, w.duration ?? 0, w.t ?? 0].every(Number.isFinite) && (w.t ?? 0) > this.stopAt) {
       const s = sticksFor(w.vx ?? 0, w.vy ?? 0, w.wz ?? 0, w.duration ?? 0);
-      if (st.now - (w.t ?? 0) < s.hold && (s.ly || s.lx || s.rx)) sticks = [s.ly, s.lx, s.rx];
+      const age = st.now - (w.t ?? 0);
+      const stopped = typeof st.stops !== "number" && st.robot.moving === false && age > 0.6;   // past the start delay
+      if (age < s.hold && !stopped && (s.ly || s.lx || s.rx)) sticks = [s.ly, s.lx, s.rx];
     }
     if (JSON.stringify(sticks) !== JSON.stringify(this.sticks)) {
       this.sticks = sticks;

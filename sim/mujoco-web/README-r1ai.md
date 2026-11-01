@@ -45,8 +45,9 @@ and arms still follow, the 830/831 switching only runs from 830). The page polls
 - **Walking:** each walk (`last_walk`) becomes the remote sticks the Wi-Fi backend sends for it (`sticks_for`: a forward
   stick under half is raised to half and the time shortened), held for the same time, then centred. The firmware
   driver then does what the robot does with those sticks (dead band, speed profile, slew).
-- **STOP:** the bridge's stop counter (`stops` in `/api/state`) centres the sticks at once; a bridge without it
-  centres them only when the walk's time is up (at most the bridge's 2 s cap).
+- **STOP:** the bridge's stop counter (`stops` in `/api/state`) centres the sticks at once. A bridge from before
+  the counter: the simulator backends' `moving: false` ends the walk early, else the walk's time does (at most the
+  bridge's 2 s cap; the Wi-Fi backend reports no `moving`).
 - **Arms:** while the webcam Arms mode streams (`/api/arms/pose` → the bridge's arm controller), its targets and
   weight feed an emulated `rt/arm_sdk` client in the sim worker: the arm command slews to the targets at the bridge's
   `max_arm_speed` and stops while the bridge's collision filter blocks; target and gains (kp 50/50/40/40, kd 2) blend

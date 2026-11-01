@@ -78,6 +78,24 @@ Hikari's recap of running an unwired motion (`weibosite`) on an R1, RoboLegion D
 - It needs root, or at least write access to the robot's file system (Hikari). The weibosite files were
   on the robot itself, not in the Yandex bundle.
 
+Other setups on the Discord (search "mujoco" / "armsdk" in RoboLegion, read 2026-11-01):
+
+- **Firmware in the loop (alar, #r1-general, 2026-10-04):** the R1's own OTA binaries (legion1581 extracted them) run
+  in Docker on Apple Silicon (both arm64), and a bridge forwards the low-level motor commands they publish over DDS to
+  MuJoCo; unitree-mujoco-web gained a mode that takes motor commands from such an external source instead of running
+  the ONNX policies itself. That tests the real firmware, including policies and static motions the web packs don't
+  cover. NoamLevi (2026-10-05) runs mimic_punch / mimic_actor in MuJoCo and is moving them to a real robot (not in the
+  shipping callable list).
+- **Arms on the default walking policy (legion1581, #r1-general, 2026-08-04):** "you can even operate upper body at the
+  default WBC running policies": Unitree may blend arm-topic commands into the normal walking policy. Untried by him;
+  worth testing on robot day with a weight below 1 (does the robot stay in 830 and still walk?).
+- **a-bissell/r1-motion-sim** (App13, #r1-general): a BeyondMimic / whole-body-tracking policy for the R1 with a
+  129-dim observation (reference joint positions and velocities, anchor orientation, base angular velocity, joint
+  positions and velocities, last action); `pipeline_spec.md` there. A reference for motion tracking beyond our
+  `tools/wbc`.
+- The meshes in the community sims are Unitree's own (`unitreerobotics/unitree_mujoco`, `unitree_robots/r1`), the same
+  files as our `~/.cache/r1ai/mujoco/r1_air/`.
+
 **For us:** the same trick would swap a walking legs-only 831 net (or later our own policy) into the arm-SDK slot. It
 writes under `/unitree/module/ai_sport`, outside `/root/r1exp`, restarts Unitree's controller and changes what a
 stock FSM does: we only do it with the person at the robot deciding to, backups first, robot lying down, and after it

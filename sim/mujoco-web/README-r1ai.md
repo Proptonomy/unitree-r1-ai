@@ -65,4 +65,4 @@ and arms still follow, the 830/831 switching only runs from 830). The page polls
 
 `e2e/follow.mjs` drives a fresh headless Chrome against a **spare** simulator bridge (never 8765): packs imported,
 the AIR stands, walks when the bridge walks, takes the arms from a posted T-pose, switches to 831 at weight 1, the
-legs-only toggle, STOP. Usage in its header; `DUMMY=1` for zero-weight stand-in packs (plumbing only).
+legs-only toggle, STOP. Usage in its header; `DUMMY=1` for zero-weight stand-in packs (plumbing only). With Unitree's real packs it passes 16/16 (2026-11-02; numbers in docs/community-firmware-and-sim.md).

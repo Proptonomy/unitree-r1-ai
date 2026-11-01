@@ -9,6 +9,8 @@
 #   scripts/robot.sh sim [bridge options]    the simulator instead of the robot, in the background + the viewer
 #   scripts/robot.sh sim-stop                stop the simulator and its viewer (never touches a real-robot bridge)
 #   scripts/robot.sh viewer                  (re)start just the viewer against the bridge on :8765
+#   scripts/robot.sh physics                 (re)start the physics sim (MuJoCo + Unitree's policies) on :5196,
+#                                            following the bridge on :$R1AI_PORT (packs: ~/.cache/r1ai/policy-packs)
 #
 # Robot IP: argument, else $UNITREE_ROBOT_IP, else the last one that worked (172.20.10.4 on the hotspot).
 # The viewer is the Vite app in web/ (npm run dev, hot reload) on :5190, proxying the bridge's API, so a UI
@@ -22,6 +24,7 @@ IP="${2:-${UNITREE_ROBOT_IP:-172.20.10.4}}"
 PORT="${R1AI_PORT:-8765}"  # the bridge's port (R1AI_PORT=8766 for a second simulator)
 VIEWER_PORT=5190
 VIEWER="http://127.0.0.1:$VIEWER_PORT/"
+PHYSICS_PORT=5196
 
 key() { security find-generic-password -a "$SERIAL" -s "$SERVICE" -w 2>/dev/null || true; }
 
@@ -59,6 +62,16 @@ viewer() {
   (cd "$ROOT/web" && R1AI_BRIDGE_URL="http://127.0.0.1:$PORT" nohup npm run dev >"$HOME/.r1ai/viewer.log" 2>&1 &)
   for _ in $(seq 1 40); do lsof -nP -iTCP:$VIEWER_PORT -sTCP:LISTEN >/dev/null 2>&1 && return 0; sleep 0.25; done
   echo "the viewer didn't start; see ~/.r1ai/viewer.log"; return 1
+}
+
+# the physics sim (sim/mujoco-web, Vite) in the background, following the bridge on $PORT; it only reads /api/state
+physics() {
+  command -v npm >/dev/null || { echo "no npm: install Node to run the physics sim (brew install node)"; return 1; }
+  mkdir -p "$HOME/.r1ai"
+  [ -d "$ROOT/sim/mujoco-web/node_modules" ] || (cd "$ROOT/sim/mujoco-web" && npm install --no-audit --no-fund >"$HOME/.r1ai/physics.log" 2>&1)
+  (cd "$ROOT/sim/mujoco-web" && R1AI_BRIDGE_URL="http://127.0.0.1:$PORT" nohup npm run dev >"$HOME/.r1ai/physics.log" 2>&1 &)
+  for _ in $(seq 1 40); do lsof -nP -iTCP:$PHYSICS_PORT -sTCP:LISTEN >/dev/null 2>&1 && return 0; sleep 0.25; done
+  echo "the physics sim didn't start; see ~/.r1ai/physics.log"; return 1
 }
 
 case "${1:-}" in
@@ -118,12 +131,18 @@ case "${1:-}" in
     pids="$(lsof -nP -tiTCP:$VIEWER_PORT -sTCP:LISTEN || true)"; [ -z "$pids" ] || kill $pids
     sleep 0.5; viewer && echo "viewer: $VIEWER (bridge :$PORT)" && open "$VIEWER"
     ;;
+  physics)
+    pids="$(lsof -nP -tiTCP:$PHYSICS_PORT -sTCP:LISTEN || true)"; [ -z "$pids" ] || kill $pids
+    sleep 0.5
+    physics && echo "physics sim: http://127.0.0.1:$PHYSICS_PORT/ (follows the bridge on :$PORT; log ~/.r1ai/physics.log)" \
+      && open "http://127.0.0.1:$PHYSICS_PORT/"
+    ;;
   walk-check)
     cd "$ROOT"
     exec .venv/bin/python scripts/wifi_walk_check.py
     ;;
   *)
-    sed -n '2,12p' "$0" | sed 's/^# \{0,1\}//'
+    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
     exit 1
     ;;
 esac

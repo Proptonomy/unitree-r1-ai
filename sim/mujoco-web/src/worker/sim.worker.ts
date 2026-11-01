@@ -9,6 +9,7 @@ import { Engine, MissingBundleError } from "../sim/engine";
 import { SimFSM, type FsmState } from "../sim/fsm";
 import { TERRAINS, terrainTransform, type TerrainName } from "../sim/terrain";
 import { getSpec, SPECS } from "../robots";
+import { ARM_SDK_GAINS } from "../r1ai/armsdk";
 
 /** Robot family: r1 + r1_air (+ r1_air_edu) share one UI slot (EDU 24-DOF / Air 20-DOF, two scenes of one
  * bundle), as do g1 + g1_air; go2 is its own. */
@@ -94,6 +95,13 @@ class SimWorker {
   private hoistOff: [number, number, number] = [0, 0, 0];   // hoist point in that body's frame
   private stallSteps = 0;              // leash taut but dog not moving
   private lastInspect = 0;
+  /** r1ai: emulated rt/arm_sdk client (message "armSdk") and the arm command it has slewed to so far */
+  private armSdk: { weight: number; q: Record<string, number>; maxSpeed: number; hold: boolean } | null = null;
+  private armCmd: Map<string, number> | null = null;
+  /** r1ai: the next hand-over was asked for by message "handover" (no popup, no busy overlay) */
+  private quietHandover = false;
+  /** r1ai: the folder the first-load import read, when it found no packs */
+  private packsDir?: string;
 
   /** Leash: a capped horizontal spring pulling the "collar" (front of the
    * trunk) toward the anchor point — the interactive form of the reference
@@ -224,16 +232,18 @@ class SimWorker {
             xp[3 * b + 2] + R[m + 6] * o[0] + R[m + 7] * o[1] + R[m + 8] * o[2]];
   }
 
-  async init(m: { robot?: string; terrain?: TerrainName; policy?: string }) {
+  async init(m: { robot?: string; terrain?: TerrainName; policy?: string; packsUrl?: string }) {
     post({ t: "busy", msg: "loading imported policy packs…" });
     this.packs = await allPacks().catch(() => []);
+    if (m.packsUrl && !this.packs.some((p) => fam(p.manifest.robot) === "r1")) await this.autoImport(m.packsUrl);
     if (m.terrain && (TERRAINS as readonly string[]).includes(m.terrain))
       this.terrain = m.terrain;
     const robots = [...new Set(this.allEntries().map((e) => e.robot))]
       .filter((r) => r in SPECS);
     this.robot = m.robot && m.robot in SPECS ? m.robot
-      : robots.includes("r1") ? "r1" : (robots[0] ?? "r1");
+      : robots.includes("r1") ? "r1" : (robots[0] ?? "r1_air");
     this.rebuildPolicies();
+    if (this.robot === "r1" && !this.policies.length) this.robot = "r1_air";   // r1ai: show our AIR, not the EDU
     const saved = m.policy ? this.policies.findIndex((e) => e.name === m.policy) : -1;
     const first = saved >= 0 ? saved : 0;
     // compile the model the first policy runs on (Air-only packs → the Air model), not one to be replaced
@@ -249,6 +259,36 @@ class SimWorker {
     post({ t: "ready" });
     this.sendStatus();
     void this.controlLoop();
+  }
+
+  /** r1ai: first load with no R1 packs in the browser: import what the dev server serves from the user's pack
+   * folder (bundles and single packs alike, see vite.config.ts). An empty folder leaves the app as it was. */
+  private async autoImport(url: string) {
+    let index: { dir: string; items: { path: string; size: number }[] };
+    try {
+      index = await fetch(`${url}/index.json`).then((r) => r.json());
+    } catch {
+      return;                                  // not our dev server (a plain build): the file picker still works
+    }
+    if (!index.items.length) { this.packsDir = index.dir; return; }
+    let n = 0;
+    for (const [i, it] of index.items.entries()) {
+      post({ t: "busy", msg: `importing policy packs from ${index.dir} (${i + 1}/${index.items.length}: ${it.path})…` });
+      try {
+        const r = await fetch(`${url}/zip/${it.path.split("/").map(encodeURIComponent).join("/")}`);
+        if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        const zip = new Uint8Array(await r.arrayBuffer());
+        for (const pack of await importAny(zip)) {
+          this.packs = this.packs.filter((p) => p.id !== pack.id);
+          this.packs.push(pack);
+          n++;
+        }
+      } catch (e) {
+        console.warn(`policy packs: skipping ${it.path}: ${e instanceof Error ? e.message : e}`);
+      }
+    }
+    console.log(`[r1ai] imported ${n} packs from ${index.dir}`);
+    if (!n) this.packsDir = index.dir;
   }
 
   /** Every imported pack entry, unfiltered. */
@@ -357,10 +397,10 @@ class SimWorker {
     return c;
   }
 
-  async loadDriver(idx: number, keepModel = false) {
+  async loadDriver(idx: number, keepModel = false, quiet = false) {
     this.busy = true;
     const entry = this.policies[idx];
-    post({ t: "busy", msg: `loading ${entry.name}…` });
+    if (!quiet) post({ t: "busy", msg: `loading ${entry.name}…` });
     try {
       // a family spans specs: adopt the policy's own spec so joint subset / gains / fall height match
       // (r1 ↔ r1_air_edu share the compiled model; r1 ↔ r1_air and g1 ↔ g1_air recompile — EDU vs Air)
@@ -389,7 +429,7 @@ class SimWorker {
       this.hoistZ = (this.driver.groundStart || this.driver.maneuver)
         ? (fam(this.robot) === "g1" ? 0.78 : getSpec(this.robot).fall_height + 0.3)
         : this.eng.qpos[this.driver.bqp + 2];
-      post({ t: "ready" });
+      if (!quiet) post({ t: "ready" });
     } catch (e) {
       console.error(e);
       post({ t: "error", msg: `failed to load ${entry.name}: ${e}` });
@@ -412,14 +452,16 @@ class SimWorker {
     if (idx < 0) return;                    // next policy not imported: keep running this one
     const qpos = Float64Array.from(this.eng.qpos), qvel = Float64Array.from(this.eng.qvel);
     const eng = this.eng;
-    await this.loadDriver(idx, true);       // reset() clears the new driver's history but re-seats…
+    const quiet = this.quietHandover;
+    this.quietHandover = false;
+    await this.loadDriver(idx, true, quiet);   // reset() clears the new driver's history but re-seats…
     if (this.eng === eng) {                 // (unless the model had to change: then it stays re-seated)
       this.eng.qpos.set(qpos); this.eng.qvel.set(qvel);   // …so put the robot back where it was
       this.eng.forward();
     }
     if (this.driver) {
       this.hoistZ = this.eng.qpos[this.driver.bqp + 2];
-      post({ t: "notice", msg: `${drv.name} finished → ${next}` });
+      if (!quiet) post({ t: "notice", msg: `${drv.name} finished → ${next}` });
       this.autoPolicy = next;               // reached by hand-over: don't pop its how-to notice
     }
   }
@@ -503,6 +545,25 @@ class SimWorker {
       case "remote":
         this.driver?.remote(m.combo);
         return;
+      case "sticks":
+        this.stick = m.s && m.s.every(Number.isFinite) ? m.s : null;
+        if (!this.stick) this.command = [0, 0, 0];
+        return;
+      case "armSdk": {
+        const w = Number.isFinite(m.weight) ? Math.min(Math.max(m.weight, 0), 1) : 0;
+        const q = Object.fromEntries(Object.entries(m.q).filter(([n, v]) => n in ARM_SDK_GAINS && Number.isFinite(v)));
+        this.armSdk = w > 0 ? { weight: w, q, maxSpeed: m.maxSpeed, hold: !!m.hold } : null;
+        if (!this.armSdk) this.armCmd = null;
+        return this.sendStatus();
+      }
+      case "handover": {
+        const drv = this.driver as (BaseDriver & { nextPolicy?: string }) | null;
+        if (!drv || drv.name === m.name || !this.policies.some((p) => p.name === m.name)) return;
+        drv.nextPolicy = m.name;
+        drv.done = true;
+        this.quietHandover = true;
+        return;
+      }
       case "script":
         this.scriptT0 = this.simT;
         this.script = m.steps.map((x) => ({ ...x, at: this.simT + x.at })).sort((a, b) => a.at - b.at);
@@ -731,6 +792,8 @@ class SimWorker {
       speed: [...this.speed] as [number, number, number],
       actions: this.driver?.remoteActions(),
       notice: this.driver && this.driver.name !== this.autoPolicy ? this.driver.cfg.control_ui?.notice : undefined,
+      armSdk: this.armSdk?.weight ?? 0,
+      packsDir: this.packsDir,
     });
   }
 
@@ -801,7 +864,33 @@ class SimWorker {
       terms,
       actions: drv.actJointNames.map((n, i) => ({ name: n, value: act?.[i] ?? 0 })),
       playback: false,
+      jointQ: Object.fromEntries(drv.names.map((n, i) => [n, drv.qadr[i] >= 0 ? this.eng.qpos[drv.qadr[i]] : 0])),
     });
+  }
+
+  /** r1ai: the emulated rt/arm_sdk client, between the policy and the motors like the firmware's: the arm command
+   * slews toward the client's targets (from where the arms are when it takes over), then target and gains blend
+   * by the weight (src/r1ai/armsdk.ts). The policy keeps its own last action, as on the robot. Returns the
+   * target to track (a copy: Stance hands out driver.default itself) and a function restoring the gains. */
+  private applyArmSdk(drv: BaseDriver, target: Float64Array, dt: number): [Float64Array, (() => void) | null] {
+    const a = this.armSdk;
+    if (!a) return [target, null];
+    const out = Float64Array.from(target);
+    const kp = Float64Array.from(drv.kp), kd = Float64Array.from(drv.kd);
+    if (!this.armCmd) this.armCmd = new Map();
+    const w = a.weight, step = Math.max(a.maxSpeed, 0) * dt;
+    for (const [n, [skp, skd]] of Object.entries(ARM_SDK_GAINS)) {
+      const j = drv.names.indexOf(n);
+      if (j < 0 || drv.qadr[j] < 0) continue;
+      let c = this.armCmd.get(n) ?? this.eng.qpos[drv.qadr[j]];
+      const want = a.q[n];
+      if (want !== undefined && !a.hold) c += Math.min(Math.max(want - c, -step), step);
+      this.armCmd.set(n, c);
+      out[j] = (1 - w) * out[j] + w * c;
+      drv.kp[j] = (1 - w) * kp[j] + w * skp;
+      drv.kd[j] = (1 - w) * kd[j] + w * skd;
+    }
+    return [out, () => { drv.kp.set(kp); drv.kd.set(kd); }];
   }
 
   private postFrame() {
@@ -854,7 +943,8 @@ class SimWorker {
         ? (this.cmdNow = [...this.command] as Command) : (this.cmdNow = [0, 0, 0]);
       try {
         if (this.driver.done) await this.handover(cfg);
-        const target = await this.fsm.infer(this.driver!, cmd);
+        const [target, restoreGains] = await this.fsm.infer(this.driver!, cmd)
+          .then((t) => (t ? this.applyArmSdk(this.driver!, t, stepDt) : [t, null] as const));
         this.applyLeash();
         // command latency (config control.cmd_delay, s): the previous target / gains stay on the motors for the
         // first substeps of the period, like the robot's lowcmd → motor path (Go2 bench: ~5 ms)
@@ -867,6 +957,7 @@ class SimWorker {
           this.eng.step();
         }
         this.prevCmd = dly ? { target: target && Float64Array.from(target), kp: Float64Array.from(cur.kp), kd: Float64Array.from(cur.kd) } : null;
+        restoreGains?.();
       } catch (e) {
         console.error(e);
         post({ t: "error", msg: `sim step failed: ${e}` });

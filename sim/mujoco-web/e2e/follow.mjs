@@ -132,6 +132,12 @@ try {
   ok("arms released -> 830", !!back);
   await sleep(1500);
   ok("standing after it all", (await I()).baseZ > Z_UP, (await I()).baseZ.toFixed(3));
+  // a policy picked by hand while following stays picked
+  const pick = (await S()).policies.find((p) => p.name !== "locomotion_20dofs/locomotion_20dofs")?.name;
+  await page.selectOption("#sel-policy", pick);
+  await until("hand-picked policy loaded", async () => (await S()).policy === pick, 8000);
+  await sleep(3000);
+  ok("a hand-picked policy stays while following", (await S()).policy === pick, pick);
   rtf.push((await S()).rtf);
   rep.measured.rtf = rtf.map((v) => +v.toFixed(2));
 } catch (e) {

@@ -29,9 +29,9 @@ Unitree's weights are not in the repo and never go in. Put them in **`~/.cache/r
 - single pack `.zip`s,
 - extracted pack folders (a folder with `pack.json`; zipped on the fly).
 
-On the first load, when the browser has no R1 packs yet, the page imports everything there into IndexedDB (a progress
-line shows each file); later loads use the browser's copy. To pick up new packs, use **Packs → Delete all** and
-reload, or **Packs → Import .zip…** by hand, which still works. With an empty folder the page loads, shows the
+The page imports everything there into the browser (IndexedDB; a progress line shows each file) on the first load,
+and again whenever the folder's listing changed since (files added, removed or resized); otherwise it uses the
+browser's copy. **Packs → Import .zip…** by hand still works. With an empty folder the page loads, shows the
 R1 AIR without a policy and says where the packs go.
 
 Defaults: the R1 AIR body (20 DOF), FSM 830 `locomotion_20dofs/locomotion_20dofs` (the AIR's walk), flat terrain.
@@ -39,13 +39,14 @@ Defaults: the R1 AIR body (20 DOF), FSM 830 `locomotion_20dofs/locomotion_20dofs
 ## Follow mode
 
 On by default whenever the bridge answers (the **Follow** button turns it off; then the sim's own keys and gamepad
-drive it again). The page polls `/api/state` about 15 times a second (`src/r1ai/follow.ts`):
+drive it again). Turning it on puts the AIR's walk (830) on once; a policy picked by hand afterwards stays (the sticks
+and arms still follow, the 830/831 switching only runs from 830). The page polls `/api/state` about 15 times a second (`src/r1ai/follow.ts`):
 
 - **Walking:** each walk (`last_walk`) becomes the remote sticks the Wi-Fi backend sends for it (`sticks_for`: a forward
   stick under half is raised to half and the time shortened), held for the same time, then centred. The firmware
   driver then does what the robot does with those sticks (dead band, speed profile, slew).
-- **STOP:** the bridge's stop counter (`stops`) centres the sticks at once (the simulator bridges' `moving: false`
-  is the fallback for a bridge without it).
+- **STOP:** the bridge's stop counter (`stops` in `/api/state`) centres the sticks at once; a bridge without it
+  centres them only when the walk's time is up (at most the bridge's 2 s cap).
 - **Arms:** while the webcam Arms mode streams (`/api/arms/pose` → the bridge's arm controller), its targets and
   weight feed an emulated `rt/arm_sdk` client in the sim worker: the arm command slews to the targets at the bridge's
   `max_arm_speed` and stops while the bridge's collision filter blocks; target and gains (kp 50/50/40/40, kd 2) blend

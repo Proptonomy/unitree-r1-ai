@@ -13,8 +13,9 @@ import type { TerrainName } from "./terrain";
 // ---- main -> worker --------------------------------------------------
 export type ToWorker =
   | { t: "init"; robot?: string; terrain?: TerrainName; policy?: string;  // restore saved session
-      /** r1ai: with no R1 packs in IndexedDB, import every pack this dev-server route lists (vite.config.ts) */
-      packsUrl?: string }
+      /** r1ai: import every pack this dev-server route lists (vite.config.ts) when IndexedDB has no R1 packs or the
+       * folder changed since `packsSeen` (the listing's signature at the last import) */
+      packsUrl?: string; packsSeen?: string }
   | { t: "policy"; name: string }
   | { t: "cycle"; step: 1 | -1 }
   | { t: "state"; state: FsmState }
@@ -103,6 +104,8 @@ export interface StatusMsg {
   armSdk?: number;
   /** r1ai: what the first-load pack import found (folder shown to the user when it is empty) */
   packsDir?: string;
+  /** r1ai: signature of the pack folder listing last imported (the UI keeps it for the next load) */
+  packsSig?: string;
 }
 
 /** Live obs/action inspector snapshot (streamed ~10 Hz while the panel is open). */

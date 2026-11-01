@@ -100,8 +100,9 @@ class SimWorker {
   private armCmd: Map<string, number> | null = null;
   /** r1ai: the next hand-over was asked for by message "handover" (no popup, no busy overlay) */
   private quietHandover = false;
-  /** r1ai: the folder the first-load import read, when it found no packs */
+  /** r1ai: the folder the first-load import read, when it found no packs; the listing's signature once imported */
   private packsDir?: string;
+  private packsSig?: string;
 
   /** Leash: a capped horizontal spring pulling the "collar" (front of the
    * trunk) toward the anchor point — the interactive form of the reference
@@ -232,10 +233,10 @@ class SimWorker {
             xp[3 * b + 2] + R[m + 6] * o[0] + R[m + 7] * o[1] + R[m + 8] * o[2]];
   }
 
-  async init(m: { robot?: string; terrain?: TerrainName; policy?: string; packsUrl?: string }) {
+  async init(m: { robot?: string; terrain?: TerrainName; policy?: string; packsUrl?: string; packsSeen?: string }) {
     post({ t: "busy", msg: "loading imported policy packs…" });
     this.packs = await allPacks().catch(() => []);
-    if (m.packsUrl && !this.packs.some((p) => fam(p.manifest.robot) === "r1")) await this.autoImport(m.packsUrl);
+    if (m.packsUrl) await this.autoImport(m.packsUrl, m.packsSeen);
     if (m.terrain && (TERRAINS as readonly string[]).includes(m.terrain))
       this.terrain = m.terrain;
     const robots = [...new Set(this.allEntries().map((e) => e.robot))]
@@ -261,16 +262,20 @@ class SimWorker {
     void this.controlLoop();
   }
 
-  /** r1ai: first load with no R1 packs in the browser: import what the dev server serves from the user's pack
-   * folder (bundles and single packs alike, see vite.config.ts). An empty folder leaves the app as it was. */
-  private async autoImport(url: string) {
+  /** r1ai: import what the dev server serves from the user's pack folder (bundles and single packs alike, see
+   * vite.config.ts) when the browser has no R1 packs yet or the folder changed since the last import (`seen`: the
+   * listing's signature then, kept by the UI). Packs replace their namesakes; an empty folder changes nothing. */
+  private async autoImport(url: string, seen?: string) {
     let index: { dir: string; items: { path: string; size: number }[] };
     try {
       index = await fetch(`${url}/index.json`).then((r) => r.json());
     } catch {
       return;                                  // not our dev server (a plain build): the file picker still works
     }
-    if (!index.items.length) { this.packsDir = index.dir; return; }
+    const sig = JSON.stringify(index.items.map((it) => [it.path, it.size]));
+    const haveR1 = this.packs.some((p) => fam(p.manifest.robot) === "r1");
+    if (!index.items.length) { if (!haveR1) this.packsDir = index.dir; return; }
+    if (haveR1 && sig === seen) { this.packsSig = sig; return; }
     let n = 0;
     for (const [i, it] of index.items.entries()) {
       post({ t: "busy", msg: `importing policy packs from ${index.dir} (${i + 1}/${index.items.length}: ${it.path})…` });
@@ -288,7 +293,8 @@ class SimWorker {
       }
     }
     console.log(`[r1ai] imported ${n} packs from ${index.dir}`);
-    if (!n) this.packsDir = index.dir;
+    if (n) this.packsSig = sig;
+    else if (!haveR1) this.packsDir = index.dir;
   }
 
   /** Every imported pack entry, unfiltered. */
@@ -794,6 +800,7 @@ class SimWorker {
       notice: this.driver && this.driver.name !== this.autoPolicy ? this.driver.cfg.control_ui?.notice : undefined,
       armSdk: this.armSdk?.weight ?? 0,
       packsDir: this.packsDir,
+      packsSig: this.packsSig,
     });
   }
 

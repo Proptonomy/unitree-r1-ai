@@ -116,6 +116,7 @@ class ArmsPoseReq(BaseModel):
     vis: List[float]
     mirror: bool = False
     waist: bool = True
+    swing: float = 0.0  # 0..1: on the robot, the arms also swing with the steps (onrobot/arm_relay.py)
 
 
 class RecordReq(BaseModel):
@@ -1845,6 +1846,10 @@ done
             raise HTTPException(400, "world must be 33 landmarks of [x, y, z] and vis 33 numbers")
         if not all(math.isfinite(v) for p in req.world for v in p) or not all(math.isfinite(v) for v in req.vis):
             raise HTTPException(400, "landmarks must be finite numbers")
+        if not math.isfinite(req.swing):
+            raise HTTPException(400, "swing must be a finite number")
+        if hasattr(backend, "arm_swing"):
+            backend.arm_swing = min(max(req.swing, 0.0), 1.0)
         now = time.monotonic()
         st = arms.status()
         prev = dict(st["targets"]) if st["active"] and not st["releasing"] else None

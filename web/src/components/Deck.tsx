@@ -34,7 +34,13 @@ function Pad() {
 
 function Cmd() {
   const text = useStore(driveStore, (d) => d.text), live = useStore(driveStore, (d) => d.keys.length > 0);
-  return <span id="cmd" className={live ? "live" : ""} aria-live="off"><span className="dot" /><span id="cmdText">{text}</span></span>;
+  const pad = useStore(driveStore, (d) => d.gamepad);
+  return (
+    <span id="cmd" className={live ? "live" : ""} aria-live="off"
+      title={pad ? `Gamepad: ${pad}. Left stick walks and steps sideways, right stick turns, B / circle is STOP` : undefined}>
+      <span className="dot" /><span id="cmdText">{pad && text === "idle" ? "gamepad ready" : text}</span>
+    </span>
+  );
 }
 
 /** Top left: the body figure, and the drive pad under it (folded until opened; the readout shows either way). */

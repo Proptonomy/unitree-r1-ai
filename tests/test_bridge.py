@@ -360,3 +360,40 @@ def test_serves_the_viewer(sim, tmp_path, monkeypatch):
     assert c.get("/static/vision-overlay.js").status_code == 200
     assert c.get("/assets/../index.html").status_code == 404
     assert c.get("/assets/..%2F..%2Fapp.py").status_code == 404
+
+
+def test_arms_follow_a_webcam_pose_while_walking(sim):
+    """The viewer's live arms (POST /api/arms/pose): landmarks in, retargeted arms out, kept through walking and a
+    zero walk (sticks centred), handed back by STOP."""
+    import sys
+    from pathlib import Path
+
+    sys.path.insert(0, str(Path(__file__).parent))
+    from landmarks import human
+
+    c = client(sim)
+    lm, vis = human({"left": ((0, 1, 0), (0, 1, 0)), "right": ((0, -1, 0), (0, -1, 0))})  # T-pose
+    body = {"world": lm.tolist(), "vis": vis.tolist()}
+    for _ in range(8):
+        r = c.post("/api/arms/pose", json=body)
+        assert r.status_code == 200, r.text
+        assert r.json()["applied"]["left_shoulder_roll"] > 1.2
+        time.sleep(0.05)
+    assert c.post("/api/walk", json={"vx": 0.3, "duration": 0.4}).status_code == 200
+    for _ in range(25):  # keep streaming while it walks, as the viewer does
+        c.post("/api/arms/pose", json=body)
+        time.sleep(0.06)
+    assert c.post("/api/walk", json={"vx": 0, "vy": 0, "wz": 0, "duration": 0.2}).status_code == 200  # sticks centred
+    st = c.get("/api/state").json()
+    assert st["arms"]["active"] and not st["arms"]["releasing"]
+    assert st["robot"]["joints"]["left_shoulder_roll"] > 1.2  # held out sideways through the walk
+    # bad input
+    assert c.post("/api/arms/pose", json={"world": lm.tolist()[:10], "vis": vis.tolist()}).status_code == 400
+    bad = lm.tolist()
+    bad[11][0] = float("nan")
+    assert c.post("/api/arms/pose", content='{"world": %s, "vis": %s}' % (str(bad).replace("nan", "NaN"), vis.tolist()),
+                  headers={"Content-Type": "application/json"}).status_code in (400, 422)
+    # STOP hands the arms back
+    c.post("/api/stop")
+    time.sleep(1.3)
+    assert not c.get("/api/state").json()["arms"]["active"]

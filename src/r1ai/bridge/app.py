@@ -109,6 +109,15 @@ class ArmsReq(BaseModel):
     hold_s: float = 0.0
 
 
+class ArmsPoseReq(BaseModel):
+    """A person's pose from the viewer's webcam: MediaPipe world landmarks (33 x [x, y, z] metres) and visibility."""
+
+    world: List[List[float]]
+    vis: List[float]
+    mirror: bool = False
+    waist: bool = True
+
+
 class RecordReq(BaseModel):
     on: bool
 
@@ -1821,6 +1830,38 @@ done
             except Exception:
                 pass
         return arms.status()
+
+    # The viewer's webcam -> the arms, live (the browser version of `r1ai mimic`): retargeting, smoothing, clamping and
+    # the self-collision filter stay here, so the browser only sends landmarks. Not gated on driving: arms while
+    # walking is the point. A gap of over half a second restarts the smoothing (the next pose is not a jump).
+    pose_arms: Dict[str, Any] = {"filter": None, "t": 0.0}
+
+    @app.post("/api/arms/pose", dependencies=[Depends(auth)])
+    def arms_from_pose(req: ArmsPoseReq) -> Dict[str, object]:
+        from ..filters import OneEuroDict
+        from ..mimic.retarget import RetargetOptions, retarget
+
+        if len(req.world) != 33 or len(req.vis) != 33 or any(len(p) != 3 for p in req.world):
+            raise HTTPException(400, "world must be 33 landmarks of [x, y, z] and vis 33 numbers")
+        if not all(math.isfinite(v) for p in req.world for v in p) or not all(math.isfinite(v) for v in req.vis):
+            raise HTTPException(400, "landmarks must be finite numbers")
+        now = time.monotonic()
+        st = arms.status()
+        prev = dict(st["targets"]) if st["active"] and not st["releasing"] else None
+        raw = retarget(req.world, req.vis, RetargetOptions(mirror=req.mirror, waist=req.waist), prev)
+        if not raw:
+            return {"applied": {}, "status": st, "note": "shoulders not visible"}
+        if pose_arms["filter"] is None or now - pose_arms["t"] > 0.5:
+            pose_arms["filter"] = OneEuroDict(min_cutoff=1.2, beta=0.4)  # as `r1ai mimic`
+        pose_arms["t"] = now
+        targets = pose_arms["filter"](raw, now)
+        try:
+            applied = arms.set_targets(targets, 0.0)
+        except ValueError as e:
+            raise HTTPException(400, str(e))
+        except RuntimeError as e:
+            raise HTTPException(503, str(e))
+        return {"applied": {k: round(v, 3) for k, v in applied.items()}, "status": arms.status()}
 
     @app.post("/api/head", dependencies=[Depends(auth)])
     def head(req: HeadReq) -> Dict[str, object]:

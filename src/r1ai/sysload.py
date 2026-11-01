@@ -190,20 +190,23 @@ def host_sample(with_procs: bool) -> Dict[str, object]:
     except ImportError:
         return {"cpu": {}, "load": load, "mem": None, "procs": None, "ncpu": os.cpu_count()}
 
-    def row(t) -> Tuple[float, ...]:
-        return tuple(float(getattr(t, k, 0.0) or 0.0) for k in ("user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal"))
+    # the same text the /proc path parses, so every number passes the same finite checks
+    def line(name: str, t) -> str:
+        return " ".join([name] + [str(getattr(t, k, 0.0) or 0.0) for k in ("user", "nice", "system", "idle", "iowait", "irq", "softirq", "steal")])
 
-    cpu = {"cpu": row(psutil.cpu_times())}
-    cpu.update({"cpu%d" % i: row(t) for i, t in enumerate(psutil.cpu_times(percpu=True))})
+    lines = [line("cpu", psutil.cpu_times())] + [line("cpu%d" % i, t) for i, t in enumerate(psutil.cpu_times(percpu=True))]
+    cpu = dict(c for c in (parse_cpu_line(l) for l in lines) if c)
     vm = psutil.virtual_memory()
+    mem = parse_meminfo(["MemTotal: %s" % (vm.total / 1024.0), "MemAvailable: %s" % (vm.available / 1024.0)])
     procs = None
     if with_procs:
         procs = {}
         for p in psutil.process_iter(["name", "cpu_times"]):
             t = p.info.get("cpu_times")
-            if t is not None:
-                procs[(p.pid, p.info.get("name") or "?")] = float(t.user) + float(t.system)
-    return {"cpu": cpu, "load": load, "mem": {"MemTotal": vm.total / 1024.0, "MemAvailable": vm.available / 1024.0}, "procs": procs}
+            ticks = _num(t.user + t.system) if t is not None else None
+            if ticks is not None:
+                procs[(p.pid, p.info.get("name") or "?")] = ticks
+    return {"cpu": cpu, "load": load, "mem": mem, "procs": procs}
 
 
 def ssh_command(host: str) -> List[str]:

@@ -1,5 +1,6 @@
 import math
 import subprocess
+from collections import namedtuple
 import sys
 import time
 from pathlib import Path
@@ -68,6 +69,17 @@ def test_round_parsing_and_numbers():
     assert load._snap["top"][0]["name"] == "state_estimator"  # kept between scans
     for v in (snap["cpu_pct"], *snap["per_core"], *snap["load"], snap["mem_pct"]):
         assert math.isfinite(v)
+
+
+def test_psutil_numbers_are_checked_too(monkeypatch):
+    psutil = pytest.importorskip("psutil")
+    t = namedtuple("t", "user nice system idle")
+    times = lambda percpu=False: [t(1.0, 0.0, float("nan"), 5.0)] * 2 if percpu else t(2.0, 0.0, 1.0, 10.0)
+    monkeypatch.setattr(sysload.Path, "exists", lambda self: False)  # take the psutil path on Linux too
+    monkeypatch.setattr(psutil, "cpu_times", times)
+    monkeypatch.setattr(psutil, "virtual_memory", lambda: type("vm", (), {"total": 8e9, "available": float("inf")})())
+    s = sysload.host_sample(False)
+    assert set(s["cpu"]) == {"cpu"} and s["mem"] == {"MemTotal": 8e9 / 1024}  # the NaN core rows and the infinite figure are dropped
 
 
 def test_top_procs_guards():

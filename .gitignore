@@ -16,3 +16,6 @@ web/dist/
 native/r1map/target/
 native/r1map/target-linux/
 src/r1ai/_native/
+
+# whole-body control training (tools/wbc): its venv is covered by .venv/ above; checkpoints, videos, ONNX
+tools/wbc/runs/

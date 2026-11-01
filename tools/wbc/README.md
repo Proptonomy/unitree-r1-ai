@@ -5,8 +5,38 @@ A HOMIE-style setup: one policy drives the 12 leg joints so the robot walks and 
 In training the arms follow random targets through their own PD and act as a disturbance; the policy sees
 their joint positions and velocities.
 
-Status: the environment, training, rollout, ONNX export and checks run on the Mac CPU. No policy has been
-trained yet (no GPU). These are experiment tools, not part of the `r1ai` package or its tests.
+Status: a first policy, `policies/r1wbc_v1.onnx`, trained on 2026-11-01 (below). Simulation only: never run on
+the robot. These are experiment tools, not part of the `r1ai` package or its tests.
+
+## First policy: r1wbc_v1 (2026-11-01)
+
+One RTX 4090 (RunPod), the default `train.py` settings, 400 M env steps in 27 min (about 290,000 env steps/s while
+training; about $0.90 of GPU time). Final evaluation: every robot survives the full 20 s episode (1000 steps), height
+error 0.8 cm, lean error 0.03 rad, velocity error 0.15 m/s. `play.py`'s scripted 20 s demo in C MuJoCo (500 Hz, the
+loop the robot runner will use) does not fall:
+
+| t (s) | command | arms | rms error: height (m), lean (rad), vx, vy (m/s), wz (rad/s) |
+| --- | --- | --- | --- |
+| 0 | stand, 0.70 m | neutral | 0.001, 0.024, 0.01, 0.01, 0.01 |
+| 2 | walk 0.3 m/s | neutral | 0.003, 0.013, 0.02, 0.03, 0.12 |
+| 6 | turn 0.8 rad/s | out to the side | 0.003, 0.030, 0.05, 0.05, 0.14 |
+| 9 | crouch to 0.52 m | neutral | 0.000, 0.022, 0.01, 0.01, 0.02 |
+| 13 | crouched, lean 0.4 rad | reaching low | 0.005, 0.076, 0.01, 0.01, 0.01 |
+| 17 | stand tall, 0.73 m | up | 0.014, 0.046, 0.15, 0.12, 0.40 |
+
+![r1wbc_v1: walking, turning with the arms out, crouched, leaning crouched, stretching up](../../docs/img/r1-wbc-v1-strip.png)
+
+Before it goes near the robot:
+- **Actions are huge:** the largest action is 33 units (0.5 rad each), so many leg targets sit on the clip at the
+  joint limits: bang-bang control that real motors and gearboxes won't like. v2 should bound the actions (clip or
+  tanh at a few units) and penalise their size.
+- Standing tall with the arms up wobbles (yaw rate error 0.4 rad/s).
+- Velocity tracking is loose (0.15 m/s average error).
+- The ankles are serial joints with joint-space damping; the robot damps them in motor space (about 1.7 × kd in
+  pitch, 0.7 × kd in roll: docs/community-firmware-and-sim.md). v2 should copy that.
+- Sim to sim next (milestone C): run it in `sim/mujoco-web` (firmware-faithful plant) as a policy pack.
+
+`runs/r1wbc_v1/` (gitignored) has the checkpoints, `progress.jsonl` and the full demo GIF.
 
 ## Files
 

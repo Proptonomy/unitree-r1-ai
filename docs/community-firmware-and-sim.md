@@ -106,7 +106,8 @@ has worked in the web sim with the same files. Never from a script on our own.
 1. **Embedded (2026-11-01): `sim/mujoco-web`**, vendored at upstream 319941c (VENDOR.md lists our changes; how to run
    it: its README-r1ai.md). `scripts/robot.sh physics` serves it on http://127.0.0.1:5196 with the two isolation
    headers, proxying `/api` to the bridge on `$R1AI_PORT`. Unitree's packs go in `~/.cache/r1ai/policy-packs/`
-   (`r1-all.zip`, pack zips or extracted folders; never in git) and are imported into the browser on the first load.
+   (`r1-all.zip`, pack zips or extracted folders; never in git) and are imported into the browser on the first load
+   and whenever that folder changes.
    It starts on the R1 AIR body, FSM 830 `locomotion_20dofs`, flat ground. **Follow mode** (on whenever the bridge
    answers) makes the physics robot do what the bridge tells ours, from `GET /api/state` at ~15 Hz:
    - every walk becomes the same remote sticks the Wi-Fi backend sends (`sticks_for`: vx 0.3 m/s is ly 0.5 for a

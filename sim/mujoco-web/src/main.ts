@@ -17,6 +17,8 @@ const fam = (r: string) => (r.startsWith("r1") ? "r1" : r.startsWith("g1") ? "g1
 
 /** Session prefs (robot / terrain / policy) persisted across reloads. */
 const PREFS_KEY = "ume-prefs";
+/** r1ai: the pack folder listing last imported (src/worker/sim.worker.ts autoImport) */
+const PACKS_SIG_KEY = "r1ai-packs-sig";
 interface Prefs { robot?: string; terrain?: TerrainName; policy?: string }
 /** Per-axis command a full stick deflection (or a Shift-held key) is worth: the widest side of each axis
  * of the active policy's `vel_range` (the stick is symmetric; the driver re-clamps per direction).
@@ -201,7 +203,8 @@ class App {
     this.pad.scale = [...this.cmdMax] as Command;
     // r1ai: our AIR's walk unless another policy was picked last time; packs come from ~/.cache/r1ai/policy-packs
     this.send({ t: "init", robot: prefs.robot,
-                terrain: this.panel.terrain, policy: prefs.policy ?? WALK_POLICY, packsUrl: "/r1ai/packs" });
+                terrain: this.panel.terrain, policy: prefs.policy ?? WALK_POLICY, packsUrl: "/r1ai/packs",
+                packsSeen: (() => { try { return localStorage.getItem(PACKS_SIG_KEY) ?? undefined; } catch { return undefined; } })() });
     // for tests and the console: the latest status / inspector snapshot and Follow's state
     (window as unknown as { r1sim: unknown }).r1sim = {
       status: () => this.status, inspect: () => this.lastInspect, follow: () => this.follow.snapshot(),
@@ -412,6 +415,7 @@ class App {
     const prev = this.status;
     this.status = s;
     this.follow.onStatus(s);
+    if (s.packsSig) try { localStorage.setItem(PACKS_SIG_KEY, s.packsSig); } catch { /* private mode: import again next time */ }
     if (s.packsDir && !s.policies.length && !this.packsNoticeShown) {
       this.packsNoticeShown = true;
       this.showOverlay(`No policy packs yet.\n\nCopy Unitree's R1 packs (r1-all.zip, pack .zips or extracted pack ` +

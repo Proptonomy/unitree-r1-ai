@@ -7,8 +7,7 @@
  *  - last_walk {vx, vy, wz, duration, t} → sticks by the Wi-Fi backend's own rule (backends/webrtc.py sticks_for:
  *    axis = v / full, a forward stick under half is raised to half and the time shortened, + 0.25 s lead),
  *    held while the bridge clock `now` < t + hold, then centred;
- *  - STOP → centred at once: the bridge's stop counter `stops` when it reports one, else the robot reporting
- *    `moving: false` (the simulator backends) ends the walk early; the hold time ends it in any case;
+ *  - STOP → centred at once by the bridge's stop counter `stops` (a bridge without one: at the end of the hold);
  *  - arms {active, weight, targets, blocked_by} + limits.max_arm_speed → the arm-SDK client (src/r1ai/armsdk.ts):
  *    the bridge's targets, slewed here at the bridge's max arm speed, held while its collision filter blocks.
  *
@@ -55,7 +54,7 @@ export function sticksFor(vx: number, vy: number, wz: number, duration: number):
 interface BridgeState {
   now: number;
   stops?: number;
-  robot: { backend?: string; moving?: boolean; fsm_id?: number };
+  robot: { backend?: string; fsm_id?: number };
   arms: { active: boolean; releasing: boolean; weight: number; targets: Record<string, number>; blocked_by?: string };
   last_walk: { vx?: number; vy?: number; wz?: number; duration?: number; t?: number };
   limits: { max_arm_speed?: number };
@@ -77,6 +76,8 @@ export class Follow {
   private lastStops?: number;
   private armW = 0;
   private pending: { name: string; until: number } | null = null;
+  private toWalk = false;             // just turned on: put the robot's walk on once (a policy picked later stays)
+  private ownArms = false;            // the 831 running was entered here at weight 1 (one picked by hand stays)
   private toggle: HTMLButtonElement;
   private armsSel: HTMLSelectElement;
   private line: HTMLElement;
@@ -100,6 +101,7 @@ export class Follow {
     if (byHand) this.userOff = !on;
     if (on === this.active) return;
     this.active = on;
+    this.toWalk = on;
     this.toggle.classList.toggle("on", on);
     this.toggle.setAttribute("aria-pressed", String(on));
     if (!on) {
@@ -154,9 +156,7 @@ export class Follow {
     let sticks: [number, number, number] | null = null;
     if (w && [w.vx ?? 0, w.vy ?? 0, w.wz ?? 0, w.duration ?? 0, w.t ?? 0].every(Number.isFinite) && (w.t ?? 0) > this.stopAt) {
       const s = sticksFor(w.vx ?? 0, w.vy ?? 0, w.wz ?? 0, w.duration ?? 0);
-      const age = st.now - (w.t ?? 0);
-      const stopped = st.robot.moving === false && typeof st.stops !== "number" && age > 0.6;
-      if (age < s.hold && !stopped && (s.ly || s.lx || s.rx)) sticks = [s.ly, s.lx, s.rx];
+      if (st.now - (w.t ?? 0) < s.hold && (s.ly || s.lx || s.rx)) sticks = [s.ly, s.lx, s.rx];
     }
     if (JSON.stringify(sticks) !== JSON.stringify(this.sticks)) {
       this.sticks = sticks;
@@ -187,12 +187,14 @@ export class Follow {
       this.pending = { name, until: now + 4000 };
       this.send(keepState ? { t: "handover", name } : { t: "policy", name });
     };
-    const inArms = allArms.has(s.policy);
-    if (inArms) {
-      if (this.armW <= 0 || !armsPol) go(WALK_POLICY, true);
+    const inArms = allArms.has(s.policy), toWalk = this.toWalk;
+    this.toWalk = false;
+    if (inArms && (this.ownArms || toWalk)) {
+      if (this.armW <= 0 || !armsPol) { this.ownArms = false; go(WALK_POLICY, true); }
       else if (s.policy !== armsPol) go(armsPol, true);
-    } else if (s.policy !== WALK_POLICY) go(WALK_POLICY, false);   // something else was picked: back to the robot's walk
-    else if (armsPol && this.armW >= 0.999) go(armsPol, true);
+    } else if (inArms) return;
+    else if (s.policy !== WALK_POLICY) { if (toWalk) go(WALK_POLICY, false); }   // a policy picked by hand stays
+    else if (armsPol && this.armW >= 0.999) { this.ownArms = true; go(armsPol, true); }
   }
 
   private render() {

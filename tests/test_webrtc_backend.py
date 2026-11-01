@@ -273,3 +273,19 @@ def test_sport_state_position_as_odometry_when_alone(be):
     sport({"data": dict(odom_msg(0.05, 0.0, 0.1)["data"], fsm_id=830)})  # it moves: it is a live estimate
     od = b.state()["odom"]
     assert (od["x"], od["y"], od["source"]) == (0.05, 0.0, "rt/lf/sportmodestate")
+
+
+def test_rooted_arm_stream_packets_parse_on_the_robot_relay(be):
+    """The bridge's UDP arm packet (rooted) is exactly what onrobot/arm_relay.py accepts, swing included."""
+    from r1ai.onrobot.arm_relay import parse
+
+    b, _ = be
+    sent = []
+    b._udp_sock = types.SimpleNamespace(sendto=lambda data, addr: sent.append((data, addr)))
+    b.rooted, b.arm_swing = True, 0.6
+    b.write_arm_cmd({"left_elbow": 0.5, "right_shoulder_roll": -1.0, "waist_yaw": 0.2}, 0.4)
+    data, addr = sent[-1]
+    assert addr == ("192.168.1.50", 8891)
+    p = parse(data)
+    assert p is not None and p["weight"] == 0.4 and p["swing"] == 0.6
+    assert p["q"]["left_elbow"] == 0.5 and p["q"]["right_shoulder_roll"] == -1.0 and p["q"]["waist_yaw"] == 0.2

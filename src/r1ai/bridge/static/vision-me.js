@@ -24,6 +24,7 @@ export function setupMe({ $, css, post, q, headers, PZ, BONES, busyElsewhere, to
       <label><input type="checkbox" id="meDry" checked> Dry run</label>
       <label title="Mirror: your left hand is the robot's right (as in a mirror)"><input type="checkbox" id="meMirror"> Mirror</label>
       <label title="Arms: the robot's arms copy yours live (also while driving), instead of your poses becoming gestures. STOP hands them back"><input type="checkbox" id="meArms"> Arms</label>
+      <label title="Swing: while walking, the arms also swing with the steps (on the robot; needs the arm relay)"><input type="checkbox" id="meSwing"> Swing</label>
     </div>
     <div id="meResult" class="meresult" role="status"></div>`;
   $("popupLayer").append(panel);
@@ -184,7 +185,7 @@ export function setupMe({ $, css, post, q, headers, PZ, BONES, busyElsewhere, to
       }
       if (armsBusy) { setArmsLive(false); result(`arms not sent: ${armsBusy}`, "bad"); return; }
       const r = await fetch(q("/api/arms/pose"), { method: "POST", headers, signal: AbortSignal.timeout(1500),
-        body: JSON.stringify({ world: lm, vis, mirror: P("meMirror").checked }) });
+        body: JSON.stringify({ world: lm, vis, mirror: P("meMirror").checked, swing: P("meSwing").checked ? 0.6 : 0 }) });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) { setArmsLive(false); result(`arms refused: ${d.detail || r.statusText}`, "bad"); return; }
       setArmsLive(true);

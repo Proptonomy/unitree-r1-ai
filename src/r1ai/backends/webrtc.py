@@ -321,6 +321,7 @@ class UnitreeR1WebRTC(Backend):
         self._taught_active: Optional[Tuple[str, float, float]] = None
         self.rooted = False
         self.ssh_ready = False
+        self.arm_swing = 0.0  # sent with the arm stream: the on-robot relay swings the arms with the steps
         self._robot_ip = ip
         self._arm_cmd: Dict[str, float] = {}
         self._arm_weight = 0.0
@@ -793,7 +794,8 @@ class UnitreeR1WebRTC(Backend):
             try:
                 if not hasattr(self, "_udp_sock"):
                     self._udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-                payload = json.dumps({"q": [round(float(v), 4) for v in q17], "weight": round(self._arm_weight, 3)}).encode("utf-8")
+                payload = json.dumps({"q": [round(float(v), 4) for v in q17], "weight": round(self._arm_weight, 3),
+                                      "swing": round(float(self.arm_swing), 2)}).encode("utf-8")
                 self._udp_sock.sendto(payload, (self._robot_ip, 8891))
             except Exception:
                 pass

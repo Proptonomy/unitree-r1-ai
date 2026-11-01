@@ -1,7 +1,7 @@
 // The status bar: telemetry chips on the left (link, battery, CPU/RAM, mode, tilt, what is driving the robot right now),
 // tools on the right. vision-overlay.js adds its own tools (Objects, Skeletons, Wave back, Me) into #overlayTools.
 // Settings that are set once (floor rings, hide HUD, Wi-Fi) live behind the gear, not on the bar.
-import { ArrowLeftRight, Box, Code2, Settings, Video } from "lucide-react";
+import { ArrowLeftRight, Atom, Box, Code2, Settings, Video } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { getJson, post } from "../lib/api";
 import type { Json } from "../lib/api";
@@ -399,6 +399,11 @@ export function TopBar() {
           {view === "third" ? <Box size={16} strokeWidth={1.75} aria-hidden /> : <Video size={16} strokeWidth={1.75} aria-hidden />}
           <span className="lbl">{view === "third" ? "3rd person" : "POV"}</span><kbd>V</kbd>
         </button>
+        {/* a new tab, not an iframe: the sim needs cross-origin isolation (COOP/COEP), which embedding would break */}
+        <a id="physicsLink" className="tool" href={`${location.protocol}//${location.hostname}:5196/`} target="_blank" rel="noopener"
+          title="Physics sim: MuJoCo running Unitree's own policies, following the bridge (scripts/robot.sh physics)">
+          <Atom size={16} strokeWidth={1.75} aria-hidden /><span className="lbl">Physics</span>
+        </a>
         <button id="drawerToggle" type="button" className="tool" aria-expanded={drawer && !clean} aria-controls="drawer" aria-label="Sequence and state"
           onClick={() => setDrawer(!drawer || clean)}>
           <Code2 size={16} strokeWidth={1.75} aria-hidden /><span className="lbl">Sequence</span>

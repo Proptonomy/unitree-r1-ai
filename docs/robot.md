@@ -134,6 +134,9 @@ automatically uses the robot's signed DDS certificates and talks to every intern
 ### Upper-body arm control & teach-mode YAML format on the R1 AIR
 Although `GET_ARM_SDK_STATUS` over WebRTC returns `3203`, the R1 AIR **does** have full 100 Hz joint-level arm control on the robot via `r1.pub.ArmSdk()` (`rt/arm_sdk`).
 - Whenever `arm_server.py` sets `armsdk.weight = 1.0`, `r1_controller` automatically transitions from `Locomotion20Dofs` into `LocomotionArmsdk` (`r1air_armsdk_loco_new_alljoint.onnx`), which balances the lower body while `rt/arm_sdk` drives the upper body at 100 Hz (`kp = [50, 50, 40, 40, 30]`, `kd = [2, 2, 2, 2, 2]`). When `weight` ramps back to `0.0`, it transitions back to `Locomotion20Dofs`.
+  **Probably no walking in it:** in the shipping ai_sport cores (1.0.2.154 / .181) this FSM (831) overwrites the stick
+  command with 0, so the robot balances in place while the arms are streamed (unitree-mujoco-web's decoded firmware,
+  docs/community-firmware-and-sim.md). Not yet checked on our robot or its ai_sport version.
 - **22 built-in upper-body actions** live in `/unitree/module/r1_arm_example/config/motions/unitree/*.yaml` (indexed in `/unitree/module/r1_arm_example/config/actions_list.yaml`).
 - **Custom / taught actions** live in `/unitree/etc/r1_arm_example/<name>.yaml` (preserved across OTA updates). Each file is plain YAML linearly interpolated at 100 Hz by `MotionLoader` (`scipy.interpolate.interp1d`):
   ```yaml

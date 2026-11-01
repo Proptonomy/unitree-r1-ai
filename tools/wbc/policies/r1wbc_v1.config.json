@@ -1,0 +1,136 @@
+{
+ "train": {
+  "num_timesteps": 400000000,
+  "num_evals": 20,
+  "episode_length": 1000,
+  "num_envs": 8192,
+  "batch_size": 256,
+  "num_minibatches": 32,
+  "unroll_length": 20,
+  "num_updates_per_batch": 4,
+  "discounting": 0.97,
+  "learning_rate": 0.0003,
+  "entropy_cost": 0.005,
+  "clipping_epsilon": 0.2,
+  "max_grad_norm": 1.0,
+  "num_eval_envs": 128,
+  "policy_hidden": [
+   512,
+   256,
+   128
+  ],
+  "value_hidden": [
+   512,
+   256,
+   128
+  ],
+  "init_noise_std": 1.0
+ },
+ "env": {
+  "arm_config": {
+   "hold_s": [
+    0.5,
+    3.0
+   ],
+   "neutral_prob": 0.2,
+   "speed": [
+    0.5,
+    4.0
+   ]
+  },
+  "command_config": {
+   "resample_s": [
+    4.0,
+    8.0
+   ],
+   "stand_prob": 0.35,
+   "zero_pitch_prob": 0.4
+  },
+  "ctrl_dt": 0.02,
+  "episode_length": 1000,
+  "gait_freq": [
+   1.3,
+   1.8
+  ],
+  "impl": "warp",
+  "max_delay_substeps": 10,
+  "naconmax": 131072,
+  "njmax": 96,
+  "noise_config": {
+   "joint_pos_bias": 0.02,
+   "level": 1.0,
+   "scales": {
+    "gravity": 0.05,
+    "gyro": 0.2,
+    "joint_pos": 0.02,
+    "joint_vel": 1.5
+   }
+  },
+  "push_config": {
+   "enable": true,
+   "interval_s": [
+    4.0,
+    8.0
+   ],
+   "magnitude": [
+    0.1,
+    0.8
+   ]
+  },
+  "reward_config": {
+   "ang_vel_sigma": 0.25,
+   "height_sigma": 0.0025,
+   "lin_vel_sigma": 0.1,
+   "min_feet_distance": 0.12,
+   "min_knee": 0.1,
+   "pitch_sigma": 0.04,
+   "scales": {
+    "action_rate": -0.01,
+    "ang_vel_xy": -0.1,
+    "dof_acc": -1e-07,
+    "dof_pos_limits": -2.0,
+    "feet_air_time": 1.0,
+    "feet_distance": -2.0,
+    "feet_phase": 1.0,
+    "feet_slip": -0.25,
+    "hip_posture": -0.2,
+    "knee_straight": -5.0,
+    "lin_vel_z": -0.1,
+    "roll": -5.0,
+    "stand_still": -0.5,
+    "termination": -100.0,
+    "torques": -2e-05,
+    "tracking_ang_vel": 1.0,
+    "tracking_height": 1.5,
+    "tracking_lin_vel": 1.5,
+    "tracking_pitch": 1.0
+   },
+   "swing_height": 0.07
+  },
+  "sim_dt": 0.002,
+  "termination": {
+   "lean_margin": 0.6,
+   "max_roll": 0.6,
+   "min_back_lean": -0.5,
+   "min_pelvis_z": 0.3
+  }
+ },
+ "impl": "warp",
+ "randomize": true,
+ "obs_size": {
+  "privileged_state": [
+   105
+  ],
+  "state": [
+   68
+  ]
+ },
+ "action_size": 12,
+ "jax_devices": [
+  "cuda:0"
+ ],
+ "network": {
+  "distribution_type": "normal",
+  "activation": "swish"
+ }
+}

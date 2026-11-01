@@ -12,8 +12,11 @@ balances by itself while it walks, bends down, reaches low and stretches up. Hou
 | Body height, lean | nobody | the R1's loco server serves four APIs (`GET_FSM_ID`, `SET_FSM_ID`, `SET_VELOCITY`, `SET_MOTION`); none is a height or pitch command. The height commands in unitree_webrtc_connect are the Go2's |
 | Whole body | only in Debug Mode (remote: L2+R2, then L2+A) | `rt/lowcmd` at 500 Hz: Unitree's controller stops and ours must balance all 26.7 kg |
 
-So arms while walking needs no new controller, only a way to stream the arms on the robot. Bending and stretching
-change the legs, which the walking policy owns: that needs a controller of our own.
+So arms while *standing* needs no new controller, only a way to stream the arms on the robot. Arms while *walking*
+probably does: in the shipping ai_sport cores (1.0.2.154 / .181) `LocomotionArmsdk` (FSM 831) overwrites the stick
+command with 0, so with the arms streamed the robot balances but does not walk (decoded and bench-checked by
+unitree-mujoco-web: docs/community-firmware-and-sim.md). Robot day 1 checks this first. Bending and stretching change
+the legs, which the walking policy owns: that needs a controller of our own either way.
 
 ## Built so far
 
@@ -45,8 +48,13 @@ Nothing below changes modes; the person at the robot stands it up and holds the 
 3. Hanging in the frame, relay live: raise one arm slowly from the webcam; check the direction of every joint;
    STOP must hand the arms back.
 4. Measure, standing, then walking 1 m with the gamepad:
+   - first, read the ai_sport version (`ls /unitree/module/ai_sport/`, the head of `build/humanoid.INFO`): in 1.0.2.154
+     and .181, FSM 831 zeroes the stick command (docs/community-firmware-and-sim.md);
+   - **the gating test:** with the arms streamed (weight 1, `LocomotionArmsdk`), do the sticks move the robot at all?
+     If not, arms while walking needs a different lower-body policy (a walking legs-only 831 net, or ours);
+     the viewer then has to ramp the arms out while the sticks are held;
    - with no arm stream (weight 0): do the arms swing by themselves? If yes, the walking policy already swings them;
-   - with the arms streamed (weight 1, `LocomotionArmsdk`): does it walk as well? Steps, speed, any wobble;
+   - if it walks with the arms streamed: steps, speed, any wobble;
    - with Swing on: does each arm go forward with the other leg? If it's backwards, flip the sign in `swing_offsets`.
 5. Read the walking policies' input sizes (`/unitree/module/ai_sport/net/...onnx`), and grep `humanoid.INFO` and the
    loco config for `height`: if a policy takes a height command, bending may need no controller of ours. Also note what

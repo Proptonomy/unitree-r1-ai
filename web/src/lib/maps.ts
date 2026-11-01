@@ -6,6 +6,7 @@ import { css, getJson, q } from "./api";
 import type { Json } from "./api";
 import { onState } from "./bridge";
 import { R1_AIR_MESHES } from "./r1Meshes";
+import { DARK_LINKS, linkFrames, type Vec3 } from "./r1Body";
 import { createStore } from "./store";
 import { uiStore } from "./ui";
 import { canvasToWorld, mapObjects, objectKey, pickObject } from "./map-targets";
@@ -326,61 +327,6 @@ export function redrawMaps() {
 }
 
 // --- the robot's body: toggle between actual 3D Unitree R1 AIR CAD model ("3d") and full-body stickman with legs + arms ("stick")
-type Mat3 = number[][];
-type Vec3 = [number, number, number];
-
-// R1_AIR.urdf joint tree: [parent, xyz, rpy, axis]
-const R1_URDF_JOINTS: Record<string, [string | null, Vec3, Vec3, Vec3]> = {
-  left_shoulder_pitch: [null, [0.0325, 0.085687, 0.24648], [0.26187, 0, 0], [0, 1, 0]],
-  left_shoulder_roll: ["left_shoulder_pitch", [0.03445, 0.047132, -0.025693], [-0.261873, 0, 0], [1, 0, 0]],
-  left_shoulder_yaw: ["left_shoulder_roll", [-0.03445, 0.0043, -0.10835], [0, 0, 0], [0, 0, 1]],
-  left_elbow: ["left_shoulder_yaw", [0.016191, 0.026461, -0.082858], [0, 0, 0], [0, 1, 0]],
-  right_shoulder_pitch: [null, [0.0325, -0.085688, 0.246484], [-0.261873, 0, 0], [0, 1, 0]],
-  right_shoulder_roll: ["right_shoulder_pitch", [0.03445, -0.047132, -0.025693], [0.261873, 0, 0], [1, 0, 0]],
-  right_shoulder_yaw: ["right_shoulder_roll", [-0.03445, -0.0043, -0.10835], [0, 0, 0], [0, 0, 1]],
-  right_elbow: ["right_shoulder_yaw", [0.016191, -0.026461, -0.082858], [0, 0, 0], [0, 1, 0]],
-  left_hip_pitch: [null, [0.0325, 0.070467, -0.090235], [-0.436332, 0, 0], [0, 1, 0]],
-  left_hip_roll: ["left_hip_pitch", [0.0248, 0.045, -0.053], [0.436332, 0, 0], [1, 0, 0]],
-  left_hip_yaw: ["left_hip_roll", [-0.019451, -0.0006, -0.0618], [0, 0, 0], [0, 0, 1]],
-  left_knee: ["left_hip_yaw", [-0.02315, 0.01866, -0.159301], [0, 0, 0], [0, 1, 0]],
-  left_ankle_pitch: ["left_knee", [-0.016814, -0.020581, -0.309175], [0, 0, 0], [0, 1, 0]],
-  left_ankle_roll: ["left_ankle_pitch", [0, 0, 0], [0, 0, 0], [1, 0, 0]],
-  right_hip_pitch: [null, [0.0325, -0.070467, -0.090235], [0.436332, 0, 0], [0, 1, 0]],
-  right_hip_roll: ["right_hip_pitch", [0.0248, -0.045, -0.053], [-0.436332, 0, 0], [1, 0, 0]],
-  right_hip_yaw: ["right_hip_roll", [-0.019451, 0.0006, -0.0618], [0, 0, 0], [0, 0, 1]],
-  right_knee: ["right_hip_yaw", [-0.02315, -0.01866, -0.159301], [0, 0, 0], [0, 1, 0]],
-  right_ankle_pitch: ["right_knee", [-0.016814, 0.020581, -0.309175], [0, 0, 0], [0, 1, 0]],
-  right_ankle_roll: ["right_ankle_pitch", [0, 0, 0], [0, 0, 0], [1, 0, 0]],
-};
-
-function rotRpy(r: number, p: number, y: number): Mat3 {
-  const cr = Math.cos(r), sr = Math.sin(r), cp = Math.cos(p), sp = Math.sin(p), cy = Math.cos(y), sy = Math.sin(y);
-  return [
-    [cy * cp, cy * sp * sr - sy * cr, cy * sp * cr + sy * sr],
-    [sy * cp, sy * sp * sr + cy * cr, sy * sp * cr - cy * sr],
-    [-sp, cp * sr, cp * cr],
-  ];
-}
-function rotAxis(a: Vec3, q: number): Mat3 {
-  const c = Math.cos(q), s = Math.sin(q), t = 1 - c, [x, y, z] = a;
-  return [
-    [t * x * x + c, t * x * y - s * z, t * x * z + s * y],
-    [t * x * y + s * z, t * y * y + c, t * y * z - s * x],
-    [t * x * z - s * y, t * y * z + s * x, t * z * z + c],
-  ];
-}
-function mulM(A: Mat3, B: Mat3): Mat3 {
-  return [0, 1, 2].map((i) => [0, 1, 2].map((j) => A[i][0] * B[0][j] + A[i][1] * B[1][j] + A[i][2] * B[2][j]));
-}
-function mulV(R: Mat3, v: Vec3): Vec3 {
-  return [
-    R[0][0] * v[0] + R[0][1] * v[1] + R[0][2] * v[2],
-    R[1][0] * v[0] + R[1][1] * v[1] + R[1][2] * v[2],
-    R[2][0] * v[0] + R[2][1] * v[1] + R[2][2] * v[2],
-  ];
-}
-function addV(a: Vec3, b: Vec3): Vec3 { return [a[0] + b[0], a[1] + b[1], a[2] + b[2]]; }
-
 let lastBodyState: { kp: Json; joints: Json; rpy: number[]; taught?: Json } | null = null;
 let smoothJoints: Record<string, number> = {};
 let smoothKp: Record<string, [number, number, number]> = {};
@@ -563,20 +509,8 @@ function drawStickman(c: HTMLCanvasElement, kp: Json) {
   if (kp.left_hand) { g.textAlign = "right"; g.fillText(`L ${kp.left_hand[0].toFixed(2)} m`, W - 8 * sScale, 22 * sScale); g.textAlign = "left"; }
 }
 
-function drawBody3D(c: HTMLCanvasElement, kp: Json, joints: Json, rpy: number[]) {
-  const { W, H, sScale } = sizeBodyCanvas(c);
-  const g = c.getContext("2d")!;
-  g.clearRect(0, 0, W, H);
-
-  const q: Record<string, number> = {
-    left_shoulder_pitch: 0, left_shoulder_roll: 0.15, left_shoulder_yaw: 0, left_elbow: 1.2,
-    right_shoulder_pitch: 0, right_shoulder_roll: -0.15, right_shoulder_yaw: 0, right_elbow: 1.2,
-    left_hip_pitch: -0.312, left_hip_roll: 0.03, left_hip_yaw: 0, left_knee: 0.669, left_ankle_pitch: -0.363, left_ankle_roll: -0.03,
-    right_hip_pitch: -0.312, right_hip_roll: -0.03, right_hip_yaw: 0, right_knee: 0.669, right_ankle_pitch: -0.363, right_ankle_roll: 0.03,
-    ...(joints || {}),
-  };
-
-  // Base orientation from IMU roll/pitch (clamped unless performing a 360° cartwheel!)
+// Base orientation from IMU roll/pitch (clamped unless performing a 360° cartwheel!)
+function bodyTilt(rpy: number[]) {
   const tp = lastBodyState?.taught;
   let roll = Math.max(-0.8, Math.min(0.8, rpy?.[0] || 0));
   if (tp && tp.name === "cartwheel") {
@@ -588,17 +522,22 @@ function drawBody3D(c: HTMLCanvasElement, kp: Json, joints: Json, rpy: number[])
       roll = smoothU * Math.PI * 2;
     }
   }
-  const pitch = Math.max(-0.8, Math.min(0.8, rpy?.[1] || 0));
-  const Rroot = rotRpy(roll, pitch, 0);
-  const frames: Record<string, { R: Mat3; p: Vec3 }> = { pelvis: { R: Rroot, p: [0, 0, 0] } };
+  return { roll, pitch: Math.max(-0.8, Math.min(0.8, rpy?.[1] || 0)) };
+}
 
-  for (const [name, [parent, xyz, jrpy, axis]] of Object.entries(R1_URDF_JOINTS)) {
-    const par = frames[parent || "pelvis"];
-    const Rfix = rotRpy(jrpy[0], jrpy[1], jrpy[2]);
-    const p = addV(par.p, mulV(par.R, xyz));
-    const R = mulM(mulM(par.R, Rfix), rotAxis(axis, +q[name] || 0));
-    frames[name] = { R, p };
-  }
+/** The pose the Robot panel's 3D figure shows right now (smoothed joints, tilt), for the 3rd-person view's robot. */
+export function bodyPose(): { joints: Record<string, number>; roll: number; pitch: number } | null {
+  if (!lastBodyState) return null;
+  return { joints: Object.keys(smoothJoints).length ? smoothJoints : lastBodyState.joints, ...bodyTilt(smoothRpy) };
+}
+
+function drawBody3D(c: HTMLCanvasElement, kp: Json, joints: Json, rpy: number[]) {
+  const { W, H, sScale } = sizeBodyCanvas(c);
+  const g = c.getContext("2d")!;
+  g.clearRect(0, 0, W, H);
+
+  const { roll, pitch } = bodyTilt(rpy);
+  const frames = linkFrames(joints, roll, pitch);
 
   // Camera orbit: robot faces +x; orbit yaw=0 looks straight at the front (+x towards viewer)
   const cy = Math.cos(bodyOrbit.yaw), sy = Math.sin(bodyOrbit.yaw);
@@ -636,12 +575,6 @@ function drawBody3D(c: HTMLCanvasElement, kp: Json, joints: Json, rpy: number[])
   // Transform & collect triangles across all 19 R1 AIR STL meshes
   type Tri = { x0: number; y0: number; x1: number; y1: number; x2: number; y2: number; z: number; col: string };
   const tris: Tri[] = [];
-  // Two-tone Unitree R1 palette: silver-titanium armor shells + dark gunmetal joint actuators
-  const DARK_LINKS = new Set([
-    "left_shoulder_pitch", "right_shoulder_pitch", "left_shoulder_yaw", "right_shoulder_yaw",
-    "left_hip_pitch", "right_hip_pitch", "left_hip_roll", "right_hip_roll", "left_ankle_roll", "right_ankle_roll",
-  ]);
-
   for (const [link, mesh] of Object.entries(R1_AIR_MESHES)) {
     const tf = frames[link];
     if (!tf) continue;

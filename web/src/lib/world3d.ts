@@ -10,7 +10,9 @@
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { q } from "./api";
-import { mapStore } from "./maps";
+import { bodyPose, mapStore } from "./maps";
+import { DARK_LINKS, linkFrames } from "./r1Body";
+import { R1_AIR_MESHES } from "./r1Meshes";
 
 const CAM_HEIGHT = 1.05, CAM_PITCH = (20 * Math.PI) / 180;  // head camera, as in r1ai.recon.geometry
 const RINGS: [number, number][] = [[1, 0xe9b44c], [2, 0xffffff], [3, 0x9aa7a3], [5, 0x6f7c78]];
@@ -68,18 +70,36 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
   grid.rotation.x = Math.PI / 2; (grid.material as THREE.Material).transparent = true; (grid.material as THREE.Material).opacity = 0.7;
   scene.add(grid);
 
-  // the robot: a simple body proxy with its heading, the 1 m / 2 m rings, the head-camera frustum showing the feed
+  // the robot: the same R1 AIR meshes and live joints as the Robot panel's 3D figure (bodyPose, linkFrames), its heading,
+  // the 1 m / 2 m rings, the head-camera frustum showing the feed. Built once from the bundled meshes; per frame only the
+  // 19 link matrices change. The body is lifted so the lower foot stands on the floor, so walking legs step on it, and
+  // drawn after the live picture (which is in front of it from the chase camera), so raised arms are not hidden by it.
   const robot = new THREE.Group(); scene.add(robot);
-  const shell = new THREE.MeshStandardMaterial({ color: 0xc4cad0, roughness: 0.55, metalness: 0.25 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x3d444b, roughness: 0.7 });
-  const add = (g: THREE.BufferGeometry, m: THREE.Material, x: number, y: number, z: number, rx = 0) => {
-    const o = new THREE.Mesh(g, m); o.position.set(x, y, z); o.rotation.x = rx; robot.add(o); return o;
-  };
-  add(new THREE.CapsuleGeometry(0.15, 0.32, 6, 14), shell, 0, 0, 0.82, Math.PI / 2);   // torso
-  add(new THREE.CapsuleGeometry(0.06, 0.38, 4, 10), dark, 0, 0.09, 0.32, Math.PI / 2);  // legs
-  add(new THREE.CapsuleGeometry(0.06, 0.38, 4, 10), dark, 0, -0.09, 0.32, Math.PI / 2);
-  add(new THREE.SphereGeometry(0.11, 20, 14), shell, 0.02, 0, 1.13);                    // head
-  add(new THREE.BoxGeometry(0.05, 0.12, 0.05), dark, 0.12, 0, CAM_HEIGHT);              // the camera on the face
+  const shell = new THREE.MeshStandardMaterial({ color: 0xc4cad0, roughness: 0.55, metalness: 0.25, flatShading: true, side: THREE.DoubleSide });
+  const dark = new THREE.MeshStandardMaterial({ color: 0x3d444b, roughness: 0.7, flatShading: true, side: THREE.DoubleSide });
+  const body = new THREE.Group(); robot.add(body);
+  const links: [string, THREE.Mesh][] = [];
+  let soleZ = 0;  // the foot meshes' lowest point in their own frame
+  for (const [link, mesh] of Object.entries(R1_AIR_MESHES)) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(mesh.v.flat().map((v) => v * 0.001), 3));
+    g.setIndex(mesh.f.flat());
+    const o = new THREE.Mesh(g, DARK_LINKS.has(link) ? dark : shell);
+    o.matrixAutoUpdate = false; o.renderOrder = 11; body.add(o); links.push([link, o]);
+    if (link.endsWith("_ankle_roll")) soleZ = Math.min(soleZ, ...mesh.v.map((v) => v[2] * 0.001));
+  }
+  function poseBody() {
+    const bp = bodyPose();
+    const frames = linkFrames(bp?.joints, bp?.roll || 0, bp?.pitch || 0);
+    for (const [link, o] of links) {
+      const f = frames[link];
+      if (!f) continue;
+      const { R, p } = f;
+      o.matrix.set(R[0][0], R[0][1], R[0][2], p[0], R[1][0], R[1][1], R[1][2], p[1], R[2][0], R[2][1], R[2][2], p[2], 0, 0, 0, 1);
+      o.matrixWorldNeedsUpdate = true;
+    }
+    body.position.z = -Math.min(frames.left_ankle_roll.p[2], frames.right_ankle_roll.p[2]) - soleZ;
+  }
   const arrow = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.22, 16), new THREE.MeshBasicMaterial({ color: 0xe07a5f }));
   arrow.rotation.z = -Math.PI / 2; arrow.position.set(0.42, 0, 0.02); robot.add(arrow);
   for (const [r, col] of RINGS) {
@@ -289,6 +309,7 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
       let dy = yaw - shown.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); shown.yaw += dy * k;
     }
     robot.position.set(shown.x, shown.y, 0); robot.rotation.z = shown.yaw;
+    poseBody();
     grid.position.set(Math.round(shown.x), Math.round(shown.y), 0);
     if (img && g2 && img.naturalWidth && now - lastPip > 66) {  // the camera feed into the PiP / texture, ~15 fps
       try { g2.drawImage(img, 0, 0, pip.width, pip.height); tex.needsUpdate = true; } catch { /* frame not ready */ }
@@ -319,6 +340,7 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
       cancelAnimationFrame(raf); clearInterval(cloudTimer); unsub(); ro.disconnect(); controls.dispose();
       clearCloud(); clearMarks(); pinMat.dispose(); ptMat.dispose();
       scene.traverse((o) => { const m = o as THREE.Mesh; m.geometry?.dispose?.(); });
+      shell.dispose(); dark.dispose();
       tex.dispose(); renderer.dispose(); renderer.domElement.remove();
     },
   };

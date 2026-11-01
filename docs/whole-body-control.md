@@ -72,7 +72,7 @@ simulation with randomised physics, then run on the robot.
 |---|---|---|
 | A. Training environment | laptop CPU | the model loads, PD holds it standing, a smoke training runs (`tools/wbc/README.md`) |
 | B. First policy | rented GPU (RunPod) | in MuJoCo it walks at 0.4 m/s, crouches to its lowest height and back, leans 30 degrees, with random arm motion and pushes **First pass 2026-11-01** (`tools/wbc/policies/r1wbc_v1.onnx`): walks, turns, crouches to 0.52 m, leans 0.4 rad crouched, stands with the arms up, no falls; actions too large for a robot yet (tools/wbc/README.md) |
-| C. Sim to sim | laptop | the exported ONNX policy, run in plain MuJoCo at 500 Hz with one step of delay and sensor noise, still does B |
+| C. Sim to sim | laptop | the exported ONNX policy, run in plain MuJoCo at 500 Hz with one step of delay and sensor noise, still does B **Passed 2026-11-02** in `sim/mujoco-web` (Unitree's model, motor-space ankle damping): walks, turns, reaches low, stretches up, keeps standing and walking with the arms streamed, never falls; with noise and delay it turns at a third of the command (tools/wbc/README.md) |
 | D. On-robot runner | robot, Debug Mode, hanging in the frame | a 500 Hz `rt/lowcmd` loop on the robot runs the ONNX policy on the RK3588 CPU with hard limits (joint, torque, tilt: any breach goes to damping), arms from the relay |
 | E. First steps | robot on the floor, harness, remote in hand | stands, crouches 10 cm, walks 1 m |
 | F. Teleop | robot | gamepad axes for height and lean in the viewer; the arms from the webcam |

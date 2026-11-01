@@ -34,9 +34,44 @@ Before it goes near the robot:
 - Velocity tracking is loose (0.15 m/s average error).
 - The ankles are serial joints with joint-space damping; the robot damps them in motor space (about 1.7 × kd in
   pitch, 0.7 × kd in roll: docs/community-firmware-and-sim.md). v2 should copy that.
-- Sim to sim next (milestone C): run it in `sim/mujoco-web` (firmware-faithful plant) as a policy pack.
+- Sim to sim (milestone C, below): it passes in a different physics with the robot's ankle damping.
 
 `runs/r1wbc_v1/` (gitignored) has the checkpoints, `progress.jsonl` and the full demo GIF.
+
+## Sim to sim: r1wbc_v1 in the physics sim (2026-11-02)
+
+`make_pack.py` writes the ONNX as a policy pack next to Unitree's (`~/.cache/r1ai/policy-packs/r1ai/<name>/`, not
+committed); `sim/mujoco-web/src/r1ai/wbc.ts` runs it there. What changes from training: Unitree's own `r1_air.xml`
+(meshes and foot collision instead of our foot spheres), the **motor-space ankle damping** the robot has, that sim's
+contact settings, and the command path the Wi-Fi backend uses (the bridge's walk becomes remote sticks; the stick
+times our `vel_range`). Height and lean are on L1 + D-pad and panel buttons there; the arms come from the bridge's
+arm stream through the emulated arm-SDK client. `sim/mujoco-web/e2e/wbc.mjs` drives it from a spare sim bridge:
+
+| check (e2e/wbc.mjs) | r1wbc_v1 | + training's sensor noise and one step (20 ms) of delay |
+| --- | --- | --- |
+| stands 3 s | 0.70 m | 0.70 m |
+| bridge walk vx 0.3 → command 0.2 m/s | 0.21 m/s, 0.89 m in 5 s, sideways drift 0.04 m/s | 0.24 m/s, drift 0.10 m/s |
+| turn: command 0.25 rad/s | 0.20 rad/s | **0.09 rad/s** (the only failed check) |
+| reach low (0.52 m, lean 0.4 rad) | 0.52 m, 0.39 rad | 0.53 m, 0.38 rad |
+| stretch up (0.73 m) | 0.72 m | 0.72 m |
+| arms streamed (T-pose, weight 1): policy kept, standing | yes, 0.69 m | yes, 0.69 m |
+| walk with the arms out, command 0.2 m/s | 0.31 m/s, drift 0.13 m/s | 0.24 m/s, drift 0.13 m/s |
+| STOP: stands still, policy kept | yes | yes |
+| never fell | yes (11/11 checks) | yes (10/11) |
+
+Speeds are the sim's estimate at the end of each window. So the policy is not tuned to its training physics: it
+carries over to Unitree's model and ankle damping. What's left before a robot: the action size (the ankle roll still
+asks for ±13 units, clipped to its ±0.21 rad travel), turning under noise and delay, the sideways drift with the arms
+out, and the gap between what the bridge asks (0.3 m/s) and what the stick gives our policy (0.2 m/s).
+
+![r1wbc_v1 in the physics sim, reaching low](../../docs/img/physics-sim-r1wbc-reach-low.jpg)
+![r1wbc_v1 walking with the arms streamed](../../docs/img/physics-sim-r1wbc-walking-arms-out.jpg)
+
+```bash
+.venv/bin/python make_pack.py policies/r1wbc_v1.onnx                    # plain
+.venv/bin/python make_pack.py policies/r1wbc_v1.onnx --name r1wbc_v1_delay_noise --cmd-delay 0.02 --noise
+# then reload the Physics page and pick r1ai_wbc/r1wbc_v1 under Policy; e2e: header of sim/mujoco-web/e2e/wbc.mjs
+```
 
 ## Files
 
@@ -50,6 +85,7 @@ Before it goes near the robot:
 | `play.py` | rollout in plain C MuJoCo with the 500 Hz / 50 Hz loop the robot will run, GIF/MP4 output, ONNX export and check |
 | `policy_io.py` | load params, numpy policy, ONNX graph |
 | `check.py` | the checks listed below |
+| `make_pack.py` | writes a policy as a pack for the physics sim (`sim/mujoco-web`), with every constant its driver needs |
 | `requirements.txt` | pinned venv |
 
 Outputs (checkpoints, videos, ONNX) go to `runs/` (gitignored), the venv to `.venv/` (gitignored).

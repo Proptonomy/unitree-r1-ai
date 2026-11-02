@@ -329,6 +329,10 @@ turns, state once a second, battery drain, slow gestures) and looks like its cam
 marble lobby with people), so code and AI that work here should work on the robot. Details, numbers and what
 is still unrealistic: [docs/sim.md](docs/sim.md).
 
+Household simulation (a humanoid stripping and making a bed, cleaning a kitchen, in MuJoCo with Unitree's models,
+policies and SDK): [docs/household-sim.md](docs/household-sim.md). Where to find humanoids, news, rankings and
+simulation-ready 3D assets: [docs/humanoid-sim-resources.md](docs/humanoid-sim-resources.md).
+
 Claude Code works against the simulator the same way (start `claude` and try *"look around and walk to the person in the yellow sweater"*).
 `uv run python scripts/demo.py` (finds a red object by colour) runs a scripted demo against `--sim-profile ideal`.
 

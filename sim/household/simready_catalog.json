@@ -1,0 +1,426 @@
+{
+ "about": "SimReady assets for sim/household (simready.py). Checked 2026-11-02 on Hugging Face; all picked datasets are CC-BY-4.0 and not gated. Excluded: imagineio/* (all rights reserved or gated non-commercial), Yootta/World-SimReady-Home (CC-BY-NC-SA, gated), Aperdata-tech kitchen (gated). Attribution: NVIDIA SimReady, ForgeCAD, LG Electronics, Palatial. Masses: from the package's UsdPhysics.MassAPI unless the catalog gives one (several NVIDIA small items carry implausible masses, e.g. a 0.22 kg sponge).",
+ "items": {
+  "sink": {
+   "room": "kitchen",
+   "dataset": "nvidia/simready-assets",
+   "asset": "fixture_sink_basin_a01",
+   "dynamic": false,
+   "collision": "decompose",
+   "note": "drop-in double basin; authored collision is one hull, so decomposed here",
+   "licence": "CC-BY-4.0 (NVIDIA; package .metadata/LICENSE.txt)",
+   "url": "https://huggingface.co/datasets/nvidia/simready-assets/tree/main/fixture_sink_basin_a01",
+   "mass": 8.0
+  },
+  "faucet": {
+   "room": "kitchen",
+   "dataset": "nvidia/simready-assets",
+   "asset": "fixture_faucet_singleLever_a01",
+   "dynamic": false,
+   "licence": "CC-BY-4.0 (NVIDIA; package .metadata/LICENSE.txt)",
+   "url": "https://huggingface.co/datasets/nvidia/simready-assets/tree/main/fixture_faucet_singleLever_a01"
+  },
+  "fridge": {
+   "room": "kitchen",
+   "dataset": "LGElectronics/simready-assets",
+   "asset": "refrigerator_lf24z6330s",
+   "dynamic": false,
+   "alt": [
+    [
+     "ForgeCAD/simready-assets",
+     "refrigerator"
+    ],
+    [
+     "nvidia/simready-assets",
+     "appliance_refrigerator_a01"
+    ]
+   ],
+   "licence": "CC-BY-4.0 (LG Electronics, dataset card)",
+   "url": "https://huggingface.co/datasets/LGElectronics/simready-assets/tree/main/refrigerator_lf24z6330s"
+  },
+  "stove": {
+   "room": "kitchen",
+   "dataset": "LGElectronics/simready-assets",
+   "asset": "cooking_ldgl6924s",
+   "dynamic": false,
+   "note": "LG range (oven + cooktop)",
+   "alt": [
+    [
+     "ForgeCAD/simready-assets",
+     "range_oven"
+    ]
+   ],
+   "licence": "CC-BY-4.0 (LG Electronics, dataset card)",
+   "url": "https://huggingface.co/datasets/LGElectronics/simready-assets/tree/main/cooking_ldgl6924s"
+  },
+  "stovetop": {
+   "room": "kitchen",
+   "dataset": "PalatialSim/palatial-nv-asset-library",
+   "asset": "D00827",
+   "dynamic": false,
+   "note": "Palatial 'Stovetop', built-in cooktop; its knobs' joints are not converted",
+   "licence": "CC-BY-4.0 (Palatial with NVIDIA Robotics, dataset card)",
+   "url": "https://huggingface.co/datasets/PalatialSim/palatial-nv-asset-library/tree/main/D00827"
+  },
+  "toaster": {
+   "room": "kitchen",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "toaster",
+   "dynamic": true,
+   "alt": [
+    [
+     "nvidia/simready-assets",
+     "appliance_toaster_a01"
+    ]
+   ],
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/toaster"
+  },
+  "kettle": {
+   "room": "kitchen",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "electric_kettle",
+   "dynamic": true,
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/electric_kettle"
+  },
+  "air_fryer": {
+   "room": "kitchen",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "air_fryer",
+   "dynamic": true,
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/air_fryer"
+  },
+  "cutlery_set": {
+   "room": "kitchen",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "cutlery_set",
+   "dynamic": true,
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/cutlery_set"
+  },
+  "cookware_set": {
+   "room": "kitchen",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "cookware_set",
+   "dynamic": true,
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/cookware_set"
+  },
+  "plates": {
+   "room": "kitchen",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "plate",
+   "dynamic": true,
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/plate"
+  },
+  "dish_drying_set": {
+   "room": "kitchen",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "dish_drying_rack",
+   "dynamic": true,
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/dish_drying_rack"
+  },
+  "dining_chair": {
+   "room": "kitchen",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "dining_chair",
+   "dynamic": true,
+   "count": 6,
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/dining_chair"
+  },
+  "dining_table": {
+   "room": "kitchen",
+   "dataset": null,
+   "asset": null,
+   "dynamic": false,
+   "note": "no domestic dining table in any open SimReady set (2026-11-02): use a box table"
+  },
+  "mugs": {
+   "room": "kitchen",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "mug",
+   "dynamic": true,
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/mug"
+  },
+  "glasses": {
+   "room": "kitchen",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "drinking_glass",
+   "dynamic": true,
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/drinking_glass"
+  },
+  "pedal_trash_can": {
+   "room": "kitchen",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "pedal_trash_can",
+   "dynamic": true,
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/pedal_trash_can"
+  },
+  "cleaning_sponge": {
+   "room": "kitchen",
+   "dataset": "nvidia/simready-assets",
+   "asset": "cleaning_sponge_b01",
+   "dynamic": true,
+   "licence": "CC-BY-4.0 (NVIDIA; package .metadata/LICENSE.txt)",
+   "url": "https://huggingface.co/datasets/nvidia/simready-assets/tree/main/cleaning_sponge_b01",
+   "mass": 0.02
+  },
+  "cleaning_dishsoap": {
+   "room": "kitchen",
+   "dataset": "nvidia/simready-assets",
+   "asset": "cleaning_dishSoap_a01",
+   "dynamic": true,
+   "licence": "CC-BY-4.0 (NVIDIA; package .metadata/LICENSE.txt)",
+   "url": "https://huggingface.co/datasets/nvidia/simready-assets/tree/main/cleaning_dishSoap_a01",
+   "mass": 0.6
+  },
+  "cleaning_cloth": {
+   "room": "kitchen",
+   "dataset": "nvidia/simready-assets",
+   "asset": "cleaning_cloth_a01",
+   "dynamic": true,
+   "note": "rigid; a cloth the robot wipes with is MuJoCo cloth",
+   "licence": "CC-BY-4.0 (NVIDIA; package .metadata/LICENSE.txt)",
+   "url": "https://huggingface.co/datasets/nvidia/simready-assets/tree/main/cleaning_cloth_a01",
+   "mass": 0.05
+  },
+  "microfiber_towel": {
+   "room": "kitchen",
+   "dataset": "nvidia/simready-assets",
+   "asset": "consumable_microfiber_towel_folded_large_a01",
+   "dynamic": true,
+   "licence": "CC-BY-4.0 (NVIDIA; package .metadata/LICENSE.txt)",
+   "url": "https://huggingface.co/datasets/nvidia/simready-assets/tree/main/consumable_microfiber_towel_folded_large_a01",
+   "mass": 0.08
+  },
+  "kitchen_base_cabinet": {
+   "room": "kitchen",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "kitchen_base_cabinet",
+   "dynamic": false,
+   "note": "extra: counter unit",
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/kitchen_base_cabinet"
+  },
+  "kitchen_wall_cabinet": {
+   "room": "kitchen",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "kitchen_wall_cabinet",
+   "dynamic": false,
+   "note": "extra; the package includes a 2.5 m mounting board behind the cabinet: place it against a wall",
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/kitchen_wall_cabinet",
+   "mass": 30.0
+  },
+  "dishwasher": {
+   "room": "kitchen",
+   "dataset": "LGElectronics/simready-assets",
+   "asset": "dishwasher_ldfn4542b",
+   "dynamic": false,
+   "note": "extra",
+   "alt": [
+    [
+     "ForgeCAD/simready-assets",
+     "dishwasher"
+    ]
+   ],
+   "licence": "CC-BY-4.0 (LG Electronics, dataset card)",
+   "url": "https://huggingface.co/datasets/LGElectronics/simready-assets/tree/main/dishwasher_ldfn4542b"
+  },
+  "microwave": {
+   "room": "kitchen",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "microwave_oven",
+   "dynamic": true,
+   "note": "extra",
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/microwave_oven"
+  },
+  "chest_of_drawers": {
+   "room": "bedroom",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "chest_of_drawers",
+   "dynamic": false,
+   "note": "drawers are prismatic joints in USD; converted closed, rigid",
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/chest_of_drawers"
+  },
+  "bed": {
+   "room": "bedroom",
+   "dataset": null,
+   "asset": null,
+   "dynamic": false,
+   "note": "only hospital beds in open SimReady sets: the bed frame + mattress are boxes (apartment.py)"
+  },
+  "bedding": {
+   "room": "bedroom",
+   "dataset": "nvidia/simready-assets",
+   "asset": "bedding_a01",
+   "dynamic": true,
+   "note": "rigid made-up single bed set (duvet, pillow, sheet; 2.03 x 0.87 m); the sheets the robot handles are MuJoCo cloth",
+   "licence": "CC-BY-4.0 (NVIDIA; package .metadata/LICENSE.txt)",
+   "url": "https://huggingface.co/datasets/nvidia/simready-assets/tree/main/bedding_a01"
+  },
+  "duvet": {
+   "room": "bedroom",
+   "dataset": "nvidia/simready-assets",
+   "asset": "bedding_a01",
+   "dynamic": true,
+   "count": 2,
+   "note": "same rigid single-bed set as 'bedding'; no separate duvet asset in open SimReady sets",
+   "licence": "CC-BY-4.0 (NVIDIA; package .metadata/LICENSE.txt)",
+   "url": "https://huggingface.co/datasets/nvidia/simready-assets/tree/main/bedding_a01"
+  },
+  "towel": {
+   "room": "bedroom",
+   "dataset": "nvidia/simready-assets",
+   "asset": "cleaning_towel_a01",
+   "dynamic": false,
+   "count": 2,
+   "licence": "CC-BY-4.0 (NVIDIA; package .metadata/LICENSE.txt)",
+   "url": "https://huggingface.co/datasets/nvidia/simready-assets/tree/main/cleaning_towel_a01",
+   "note": "hanging towel (as on a rail or hook): place it at rail height; static prop",
+   "mass": 0.4
+  },
+  "bed_sheets": {
+   "room": "bedroom",
+   "dataset": null,
+   "asset": null,
+   "dynamic": false,
+   "note": "cloth: MuJoCo flexcomp (apartment.sheet_xml)"
+  },
+  "duvet_covers": {
+   "room": "bedroom",
+   "dataset": null,
+   "asset": null,
+   "dynamic": false,
+   "note": "cloth: MuJoCo flexcomp"
+  },
+  "pillow_covers": {
+   "room": "bedroom",
+   "dataset": null,
+   "asset": null,
+   "dynamic": false,
+   "note": "cloth: MuJoCo flexcomp"
+  },
+  "bedside_table": {
+   "room": "bedroom",
+   "dataset": "nvidia/simready-assets",
+   "asset": "table_bedside_b01",
+   "dynamic": false,
+   "note": "extra",
+   "licence": "CC-BY-4.0 (NVIDIA; package .metadata/LICENSE.txt)",
+   "url": "https://huggingface.co/datasets/nvidia/simready-assets/tree/main/table_bedside_b01"
+  },
+  "bedside_lamp": {
+   "room": "bedroom",
+   "dataset": "nvidia/simready-assets",
+   "asset": "lamp_table_bedside_a01",
+   "dynamic": true,
+   "note": "extra",
+   "licence": "CC-BY-4.0 (NVIDIA; package .metadata/LICENSE.txt)",
+   "url": "https://huggingface.co/datasets/nvidia/simready-assets/tree/main/lamp_table_bedside_a01"
+  },
+  "laundry_wm4000hwa": {
+   "room": "bathroom",
+   "dataset": "LGElectronics/simready-assets",
+   "asset": "laundry_wm4000hwa",
+   "dynamic": false,
+   "note": "LG WM4000HWA front-load washer; door/drum/drawer joints not converted",
+   "licence": "CC-BY-4.0 (LG Electronics, dataset card)",
+   "url": "https://huggingface.co/datasets/LGElectronics/simready-assets/tree/main/laundry_wm4000hwa"
+  },
+  "vanity_sink_faucet": {
+   "room": "bathroom",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "vanity_sink_faucet",
+   "dynamic": false,
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/vanity_sink_faucet"
+  },
+  "cleaning_soap_dispenser": {
+   "room": "bathroom",
+   "dataset": "nvidia/simready-assets",
+   "asset": "cleaning_soapDispenser_a01",
+   "dynamic": true,
+   "licence": "CC-BY-4.0 (NVIDIA; package .metadata/LICENSE.txt)",
+   "url": "https://huggingface.co/datasets/nvidia/simready-assets/tree/main/cleaning_soapDispenser_a01"
+  },
+  "toilet": {
+   "room": "bathroom",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "toilet_with_seat",
+   "dynamic": false,
+   "alt": [
+    [
+     "nvidia/simready-assets",
+     "toilet_a01"
+    ]
+   ],
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/toilet_with_seat"
+  },
+  "washbasin": {
+   "room": "bathroom",
+   "dataset": "nvidia/simready-assets",
+   "asset": "washBasin_a01",
+   "dynamic": false,
+   "licence": "CC-BY-4.0 (NVIDIA; package .metadata/LICENSE.txt)",
+   "url": "https://huggingface.co/datasets/nvidia/simready-assets/tree/main/washBasin_a01",
+   "mass": 12.0
+  },
+  "towel_rail": {
+   "room": "bathroom",
+   "dataset": "ForgeCAD/simready-assets",
+   "asset": "towel_rail",
+   "dynamic": false,
+   "note": "extra",
+   "licence": "CC-BY-4.0 (ForgeCAD, dataset card)",
+   "url": "https://huggingface.co/datasets/ForgeCAD/simready-assets/tree/main/towel_rail",
+   "mass": 2.5
+  },
+  "couch": {
+   "room": "living",
+   "dataset": "nvidia/simready-assets",
+   "asset": "sofa_soft_b02",
+   "dynamic": false,
+   "licence": "CC-BY-4.0 (NVIDIA; package .metadata/LICENSE.txt)",
+   "url": "https://huggingface.co/datasets/nvidia/simready-assets/tree/main/sofa_soft_b02",
+   "mass": 45.0,
+   "note": "two-seater, 1.53 m; sofa_soft_b01 is an armchair, b03 a 3 m bench"
+  },
+  "tv": {
+   "room": "living",
+   "dataset": "LGElectronics/simready-assets",
+   "asset": "tv_oled77g6wua",
+   "dynamic": false,
+   "note": "LG OLED 77 G6, wall-mount style",
+   "licence": "CC-BY-4.0 (LG Electronics, dataset card)",
+   "url": "https://huggingface.co/datasets/LGElectronics/simready-assets/tree/main/tv_oled77g6wua"
+  },
+  "coffee_table": {
+   "room": "living",
+   "dataset": "nvidia/simready-assets",
+   "asset": "furniture_table_coffee_low_a01",
+   "dynamic": false,
+   "licence": "CC-BY-4.0 (NVIDIA; package .metadata/LICENSE.txt)",
+   "url": "https://huggingface.co/datasets/nvidia/simready-assets/tree/main/furniture_table_coffee_low_a01",
+   "mass": 25.0
+  },
+  "couch_pillows": {
+   "room": "living",
+   "dataset": null,
+   "asset": null,
+   "dynamic": false,
+   "note": "no cushion asset in open SimReady sets: boxes or the sofa's own cushions"
+  }
+ }
+}

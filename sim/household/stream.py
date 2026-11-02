@@ -18,7 +18,8 @@ import base64
 import mujoco
 import numpy as np
 
-MESH_CELL = 0.006          # m: vertex clustering grid for the browser copy of each mesh
+MESH_CELL = 0.006          # m: vertex clustering grid for the browser copy of each mesh, coarsened per mesh until
+MESH_MAX_FACES = 6000      # it has at most this many triangles (the furnished apartment was 805k triangles, 19 MB)
 GT = mujoco.mjtGeom
 
 
@@ -106,6 +107,10 @@ def scene(m: mujoco.MjModel, d: mujoco.MjData, title: str = "") -> dict:
                 va, vn = m.mesh_vertadr[mid], m.mesh_vertnum[mid]
                 fa, fn = m.mesh_faceadr[mid], m.mesh_facenum[mid]
                 v, f = thin_mesh(m.mesh_vert[va:va + vn], m.mesh_face[fa:fa + fn])
+                cell = MESH_CELL
+                while len(f) > MESH_MAX_FACES and cell < 0.1:
+                    cell *= 1.6
+                    v, f = thin_mesh(m.mesh_vert[va:va + vn], m.mesh_face[fa:fa + fn], cell)
                 meshes[str(mid)] = {"v": _b64(v), "f": _b64(f), "nf": int(len(f))}
             e["mesh"] = str(mid)
         geoms.append(e)

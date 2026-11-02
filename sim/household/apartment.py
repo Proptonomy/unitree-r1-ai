@@ -1,22 +1,27 @@
-"""A small apartment for the household simulation: bedroom with a double bed, a doorway, a kitchen counter with a sink.
+"""The apartment for the household simulation: one bedroom, one bathroom, an entrance hall, an open kitchen with a
+dining area, and a living room, furnished with NVIDIA SimReady models (simready.py, all CC-BY-4.0).
 
-Plan (metres, x east, y north, floor at z = 0):
+Plan (metres, x east, y north, floor at z = 0; walls 2.4 m, the web app cuts them down to see in):
 
-    y=5.4 +---------------------------+---------------------------+
-          |  [table]  headboard       |      kitchen counter      |
-          |          +--------+       |  ====[sink]=========      |
-          |          |  bed   |       |                           |
-          |          | 1.6 x 2|       |                           |
-          |          +--------+       |      (floor dirt)         |
-          |                  [basket] |                           |
-          |                           door                        |
-          |   (robot start)           |                           |
-    y=0   +---------------------------+---------------------------+
-         x=0                        x=4.0                       x=8.0
+    y=7.0 +--------------------------------+----------------------------------------------------+
+          | [tbl]   headboard   [tbl]      | wall cab.  [sink]   [hob]  [range] [fridge] |
+          |        +-----------+           | ===counter==========================        |
+          |        |    bed    |   chest   |                                             |
+          | bench  | 1.6 x 2.0 |           |        chair chair chair                    |
+          |        +-----------+           |        [ dining table ]                     |
+          |                                |        chair chair chair                    |
+          |                       basket   |                                             |
+    y=2.2 +----------------------+  door +-+               [   TV   ]                    |
+          | vanity    |  door   |  hall  open           [coffee table]                 |
+          | toilet  bathroom    |  start                                                |
+          | washbasin  [washer] |        |               [    sofa    ]                  |
+    y=0   +---------------------+--------+---------------------------------------------+
+         x=0                  x=2.6    x=4.0                                                 x=9.6
 
-The bed's mattress top is at 0.55 m, as on a real double bed. The sheet is MuJoCo cloth (flexcomp); the duvet and the
-pillow start as rigid props. Furniture is plain boxes; NVIDIA SimReady's CC-BY-4.0 props can replace them later
-(docs/humanoid-sim-resources.md).
+What the robots handle is physics, not props: the bed's sheet is MuJoCo cloth, the sponge and the crumbs are free
+bodies, the counter it wipes and the mattress are plain boxes with known friction. SimReady has no domestic bed,
+dining table or textiles (simready_catalog.json): those are boxes and cloth. Appliances and furniture are fixed;
+small items (kettle, mugs, plates, chairs) are free bodies where the catalog marks them dynamic.
 """
 
 from __future__ import annotations
@@ -32,28 +37,90 @@ WALL_T = 0.1
 
 @dataclass(frozen=True)
 class Layout:
-    room: tuple = (8.0, 5.4)
-    divider_x: float = 4.0
-    door_y: tuple = (0.8, 1.8)
-    bed_center: tuple = (2.0, 4.35)    # mattress centre; headboard on the north wall
+    room: tuple = (9.6, 7.0)
+    bath_x: float = 2.6                # bathroom | hall wall
+    bed_wall_y: float = 2.2            # bathroom + hall | bedroom wall
+    living_x: float = 4.0              # bedroom + hall | kitchen + living wall
+    bath_door_y: tuple = (1.3, 2.1)    # on x = bath_x
+    bed_door_x: tuple = (2.85, 3.75)   # on y = bed_wall_y
+    hall_open_y: tuple = (0.3, 1.9)    # on x = living_x
+    start: tuple = (3.3, 0.9, np.pi / 2)   # in the hall, facing north
+    bed_center: tuple = (1.7, 5.95)    # mattress centre; headboard on the north wall
     bed_size: tuple = (1.6, 2.0)       # x (width), y (length)
     mattress_top: float = 0.55
-    basket: tuple = (3.4, 2.7)
-    counter: tuple = (6.0, 5.05)       # centre; 2.4 x 0.6, top at 0.9 m
-    counter_size: tuple = (2.4, 0.6)
+    basket: tuple = (2.55, 2.65)       # inside the bedroom, beside the door
+    counter: tuple = (5.9, 6.7)        # sink centre; the wiped counter is left of it (x from counter[0] - 1.1)
+    counter_size: tuple = (2.2, 0.6)   # the run the wiping uses: left part, sink, right part
     counter_top: float = 0.9
     sheet_count: tuple = (16, 18)      # cloth vertices along x, y: 14 cm grid (docs/household-sim.md: speed vs size)
     sheet_size: tuple = (2.1, 2.3)     # flat sheet: hangs ~0.25 m over the sides and foot, clear of the headboard
+    route_bed: tuple = ((3.3, 1.7), (3.3, 2.75))        # hall -> through the bedroom door
+    route_kitchen: tuple = ((3.3, 1.1), (4.7, 1.1))     # hall -> living room
 
 
 L = Layout()
+
+# (catalog item, x, y, yaw in degrees, z): yaw turns the model's own front (SimReady fronts face -y) toward the room
+FURNITURE = [
+    # bedroom
+    ("bedside_table", 0.5, 6.72, 0, 0), ("bedside_table", 2.9, 6.72, 0, 0),
+    ("bedside_lamp", 0.5, 6.72, 0, None), ("chest_of_drawers", 3.68, 5.6, 90, 0),
+    ("towel", 3.55, 5.45, 90, None), ("towel", 3.55, 5.75, 90, None),
+    # bathroom
+    ("toilet", 0.4, 1.6, -90, 0), ("vanity_sink_faucet", 1.55, 1.9, 180, 0), ("washbasin", 0.75, 0.25, 0, 0.55),
+    ("laundry_wm4000hwa", 2.05, 0.42, 0, 0), ("cleaning_soap_dispenser", 1.2, 1.95, 180, None),
+    ("towel_rail", 0.06, 0.9, -90, 1.0),
+    # kitchen: worktop on the north wall (boxes in build(): dishwasher end, the wiped part, sink, right part),
+    # then the LG range and fridge
+    ("dishwasher", 4.45, 6.7, 180, 0), ("microwave", 4.42, 6.82, 180, None),
+    ("faucet", 5.9, 6.93, 180, 0.9), ("dish_drying_set", 6.42, 6.78, 180, None),
+    ("cleaning_dishsoap", 6.22, 6.93, 180, None), ("cleaning_cloth", 6.3, 6.52, 180, None),
+    ("stovetop", 6.98, 6.72, 180, 0.9 - 0.06), ("kettle", 7.42, 6.62, 180, None),
+    ("toaster", 7.42, 6.9, 180, None), ("air_fryer", 7.78, 6.76, 180, None),
+    ("stove", 8.32, 6.68, 180, 0), ("cookware_set", 8.32, 6.68, 180, None), ("fridge", 9.12, 6.6, 180, 0),
+    ("microfiber_towel", 4.95, 6.93, 180, None), ("pedal_trash_can", 4.3, 6.05, 90, 0),
+    # dining
+    ("dining_chair", 6.2, 4.15, 0, 0), ("dining_chair", 6.8, 4.15, 0, 0), ("dining_chair", 7.4, 4.15, 0, 0),
+    ("dining_chair", 6.2, 5.45, 180, 0), ("dining_chair", 6.8, 5.45, 180, 0), ("dining_chair", 7.4, 5.45, 180, 0),
+    ("plates", 6.2, 4.6, 0, 0.76), ("plates", 6.8, 4.6, 0, 0.76), ("plates", 7.4, 4.6, 0, 0.76),
+    ("mugs", 6.5, 4.85, 0, 0.76), ("glasses", 7.1, 4.85, 0, 0.76), ("cutlery_set", 6.8, 5.0, 0, 0.76),
+    # living room
+    ("couch", 6.8, 0.45, 90, 0), ("coffee_table", 6.8, 1.55, 90, 0), ("tv", 6.8, 3.12, -90, 0.45),
+]
+# boxes for what SimReady has no model of, or a model that is not converted: (name, centre, half size, material)
+BOXES = [
+    ("bed_bench", (0.3, 4.4, 0.22), (0.22, 0.6, 0.22), "wood"),
+    ("duvet_folded_1", (0.3, 4.15, 0.49), (0.2, 0.28, 0.05), "duvet"),
+    ("duvet_folded_2", (0.3, 4.7, 0.49), (0.2, 0.28, 0.05), "duvet"),
+    ("linen_folded", (3.62, 5.95, 1.04), (0.15, 0.18, 0.04), "pillow"),
+    ("dining_table_top", (6.8, 4.8, 0.735), (0.9, 0.45, 0.025), "wood"),
+    ("dining_table_legs", (6.8, 4.8, 0.36), (0.8, 0.35, 0.35), "wood_dark"),
+    ("tv_bench", (6.8, 3.12, 0.22), (0.8, 0.2, 0.22), "wood_dark"),
+    ("couch_pillow_1", (6.3, 0.55, 0.62), (0.2, 0.08, 0.18), "cushion"),
+    ("couch_pillow_2", (7.3, 0.55, 0.62), (0.2, 0.08, 0.18), "cushion"),
+]
+FALLBACK = {   # half sizes for items whose model is missing, so the room still has the furniture's footprint
+    "couch": (1.0, 0.45, 0.4), "fridge": (0.45, 0.4, 0.9), "stove": (0.38, 0.33, 0.46), "dishwasher": (0.3, 0.3, 0.43),
+    "chest_of_drawers": (0.4, 0.25, 0.5), "toilet": (0.2, 0.33, 0.38), "laundry_wm4000hwa": (0.39, 0.35, 0.5),
+    "vanity_sink_faucet": (0.4, 0.25, 0.43), "coffee_table": (0.5, 0.3, 0.2), "tv": (0.86, 0.04, 0.5),
+    "bedside_table": (0.23, 0.2, 0.3), "dining_chair": (0.22, 0.22, 0.45),
+}
 
 
 def _mat(spec, name, rgba):
     spec.add_material(name=name, rgba=rgba)
 
 
-def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: float = 0.004) -> mujoco.MjSpec:
+def _simready_ok() -> bool:
+    try:
+        import simready  # noqa: F401
+        return True
+    except ImportError:
+        return False
+
+
+def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: float = 0.004,
+          furnish: bool = True) -> mujoco.MjSpec:
     s = mujoco.MjSpec()
     s.option.timestep = timestep
     # Measured on an M1 Max (docs/household-sim.md): cloth with bending stiffness needs the discrete integrator and
@@ -73,34 +140,55 @@ def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: f
                   rgb1=[0.62, 0.5, 0.38], rgb2=[0.58, 0.46, 0.35], width=512, height=512)
     s.add_material(name="floor", textures=["", "floor"], texrepeat=[8, 8], texuniform=True)
     for name, rgba in [("wall", [0.92, 0.91, 0.88, 1]), ("wood", [0.55, 0.38, 0.24, 1]),
+                       ("wood_dark", [0.32, 0.24, 0.18, 1]), ("tile", [0.86, 0.88, 0.9, 1]),
                        ("mattress", [0.93, 0.93, 0.9, 1]), ("frame", [0.35, 0.26, 0.2, 1]),
-                       ("counter", [0.85, 0.85, 0.82, 1]), ("steel", [0.7, 0.72, 0.75, 1]),
-                       ("basket", [0.75, 0.6, 0.4, 1]), ("pillow", [0.95, 0.95, 0.98, 1]),
-                       ("duvet", [0.55, 0.68, 0.85, 1]), ("dirt", [0.25, 0.2, 0.12, 1])]:
+                       ("counter", [0.85, 0.85, 0.82, 1]), ("cabinet", [0.95, 0.95, 0.93, 1]),
+                       ("steel", [0.7, 0.72, 0.75, 1]), ("basket", [0.75, 0.6, 0.4, 1]),
+                       ("pillow", [0.95, 0.95, 0.98, 1]), ("duvet", [0.55, 0.68, 0.85, 1]),
+                       ("cushion", [0.75, 0.55, 0.4, 1]), ("dirt", [0.25, 0.2, 0.12, 1])]:
         _mat(s, name, rgba)
     wb = s.worldbody
     W, H = layout.room
-    wb.add_light(pos=[W / 2, H / 2, 3.2], dir=[0, 0, -1], diffuse=[0.7, 0.7, 0.7],
-                 castshadow=True, attenuation=[1, 0, 0])
+    wb.add_light(pos=[W / 2, H / 2, 3.2], dir=[0, 0, -1], diffuse=[0.7, 0.7, 0.7], castshadow=True,
+                 attenuation=[1, 0, 0])
     wb.add_light(pos=[1.5, 1.0, 2.3], dir=[0.3, 0.5, -1], diffuse=[0.35, 0.35, 0.35], castshadow=False)
     wb.add_geom(name="floor", type=mujoco.mjtGeom.mjGEOM_PLANE, size=[0, 0, 0.05], material="floor",
                 pos=[W / 2, H / 2, 0])
+    wb.add_geom(name="bath_floor", type=mujoco.mjtGeom.mjGEOM_BOX, size=[layout.bath_x / 2, layout.bed_wall_y / 2, 0.002],
+                pos=[layout.bath_x / 2, layout.bed_wall_y / 2, 0.002], material="tile")
 
     def box(name, center, half, material, body=None, **kw):
         (body or wb).add_geom(name=name, type=mujoco.mjtGeom.mjGEOM_BOX, pos=list(center), size=list(half),
                               material=material, **kw)
 
-    # outer walls (south wall low so the camera sees in)
-    box("wall_n", (W / 2, H + WALL_T / 2, WALL_H / 2), (W / 2, WALL_T / 2, WALL_H / 2), "wall")
-    box("wall_w", (-WALL_T / 2, H / 2, WALL_H / 2), (WALL_T / 2, H / 2, WALL_H / 2), "wall")
-    box("wall_e", (W + WALL_T / 2, H / 2, WALL_H / 2), (WALL_T / 2, H / 2, WALL_H / 2), "wall")
-    box("wall_s", (W / 2, -WALL_T / 2, 0.15), (W / 2, WALL_T / 2, 0.15), "wall")
-    # divider with a doorway
-    x = layout.divider_x
-    d0, d1 = layout.door_y
-    box("div_s", (x, d0 / 2, WALL_H / 2), (WALL_T / 2, d0 / 2, WALL_H / 2), "wall")
-    box("div_n", (x, (d1 + H) / 2, WALL_H / 2), (WALL_T / 2, (H - d1) / 2, WALL_H / 2), "wall")
-    box("div_top", (x, (d0 + d1) / 2, 2.2), (WALL_T / 2, (d1 - d0) / 2, 0.2), "wall")
+    def wall_x(name, x, y0, y1, gaps=()):
+        """A wall along y at x, with door gaps (y_a, y_b) and a lintel over each."""
+        cuts = [y0] + [v for g in gaps for v in g] + [y1]
+        for i in range(0, len(cuts), 2):
+            a, b = cuts[i], cuts[i + 1]
+            if b - a > 1e-3:
+                box(f"{name}_{i}", (x, (a + b) / 2, WALL_H / 2), (WALL_T / 2, (b - a) / 2, WALL_H / 2), "wall")
+        for k, (a, b) in enumerate(gaps):
+            box(f"{name}_lintel{k}", (x, (a + b) / 2, 2.2), (WALL_T / 2, (b - a) / 2, 0.2), "wall")
+
+    def wall_y(name, y, x0, x1, gaps=()):
+        cuts = [x0] + [v for g in gaps for v in g] + [x1]
+        for i in range(0, len(cuts), 2):
+            a, b = cuts[i], cuts[i + 1]
+            if b - a > 1e-3:
+                box(f"{name}_{i}", ((a + b) / 2, y, WALL_H / 2), ((b - a) / 2, WALL_T / 2, WALL_H / 2), "wall")
+        for k, (a, b) in enumerate(gaps):
+            box(f"{name}_lintel{k}", ((a + b) / 2, y, 2.2), ((b - a) / 2, WALL_T / 2, 0.2), "wall")
+
+    t = WALL_T / 2
+    wall_y("wall_n", H + t, -WALL_T, W + WALL_T)
+    wall_y("wall_s", -t, -WALL_T, W + WALL_T)
+    wall_x("wall_w", -t, 0, H)
+    wall_x("wall_e", W + t, 0, H)
+    wall_x("wall_bath", layout.bath_x, 0, layout.bed_wall_y, gaps=[layout.bath_door_y])
+    wall_y("wall_bed_s", layout.bed_wall_y, 0, layout.living_x, gaps=[layout.bed_door_x])
+    wall_x("wall_bed_e", layout.living_x, layout.bed_wall_y, H)
+    wall_x("wall_hall_e", layout.living_x, 0, layout.bed_wall_y, gaps=[layout.hall_open_y])
 
     # bed: frame, mattress, headboard; the mattress is soft-ish (solref) like a real one
     cx, cy = layout.bed_center
@@ -111,8 +199,6 @@ def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: f
     box("mattress", (0, 0, (top + 0.3) / 2), (bw / 2, bl / 2, (top - 0.3) / 2), "mattress", bed,
         solref=[0.02, 0.8], friction=[0.9, 0.01, 0.001])
     box("headboard", (0, bl / 2 + 0.06, 0.55), (bw / 2 + 0.06, 0.03, 0.55), "frame", bed)
-    # bedside table
-    box("bedside", (cx - bw / 2 - 0.35, cy + bl / 2 - 0.25, 0.25), (0.22, 0.2, 0.25), "wood")
     # laundry basket: an open box the robot drops the old sheet into
     bx, by = layout.basket
     bk = wb.add_body(name="basket", pos=[bx, by, 0])
@@ -120,38 +206,58 @@ def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: f
                      ("bk_w", (-0.24, 0, 0.17), (0.01, 0.18, 0.17)), ("bk_e", (0.24, 0, 0.17), (0.01, 0.18, 0.17)),
                      ("bk_s", (0, -0.17, 0.17), (0.25, 0.01, 0.17)), ("bk_n", (0, 0.17, 0.17), (0.25, 0.01, 0.17))]:
         box(nm, c, h, "basket", bk)
-
-    # pillow and folded duvet (rigid for now: step 10 of docs/household-sim.md)
+    # pillow on the bed, on top of the sheet (rigid; a pillowcase is step 10 of docs/household-sim.md)
     pil = wb.add_body(name="pillow", pos=[cx, cy + bl / 2 - 0.3, top + 0.08])
     pil.add_freejoint()
     box("pillow", (0, 0, 0), (0.35, 0.22, 0.06), "pillow", pil, mass=0.6, friction=[1.0, 0.01, 0.001])
 
-    # kitchen counter with a sink basin
+    # kitchen worktop on the north wall: cabinets and a worktop around the sink, the dishwasher under its left end
     kx, ky = layout.counter
     kw, kd = layout.counter_size
     kt = layout.counter_top
-    box("counter_l", (kx - kw / 4 - 0.15, ky, kt / 2), (kw / 4 - 0.15, kd / 2, kt / 2), "counter")
-    box("counter_r", (kx + kw / 4 + 0.15, ky, kt / 2), (kw / 4 - 0.15, kd / 2, kt / 2), "counter")
-    box("sink_floor", (kx, ky, kt - 0.2), (0.3, kd / 2, 0.01), "steel")
-    box("sink_base", (kx, ky, (kt - 0.21) / 2), (0.3, kd / 2, (kt - 0.21) / 2), "counter")
-    box("sink_front", (kx, ky - kd / 2 + 0.01, kt - 0.1), (0.3, 0.01, 0.1), "steel")
+    left0, sink0, sink1, right1 = kx - kw / 2, kx - 0.3, kx + 0.3, kx + kw / 2 + 0.9
+    ext0 = layout.living_x + WALL_T / 2       # worktop over the dishwasher, left of the wiped part
+    box("counter_ext", ((ext0 + left0) / 2, ky, kt - 0.02), ((left0 - ext0) / 2, kd / 2, 0.02), "counter")
+    box("counter_l", ((left0 + sink0) / 2, ky, kt - 0.02), ((sink0 - left0) / 2, kd / 2, 0.02), "counter")
+    box("counter_r", ((sink1 + right1) / 2, ky, kt - 0.02), ((right1 - sink1) / 2, kd / 2, 0.02), "counter")
+    box("cab_l", ((left0 + sink0) / 2, ky, (kt - 0.04) / 2), ((sink0 - left0) / 2, kd / 2 - 0.02, (kt - 0.04) / 2),
+        "cabinet")
+    box("cab_r", ((sink1 + right1) / 2, ky, (kt - 0.04) / 2), ((right1 - sink1) / 2, kd / 2 - 0.02, (kt - 0.04) / 2),
+        "cabinet")
+    box("sink_base", (kx, ky, (kt - 0.25) / 2), (0.3, kd / 2 - 0.02, (kt - 0.25) / 2), "cabinet")
+    box("sink_floor", (kx, ky, kt - 0.24), (0.3, kd / 2, 0.01), "steel")
+    box("sink_front", (kx, ky - kd / 2 + 0.01, kt - 0.12), (0.3, 0.01, 0.12), "steel")
+    box("sink_back", (kx, ky + kd / 2 - 0.01, kt - 0.12), (0.3, 0.01, 0.12), "steel")
+    for nm, c, h, mat in BOXES:
+        box(nm, c, h, mat)
 
-    # a kitchen sponge by the sink, for wiping the counter
-    sp = wb.add_body(name="sponge", pos=[kx - 0.42, ky - 0.12, kt + 0.021])
-    sp.add_freejoint()
-    sp.add_geom(name="sponge", type=mujoco.mjtGeom.mjGEOM_BOX, size=[0.06, 0.04, 0.02], rgba=[0.95, 0.8, 0.2, 1],
-                mass=0.04, friction=[1.2, 0.01, 0.001])
+    # the sponge the robot wipes with: SimReady's when converted, a box otherwise; a site marks where it is held
+    sponge_at = [kx - 0.42, ky - 0.15, kt]
+    placed = furnish and _simready_ok() and _attach_item(s, "cleaning_sponge", sponge_at[0], sponge_at[1], 0, kt,
+                                                         name="sponge")
+    if placed:
+        h = float(placed["bbox_m"][2])
+        s.body("sponge").add_site(name="sponge_hold", pos=[0, 0, h], size=[0.005, 0, 0])
+    else:
+        sp = wb.add_body(name="sponge", pos=[sponge_at[0], sponge_at[1], kt + 0.02])
+        sp.add_freejoint()
+        sp.add_geom(name="sponge", type=mujoco.mjtGeom.mjGEOM_BOX, size=[0.06, 0.04, 0.02], rgba=[0.95, 0.8, 0.2, 1],
+                    mass=0.04, friction=[1.2, 0.01, 0.001])
+        sp.add_site(name="sponge_hold", pos=[0, 0, 0.02], size=[0.005, 0, 0])
+
+    if furnish:
+        _furnish(s, wb)
 
     if dirt:
         rng = np.random.default_rng(3)
-        # crumbs on the counter (left part) and dirt on the kitchen floor: small loose discs the robot wipes off
+        # crumbs on the worktop left of the sink and dirt on the living-room floor: small loose discs
         for i in range(12):
-            p = [kx - kw / 2 + 0.15 + rng.uniform(0, 0.6), ky + rng.uniform(-0.2, 0.15), kt + 0.006]
+            p = [left0 + 0.12 + rng.uniform(0, 0.6), ky + rng.uniform(-0.2, 0.15), kt + 0.006]
             b = wb.add_body(name=f"crumb{i}", pos=p)
             b.add_freejoint()
             b.add_geom(type=mujoco.mjtGeom.mjGEOM_CYLINDER, size=[0.012, 0.005, 0], material="dirt", mass=0.002)
         for i in range(20):
-            p = [rng.uniform(4.8, 7.4), rng.uniform(0.6, 3.0), 0.004]
+            p = [rng.uniform(4.6, 8.4), rng.uniform(2.0, 3.6), 0.004]
             b = wb.add_body(name=f"dirt{i}", pos=p)
             b.add_freejoint()
             b.add_geom(type=mujoco.mjtGeom.mjGEOM_CYLINDER, size=[0.015, 0.003, 0], material="dirt", mass=0.002)
@@ -159,6 +265,40 @@ def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: f
     if sheet:
         s = with_cloth(s, [sheet_xml(layout)])
     return s
+
+
+_count: dict[str, int] = {}
+
+
+def _attach_item(s, item, x, y, yaw_deg, z, name=None):
+    """Place a converted SimReady item; z None = on whatever it stands on is left to the physics (dropped from 2 cm
+    above the height it is listed at). Returns its info, or None if it is not converted."""
+    import simready
+
+    if not (simready.mjcf_dir(item) / "model.xml").exists():
+        return None
+    _count[item] = _count.get(item, 0) + 1
+    name = name or f"{item}_{_count[item]}"
+    info = simready.info(item)
+    simready.attach(s, item, pos=(x, y, z), yaw=np.radians(yaw_deg), name=name)
+    return info
+
+
+SURFACE_Z = {   # where small items stand when FURNITURE gives no z
+    "bedside_lamp": 0.6, "towel": 1.0, "cleaning_soap_dispenser": 0.86,
+}
+
+
+def _furnish(s, wb):
+    _count.clear()
+    if not _simready_ok():
+        return
+    for item, x, y, yaw, z in FURNITURE:
+        zz = z if z is not None else SURFACE_Z.get(item, 0.9) + 0.01
+        if _attach_item(s, item, x, y, yaw, zz) is None and item in FALLBACK:
+            h = FALLBACK[item]
+            wb.add_geom(name=f"{item}_box_{x:.2f}_{y:.2f}", type=mujoco.mjtGeom.mjGEOM_BOX,
+                        pos=[x, y, (z or 0) + h[2]], size=list(h), material="cabinet")
 
 
 def with_cloth(s: mujoco.MjSpec, flexcomps: list[str]) -> mujoco.MjSpec:

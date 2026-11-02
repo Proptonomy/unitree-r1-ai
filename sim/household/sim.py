@@ -1,0 +1,293 @@
+"""The household simulation harness: one G1 in the apartment, Unitree's walking policy at 50 Hz, arm targets over it,
+the cloth pinch, a video recorder and a log of what happened (falls, reach errors, where the cloth ended up).
+
+    sim = Sim(); sim.walk_to(1.9, 1.7, heading=np.pi/2); sim.reach({"left": p, "right": q}, 1.5); ...
+"""
+
+from __future__ import annotations
+
+import json
+import time
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+import apartment as A
+from g1 import G1, g1_spec, hand_pose
+from manip import ArmIK, Pinch, add_grasp_sites, add_pinch_constraints, add_tool_weld, grip_tool
+
+FALL_Z = 0.5
+
+
+class Fell(RuntimeError):
+    pass
+
+
+class Sim:
+    def __init__(self, layout: A.Layout = A.L, start=(1.0, 0.8, np.pi / 2), video: str | None = None,
+                 size=(960, 540), fps: int = 25, cloths=("sheet",), tools=("sponge",)):
+        spec = A.build(layout, sheet="sheet" in cloths)
+        g = g1_spec()
+        add_grasp_sites(g)
+        spec.worldbody.add_frame().attach_body(g.body("pelvis"), "", "")
+        for c in cloths:
+            n = sum(1 for b in spec.bodies if b.name.startswith(c + "_") and b.name[len(c) + 1:].isdigit())
+            add_pinch_constraints(spec, c, n)
+        for tool in tools:
+            for side in ("left", "right"):
+                add_tool_weld(spec, tool, side)
+        self.m = spec.compile()
+        self.d = mujoco.MjData(self.m)
+        self.layout = layout
+        self.r = G1(self.m)
+        self.r.place(self.d, *start)
+        mujoco.mj_forward(self.m, self.d)
+        self.ik = ArmIK(self.m, self.r)
+        self.pinch = Pinch(self.m, list(cloths))
+        self.dec = int(round(self.r.step_dt / self.m.opt.timestep))
+        self.t = 0.0
+        self.log: list[dict] = []
+        self.events: list[dict] = []
+        self.wall0 = time.time()
+        self.min_z = 9.0
+        self.video = video
+        self.frames = []
+        self.fps = fps
+        self.renderer = mujoco.Renderer(self.m, size[1], size[0]) if video else None
+        self.cam = mujoco.MjvCamera()
+        self.cam.type = mujoco.mjtCamera.mjCAMERA_FREE
+        self.cam.distance, self.cam.elevation = 2.8, -25
+        self.scene_opt = mujoco.MjvOption()
+        self._next_frame = 0.0
+        self.caption = ""
+        self.writer = None
+        if video:
+            import imageio.v2 as imageio
+            self.writer = imageio.get_writer(video, fps=fps, codec="libx264", quality=7, macro_block_size=8)
+
+    # ---- time -------------------------------------------------------------------------------------------------
+    def tick(self):
+        """One policy step (20 ms): the policy, then the PD law at the physics rate."""
+        r, d = self.r, self.d
+        r.policy_step(d)
+        for _ in range(self.dec):
+            r.apply_pd(d)
+            mujoco.mj_step(self.m, d)
+        self.t += r.step_dt
+        z = float(r.base_pos(d)[2])
+        self.min_z = min(self.min_z, z)
+        if not np.isfinite(d.qpos).all():
+            raise Fell(f"simulation went unstable at t={self.t:.2f}")
+        if z < FALL_Z:
+            self.event("fell", z=z)
+            self._frame(force=True)
+            raise Fell(f"pelvis at {z:.2f} m at t={self.t:.2f}")
+        self._frame()
+
+    def hold(self, sec: float):
+        self.r.cmd = np.zeros(3)
+        for _ in range(int(round(sec / self.r.step_dt))):
+            self.tick()
+
+    def event(self, what: str, **kw):
+        e = {"t": round(self.t, 2), "event": what, **{k: (round(v, 3) if isinstance(v, float) else v)
+                                                       for k, v in kw.items()}}
+        self.events.append(e)
+        print(json.dumps(e), flush=True)
+
+    # ---- walking ----------------------------------------------------------------------------------------------
+    def walk_to(self, x: float, y: float, heading: float | None = None, tol: float = 0.08, timeout: float = 40.0,
+                vmax: float = 0.5, backwards: bool = False):
+        """Velocity commands to the policy, like a person on the remote: turn toward the goal, walk, face `heading`."""
+        r, d = self.r, self.d
+        t0 = self.t
+        while self.t - t0 < timeout:
+            p = r.base_pos(d)[:2]
+            yaw = r.yaw(d)
+            dx, dy = x - p[0], y - p[1]
+            dist = float(np.hypot(dx, dy))
+            if dist < tol:
+                break
+            # goal in the body frame
+            c, s = np.cos(-yaw), np.sin(-yaw)
+            bx, by = c * dx - s * dy, s * dx + c * dy
+            want = np.arctan2(dy, dx) + (np.pi if backwards else 0.0)
+            err = _wrap(want - yaw) if dist > 0.4 else 0.0
+            vx = np.clip(bx * 1.5, -0.4, vmax)
+            if dist > tol and abs(vx) < 0.15 and abs(bx) > tol / 2:
+                vx = 0.15 * np.sign(bx)
+            vy = np.clip(by * 1.2, -0.3, 0.3)
+            if abs(err) > 0.6:
+                vx *= 0.3
+            r.cmd = np.array([vx, vy, np.clip(1.5 * err, -0.2, 0.2)])
+            self.tick()
+        if heading is not None:
+            self.turn_to(heading)
+        r.cmd = np.zeros(3)
+        self.hold(0.6)
+        p = r.base_pos(d)
+        self.event("walked", to=[round(x, 2), round(y, 2)], at=[round(float(p[0]), 2), round(float(p[1]), 2)],
+                   yaw=round(r.yaw(d), 2))
+
+    def turn_to(self, heading: float, tol: float = 0.05, timeout: float = 30.0):
+        t0 = self.t
+        while self.t - t0 < timeout:
+            err = _wrap(heading - self.r.yaw(self.d))
+            if abs(err) < tol:
+                break
+            self.r.cmd = np.array([0.0, 0.0, np.clip(2.0 * err, -0.2, 0.2)])
+            self.tick()
+        self.r.cmd = np.zeros(3)
+
+    # ---- arms and hands ---------------------------------------------------------------------------------------
+    def reach(self, goals: dict, sec: float = 1.5, waist: bool = False, palm_down: float = 0.0, walk=None,
+              settle: float = 0.3):
+        """Move the hands to world points over `sec`.
+
+        Closed loop: each policy step the hand's goal moves along a min-jerk path from where the hand is to the
+        target, and the IK is solved again from the robot's current pose (the pelvis turns and sways under the
+        walking policy while the arms move, so a plan made once at the start misses by 0.4 m: measured)."""
+        start = {side: self.grasp_point(side) for side in goals}
+        goals = {side: np.asarray(g, dtype=float) for side, g in goals.items()}
+        n = max(1, int(round(sec / self.r.step_dt)))
+        m = int(round(settle / self.r.step_dt))
+        for k in range(1, n + m + 1):
+            s = min(1.0, k / n)
+            s = 10 * s ** 3 - 15 * s ** 4 + 6 * s ** 5
+            via = {side: start[side] + s * (goals[side] - start[side]) for side in goals}
+            seed = dict(self.r.arm_override)
+            self.r.arm_override = {**seed, **self.ik.solve(self.d, via, q_arm=seed, waist=waist,
+                                                            palm_down=palm_down, iters=12)}
+            if walk is not None:
+                self.r.cmd = np.asarray(walk, dtype=float)
+            self.tick()
+        err = {side: float(np.linalg.norm(self.grasp_point(side) - goals[side])) for side in goals}
+        self.event("reached", err_m={k: round(v, 3) for k, v in err.items()})
+        return err
+
+    def reach_over(self, goals: dict, sec: float = 2.0, clear: float = 0.08, **kw):
+        """Up, across, down: lift each hand above the higher of where it is and the goal, move over, then descend.
+        A straight line from a hanging hand to a point on a counter or a mattress goes through the furniture's
+        edge, and the arm then pushes the robot away (measured: the G1 backed off 1.2 m)."""
+        goals = {side: np.asarray(g, dtype=float) for side, g in goals.items()}
+        here = {side: self.grasp_point(side) for side in goals}
+        z = {side: max(here[side][2], goals[side][2]) + clear for side in goals}
+        self.reach({side: np.array([here[side][0], here[side][1], z[side]]) for side in goals}, sec * 0.3, **kw)
+        self.reach({side: np.array([goals[side][0], goals[side][1], z[side]]) for side in goals}, sec * 0.45, **kw)
+        return self.reach(goals, sec * 0.25, **kw)
+
+    def _arm_idx(self, goals, waist):
+        from g1 import ARM_L, ARM_R
+        idx = []
+        for side in goals:
+            idx += ARM_L if side == "left" else ARM_R
+        return idx + ([12, 13, 14] if waist else [])
+
+    def arms_home(self, sec: float = 1.2):
+        """Hand the arms (and the waist) back to the policy, smoothly."""
+        start = dict(self.r.arm_override)
+        n = max(1, int(round(sec / self.r.step_dt)))
+        for k in range(1, n + 1):
+            s = k / n
+            self.r.arm_override = {i: v + s * (float(self.r.target[i]) - v) for i, v in start.items()}
+            self.tick()
+        self.r.arm_override = {}
+
+    def hand(self, side: str, closed: float, sec: float = 0.4):
+        self.r.hand_target[side] = hand_pose(side, closed)
+        for _ in range(int(round(sec / self.r.step_dt))):
+            self.tick()
+
+    def grab(self, side: str) -> int:
+        self.hand(side, 1.0)
+        n = self.pinch.close(self.d, side)
+        self.event("pinch", side=side, vertices=n)
+        return n
+
+    def release(self, side: str):
+        self.pinch.open(self.d, side)
+        self.hand(side, 0.0)
+        self.event("release", side=side)
+
+    def grip(self, tool: str, side: str, on: bool = True):
+        """Close the hand on a rigid tool and hold it (weld at the current relative pose), or let go."""
+        if on:
+            self.hand(side, 0.7)
+        grip_tool(self.m, self.d, tool, side, on=on)
+        if not on:
+            self.hand(side, 0.0)
+        self.event("grip" if on else "let go", tool=tool, side=side)
+
+    def body_pos(self, name: str) -> np.ndarray:
+        return self.d.xpos[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, name)].copy()
+
+    def grasp_point(self, side: str) -> np.ndarray:
+        return self.d.site_xpos[self.pinch.site[side]].copy()
+
+    # ---- cloth ------------------------------------------------------------------------------------------------
+    def cloth_xyz(self, name: str = "sheet") -> np.ndarray:
+        f = mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_FLEX, name)
+        a, n = self.m.flex_vertadr[f], self.m.flex_vertnum[f]
+        return self.d.flexvert_xpos[a:a + n].copy()
+
+    def cloth_on_bed(self, name: str = "sheet") -> float:
+        """Share of the cloth's vertices lying on the mattress top."""
+        p = self.cloth_xyz(name)
+        cx, cy = self.layout.bed_center
+        bw, bl = self.layout.bed_size
+        on = (np.abs(p[:, 0] - cx) < bw / 2) & (np.abs(p[:, 1] - cy) < bl / 2) & (p[:, 2] > self.layout.mattress_top - 0.02)
+        return float(on.mean())
+
+    def cloth_in_basket(self, name: str = "sheet") -> float:
+        p = self.cloth_xyz(name)
+        bx, by = self.layout.basket
+        inside = (np.abs(p[:, 0] - bx) < 0.25) & (np.abs(p[:, 1] - by) < 0.18) & (p[:, 2] < 0.36)
+        return float(inside.mean())
+
+    # ---- video ------------------------------------------------------------------------------------------------
+    def _frame(self, force: bool = False):
+        if not self.renderer or (self.t < self._next_frame and not force):
+            return
+        self._next_frame += 1.0 / self.fps
+        p = self.r.base_pos(self.d)
+        # follow from behind, over the right shoulder; the azimuth eases toward the heading
+        want = np.degrees(self.r.yaw(self.d)) + 30.0
+        self._az = want if not hasattr(self, "_az") else self._az + 0.08 * ((want - self._az + 180) % 360 - 180)
+        self.cam.azimuth = self._az
+        self.cam.lookat[:] = [p[0], p[1], 0.7]
+        self.renderer.update_scene(self.d, self.cam, self.scene_opt)
+        img = self.renderer.render()
+        if self.caption:
+            img = _caption(img, f"t={self.t:5.1f}s  {self.caption}")
+        self.writer.append_data(img)
+
+    def close(self, summary_path: str | None = None, **extra) -> dict:
+        if self.writer:
+            self.writer.close()
+        out = {"sim_seconds": round(self.t, 2), "wall_seconds": round(time.time() - self.wall0, 1),
+               "realtime_factor": round(self.t / max(1e-6, time.time() - self.wall0), 3),
+               "min_pelvis_z": round(self.min_z, 3), "events": self.events, **extra}
+        if summary_path:
+            Path(summary_path).write_text(json.dumps(out, indent=1))
+        return out
+
+
+def _wrap(a: float) -> float:
+    return float((a + np.pi) % (2 * np.pi) - np.pi)
+
+
+def _caption(img: np.ndarray, text: str) -> np.ndarray:
+    try:
+        from PIL import Image, ImageDraw, ImageFont
+    except ImportError:
+        return img
+    im = Image.fromarray(img)
+    dr = ImageDraw.Draw(im)
+    try:
+        font = ImageFont.truetype("/System/Library/Fonts/Supplemental/Arial.ttf", 22)
+    except OSError:
+        font = ImageFont.load_default()
+    dr.rectangle([0, 0, im.width, 34], fill=(0, 0, 0))
+    dr.text((10, 6), text, fill=(255, 255, 255), font=font)
+    return np.asarray(im)

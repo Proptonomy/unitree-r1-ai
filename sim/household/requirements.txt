@@ -1,0 +1,7 @@
+mujoco==3.17.0
+onnxruntime
+numpy
+pyyaml
+imageio
+imageio-ffmpeg
+pillow

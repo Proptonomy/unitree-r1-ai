@@ -1,0 +1,149 @@
+"""Task: make the bed with a clean flat sheet, the way one person does it alone: the sheet lies folded in half on the
+foot half of the bed (its free edge at the foot); the robot takes the right-hand free corner, walks up the right side
+of the bed pulling it to the head, walks round the foot, and does the same with the left corner on the left side.
+
+    .venv/bin/python make_bed.py [--robot r1]
+
+Measured: the share of the mattress top the sheet covers (rasterised from the cloth's triangles), how far toward the
+head the free edge got, and whether the robot fell.
+"""
+
+from __future__ import annotations
+
+import json
+
+import mujoco
+import numpy as np
+
+import apartment as A
+from sim import Fell, Sim, cli
+
+CELL = 0.05
+
+
+def fold_sheet(sim: Sim) -> dict:
+    """Fold the sheet in half across its length: the head half turned over onto the foot half."""
+    m, d = sim.m, sim.d
+    nx, ny = sim.layout.sheet_count
+    f = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_FLEX, "sheet")
+    a = m.flex_vertadr[f]
+    bodies = m.flex_vertbodyid[a:a + nx * ny]
+    p0 = m.body_pos[bodies].copy()
+    yc = (p0[:, 1].min() + p0[:, 1].max()) / 2
+    for k, b in enumerate(bodies):
+        if p0[k, 1] > yc:
+            j = m.body_jntadr[b]
+            d.qpos[m.jnt_qposadr[j + 1]] = (2 * yc - p0[k, 1]) - p0[k, 1]       # mirrored across the fold line
+            d.qpos[m.jnt_qposadr[j + 2]] = 0.03                                 # lying on the bottom layer
+    mujoco.mj_forward(m, d)
+    return {"fold_y": float(yc), "bodies": bodies, "p0": p0, "nx": nx, "ny": ny}
+
+
+def coverage(sim: Sim) -> float:
+    """Share of the mattress top under the sheet: each cloth triangle sampled and marked on a 5 cm grid."""
+    m, d = sim.m, sim.d
+    lay = sim.layout
+    cx, cy = lay.bed_center
+    bw, bl = lay.bed_size
+    grid = np.zeros((int(bw / CELL), int(bl / CELL)), bool)
+    f = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_FLEX, "sheet")
+    a, n = m.flex_vertadr[f], m.flex_vertnum[f]
+    P = d.flexvert_xpos[a:a + n]
+    tri = m.flex_elem[m.flex_elemdataadr[f]:m.flex_elemdataadr[f] + 3 * m.flex_elemnum[f]].reshape(-1, 3)
+    w = np.array([(i / 6, j / 6, 1 - (i + j) / 6) for i in range(7) for j in range(7 - i)])
+    pts = (w[None, :, :, None] * P[tri][:, None, :, :]).sum(axis=2).reshape(-1, 3)
+    pts = pts[pts[:, 2] > lay.mattress_top - 0.03]
+    i = ((pts[:, 0] - (cx - bw / 2)) / CELL).astype(int)
+    j = ((pts[:, 1] - (cy - bl / 2)) / CELL).astype(int)
+    ok = (i >= 0) & (i < grid.shape[0]) & (j >= 0) & (j < grid.shape[1])
+    grid[i[ok], j[ok]] = True
+    return round(float(grid.mean()), 3)
+
+
+def corner(sim: Sim, fold: dict, side_of_bed: str, hand: str) -> np.ndarray:
+    """The free corner of the folded-over layer on one side of the bed, the point near it this hand reaches best."""
+    nx, ny = fold["nx"], fold["ny"]
+    P = sim.cloth_xyz()
+    cols = range(nx - 3, nx) if side_of_bed == "right" else range(0, 3)
+    cand = [P[ix * ny + iy] for ix in cols for iy in range(ny - 3, ny)]       # the head edge, now at the foot
+    best, err = None, 9.0
+    for q in cand:
+        sim.ik.solve(sim.d, {hand: q}, waist=True, iters=60)
+        if sim.ik.err[hand] < err:
+            best, err = q, sim.ik.err[hand]
+    return best
+
+
+def pull_up_side(sim: Sim, fold: dict, side_of_bed: str, result: dict):
+    lay = sim.layout
+    cx, cy = lay.bed_center
+    bw, bl = lay.bed_size
+    foot, head = cy - bl / 2, cy + bl / 2
+    x_side = cx + (bw / 2 + 0.38) * (1 if side_of_bed == "right" else -1)
+    hand = "left" if side_of_bed == "right" else "right"          # the hand nearer the bed
+    sim.caption = f"{side_of_bed} side: take the free corner"
+    # stand beside the corner, a little behind it, so the bed-side hand meets it in front (the left corner was behind
+    # the robot when it stood at a fixed spot)
+    nx, ny = fold["nx"], fold["ny"]
+    ix = nx - 1 if side_of_bed == "right" else 0
+    c = sim.cloth_xyz()[ix * ny + ny - 1]
+    sim.walk_to(x_side, min(c[1] - 0.15, foot - 0.1), heading=np.pi / 2, tol=0.06)
+    q = corner(sim, fold, side_of_bed, hand)
+    sim.reach_over({hand: q + [0, 0, 0.01]}, 2.0, waist=True)
+    held = [hand] if sim.grab(hand) else []
+    result.setdefault("pinched", {})[side_of_bed] = len(held)
+    if not held:
+        sim.arms_home()
+        return
+    # (holding the corner and a second point 0.4 m in with the other hand was worse: 37 -> 39 %, and the G1 fell)
+    edge_x = cx + (bw / 2 - 0.05) * (1 if side_of_bed == "right" else -1)
+    sim.reach({hand: np.array([edge_x, sim.grasp_point(hand)[1] + 0.05, lay.mattress_top + 0.12])}, 1.5)
+    sim.caption = f"{side_of_bed} side: walk to the head of the bed pulling the corner"
+    sim.walk_to(x_side, head - 0.75, tol=0.08, vmax=0.3)
+    sim.reach({h: sim.grasp_point(h) + np.array([0.0, 0.1, lay.mattress_top + 0.03 - sim.grasp_point(h)[2]])
+               for h in held}, 1.2)
+    for h in held:
+        sim.release(h)
+    sim.hold(0.5)
+    sim.arms_home()
+    result.setdefault("coverage_after", {})[side_of_bed] = coverage(sim)
+
+
+def run(opts: dict, summary: str | None) -> dict:
+    lay = opts.get("layout", A.L)
+    sim = Sim(**opts, start=lay.start)
+    result = {"task": "make_bed", "robot": sim.robot}
+    try:
+        # the pillow waits on the chest of drawers while the sheet goes on
+        pj = sim.m.body_jntadr[mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow")]
+        sim.d.qpos[sim.m.jnt_qposadr[pj]:sim.m.jnt_qposadr[pj] + 3] = [3.66, 5.6, 1.1]
+        fold = fold_sheet(sim)
+        sim.caption = "a clean sheet lies folded on the bed"
+        sim.hold(1.5)
+        result["coverage_start"] = coverage(sim)
+        sim.caption = "walk to the bedroom"
+        for wx, wy in lay.route_bed:
+            sim.walk_to(wx, wy, tol=0.15)
+        pull_up_side(sim, fold, "right", result)
+        sim.caption = "walk round the foot of the bed"
+        cx, cy = lay.bed_center
+        foot = cy - lay.bed_size[1] / 2
+        # back off and side-step across, well clear of the sheet hanging over the foot (walking round it at 0.5 m
+        # dragged the sheet back down: measured), without turning
+        here = sim.r.base_pos(sim.d)
+        sim.step_to(here[0], foot - 0.75, tol=0.08, timeout=15)
+        sim.step_to(cx - lay.bed_size[0] / 2 - 0.38, foot - 0.75, tol=0.08, timeout=25)
+        pull_up_side(sim, fold, "left", result)
+        result["fell"] = False
+    except Fell as e:
+        result["fell"] = True
+        result["error"] = str(e)
+    result["coverage_end"] = coverage(sim)
+    out = sim.close(summary, **result)
+    if not opts.get("emit"):
+        print(json.dumps({k: v for k, v in out.items() if k != "events"}, indent=1))
+    return out
+
+
+if __name__ == "__main__":
+    cli(run, __doc__, "make_bed")

@@ -4,7 +4,7 @@
 
 Nothing here knows where it runs: the backend reads stdout, so the same worker can run on another machine (a cloud
 GPU box) with its output piped back. Settings (all optional except task):
-  task       strip_bed | wipe_counter
+  task       strip_bed | make_bed | wipe_counter
   robot      g1 | r1
   pace       0 = as fast as the machine can; N = held to N x real time
   cloth      sheet grid, e.g. "16x18" (finer = slower)
@@ -21,7 +21,8 @@ import threading
 
 import apartment as A
 
-TASKS = {"strip_bed": "Strip the bed", "wipe_counter": "Wipe the kitchen counter"}
+TASKS = {"strip_bed": "Strip the bed", "make_bed": "Make the bed (spread a clean sheet)",
+         "wipe_counter": "Wipe the kitchen counter"}
 ROBOTS = {"g1": "Unitree G1 + hands", "r1": "Unitree R1 EDU + hands"}
 SETTINGS = {   # name -> (default, description): the web app builds its form from this
     "task": ("strip_bed", "what the robot does"),

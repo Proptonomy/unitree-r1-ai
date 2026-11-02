@@ -59,15 +59,17 @@ def run(opts: dict, summary: str | None) -> dict:
         pts = foot_points(sim)
         result["grasp_targets"] = {s: [round(float(v), 3) for v in p] for s, p in pts.items()}
         err = sim.reach_over({s: p + np.array([0, 0.0, 0.01]) for s, p in pts.items()}, 2.5, waist=True)
-        if max(err.values()) > 0.06:
+        for _ in range(2):
+            if max(err.values()) <= 0.06:
+                break
             # out of reach from here (the R1 has shorter arms and no waist pitch): step closer and try again
             short = max(err.values())
-            result["stepped_closer_m"] = round(min(short, 0.15), 3)
+            result["stepped_closer_m"] = round(result.get("stepped_closer_m", 0) + min(short, 0.12), 3)
             sim.arms_home(0.8)
             here = sim.r.base_pos(sim.d)
-            sim.step_to(here[0], here[1] + min(short, 0.15), tol=0.03)
+            sim.step_to(here[0], here[1] + min(short, 0.12), tol=0.03)
             pts = foot_points(sim)
-            sim.reach_over({s: p + np.array([0, 0.0, 0.01]) for s, p in pts.items()}, 2.5, waist=True)
+            err = sim.reach_over({s: p + np.array([0, 0.0, 0.01]) for s, p in pts.items()}, 2.5, waist=True)
         sim.caption = "pinch"
         got = {s: sim.grab(s) for s in ("left", "right")}
         result["pinched_vertices"] = got

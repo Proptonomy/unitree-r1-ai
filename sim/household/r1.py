@@ -57,6 +57,7 @@ MOTORS = [
     "left_shoulder_pitch", "left_shoulder_roll", "left_shoulder_yaw", "left_elbow", "left_wrist_roll",
     "right_shoulder_pitch", "right_shoulder_roll", "right_shoulder_yaw", "right_elbow", "right_wrist_roll",
 ]
+OVERRIDE_KP, OVERRIDE_KD = 80.0, 2.0   # arm joints under arm_override (apply_pd), as in g1.py
 LEGS = list(range(0, 12))
 WAIST = [12, 13]          # roll, yaw (the EDU has no waist pitch)
 ARM_L = list(range(14, 19))
@@ -375,7 +376,15 @@ class R1:
         for i, v in self.arm_override.items():
             tgt[i] = v
         q, dq = self.q(d), self.dq(d)
-        tau = self.kp * (tgt - q) - self.kd * dq
+        kp, kd = self.kp.copy(), self.kd.copy()
+        ff = np.zeros(len(tgt))
+        arms = np.array([i for i in self.arm_override if i in ARM_L or i in ARM_R], dtype=int)
+        if len(arms):
+            # arm-SDK style gains plus gravity feed-forward on overridden arm joints, as g1.py does: the pack's own
+            # arm gains (kp 15-31) sag under the arm and the G1 hand's weight and the hand stops 10 cm short
+            kp[arms], kd[arms] = OVERRIDE_KP, OVERRIDE_KD
+            ff[arms] = d.qfrc_bias[self.vadr[arms]]
+        tau = kp * (tgt - q) - kd * dq + ff
         for a, b, mm, mi in self.pairs:
             # joint-space stiffness, motor-space damping (BaseDriver.pairPD)
             kd_a = self.kd[a] * mm[0] ** 2 + self.kd[b] * mm[2] ** 2

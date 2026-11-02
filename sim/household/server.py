@@ -56,8 +56,6 @@ class Run:
     def add(self, line: str):
         line = line.strip()
         if not line.startswith("{"):
-            if line:
-                self.error = line[-300:]
             return
         if line.startswith('{"type":"frame"'):
             try:
@@ -114,15 +112,17 @@ def start_run(settings: dict) -> Run:
     RUNS.mkdir(parents=True, exist_ok=True)
     if settings.get("remote"):     # a worker elsewhere posts its lines to /api/runs/<id>/ingest
         return run
+    err = open(RUNS / f"{rid}.stderr.log", "w")   # warnings and tracebacks; the stream stays clean JSON
     run.proc = subprocess.Popen([sys.executable, "-u", "worker.py", json.dumps(s)], cwd=HERE,
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+                                stdout=subprocess.PIPE, stderr=err, text=True, bufsize=1)
 
     def pump():
         for line in run.proc.stdout:
             run.add(line)
         run.proc.wait()
-        if run.proc.returncode not in (0, 1) and not run.summary:
-            run.error = run.error or f"worker exited with {run.proc.returncode}"
+        if not run.summary:
+            tail = (RUNS / f"{rid}.stderr.log").read_text(errors="replace").strip().splitlines()[-1:]
+            run.error = run.error or (tail[0][-300:] if tail else f"worker exited with {run.proc.returncode}")
         run.finish()
 
     threading.Thread(target=pump, daemon=True).start()

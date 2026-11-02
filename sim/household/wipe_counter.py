@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 
+import mujoco
 import numpy as np
 
 from sim import Fell, Sim, cli
@@ -28,6 +29,41 @@ def crumbs(sim: Sim) -> dict:
         else:
             out["elsewhere"] += 1
     return out
+
+
+class Coverage:
+    """Which 2 cm cells of the counter top the sponge has passed over while pressed on it."""
+
+    CELL = 0.02
+
+    def __init__(self, sim: Sim):
+        lay = sim.layout
+        kx, ky = lay.counter
+        self.x0 = kx - lay.counter_size[0] / 2           # the left part of the counter, up to the sink
+        self.x1 = kx - 0.3
+        self.y0, self.y1 = ky - lay.counter_size[1] / 2, ky + lay.counter_size[1] / 2
+        self.grid = np.zeros((int(round((self.x1 - self.x0) / self.CELL)), int(round((self.y1 - self.y0) / self.CELL))),
+                             bool)
+        self.geom = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_GEOM, "sponge")
+        self.counter = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_GEOM, "counter_l")
+        self.body = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "sponge")
+
+    def __call__(self, sim: Sim):
+        d = sim.d
+        touching = any({d.contact[i].geom1, d.contact[i].geom2} == {self.geom, self.counter} for i in range(d.ncon))
+        if not touching:
+            return
+        p = d.xpos[self.body]
+        R = d.xmat[self.body].reshape(3, 3)
+        for u in np.linspace(-0.06, 0.06, 7):          # the sponge's 12 x 8 cm face
+            for v in np.linspace(-0.04, 0.04, 5):
+                q = p + R[:, 0] * u + R[:, 1] * v
+                i, j = int((q[0] - self.x0) / self.CELL), int((q[1] - self.y0) / self.CELL)
+                if 0 <= i < self.grid.shape[0] and 0 <= j < self.grid.shape[1]:
+                    self.grid[i, j] = True
+
+    def share(self) -> float:
+        return round(float(self.grid.mean()), 3)
 
 
 def run(opts: dict, summary: str | None) -> dict:
@@ -52,6 +88,8 @@ def run(opts: dict, summary: str | None) -> dict:
         sp = sim.body_pos("sponge")
         sim.reach_over({"right": sp + [0, 0, 0.045]}, 2.5, keep_above=edge)
         sim.grip("sponge", "right")
+        cover = Coverage(sim)
+        sim.on_tick.append(cover)
         # held at its top by a ball joint: the counter lays it flat when the hand presses down
         above = sim.grasp_point("right")[2] - (sim.body_pos("sponge")[2] + 0.02)
         z_wipe = top + 0.04 + above - 0.02      # pressed 2 cm: the arm pushes the sponge onto the counter
@@ -75,6 +113,7 @@ def run(opts: dict, summary: str | None) -> dict:
                     sim.reach({"right": np.array([x, row, z_wipe])}, 0.3, settle=0.05, keep_above=edge)
                 sim.reach({"right": np.array([x1 + 0.03, row, z_wipe + 0.07])}, 0.3, keep_above=edge)
                 result.setdefault("crumbs_after_stroke", []).append(crumbs(sim))
+                result["counter_wiped_share"] = cover.share()
 
         sim.caption = "put the sponge back"
         back = np.array([kx - 0.42, front + 0.15, top + 0.04 + above])

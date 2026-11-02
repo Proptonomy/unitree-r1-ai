@@ -74,6 +74,7 @@ class Sim:
         self.log: list[dict] = []
         self.events: list[dict] = []
         self.grip_R: dict[str, tuple] = {}
+        self.on_tick: list = []          # callables run after every policy step (task-side measurements)
         self.wall0 = time.time()
         self.min_z = 9.0
         self.video = video
@@ -110,6 +111,8 @@ class Sim:
             r.apply_pd(d)
             mujoco.mj_step(self.m, d)
         self.t += r.step_dt
+        for fn in self.on_tick:
+            fn(self)
         for side, f in self.pinch.slip(d):
             self.event("slipped", side=side, force_n=f, still_held=len(self.pinch.held[side]))
         z = float(r.base_pos(d)[2])
@@ -159,6 +162,7 @@ class Sim:
                 vmax: float = 0.8, backwards: bool = False):
         """Velocity commands to the policy, like a person on the remote: turn toward the goal, walk, face `heading`."""
         r, d = self.r, self.d
+        self.release_waist()     # a waist bent by a reach and held while walking tips the G1 over (strip_bed)
         t0 = self.t
         while self.t - t0 < timeout:
             p = r.base_pos(d)[:2]
@@ -189,9 +193,26 @@ class Sim:
         self.event("walked", to=[round(x, 2), round(y, 2)], at=[round(float(p[0]), 2), round(float(p[1]), 2)],
                    yaw=round(r.yaw(d), 2))
 
+    def release_waist(self, sec: float = 0.8):
+        """Ease waist joints held by an earlier reach back to the walking policy's own, arms staying put."""
+        held = [i for i in self.r.waist if i in self.r.arm_override]
+        if not held:
+            return
+        start = {i: self.r.arm_override[i] for i in held}
+        own = getattr(self.r, "policy_target", self.r.target)
+        n = max(1, int(round(sec / self.r.step_dt)))
+        for k in range(1, n + 1):
+            s = k / n
+            for i in held:
+                self.r.arm_override[i] = start[i] + s * (float(own[i]) - start[i])
+            self.tick()
+        for i in held:
+            self.r.arm_override.pop(i, None)
+
     def step_to(self, x: float, y: float, tol: float = 0.06, timeout: float = 8.0):
         """Small correction without turning: forward/back and sideways steps toward (x, y)."""
         r, d = self.r, self.d
+        self.release_waist()
         t0 = self.t
         while self.t - t0 < timeout:
             p = r.base_pos(d)[:2]

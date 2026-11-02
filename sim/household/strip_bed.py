@@ -17,20 +17,24 @@ import numpy as np
 from sim import Fell, Sim, cli
 
 
-def foot_points(sim: Sim, xs=(-0.25, 0.25), band=(0.03, 0.25)) -> dict:
-    """Points on the sheet lying on the mattress just behind its foot edge, one per hand (left = -x facing +y).
-
-    The first try took the part hanging over the foot (0.33-0.5 m high): the G1 had to bend so far that it tipped
-    onto the bed. On top of the mattress (0.55 m) is where its hands hang anyway."""
+def foot_points(sim: Sim, xs=(-0.25, 0.25)) -> dict:
+    """One point on the sheet per hand at the foot of the bed (left = -x when facing +y), the one this robot's arm
+    reaches best from where it stands: candidates on top of the mattress just behind its edge and where the sheet
+    hangs over the edge, scored by the arm's inverse kinematics (the G1 reaches the top; the R1, shorter-armed with no
+    waist pitch, takes the edge)."""
     p = sim.cloth_xyz()
     cx, cy = sim.layout.bed_center
     foot = cy - sim.layout.bed_size[1] / 2
     top = sim.layout.mattress_top
-    on = p[(p[:, 1] > foot + band[0]) & (p[:, 1] < foot + band[1]) & (p[:, 2] > top - 0.02)]
+    near = p[(p[:, 1] > foot - 0.08) & (p[:, 1] < foot + 0.3) & (p[:, 2] > top - 0.2)]
     out = {}
     for side, dx in zip(("left", "right"), xs):
-        k = int(np.argmin(np.abs(on[:, 0] - (cx + dx)) + 0.5 * (on[:, 1] - foot)))
-        out[side] = on[k]
+        cand = near[np.argsort(np.abs(near[:, 0] - (cx + dx)))[:8]]
+        scores = []
+        for q in cand:
+            sim.ik.solve(sim.d, {side: q + [0, 0, 0.01]}, waist=True, iters=60)
+            scores.append(sim.ik.err[side] + 0.2 * abs(q[0] - (cx + dx)))
+        out[side] = cand[int(np.argmin(scores))]
     return out
 
 
@@ -66,12 +70,16 @@ def run(opts: dict, summary: str | None) -> dict:
         if not any(got.values()):
             raise RuntimeError("nothing within reach to pinch")
 
-        sim.caption = "lift and pull: walk backwards"
-        lift = {s: sim.grasp_point(s) + np.array([0, -0.20, 0.25]) for s in ("left", "right")}
-        sim.reach(lift, 2.0, waist=False)     # slowly: a fast lift spikes the pull on the pinched cloth
-        sim.walk_to(cx, foot - 2.4, tol=0.12, timeout=40, backwards=True, vmax=0.3)
+        sim.caption = "pull: walk backwards holding the sheet"
+        # No lift first: lifting the pinched end up and back tipped the G1 forward onto the bed (measured); walking
+        # back with the hands where they pinched drags the sheet off at about 0.17 m/s, pillow and all.
+        sim.walk_to(cx, foot - 2.3, tol=0.12, timeout=40, backwards=True, vmax=0.3)
         result["sheet_on_bed_after_pull"] = sim.cloth_on_bed()
 
+        sim.caption = "stand still"
+        # the robot leans back against the sheet while it pulls; lifting the gathered sheet then pulled 20 N on each
+        # pinch, both slipped and the G1 fell over backwards (measured). It carries it as it holds it instead.
+        sim.hold(1.0)
         sim.caption = "carry to the laundry basket"
         bx, by = sim.layout.basket
         sim.walk_to(bx - 0.55, by, heading=0.0, tol=0.1)

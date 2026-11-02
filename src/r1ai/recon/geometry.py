@@ -44,6 +44,10 @@ CAM_ABOVE_PELVIS_M = 0.32  # head camera above the pelvis (IMU) origin: 1.05 m c
 # a keyframe's tilt and height change are trusted within these bounds (beyond them it is a bad reading, or a fall)
 MAX_TILT_RAD = (0.5, 0.9)  # roll, pitch
 MAX_DZ_M = (-0.45, 0.10)
+# below these a keyframe counts as upright: the walking gait bobs the body by about 1 degree, and over Wi-Fi the IMU
+# reading is up to a second old, so small tilts are as likely noise as truth; a crouch or a lean is well above them
+TILT_DEADBAND_RAD = 0.05
+DZ_DEADBAND_M = 0.03
 
 
 _CACHE: dict = {}  # per-camera arrays (rays, floor depth) that every frame needs
@@ -212,18 +216,20 @@ def keyframe_tilt(frames: list) -> dict:
 
 def keyframe_c2w(k: dict, ref: Optional[dict] = None, pitch_deg: float = CAM_PITCH_DEG, height_m: float = CAM_HEIGHT_M) -> np.ndarray:
     """camera_to_map for one keyframe (poses.jsonl line) with its own tilt and height relative to `ref`
-    (keyframe_tilt of its session). Out-of-range or missing values count as upright."""
+    (keyframe_tilt of its session). Out-of-range or missing values, and tilts or height changes inside the deadband
+    (gait bob, a stale IMU reading), count as upright."""
     ref = ref or {}
 
-    def rel(key: str, lo: float, hi: float) -> float:
+    def rel(key: str, lo: float, hi: float, dead: float) -> float:
         v, r = _num(k.get(key)), _num(ref.get(key))
-        if v is None or r is None or not lo <= v - r <= hi:
+        if v is None or r is None or not lo <= v - r <= hi or abs(v - r) < dead:
             return 0.0
         return v - r
 
     return camera_to_map(k["x"], k["y"], k["yaw"], pitch_deg, height_m,
-                         roll=rel("roll", -MAX_TILT_RAD[0], MAX_TILT_RAD[0]),
-                         pitch=rel("pitch", -MAX_TILT_RAD[1], MAX_TILT_RAD[1]), dz=rel("z", *MAX_DZ_M))
+                         roll=rel("roll", -MAX_TILT_RAD[0], MAX_TILT_RAD[0], TILT_DEADBAND_RAD),
+                         pitch=rel("pitch", -MAX_TILT_RAD[1], MAX_TILT_RAD[1], TILT_DEADBAND_RAD),
+                         dz=rel("z", *MAX_DZ_M, DZ_DEADBAND_M))
 
 
 def floor_ring(model: CameraModel, radius_m: float, n: int = 361) -> list:

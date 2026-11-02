@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import math
 import re
 from pathlib import Path
 from typing import Any, Dict, List, Optional
@@ -20,6 +21,7 @@ from PIL import Image
 from .geometry import CameraModel, r1_fisheye, sim_pinhole
 
 FRAME_RE = re.compile(r"^frames/\d{6}\.jpg$")
+OPTIONAL = ("roll", "pitch", "z", "frame_age_s")  # keyframe fields kept when present (geometry.keyframe_c2w)
 NAME_RE = re.compile(r"^[A-Za-z0-9_.-]{1,80}$")
 
 
@@ -37,11 +39,18 @@ class Session:
             return out
         for line in lines:
             try:
-                k = json.loads(line)
-                k = {"i": int(k["i"]), "t": float(k.get("t", 0.0)), "file": str(k["file"]), "x": float(k["x"]),
-                     "y": float(k["y"]), "yaw": float(k["yaw"]), "moving": bool(k.get("moving", False))}
+                raw = json.loads(line)
+                k = {"i": int(raw["i"]), "t": float(raw.get("t", 0.0)), "file": str(raw["file"]), "x": float(raw["x"]),
+                     "y": float(raw["y"]), "yaw": float(raw["yaw"]), "moving": bool(raw.get("moving", False))}
             except (ValueError, KeyError, TypeError):
                 continue
+            for key in OPTIONAL:  # body tilt and height, frame age (memory.py), when recorded and finite
+                try:
+                    v = float(raw[key])
+                except (KeyError, TypeError, ValueError):
+                    continue
+                if math.isfinite(v):
+                    k[key] = v
             if FRAME_RE.match(k["file"]) and (self.path / k["file"]).exists():
                 out.append(k)
         return out

@@ -205,7 +205,9 @@ function showFrame(fr) {
   }
   if ($("follow").checked && pelvis >= 0) {
     const p = bodies[pelvis].position, d = new THREE.Vector3().subVectors(p, controls.target);
-    d.z = 0; controls.target.add(d.multiplyScalar(0.08)); camera.position.add(d);
+    d.z = 0;
+    const far = d.length() > 1.5;                  // a jump on the timeline: snap instead of easing
+    controls.target.add(far ? d : d.multiplyScalar(0.08)); camera.position.add(d);
     controls.target.z += (0.7 - controls.target.z) * 0.1;
   }
 }

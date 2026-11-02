@@ -236,8 +236,15 @@ def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: f
     placed = furnish and _simready_ok() and _attach_item(s, "cleaning_sponge", sponge_at[0], sponge_at[1], 0, kt,
                                                          name="sponge")
     if placed:
-        h = float(placed["bbox_m"][2])
-        s.body("sponge").add_site(name="sponge_hold", pos=[0, 0, h], size=[0.005, 0, 0])
+        sx, sy, h = (float(v) for v in placed["bbox_m"])
+        b = s.body("sponge")
+        b.add_site(name="sponge_hold", pos=[0, 0, h], size=[0.005, 0, 0])
+        # a wet kitchen sponge, 60 g: at SimReady's 20 g on a ball-joint hold the 4 ms step went unstable (measured)
+        m_ = 0.06
+        b.explicitinertial = True
+        b.mass = m_
+        b.ipos = [0, 0, h / 2]
+        b.inertia = [m_ / 12 * (sy * sy + h * h), m_ / 12 * (sx * sx + h * h), m_ / 12 * (sx * sx + sy * sy)]
     else:
         sp = wb.add_body(name="sponge", pos=[sponge_at[0], sponge_at[1], kt + 0.02])
         sp.add_freejoint()

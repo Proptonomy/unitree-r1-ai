@@ -88,6 +88,9 @@ def run(opts: dict, summary: str | None) -> dict:
         # Turning with the sheet in hand wraps it round the legs: the G1 tripped (measured). The basket is beside
         # the end of the pull, so the robot side-steps to it without turning and drops the sheet at its side.
         bx, by = sim.layout.basket
+        held = [s for s in ("left", "right") if sim.pinch.held[s]]
+        if held:   # the sheet is off the bed now and light: raise its edge a little so the feet don't step on it
+            sim.reach({s: sim.grasp_point(s) + np.array([0.0, -0.05, 0.10]) for s in held}, 2.0)
         here = sim.r.base_pos(sim.d)
         sim.step_to(bx - 0.3, here[1], tol=0.06, timeout=12)
         sim.caption = "beside the basket, let go"

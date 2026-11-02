@@ -14,6 +14,7 @@ import json
 
 import numpy as np
 
+import apartment as A
 from sim import Fell, Sim, cli
 
 
@@ -39,7 +40,7 @@ def foot_points(sim: Sim, xs=(-0.25, 0.25)) -> dict:
 
 
 def run(opts: dict, summary: str | None) -> dict:
-    sim = Sim(**opts, start=(0.7, 0.9, np.pi / 2))
+    sim = Sim(**opts, start=opts.get("layout", A.L).start)
     cx, cy = sim.layout.bed_center
     foot = cy - sim.layout.bed_size[1] / 2
     result = {"task": "strip_bed", "robot": sim.robot}
@@ -48,6 +49,9 @@ def run(opts: dict, summary: str | None) -> dict:
         sim.hold(1.0)
         result["sheet_on_bed_start"] = sim.cloth_on_bed()
 
+        sim.caption = "walk to the bedroom"
+        for wx, wy in sim.layout.route_bed:
+            sim.walk_to(wx, wy, tol=0.15)
         sim.caption = "walk to the foot of the bed"
         sim.walk_to(cx, foot - 0.30, heading=np.pi / 2)
 
@@ -73,19 +77,24 @@ def run(opts: dict, summary: str | None) -> dict:
         sim.caption = "pull: walk backwards holding the sheet"
         # No lift first: lifting the pinched end up and back tipped the G1 forward onto the bed (measured); walking
         # back with the hands where they pinched drags the sheet off at about 0.17 m/s, pillow and all.
-        sim.walk_to(cx, foot - 2.3, tol=0.12, timeout=40, backwards=True, vmax=0.3)
+        sim.walk_to(cx, max(foot - 2.3, sim.layout.bed_wall_y + 0.45), tol=0.12, timeout=40, backwards=True, vmax=0.3)
         result["sheet_on_bed_after_pull"] = sim.cloth_on_bed()
 
         sim.caption = "stand still"
         # the robot leans back against the sheet while it pulls; lifting the gathered sheet then pulled 20 N on each
         # pinch, both slipped and the G1 fell over backwards (measured). It carries it as it holds it instead.
         sim.hold(1.0)
-        sim.caption = "carry to the laundry basket"
+        sim.caption = "side-step to the laundry basket"
+        # Turning with the sheet in hand wraps it round the legs: the G1 tripped (measured). The basket is beside
+        # the end of the pull, so the robot side-steps to it without turning and drops the sheet at its side.
         bx, by = sim.layout.basket
-        sim.walk_to(bx - 0.55, by, heading=0.0, tol=0.1)
-        sim.caption = "over the basket, let go"
-        over = {"left": np.array([bx - 0.05, by + 0.08, 0.75]), "right": np.array([bx - 0.05, by - 0.08, 0.75])}
-        sim.reach(over, 1.5)
+        here = sim.r.base_pos(sim.d)
+        sim.step_to(bx - 0.3, here[1], tol=0.06, timeout=12)
+        sim.caption = "beside the basket, let go"
+        held = [s for s in ("left", "right") if sim.pinch.held[s]]
+        side = {"left": np.array([bx - 0.12, by + 0.05, 0.55]), "right": np.array([bx + 0.02, by - 0.02, 0.5])}
+        if held:
+            sim.reach({s: side[s] for s in held}, 2.0)
         for s in ("left", "right"):
             sim.release(s)
         sim.hold(1.5)

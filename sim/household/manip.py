@@ -219,6 +219,9 @@ def grip_tool(m: mujoco.MjModel, d: mujoco.MjData, tool: str, side: str, prefix:
     t = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, tool)
     Rw = d.xmat[w].reshape(3, 3)
     kind, point = TOOL_HOLD.get(tool, ("weld", None))
+    hold = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, f"{tool}_hold")
+    if hold >= 0:      # the model marks where the tool is held (apartment.py: sponge_hold, on top of the sponge)
+        point = m.site_pos[hold].copy()
     if kind == "ball":
         # connect: anchor in the hand's frame (data 0:3) = the hold point where it is now; the same point in the
         # tool's frame (data 3:6)

@@ -13,7 +13,12 @@ import json
 import mujoco
 import numpy as np
 
+import apartment as A
 from sim import Fell, Sim, cli
+
+
+def hold_z(sim: Sim) -> float:
+    return float(sim.site_pos("sponge_hold")[2])
 
 
 def crumbs(sim: Sim) -> dict:
@@ -44,16 +49,17 @@ class Coverage:
         self.y0, self.y1 = ky - lay.counter_size[1] / 2, ky + lay.counter_size[1] / 2
         self.grid = np.zeros((int(round((self.x1 - self.x0) / self.CELL)), int(round((self.y1 - self.y0) / self.CELL))),
                              bool)
-        self.geom = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_GEOM, "sponge")
         self.counter = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_GEOM, "counter_l")
         self.body = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "sponge")
+        self.geoms = set(np.nonzero(sim.m.geom_bodyid == self.body)[0].tolist())
 
     def __call__(self, sim: Sim):
         d = sim.d
-        touching = any({d.contact[i].geom1, d.contact[i].geom2} == {self.geom, self.counter} for i in range(d.ncon))
+        touching = any((d.contact[i].geom1 == self.counter and d.contact[i].geom2 in self.geoms) or
+                       (d.contact[i].geom2 == self.counter and d.contact[i].geom1 in self.geoms) for i in range(d.ncon))
         if not touching:
             return
-        p = d.xpos[self.body]
+        p = sim.site_pos("sponge_hold")
         R = d.xmat[self.body].reshape(3, 3)
         for u in np.linspace(-0.06, 0.06, 7):          # the sponge's 12 x 8 cm face
             for v in np.linspace(-0.04, 0.04, 5):
@@ -67,7 +73,7 @@ class Coverage:
 
 
 def run(opts: dict, summary: str | None) -> dict:
-    sim = Sim(**opts, start=(2.7, 0.55, 0.0), cloths=())
+    sim = Sim(**opts, start=opts.get("layout", A.L).start, cloths=())
     lay = sim.layout
     kx, ky = lay.counter
     front = ky - lay.counter_size[1] / 2
@@ -77,22 +83,23 @@ def run(opts: dict, summary: str | None) -> dict:
         sim.hold(0.6)
         result["crumbs_start"] = crumbs(sim)
         sim.caption = "walk through the door to the kitchen"
-        sim.walk_to(3.6, 1.3, tol=0.15)
-        sim.walk_to(4.6, 1.3, tol=0.15)
+        for wx, wy in lay.route_kitchen:
+            sim.walk_to(wx, wy, tol=0.15)
         stand_y = front - 0.2
         right_stand = kx - 0.65                 # the sponge and the sink edge are within reach from here
         sim.walk_to(right_stand, stand_y, heading=np.pi / 2)
 
         sim.caption = "pick up the sponge"
+        rest_h = hold_z(sim) - top              # the sponge's held point above the worktop when it lies there
         edge = top + 0.03                       # elbow and forearm stay over the counter's edge
-        sp = sim.body_pos("sponge")
-        sim.reach_over({"right": sp + [0, 0, 0.045]}, 2.5, keep_above=edge)
+        sp = sim.site_pos("sponge_hold")
+        sim.reach_over({"right": sp + [0, 0, 0.025]}, 2.5, keep_above=edge)
         sim.grip("sponge", "right")
         cover = Coverage(sim)
         sim.on_tick.append(cover)
         # held at its top by a ball joint: the counter lays it flat when the hand presses down
-        above = sim.grasp_point("right")[2] - (sim.body_pos("sponge")[2] + 0.02)
-        z_wipe = top + 0.04 + above - 0.02      # pressed 2 cm: the arm pushes the sponge onto the counter
+        above = sim.grasp_point("right")[2] - hold_z(sim)
+        z_wipe = top + rest_h + above - 0.02    # pressed 2 cm: the arm pushes the sponge onto the counter
         result["hand_above_sponge_m"] = round(float(above), 3)
         sim.reach({"right": sim.grasp_point("right") + [0, 0, 0.06]}, 0.6, keep_above=edge)
 
@@ -116,7 +123,7 @@ def run(opts: dict, summary: str | None) -> dict:
                 result["counter_wiped_share"] = cover.share()
 
         sim.caption = "put the sponge back"
-        back = np.array([kx - 0.42, front + 0.15, top + 0.04 + above])
+        back = np.array([kx - 0.42, front + 0.15, top + rest_h + above])
         sim.reach_over({"right": back}, 1.5, clear=0.03, keep_above=edge)
         sim.grip("sponge", "right", on=False)
         sim.hold(0.5)

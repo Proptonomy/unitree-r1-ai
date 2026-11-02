@@ -27,7 +27,7 @@ class Fell(RuntimeError):
 
 
 class Sim:
-    def __init__(self, layout: A.Layout = A.L, start=(1.0, 0.8, np.pi / 2), video: str | None = None,
+    def __init__(self, layout: A.Layout = A.L, start=None, video: str | None = None,
                  size=(960, 540), fps: int = 25, cloths=("sheet",), tools=("sponge",), live: bool = False,
                  speed: float = 1.0, realtime: bool = False, key_callback=None, robot: str = "g1",
                  emit=None, stream_fps: float = 25.0):
@@ -57,7 +57,7 @@ class Sim:
         self.d = mujoco.MjData(self.m)
         self.layout = layout
         self.r = Robot(self.m)
-        self.r.place(self.d, *start)
+        self.r.place(self.d, *(start or layout.start))
         mujoco.mj_forward(self.m, self.d)
         self.ik = ArmIK(self.m, self.r)
         self.emit = emit
@@ -330,6 +330,9 @@ class Sim:
         if not on:
             self.hand(side, 0.0)
         self.event("grip" if on else "let go", tool=tool, side=side)
+
+    def site_pos(self, name: str) -> np.ndarray:
+        return self.d.site_xpos[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_SITE, name)].copy()
 
     def body_pos(self, name: str) -> np.ndarray:
         return self.d.xpos[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, name)].copy()

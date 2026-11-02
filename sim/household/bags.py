@@ -1,0 +1,100 @@
+"""Cloth bags for the household simulation: pillowcases and duvet covers as MuJoCo cloth, open at one end.
+
+A bag is two cloth layers (top and bottom grids) that share their vertices along three edges (both long sides and the
+closed end), so they form a sleeve with an opening at the fourth edge. Built as a flexcomp of type "direct" (explicit
+points and triangles). Shared edge vertices sit at mid-height, the inner vertices `gap` above and below, so a pillow
+or a duvet of that thickness fits inside.
+
+    bag_xml("case1", center=(x, y, z), size=(0.52, 0.78), gap=0.07, count=(7, 9), mass=0.12)
+
+The opening is at the -y end of the bag's own frame; `yaw` turns it (yaw -90 deg puts the opening at -x).
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+
+def bag_points(size, count, gap):
+    """Points (N, 3) in the bag frame and triangles (M, 3); also the vertex index grids of the two layers."""
+    (sx, sy), (nx, ny) = size, count
+    xs = np.linspace(-sx / 2, sx / 2, nx)
+    ys = np.linspace(-sy / 2, sy / 2, ny)
+    pts, top, bot = [], np.zeros((nx, ny), int), np.zeros((nx, ny), int)
+    for i in range(nx):
+        for j in range(ny):
+            seam = i == 0 or i == nx - 1 or j == ny - 1
+            top[i, j] = len(pts)
+            pts.append((xs[i], ys[j], 0.0 if seam else gap))
+            if seam:
+                bot[i, j] = top[i, j]
+            else:
+                bot[i, j] = len(pts)
+                pts.append((xs[i], ys[j], -gap))
+    tris = []
+    for grid, flip in ((top, False), (bot, True)):
+        for i in range(nx - 1):
+            for j in range(ny - 1):
+                a, b, c, d = grid[i, j], grid[i + 1, j], grid[i + 1, j + 1], grid[i, j + 1]
+                t1, t2 = (a, b, c), (a, c, d)
+                if flip:
+                    t1, t2 = (a, c, b), (a, d, c)
+                tris += [t1, t2]
+    return np.array(pts), np.array(tris), top, bot
+
+
+def bag_xml(name, center, size, count, gap, mass, yaw=0.0, rgba=(0.9, 0.92, 1.0, 1.0), radius=0.006,
+            friction=0.8) -> str:
+    P, T, _, _ = bag_points(size, count, gap)
+    c, s = np.cos(yaw), np.sin(yaw)
+    R = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+    W = P @ R.T + np.asarray(center)
+    pts = " ".join(f"{v:.4f}" for v in W.ravel())
+    els = " ".join(str(int(v)) for v in T.ravel())
+    return f"""<flexcomp name="{name}" type="direct" dim="2" point="{pts}" element="{els}" radius="{radius}"
+  mass="{mass}" rgba="{' '.join(str(v) for v in rgba)}">
+ <contact condim="3" solref="0.01 1" selfcollide="none" friction="{friction} 0.01 0.001" contype="2" conaffinity="3"/>
+ <edge equality="true" damping="0.02"/>
+</flexcomp>"""
+
+
+def opening(count) -> list[int]:
+    """Vertex indices along the open edge (top layer then bottom layer), corner seams included once."""
+    _, _, top, bot = bag_points((1.0, 1.0), count, 0.01)
+    nx = count[0]
+    return [int(top[i, 0]) for i in range(nx)] + [int(bot[i, 0]) for i in range(1, nx - 1)]
+
+
+def closed_end(count) -> list[int]:
+    """Vertex indices along the closed end (the seam opposite the opening)."""
+    _, _, top, _ = bag_points((1.0, 1.0), count, 0.01)
+    return [int(top[i, -1]) for i in range(count[0])]
+
+
+def covered(P: np.ndarray, count, center, yaw: float, half_len: float) -> float:
+    """Share of the inner object's length that is inside the bag: the overlap of the bag's span (opening to closed
+    end, along the bag's own y) with the object's span. P: all of the bag's vertices."""
+    def along(ks):
+        d = P[ks, :2] - np.asarray(center)[:2]
+        return float(np.median(-np.sin(yaw) * d[:, 0] + np.cos(yaw) * d[:, 1]))
+    lo, hi = along(opening(count)), along(closed_end(count))
+    return float(np.clip((min(hi, half_len) - max(lo, -half_len)) / (2 * half_len), 0.0, 1.0))
+
+
+def covered_axis(P: np.ndarray, count, center, axis, half_len: float) -> float:
+    """covered() for an object in any orientation: positions measured along the object's own length axis (3D unit
+    vector from its opening end toward its closed end)."""
+    a = np.asarray(axis) / np.linalg.norm(axis)
+    def along(ks):
+        return float(np.median((P[ks] - np.asarray(center)) @ a))
+    lo, hi = along(opening(count)), along(closed_end(count))
+    return float(np.clip((min(hi, half_len) - max(lo, -half_len)) / (2 * half_len), 0.0, 1.0))
+
+
+def inside_share(P: np.ndarray, center, size_xy, yaw: float, half_len: float) -> float:
+    """Share of an inner object's length covered by the bag: how far the bag's open edge has come along the object.
+    P: the bag's vertices on its open edge; the object is centred at `center`, `half_len` long along the bag's y."""
+    d = P[:, :2] - np.asarray(center)[:2]
+    y = -np.sin(yaw) * d[:, 0] + np.cos(yaw) * d[:, 1]   # along the bag's own +y (opening -> closed end)
+    edge = float(np.median(y))                       # the opening's position along the object (object frame)
+    return float(np.clip((half_len - edge) / (2 * half_len), 0.0, 1.0))

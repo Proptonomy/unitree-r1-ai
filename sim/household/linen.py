@@ -1,0 +1,280 @@
+"""Bed linen for the household simulation: a duvet, its cover, pillows and pillowcases, and their start states.
+
+Cloth (MuJoCo flex): the duvet (a cloth grid, 1.6 kg), the duvet cover and the pillowcases (bags: two cloth layers
+joined on three sides, bags.py). Pillows are rigid boxes (0.7 x 0.44 x 0.12 m, 0.6 kg).
+
+Start states. A cover or a case "started": its closed end pulled over the far end of the duvet or pillow, the rest
+bunched up there, the opening part-way along (about 40 % in). That state is made by running it backwards in a small
+side simulation (cloth and the surface it lies on, no robot): put the cover fully on, hold the duvet still, drag the
+opening toward the closed end. The result (cloth vertex positions, pillow poses) is cached by a hash of every
+parameter, and loaded into the full scene (`apply`). Getting the closed end over the far end in the first place
+(people reach inside the cover to its far corners) is not simulated: see docs/household-sim.md.
+
+The measured method that puts them on (bags.py, docs/household-sim.md): grip a hand's width of the opening on both
+layers at once and pull 0.3 m along the duvet/pillow, alternating the sides of the bed for the duvet.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+import bags
+
+CACHE = Path(os.environ.get("R1AI_HOUSEHOLD_CACHE", Path.home() / ".cache/r1ai/household")) / "linen"
+VERSION = 12          # bump when prepare() changes how a start state is made (it is part of the cache key)
+
+
+@dataclass(frozen=True)
+class Spec:
+    duvet_size: tuple = (1.55, 1.85)
+    duvet_count: tuple = (8, 10)
+    duvet_mass: float = 1.6
+    cover_size: tuple = (1.74, 2.04)
+    cover_count: tuple = (9, 11)
+    cover_gap: float = 0.035
+    cover_mass: float = 0.5
+    pillow_half: tuple = (0.22, 0.35, 0.06)       # x, y (length), z
+    pillow_mass: float = 0.6
+    case_size: tuple = (0.54, 0.80)
+    case_count: tuple = (6, 8)
+    case_gap: float = 0.075
+    case_mass: float = 0.12
+    started: float = 0.42                         # how far the cover is on at the start (share of its length)
+    case_started: float = 0.5                     # the cases: half on (their openings 0.35 m from the bare end)
+
+
+S = Spec()
+# Contact groups: the sheet (contype 4) touches the mattress, the robot and rigid things but not the duvet, the cover
+# or the cases (contype 2, conaffinity 3), which touch each other, the mattress and the robot. With sheet-on-duvet
+# cloth contact the stack curled up and crept off the bed by itself (measured); the sheet is thin, so the duvet
+# resting on the mattress through it changes little.
+SHEET_T = 0.0
+CLOTHS = {"cover": ("duvet", "cover"), "case": ("case1", "case2")}   # the cloths each kind of start state adds
+
+
+def duvet_xml(spec: Spec, center) -> str:
+    (sx, sy), (nx, ny) = spec.duvet_size, spec.duvet_count
+    return f"""<flexcomp name="duvet" type="grid" dim="2" count="{nx} {ny} 1" spacing="{sx / (nx - 1):.4f} {sy / (ny - 1):.4f} 0.05"
+  pos="{center[0]} {center[1]} {center[2]}" radius="0.02" mass="{spec.duvet_mass}" rgba="0.98 0.97 0.92 1">
+ <contact condim="3" solref="0.01 1" selfcollide="none" friction="0.8 0.01 0.001" contype="2" conaffinity="3"/>
+ <edge equality="true" damping="0.05"/>
+</flexcomp>"""
+
+
+def cover_xml(spec: Spec, center, yaw=0.0) -> str:
+    return bags.bag_xml("cover", center=center, size=spec.cover_size, count=spec.cover_count, gap=spec.cover_gap,
+                        mass=spec.cover_mass, yaw=yaw, rgba=(0.45, 0.62, 0.86, 1.0), radius=0.008)
+
+
+def case_xml(spec: Spec, name, center, yaw=0.0) -> str:
+    return bags.bag_xml(name, center=center, size=spec.case_size, count=spec.case_count, gap=spec.case_gap,
+                        mass=spec.case_mass, yaw=yaw, rgba=(0.45, 0.62, 0.86, 1.0), radius=0.006)
+
+
+def add_pillow(s: mujoco.MjSpec, spec: Spec, name, pos, yaw=0.0):
+    b = s.worldbody.add_body(name=name, pos=list(pos), quat=[np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)])
+    b.add_freejoint()
+    b.add_geom(name=name, type=mujoco.mjtGeom.mjGEOM_BOX, size=list(spec.pillow_half), mass=spec.pillow_mass,
+               rgba=[0.97, 0.97, 0.99, 1], friction=[0.8, 0.01, 0.001])
+    return b
+
+
+# ---- where things are in the apartment ------------------------------------------------------------------------------
+def cover_place(layout) -> tuple:
+    """The duvet and its cover lie on the bed, the cover's opening toward the foot."""
+    cx, cy = layout.bed_center
+    return (cx, cy - 0.03, layout.mattress_top + SHEET_T + 0.06)
+
+
+def case_places(layout) -> list[tuple]:
+    """Two pillows side by side at the foot of the bed, length along the bed, their bare ends at the foot edge (a robot
+    at the foot holds that end with one hand and pulls the case with the other), case openings toward the foot."""
+    cx, cy = layout.bed_center
+    foot = cy - layout.bed_size[1] / 2
+    y = foot + 0.37
+    z = layout.mattress_top + SHEET_T + 0.075
+    return [(cx - 0.36, y, z), (cx + 0.36, y, z)]
+
+
+# ---- start states by running backwards, cached ------------------------------------------------------------------
+def _key(kind: str, spec: Spec, support: dict) -> str:
+    h = hashlib.sha1(json.dumps([VERSION, kind, spec.__dict__, support], sort_keys=True, default=list).encode()).hexdigest()
+    return h[:16]
+
+
+def _side_model(kind: str, spec: Spec, support: dict):
+    """A small model: the support box (mattress), the linen, and two mocap helpers with connect constraints."""
+    sx, sy, sz = support["half"]
+    cxy = support["center"]
+    xml = [f"""<mujoco><option timestep="0.004" integrator="implicitfast" solver="CG" jacobian="sparse" iterations="30"
+ cone="elliptic"/><worldbody><geom type="plane" size="6 6 .1"/>
+<geom name="support" type="box" size="{sx} {sy} {sz}" pos="{cxy[0]} {cxy[1]} {sz}" friction="0.9 0.01 0.001"/>
+<body name="pin" mocap="true" pos="0 0 2"/><body name="pull" mocap="true" pos="0 0 2"/>"""]
+    if kind == "cover":
+        c = support["place"]
+        xml += [duvet_xml(spec, c), cover_xml(spec, c)]
+    xml.append("</worldbody></mujoco>")
+    s = mujoco.MjSpec.from_string("\n".join(xml))
+    if kind == "case":
+        built = support["places"]
+        for k, c in enumerate(built):
+            add_pillow(s, spec, f"pillow{k + 1}", c)
+        s = _with_flex(s, [case_xml(spec, f"case{k + 1}", c) for k, c in enumerate(built)])
+    return s
+
+
+def _with_flex(s, flexcomps):
+    xml = s.to_xml()
+    i = xml.rindex("</worldbody>")
+    return mujoco.MjSpec.from_string(xml[:i] + "\n".join(flexcomps) + xml[i:])
+
+
+def _verts(m, d, name):
+    f = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_FLEX, name)
+    a, n = m.flex_vertadr[f], m.flex_vertnum[f]
+    return d.flexvert_xpos[a:a + n].copy(), m.flex_vertbodyid[a:a + n]
+
+
+def prepare(kind: str, layout, spec: Spec = S) -> dict:
+    """Run the start state backwards (cached). kind 'cover': the duvet on the bed with its cover started;
+    kind 'case': both pillows at the foot of the bed with their cases started. Returns {cloth: vertex positions,
+    pillow: (pos, quat)}."""
+    cx, cy = layout.bed_center
+    bw, bl = layout.bed_size
+    top = layout.mattress_top
+    # the support is the mattress plus the sheet lying on it (the cloth's thickness): without it the bags' bottom
+    # layers start inside the sheet in the full scene and get pushed out (measured)
+    support = {"half": [bw / 2, bl / 2, (top + SHEET_T) / 2], "center": [cx, cy]}
+    if kind == "cover":
+        support["place"] = list(cover_place(layout))
+    else:
+        support["places"] = [list(p) for p in case_places(layout)]
+    path = CACHE / f"{kind}-{_key(kind, spec, support)}.json"
+    if path.exists():
+        return json.loads(path.read_text())
+    s = _side_model(kind, spec, support)
+    # connect constraints from the two helpers to every cloth vertex body (and the pillows), inactive
+    names = ["duvet", "cover"] if kind == "cover" else ["case1", "case2"]
+    m0 = s.compile()
+    for nm in names:
+        f = mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_FLEX, nm)
+        for k in range(m0.flex_vertnum[f]):
+            for h in ("pin", "pull"):
+                s.add_equality(name=f"{h}_{nm}_{k}", type=mujoco.mjtEq.mjEQ_CONNECT, name1=h, name2=f"{nm}_{k}",
+                               objtype=mujoco.mjtObj.mjOBJ_BODY, active=False, solref=[0.02, 1], data=np.zeros(12))
+    if kind == "case":
+        for k in (1, 2):
+            s.add_equality(name=f"pin_pillow{k}", type=mujoco.mjtEq.mjEQ_WELD, name1="pin", name2=f"pillow{k}",
+                           objtype=mujoco.mjtObj.mjOBJ_BODY, active=False, data=np.zeros(11 + 1))
+    m = s.compile()
+    d = mujoco.MjData(m)
+
+    def steps(sec):
+        for _ in range(int(sec / m.opt.timestep)):
+            mujoco.mj_step(m, d)
+
+    def attach(helper, cloth, ks):
+        mp = d.mocap_pos[m.body(helper).mocapid[0]]
+        for k in ks:
+            e = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_EQUALITY, f"{helper}_{cloth}_{k}")
+            b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"{cloth}_{k}")
+            m.eq_data[e, 0:3] = d.xpos[b] - mp
+            m.eq_data[e, 3:6] = 0
+            d.eq_active[e] = 1
+
+    def drag(helper, delta, sec):
+        i = m.body(helper).mocapid[0]
+        p0 = d.mocap_pos[i].copy()
+        n = int(sec / m.opt.timestep)
+        for k in range(n):
+            u = (k + 1) / n
+            u = 10 * u ** 3 - 15 * u ** 4 + 6 * u ** 5
+            d.mocap_pos[i] = p0 + u * np.asarray(delta)
+            mujoco.mj_step(m, d)
+
+    steps(1.0)
+    if kind == "cover":
+        c = cover_place(layout)
+        P, _ = _verts(m, d, "duvet")
+        d.mocap_pos[m.body("pin").mocapid[0]] = [c[0], c[1] - 0.9, c[2]]
+        d.mocap_pos[m.body("pull").mocapid[0]] = [c[0], c[1] - 1.0, c[2]]
+        mujoco.mj_forward(m, d)
+        attach("pin", "duvet", list(range(len(P))))      # the whole duvet held flat (holding only its foot part
+        # let the cover drag its head end into a 30 cm pile: measured)
+        attach("pull", "cover", bags.opening(spec.cover_count))
+        # drag the opening toward the head until about `started` of the duvet's length is still covered
+        drag("pull", [0, spec.cover_size[1] * (1 - spec.started) - 0.0, 0.05], 4.0)
+        # let the bunched cover settle with the duvet still held flat (released at once, the bunch sprang back and
+        # pushed the duvet into a 30 cm tent: measured)
+        for k in range(m.neq):
+            if (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_EQUALITY, k) or "").startswith("pull_"):
+                d.eq_active[k] = 0
+        steps(3.0)
+    else:
+        # the case fully on, the pillow held still: push the opening back toward the closed end along the bed (kept
+        # level: lifting it let the bottom layer ride up over the pillow), until `case_started` is still covered
+        for k, c in enumerate(case_places(layout)):
+            nm = f"case{k + 1}"
+            e = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_EQUALITY, f"pin_pillow{k + 1}")
+            d.mocap_pos[m.body("pin").mocapid[0]] = d.xpos[m.body(f"pillow{k + 1}").id]
+            m.eq_data[e, :] = 0
+            m.eq_data[e, 6] = 1.0
+            m.eq_data[e, 10] = 1.0
+            d.eq_active[e] = 1
+            P, _ = _verts(m, d, nm)
+            ops = bags.opening(spec.case_count)
+            d.mocap_pos[m.body("pull").mocapid[0]] = P[ops].mean(axis=0)
+            mujoco.mj_forward(m, d)
+            attach("pull", nm, ops)
+            drag("pull", [0, 2 * spec.pillow_half[1] * (1 - spec.case_started) + 0.05, 0.0], 2.0)
+            d.eq_active[:] = 0
+            steps(0.3)
+    d.eq_active[:] = 0
+    steps(1.0)
+    out = {}
+    for nm in names:
+        P, _ = _verts(m, d, nm)
+        out[nm] = P.round(5).tolist()
+    if kind == "case":
+        for k in (1, 2):
+            b = m.body(f"pillow{k}").id
+            out[f"pillow{k}"] = [d.xpos[b].round(5).tolist(), d.xquat[b].round(6).tolist()]
+    CACHE.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out))
+    return out
+
+
+def apply(m: mujoco.MjModel, d: mujoco.MjData, state: dict):
+    """Put a prepared start state into the full scene: cloth vertices (slide joints: displacement from the vertex
+    body's own position) and pillow poses."""
+    for name, val in state.items():
+        f = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_FLEX, name)
+        if f >= 0:
+            a, n = m.flex_vertadr[f], m.flex_vertnum[f]
+            bodies = m.flex_vertbodyid[a:a + n]
+            P = np.asarray(val)
+            for k, b in enumerate(bodies):
+                j = m.body_jntadr[b]
+                for ax in range(3):
+                    d.qpos[m.jnt_qposadr[j + ax]] = P[k, ax] - m.body_pos[b][ax]
+        else:
+            b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, name)
+            if b >= 0:
+                a = m.jnt_qposadr[m.body_jntadr[b]]
+                d.qpos[a:a + 3] = val[0]
+                d.qpos[a + 3:a + 7] = val[1]
+    mujoco.mj_forward(m, d)
+
+
+def inside(m: mujoco.MjModel, d: mujoco.MjData, bag: str, count, center, yaw, half_len) -> float:
+    f = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_FLEX, bag)
+    a = m.flex_vertadr[f]
+    P = d.flexvert_xpos[a:a + m.flex_vertnum[f]]
+    return round(bags.covered(P, count, center, yaw, half_len), 3)

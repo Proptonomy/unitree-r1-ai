@@ -42,13 +42,13 @@ reach, joint limits, torque) is physical.
 | Step | Done when | Status |
 |---|---|---|
 | 1. Resources | docs/humanoid-sim-resources.md | done 2026-11-02 |
-| 2. Apartment scene, rigid | bedroom + doorway + kitchen in MuJoCo; a robot stands in it | done (boxes); SimReady furniture and the full apartment (bedroom, bathroom, kitchen-dining, living room) in progress |
+| 2. Apartment scene | bedroom, bathroom, hall, kitchen-dining, living room in MuJoCo | done: 9.6 x 7 m apartment furnished with 40 NVIDIA SimReady models (sim/household/simready.py, all CC-BY-4.0); bed, dining table, textiles are boxes and cloth (none in SimReady) |
 | 3. G1 walks in it | Unitree's G1 policy walks to the bed in MuJoCo | done: 0.48 m/s at command 0.5, 0.92 at 1.0, sideways 0.32 at 0.3; turning needs the wider command (below) |
 | 4. Hands | G1 with hands; R1 with hands fitted | done: G1 (Menagerie, three-finger hands); R1 EDU with the G1's hands on Unitree's 816 arm-SDK net (section below) |
 | 5. Cloth | a sheet on the mattress; steps per second measured at several cloth sizes | done (table below): limp cloth, local Mac, no GPU needed |
-| 6. Strip the bed | the robot walks to the bed, grabs a sheet corner, pulls it off, drops it in the basket, without falling | in progress: walks there, pinches the sheet with both hands, lifts it; tips over while pulling it back (being fixed) |
+| 6. Strip the bed | the robot walks to the bed, grabs a sheet corner, pulls it off, drops it in the basket, without falling | done for both robots (2026-11-02): from the hall into the bedroom, pinch the sheet's foot end, walk back 2 m, the sheet comes fully off the mattress, side-step to the basket, let go. Only the held end lands in the basket (1-5 % of the sheet) |
 | 7. Make the bed | a new flat sheet spread with two hands | |
-| 8. Kitchen and floor | wipe a counter, clean floor dirt | in progress: walks through the door to the counter, picks up the sponge, wipes, puts it back without falling; the strokes move few crumbs yet (reach at counter height, below) |
+| 8. Kitchen and floor | wipe a counter, clean floor dirt | counter done, floor not yet: G1 wipes 53 % of the worktop and moves 5 of 12 crumbs off it (2 into the sink); R1 35 %, 2 crumbs; neither falls |
 | 9. Through the SDK | the same task driven over DDS with `unitree_sdk2py` | |
 | 10. Duvet cover, pillowcase | attempt; record what fails | |
 
@@ -65,6 +65,23 @@ backend (`server.py`) stores them and relays them to the browser, which draws th
 (three.js) live, and replays any earlier run at any speed. No video is recorded. Without video the simulation is
 much faster: the kitchen task ran 46.6 simulated seconds in 6.3 s (7.4x real time); the bed task with cloth runs at
 about 1-2x. A worker on another machine can post its lines to the same backend (`/api/runs/<id>/ingest`).
+
+## Results (2026-11-02, furnished apartment)
+
+| task | robot | outcome | simulated / wall time |
+|---|---|---|---|
+| strip the bed | G1 + hands (Unitree rl_lab velocity net) | sheet fully off the mattress (6 % left after the pull, 0 % at the end), carried to the basket, no fall | 47 s / about 50 s |
+| strip the bed | R1 EDU + hands (Unitree 816 arm-SDK net) | sheet fully off (12 % after the pull, 0 % at the end), 2-5 % in the basket, no fall | 57 s / 79 s |
+| wipe the counter | G1 | 53 % of the worktop wiped, crumbs 12 → 7 on it (2 in the sink), no fall | 152 s / 68 s |
+| wipe the counter | R1 | 35 % wiped, 2 crumbs moved, no fall | 153 s / 70 s |
+
+What it took (each a measured failure first, all in sim/household): pull without lifting (lifting the pinched end
+tipped the G1 onto the bed); straighten the waist before walking (a held bend pitched it over); a 20 N slip limit on
+the pinch, and standing still before letting go (a sudden slip while leaning back threw it over backwards); never
+turn with the sheet in hand (it wraps round the legs; the G1 tripped): side-step instead; keep the elbow over the
+counter edge (else it catches and the hand never arrives); hold the sponge by a ball joint, not rigidly; a 60 g
+sponge (SimReady's 20 g went numerically unstable on the hold); stop on any MuJoCo instability warning (MuJoCo resets
+the state silently, which once teleported the robot to the room's corner).
 
 ## What we measured (2026-11-02)
 

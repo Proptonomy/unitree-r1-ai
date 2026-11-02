@@ -123,8 +123,14 @@ never the problem and wrong camera poses bent every whole-video map:
   by gravity (rays 30° or more below the horizontal), not by "the bottom of the image". A crouch to 0.55 m with a 0.4 rad
   lean, placed as if upright, gets its floor scale 50 % wrong while the inlier check still reads 0.93
   (`tests/test_recon_live.py`). Frames without those fields are upright, as before; implausible values (tilt beyond
-  0.5 / 0.9 rad, height beyond -0.45 / +0.10 m) are ignored. Bending or leaning on the spot is now a new view
-  (`moved_enough`).
+  0.5 / 0.9 rad, height beyond -0.45 / +0.10 m) are ignored, and so are tilts under 0.05 rad and height changes under
+  3 cm: the gait bobs the body about 1° and over Wi-Fi the IMU reading can be a second old, so those are as likely noise
+  as truth (a crouch or a lean is well above them). Odometry's own IMU block (~17 Hz) is preferred to lowstate's
+  (~1 Hz) when it arrives. The upright reference is settled from a session's first 10 keyframes in the live layer and
+  from all of them for the frustums and the MapAnything alignment: **start a recording standing.** Bending or leaning
+  on the spot is now a new view (`moved_enough`). The floor region also changed for the obstacle path, which shares
+  `floor_scale`: upright, the 30° rule and the old lower-40 % rule agree on 92 % of pixels (they differ at the image
+  edges); the obstacle tests pass unchanged.
 - **The pose of the frame, not of the save.** Keyframes record `frame_age_s` (how long ago the video frame arrived)
   and the pose interpolated at that moment from the last 3 s of ticks; before, a frame 0.3 s old at 0.4 m/s was placed
   12 cm ahead of where it was seen. Network latency before the frame arrived is still not counted.
@@ -133,12 +139,20 @@ never the problem and wrong camera poses bent every whole-video map:
   (`jumps`) and the series, and `/map3d` shows it under the live controls with a sparkline. Gates from the Codex work:
   median under 3°, p90 under 6°. Small everywhere: poses and depth agree. Small in stretches with jumps between them:
   the map is bent there, however clean it looks.
+- **End to end in the simulator** (a spare sim bridge recording a short walk): keyframes carry roll and pitch (within
+  ±0.023 rad, so upright), the live layer reads its reference from them; the simulator's odometry has no body height
+  and its camera no frame age, so those two are only exercised by the tests until the robot.
 - **What it found at once:** on a 288-keyframe simulator walk (exact, upright poses) YOLO26n-depth's floors tilt 10.3°
   median / 19.3° p90 off gravity, and only 16 of 85 fused frames give a clean floor plane; MoGe-2 passes (2.7° / 5.9°,
   43 frames). YOLO's raw depth isn't proportional to depth there, so the live layer now fits it with a power law on
   the floor (`floor_scale(power=True)`, exponent kept in 0.7-1.4): 2.1° / 7.2° on the same walk (fitted exponent 0.72).
   On the real LiDAR frame the exponent comes out 1.05 and the obstacle error within 3 m goes 15.5 -> 14.7 cm, so it
   costs nothing where YOLO is straight. The obstacle path (`obstacle.py`) keeps its single scale.
+
+- **MapAnything runs on this Mac** (from the same work, not tried here yet): about 19 s for 23 views given poses on MPS,
+  93-99 s at 518 px after removing duplicate weight copies to fit memory. That could replace the pod for short sessions.
+  With our unscaled poses it needs `is_metric_scale=False`, and intrinsics given to it guide rather than bind (8-10 px
+  off at low resolution), so keep the depth-vs-camera check of `scripts/pod/mapanything_views.py`.
 
 Not taken from that work: SuperPoint/LightGlue/COLMAP over whole videos (offline, and it still failed there), photo
 and hand-marked landmark tricks (the robot has odometry), its hand-drawn floor plans.

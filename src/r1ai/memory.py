@@ -174,7 +174,7 @@ class Memory:
             odom = _fresh_odom(st)
         except Exception:
             pass
-        if odom is not None and tilt is None and _finite(odom.get("roll"), odom.get("pitch")):
+        if odom is not None and _finite(odom.get("roll"), odom.get("pitch")):  # odometry's IMU block is fresher (~17 Hz)
             tilt = (float(odom["roll"]), float(odom["pitch"]))
         z = float(odom["z"]) if odom is not None and _finite(odom.get("z")) else None
         with self._lock:

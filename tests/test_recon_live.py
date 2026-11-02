@@ -209,6 +209,7 @@ def test_a_crouched_leaning_keyframe_is_placed_with_its_own_tilt_and_height():
     assert np.allclose(keyframe_c2w(frames[0], ref), camera_to_map(1.0, 0.5, 0.3))  # upright: as before
     assert np.allclose(keyframe_c2w({"x": 1.0, "y": 0.5, "yaw": 0.3}, ref), camera_to_map(1.0, 0.5, 0.3))  # no tilt fields
     assert np.allclose(keyframe_c2w(dict(upright, pitch=2.0), ref), camera_to_map(1.0, 0.5, 0.3))  # a bad reading is ignored
+    assert np.allclose(keyframe_c2w(dict(upright, pitch=0.04, z=0.71), ref), camera_to_map(1.0, 0.5, 0.3))  # gait bob
     T = keyframe_c2w(frames[-1], ref)
     axis = T[:3, 2]
     assert np.degrees(np.arcsin(-axis[2])) == pytest.approx(20 + np.degrees(0.4), abs=1e-6)  # 20 deg mount + 0.4 rad lean
@@ -252,3 +253,20 @@ def test_a_power_law_floor_fit_straightens_a_bent_prediction():
     assert np.allclose(depth[wall], 5.0, rtol=1e-3)
     same, info = floor_scale(truth / 0.4, valid, pin, "yolo", power=True)  # straight: the same as one scale
     assert info["exp"] == pytest.approx(1.0, abs=1e-6) and np.allclose(same, truth, rtol=1e-6)
+
+
+def test_session_keyframes_keep_tilt_height_and_frame_age(tmp_path):
+    # the recorder writes them; the session reader must hand them on (keyframe_c2w), finite only
+    import json
+
+    s = make_session(tmp_path, n=2)
+    lines = (s.path / "poses.jsonl").read_text().splitlines()
+    k = json.loads(lines[0])
+    k.update(roll=0.01, pitch=0.4, z=0.55, frame_age_s=0.2)
+    lines[0] = json.dumps(k)
+    k2 = json.loads(lines[1])
+    lines[1] = json.dumps(dict(k2, pitch="NaN", z=None))
+    (s.path / "poses.jsonl").write_text("\n".join(lines) + "\n")
+    a, b = s.keyframes()
+    assert (a["roll"], a["pitch"], a["z"], a["frame_age_s"]) == (0.01, 0.4, 0.55, 0.2)
+    assert "pitch" not in b and "z" not in b

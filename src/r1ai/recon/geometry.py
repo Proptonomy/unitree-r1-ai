@@ -17,6 +17,12 @@ Depth networks and MapAnything expect pinhole images, so frames are first rectif
 The simulator renders a level pinhole (100 degrees) with the principal point shifted up by f * tan(20 deg) (its
 "shear" pitch), which is exactly a perspective camera; rectifying it into the same pitched virtual camera makes the
 two cases identical downstream.
+
+Body tilt and height: keyframes carry the IMU's roll and pitch and the odometry's body height when the robot reports
+them (memory.py). 1.05 m and 20 degrees are the camera while the robot stands upright; a keyframe's own pose tilts and
+lowers that by how far its roll, pitch and body height differ from the session's upright frames (keyframe_tilt), about
+the pelvis (the camera sits CAM_ABOVE_PELVIS_M above it, an estimate from the URDF). The AIR's head is part of the
+pelvis link, so the camera turns with the body. Without those fields every frame is upright, as before.
 """
 
 from __future__ import annotations
@@ -34,6 +40,10 @@ CAM_PITCH_DEG = 20.0
 FISHEYE_HFOV_DEG = 146.0
 SIM_HFOV_DEG = 100.0
 RECT_HFOV_DEG = 110.0
+CAM_ABOVE_PELVIS_M = 0.32  # head camera above the pelvis (IMU) origin: 1.05 m camera, about 0.73 m pelvis when standing
+# a keyframe's tilt and height change are trusted within these bounds (beyond them it is a bad reading, or a fall)
+MAX_TILT_RAD = (0.5, 0.9)  # roll, pitch
+MAX_DZ_M = (-0.45, 0.10)
 
 
 _CACHE: dict = {}  # per-camera arrays (rays, floor depth) that every frame needs
@@ -151,12 +161,69 @@ def rot_z(a: float) -> np.ndarray:
     return np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]], dtype=np.float64)
 
 
-def camera_to_map(x: float, y: float, yaw: float, pitch_deg: float = CAM_PITCH_DEG, height_m: float = CAM_HEIGHT_M) -> np.ndarray:
-    """4x4 cam-to-map pose of the head camera when the robot stands at (x, y) with heading yaw (rad, left positive)."""
+def rot_y(a: float) -> np.ndarray:
+    """About the body's y (left) axis: positive tips the nose down (the IMU's pitch convention)."""
+    c, s = math.cos(a), math.sin(a)
+    return np.array([[c, 0, s], [0, 1, 0], [-s, 0, c]], dtype=np.float64)
+
+
+def rot_x(a: float) -> np.ndarray:
+    """About the body's x (forward) axis: positive lifts the left side (the IMU's roll convention)."""
+    c, s = math.cos(a), math.sin(a)
+    return np.array([[1, 0, 0], [0, c, -s], [0, s, c]], dtype=np.float64)
+
+
+def camera_to_map(x: float, y: float, yaw: float, pitch_deg: float = CAM_PITCH_DEG, height_m: float = CAM_HEIGHT_M,
+                  roll: float = 0.0, pitch: float = 0.0, dz: float = 0.0) -> np.ndarray:
+    """4x4 cam-to-map pose of the head camera when the robot stands at (x, y) with heading yaw (rad, left positive).
+
+    roll, pitch (rad) and dz (m): how far the body is tilted and lowered from standing upright (keyframe_tilt). The body
+    turns about the pelvis, CAM_ABOVE_PELVIS_M below the camera, so leaning forward also moves the camera forward and
+    down."""
+    R_body = rot_z(yaw) @ rot_y(pitch) @ rot_x(roll)
+    lever = np.array([0.0, 0.0, CAM_ABOVE_PELVIS_M])
     T = np.eye(4)
-    T[:3, :3] = rot_z(yaw) @ body_from_camera(pitch_deg)
-    T[:3, 3] = [x, y, height_m]
+    T[:3, :3] = R_body @ body_from_camera(pitch_deg)
+    T[:3, 3] = np.array([x, y, height_m - CAM_ABOVE_PELVIS_M + dz]) + R_body @ lever
     return T
+
+
+def _num(v) -> Optional[float]:
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if math.isfinite(f) else None
+
+
+def keyframe_tilt(frames: list) -> dict:
+    """The upright reference of a session: median roll, pitch and body height of its highest frames (body height
+    within 3 cm of the 90th percentile; all frames when there is no height). Keys missing when no frame has them."""
+    z = np.array([v for v in (_num(k.get("z")) for k in frames) if v is not None])
+    top = float(np.percentile(z, 90)) if len(z) else None
+    up = [k for k in frames if top is None or ((_num(k.get("z")) or -1e9) >= top - 0.03)]
+    ref = {}
+    for key in ("roll", "pitch", "z"):
+        vals = [v for v in (_num(k.get(key)) for k in up) if v is not None]
+        if vals:
+            ref[key] = float(np.median(vals))
+    return ref
+
+
+def keyframe_c2w(k: dict, ref: Optional[dict] = None, pitch_deg: float = CAM_PITCH_DEG, height_m: float = CAM_HEIGHT_M) -> np.ndarray:
+    """camera_to_map for one keyframe (poses.jsonl line) with its own tilt and height relative to `ref`
+    (keyframe_tilt of its session). Out-of-range or missing values count as upright."""
+    ref = ref or {}
+
+    def rel(key: str, lo: float, hi: float) -> float:
+        v, r = _num(k.get(key)), _num(ref.get(key))
+        if v is None or r is None or not lo <= v - r <= hi:
+            return 0.0
+        return v - r
+
+    return camera_to_map(k["x"], k["y"], k["yaw"], pitch_deg, height_m,
+                         roll=rel("roll", -MAX_TILT_RAD[0], MAX_TILT_RAD[0]),
+                         pitch=rel("pitch", -MAX_TILT_RAD[1], MAX_TILT_RAD[1]), dz=rel("z", *MAX_DZ_M))
 
 
 def floor_ring(model: CameraModel, radius_m: float, n: int = 361) -> list:
@@ -254,9 +321,14 @@ class Rectifier:
 
 
 # -- points ---------------------------------------------------------------------------------------------------------
-def floor_depth(pin: Pinhole) -> np.ndarray:
-    """Depth (along the optical axis) at which each pixel's ray meets a flat floor; inf above the horizon. Cached per
-    camera: treat it as read-only."""
+def floor_depth(pin: Pinhole, c2w: Optional[np.ndarray] = None) -> np.ndarray:
+    """Depth (along the optical axis) at which each pixel's ray meets a flat floor; inf above the horizon. Without
+    c2w the camera stands upright (pin.pitch_deg, pin.height_m; cached per camera: treat it as read-only); with c2w
+    (keyframe_c2w) the floor is z = 0 of that pose's map frame, so a tilted or lowered body is taken into account."""
+    if c2w is not None:
+        dz = pin.rays() @ c2w[2, :3]
+        with np.errstate(divide="ignore"):
+            return np.where(dz < -1e-6, c2w[2, 3] / -dz, np.inf)
     key = ("floor", pin.width, pin.height, pin.f, pin.pitch_deg, pin.height_m)
     if key not in _CACHE:
         d = pin.rays() @ body_from_camera(pin.pitch_deg).T  # body-frame directions (z component < 0 looks down)
@@ -266,6 +338,16 @@ def floor_depth(pin: Pinhole) -> np.ndarray:
         out.flags.writeable = False
         _CACHE[key] = out
     return _CACHE[key]
+
+
+def below_horizon(pin: Pinhole, c2w: Optional[np.ndarray] = None, min_deg: float = 30.0) -> np.ndarray:
+    """Pixels whose ray points at least min_deg below the horizontal (gravity, not image rows): where to look for the
+    floor. Upright, 30 degrees is the lower 40 % of the 110-degree view, the old row rule; leaning or crouched it
+    follows the body (cf. the Codex walkthrough work: a fixed "bottom of the image is floor" rule broke on crouched
+    views)."""
+    c2w = camera_to_map(0.0, 0.0, 0.0, pin.pitch_deg, pin.height_m) if c2w is None else c2w
+    r = pin.rays()
+    return (r @ c2w[2, :3]) / np.linalg.norm(r, axis=-1) <= -math.sin(math.radians(min_deg))
 
 
 def backproject(depth: np.ndarray, pin: Pinhole) -> np.ndarray:

@@ -196,3 +196,59 @@ def test_run_fuses_every_keyframe_with_and_without_overlap(tmp_path, monkeypatch
     assert out["frames_done"] == 6
     status = json.loads((s.path / "live" / "status.json").read_text())
     assert status["fused_frames"] == 6 and out["points"] > 0
+
+
+def test_a_crouched_leaning_keyframe_is_placed_with_its_own_tilt_and_height():
+    from r1ai.recon.geometry import below_horizon, camera_to_map, keyframe_c2w, keyframe_tilt
+
+    pin = make_pinhole(259, 168, 110)
+    upright = {"x": 1.0, "y": 0.5, "yaw": 0.3, "roll": 0.01, "pitch": 0.02, "z": 0.73}
+    frames = [dict(upright, i=i) for i in range(10)] + [dict(upright, i=10, pitch=0.42, z=0.55)]
+    ref = keyframe_tilt(frames)
+    assert ref == pytest.approx({"roll": 0.01, "pitch": 0.02, "z": 0.73})
+    assert np.allclose(keyframe_c2w(frames[0], ref), camera_to_map(1.0, 0.5, 0.3))  # upright: as before
+    assert np.allclose(keyframe_c2w({"x": 1.0, "y": 0.5, "yaw": 0.3}, ref), camera_to_map(1.0, 0.5, 0.3))  # no tilt fields
+    assert np.allclose(keyframe_c2w(dict(upright, pitch=2.0), ref), camera_to_map(1.0, 0.5, 0.3))  # a bad reading is ignored
+    T = keyframe_c2w(frames[-1], ref)
+    axis = T[:3, 2]
+    assert np.degrees(np.arcsin(-axis[2])) == pytest.approx(20 + np.degrees(0.4), abs=1e-6)  # 20 deg mount + 0.4 rad lean
+    assert T[2, 3] == pytest.approx(1.05 - 0.18 - 0.32 * (1 - np.cos(0.4)), abs=1e-6)  # lowered, and the lean swings it down
+    # the floor of that view, as the depth network would see it: scaled right only with the keyframe's own pose
+    fd = floor_depth(pin, T)
+    truth = np.where(np.isfinite(fd), fd, 5.0)
+    valid = np.ones_like(truth, bool)
+    depth, info = floor_scale(truth / 0.4, valid, pin, "metric", T)
+    assert info["scale"] == pytest.approx(0.4, rel=1e-6) and info["floor_inliers"] == 1.0
+    # assumed upright, the scale is half again too large, and the inlier check doesn't notice (the error looks like scale)
+    _, wrong = floor_scale(truth / 0.4, valid, pin, "metric")
+    assert abs(wrong["scale"] / 0.4 - 1) > 0.4 and wrong["floor_inliers"] > 0.9
+    # leaning, much more of the image counts as floor than in the upright lower 40 %
+    assert below_horizon(pin, T).mean() > below_horizon(pin).mean() + 0.15
+
+
+def test_bending_down_on_the_spot_is_a_new_view():
+    from r1ai.recon.live import moved_enough
+
+    a = {"x": 0.0, "y": 0.0, "yaw": 0.0, "z": 0.73, "pitch": 0.02}
+    assert not moved_enough(a, dict(a, z=0.72))
+    assert moved_enough(a, dict(a, z=0.6))  # crouched
+    assert moved_enough(a, dict(a, pitch=0.2))  # leaned forward
+    assert not moved_enough({"x": 0.0, "y": 0.0, "yaw": 0.0}, a)  # older keyframes without the fields: as before
+
+
+def test_a_power_law_floor_fit_straightens_a_bent_prediction():
+    pin = make_pinhole(259, 168, 110)
+    fd = floor_depth(pin)
+    truth = np.where(np.isfinite(fd), fd, 5.0)
+    valid = np.ones_like(truth, bool)
+    bent = 2.0 * truth ** (1 / 0.8)  # a network whose depth grows faster than the truth
+    depth, info = floor_scale(bent, valid, pin, "yolo", power=True)
+    assert info["exp"] == pytest.approx(0.8, abs=1e-3) and np.allclose(depth, truth, rtol=1e-3)
+    # one scale fits the floor it sees (0.9-2 m) well enough to pass the inlier share, and then puts the walls 5 m away
+    # 45 % too far
+    flat, single = floor_scale(bent, valid, pin, "yolo")
+    wall = ~np.isfinite(fd)  # above the horizon: 5 m in this scene
+    assert single["floor_inliers"] > 0.9 and np.median(flat[wall] / truth[wall]) > 1.3
+    assert np.allclose(depth[wall], 5.0, rtol=1e-3)
+    same, info = floor_scale(truth / 0.4, valid, pin, "yolo", power=True)  # straight: the same as one scale
+    assert info["exp"] == pytest.approx(1.0, abs=1e-6) and np.allclose(same, truth, rtol=1e-6)

@@ -9,15 +9,18 @@ For every keyframe in poses.jsonl (and, with --follow, every new one as it is wr
    the upstream checkpoint Depth-Anything-V2-Metric-Hypersim-Small is Apache-2.0 like every V2 *Small*; the Base and
    Large weights are CC-BY-NC and are not used). --model relative uses depth-anything/Depth-Anything-V2-Small-hf
    (Apache-2.0, affine-invariant disparity) instead;
-3. floor-anchored scale: the camera is 1.05 m above a flat floor and pitched 20 degrees down, so every floor pixel's
-   true depth is known; the median ratio over the lower image (rays that meet the floor within 4 m) rescales the
-   prediction (metric model) or fits disparity = a / depth + b (relative model);
+3. floor-anchored scale: upright, the camera is 1.05 m above a flat floor and pitched 20 degrees down; a keyframe that
+   carries the robot's roll, pitch and body height is tilted and lowered by how far they differ from the session's
+   upright frames (geometry.keyframe_c2w), so a crouch or a lean is placed as one. Then every floor pixel's true
+   depth is known; the median ratio over rays at least 30 degrees below the horizontal that meet the floor within 4 m
+   rescales the prediction (metric model) or fits disparity = a / depth + b (relative model);
 4. drop flying pixels at depth edges and anything beyond --max-range, back-project, move into the map frame with the
    keyframe pose, and keep only points that land in a voxel nobody has filled yet (global voxel downsampling);
 5. append those points as live/chunks/<i>.bin (geometry.pack_points), save the scaled depth map as live/depth/<i>.png
    (Turbo on log depth, 0.4-8 m; /map3d shows it under the keyframe photo) and update live/status.json;
 6. also fuse the depth into log-odds voxels with free-space carving (FusedMap) and rewrite live/fused.bin: the clean,
-   bounded map the viewer's 3rd-person view shows. Keyframes from (almost) the same spot are skipped (moved_enough):
+   bounded map the viewer's 3rd-person view shows. Each fused frame's floor plane is compared with the down of its
+   pose (the gravity check, status.json "gravity", shown on /map3d): a bent map shows up there before it looks bad. Keyframes from (almost) the same spot are skipped (moved_enough):
    standing still adds no new view, only noise.
 
 It is rough: one view per point, dead-reckoned poses that drift 10-30 %, a network that guesses scale from
@@ -39,7 +42,8 @@ from typing import Any, Dict, Optional, Tuple
 import numpy as np
 from PIL import Image
 
-from .geometry import Pinhole, Rectifier, camera_to_map, floor_depth, pack_points, transform, unpack_points, voxel_keys
+from .geometry import (Pinhole, Rectifier, below_horizon, camera_to_map, floor_depth, keyframe_c2w, keyframe_tilt, pack_points,
+                       transform, unpack_points, voxel_keys)
 from .session import Session
 
 MODELS = {
@@ -50,6 +54,12 @@ MODELS = {
     "moge": "Ruicheng/moge-2-vits-normal",
 }
 LICENCES = {"hybrid": "AGPL-3.0 + Apache-2.0", "yolo": "AGPL-3.0", "metric": "Apache-2.0", "relative": "Apache-2.0", "moge": "Apache-2.0"}
+# The live map scales YOLO26-depth with a power law on the floor (floor_scale power=True): in the simulator its floors bend
+# (fitted exponent 0.72; the gravity check's median floor tilt 10.3 -> 2.1 degrees on a 288-keyframe walk), on the real
+# LiDAR frame the fit stays near 1 (1.05; obstacle error within 3 m 15.5 -> 14.7 cm), so it costs nothing where YOLO is
+# straight. The obstacle path (obstacle.py) keeps the single scale.
+POWER_KINDS = ("yolo",)
+POWER_EXP = (0.7, 1.4)
 SCALED = ("metric", "moge", "yolo")  # depth up to one scale (fitted on the floor); "relative" is inverse depth
 # YOLO26n-depth at 512 (the live default, docs/depth-models.md 2026-10-31): 14 ms on the Mac GPU against MoGe-2's 44, 89 ms
 # on the CPU against 413, 21 cm median distance error to obstacles within 3 m after floor scaling (MoGe 18 cm); its scene
@@ -66,23 +76,51 @@ W, H = 518, 336
 # median distance error to obstacles within 3 m after floor scaling. 150 tokens falls apart (6.4 % against the LiDAR).
 MOGE_TOKENS = 300
 FLOOR_MAX_M = 4.0
+TILT_REF_FRAMES = 10  # keyframes before the session's upright reference (keyframe_tilt) is settled
 # the fused map, top-down and status are rewritten at most this often (seconds) while keyframes arrive
 OUT_EVERY_S = 1.0
 
 
-def floor_scale(pred: np.ndarray, valid: np.ndarray, pin: Pinhole, kind: str) -> Tuple[Optional[np.ndarray], Dict[str, Any]]:
-    """Metric depth from the prediction using the floor in the lower part of the image.
+def _line(x: np.ndarray, y: np.ndarray, flat_slope: float = 0.0) -> Tuple[float, float]:
+    """Least-squares y = slope * x + b; flat_slope when x doesn't vary (all the floor at one distance)."""
+    xm, ym = float(x.mean()), float(y.mean())
+    dx = x - xm
+    vx = float(np.dot(dx, dx))
+    if vx < 1e-9 * len(x):
+        return flat_slope, ym - flat_slope * xm
+    slope = float(np.dot(dx, y - ym)) / vx
+    return slope, ym - slope * xm
+
+
+def floor_scale(pred: np.ndarray, valid: np.ndarray, pin: Pinhole, kind: str,
+                c2w: Optional[np.ndarray] = None, power: bool = False) -> Tuple[Optional[np.ndarray], Dict[str, Any]]:
+    """Metric depth from the prediction using the floor: rays at least 30 degrees below the horizontal, for the upright
+    camera or the keyframe's own pose (c2w, keyframe_c2w).
 
     Returns (depth or None when the floor isn't visible enough, info). For the metric model: depth = s * pred with
     s = median(true / pred) over floor pixels, then the inlier share (within 15 %) says whether that was really floor.
-    For the relative model: least squares of disparity = a / depth + b on the floor pixels, trimmed once."""
-    fd = floor_depth(pin)
-    rows = np.arange(pin.height)[:, None] >= pin.height * 0.6
-    region = valid & rows & np.isfinite(fd) & (fd < FLOOR_MAX_M) & np.isfinite(pred) & (pred > 0)
+    For the relative model: least squares of disparity = a / depth + b on the floor pixels, trimmed once. power: depth =
+    s * pred ** a instead (both fitted in log space on the floor, trimmed once, a within POWER_EXP)."""
+    fd = floor_depth(pin, c2w)
+    region = valid & below_horizon(pin, c2w) & np.isfinite(fd) & (fd < FLOOR_MAX_M) & np.isfinite(pred) & (pred > 0)
     n = int(region.sum())
     if n < 200:
         return None, {"floor_px": n}
     truth, p = fd[region], pred[region]
+    if power and kind in SCALED:
+        # log(depth) = a * log(pred) + log(s): YOLO26-depth's raw output isn't proportional to depth (its floors bend), so
+        # a power law, fitted on the floor and trimmed once, with the exponent kept in a sane range
+        lx, ly = np.log(p.astype(np.float64)), np.log(truth.astype(np.float64))
+        a, b = _line(lx, ly, 1.0)
+        res = np.abs(a * lx + b - ly)
+        keep = res <= np.percentile(res, 70)
+        a, _ = _line(lx[keep], ly[keep], 1.0)
+        a = float(np.clip(a, *POWER_EXP))
+        b = float(np.median(ly - a * lx))
+        with np.errstate(divide="ignore", invalid="ignore"):
+            depth = np.exp(b) * np.power(np.maximum(pred, 1e-6), a)
+        inl = float(np.mean(np.abs(depth[region] / truth - 1) < 0.15))
+        return depth, {"scale": round(float(np.exp(b)), 3), "exp": round(a, 3), "floor_inliers": round(inl, 2), "floor_px": n}
     if kind in SCALED:
         s = float(np.median(truth / p))
         inl = float(np.mean(np.abs(p * s / truth - 1) < 0.15))
@@ -143,9 +181,13 @@ def edge_mask_sub(depth: np.ndarray, stride: int, rel: float = 0.08) -> np.ndarr
 
 
 def frame_points(rgb: np.ndarray, valid: np.ndarray, pred: np.ndarray, pin: Pinhole, kind: str, pose: Dict[str, float],
-                 max_range: float = 6.0, stride: int = 2, out: Optional[Dict[str, Any]] = None) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
-    """Points of one keyframe in the map frame. Pass `out` (a dict) to also get the metric depth map back as out["depth"]."""
-    depth, info = floor_scale(pred, valid, pin, kind)
+                 max_range: float = 6.0, stride: int = 2, out: Optional[Dict[str, Any]] = None,
+                 c2w: Optional[np.ndarray] = None) -> Tuple[np.ndarray, np.ndarray, Dict[str, Any]]:
+    """Points of one keyframe in the map frame. Pass `out` (a dict) to also get the metric depth map back as out["depth"].
+    c2w: the keyframe's camera pose (keyframe_c2w, with its tilt and height); default upright at pose x, y, yaw."""
+    if c2w is None:
+        c2w = camera_to_map(pose["x"], pose["y"], pose["yaw"], pin.pitch_deg, pin.height_m)
+    depth, info = floor_scale(pred, valid, pin, kind, c2w, power=kind in POWER_KINDS)
     if depth is None:
         if kind not in SCALED:
             return np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint8), info
@@ -156,8 +198,7 @@ def frame_points(rgb: np.ndarray, valid: np.ndarray, pred: np.ndarray, pin: Pinh
     d = depth[::stride, ::stride]
     keep = valid[::stride, ::stride] & np.isfinite(d) & (d > 0.2) & (d < max_range) & edge_mask_sub(depth, stride)
     pts_c = pin.rays()[::stride, ::stride][keep] * d[keep][:, None]
-    T = camera_to_map(pose["x"], pose["y"], pose["yaw"], pin.pitch_deg, pin.height_m)
-    pts = transform(T, pts_c).astype(np.float32)
+    pts = transform(c2w, pts_c).astype(np.float32)
     cols = rgb[::stride, ::stride][keep]
     above = pts[:, 2] < 3.0  # nothing above 3 m: ceilings and the sky through glass are mostly wrong
     return pts[above], cols[above], info
@@ -316,6 +357,7 @@ class FusedMap:
         self.g = DenseVoxelGrid(vox, lo, size)
         self.col = np.zeros(self.g.shape + (3,), np.uint8)
         self.frames = 0
+        self.last_floor_deg: Optional[float] = None  # the last frame's floor normal against the pose's down (gravity_summary)
         self.box: Optional[list] = None  # [x0, x1, y0, y1] grid indices any view has touched: snapshots only look there
 
     def integrate(self, depth: np.ndarray, valid: np.ndarray, rgb: np.ndarray, pin: Pinhole, c2w: np.ndarray,
@@ -335,16 +377,17 @@ class FusedMap:
         cols = rgb[::stride, ::stride][ok]
         dist = np.linalg.norm(Pc, axis=1)
         # heights above this frame's own floor (scale and tilt errors then don't lift the floor into obstacles)
-        fd = floor_depth(pin)[::stride, ::stride]
-        rows = (np.arange(pin.height)[::stride] >= pin.height * 0.6)[:, None]
-        m = ok & rows & np.isfinite(fd) & (fd < 4.0)
+        fd = floor_depth(pin, c2w)[::stride, ::stride]
+        m = ok & below_horizon(pin, c2w)[::stride, ::stride] & np.isfinite(fd) & (fd < 4.0)
         to_map = lambda X: X @ c2w[:3, :3].T + c2w[:3, 3]  # noqa: E731
+        self.last_floor_deg = None
         if m.sum() >= 60:
             P = (rays[m] * d[m][:, None])[::4]
             n_true = c2w[:3, :3].T @ np.array([0.0, 0.0, -1.0])
             c = P.mean(0)
             nrm = np.linalg.eigh(np.cov((P - c).T))[1][:, 0]
             nrm = nrm if nrm @ n_true > 0 else -nrm
+            self.last_floor_deg = floor_tilt_deg(P, n_true)
             if nrm @ n_true > 0.9:  # a floor, not a wall the camera faces
                 h = float(nrm @ c)
                 to_map = lambda X: np.c_[(X @ c2w[:3, :3].T + c2w[:3, 3])[:, :2], h - X @ nrm]  # noqa: E731
@@ -489,12 +532,62 @@ def _grow(m: np.ndarray) -> np.ndarray:
     return out
 
 
+# the gravity check's gates, from the Codex walkthrough work (2026-11): a map whose frames disagree with their own floor
+# by more than this is bent (a wrong tilt, height or lens, or a bent depth prediction), however clean it looks
+GRAVITY_GATE_DEG = (3.0, 6.0)  # median, 90th percentile
+GRAVITY_JUMP_DEG = 4.0  # a frame this far off the median of the 5 before it starts a new "section"
+
+
+def floor_tilt_deg(P: np.ndarray, down: np.ndarray, rms_max: float = 0.03) -> Optional[float]:
+    """Angle (degrees) between the floor plane fitted to points P (camera frame, below-horizon floor candidates) and
+    the down its pose says, for the gravity check. A trimmed fit (points within 2 rms of a first plane, refitted); None
+    when what is left isn't a clean plane (rms_max off it: furniture, a wall, a bent prediction) or is too few points."""
+    for _ in range(2):
+        if len(P) < 30:
+            return None
+        c = P.mean(0)
+        w, v = np.linalg.eigh(np.cov((P - c).T))
+        nrm = v[:, 0] if v[:, 0] @ down > 0 else -v[:, 0]
+        off = np.abs((P - c) @ nrm)
+        rms = float(np.sqrt(max(w[0], 0.0)))
+        P = P[off <= max(2 * rms, 0.01)]
+    if rms > rms_max:
+        return None
+    return float(np.degrees(np.arccos(np.clip(nrm @ down, -1.0, 1.0))))
+
+
+def gravity_summary(series: list) -> Optional[Dict[str, Any]]:
+    """The gravity check over [keyframe i, degrees] pairs (FusedMap.last_floor_deg per fused frame): how far each frame's
+    floor, as its depth map shows it, tilts away from the down its pose says. Small everywhere: poses and depth agree.
+    Small within stretches but jumping between them: the map is bent there (`jumps` lists those keyframes)."""
+    if not series:
+        return None
+    d = np.array([v for _, v in series], float)
+    off = [j >= 5 and abs(d[j] - np.median(d[j - 5:j])) > GRAVITY_JUMP_DEG for j in range(len(d))]
+    jumps = [int(series[j][0]) for j in range(len(d)) if off[j] and not off[j - 1]]  # where each new stretch starts
+    med, p90 = float(np.median(d)), float(np.percentile(d, 90))
+    return {"n": len(d), "median_deg": round(med, 2), "p90_deg": round(p90, 2),
+            "ok": bool(med < GRAVITY_GATE_DEG[0] and p90 < GRAVITY_GATE_DEG[1]), "gate_deg": list(GRAVITY_GATE_DEG),
+            "jumps": jumps[-20:], "series": [[int(i), round(float(v), 2)] for i, v in series[-300:]]}
+
+
 def moved_enough(prev: Optional[Dict[str, float]], k: Dict[str, float], min_m: float = 0.05, min_deg: float = 3.0) -> bool:
-    """A keyframe from (almost) the same spot adds no new view of the world, only another dose of depth noise."""
+    """A keyframe from (almost) the same spot adds no new view of the world, only another dose of depth noise. Bending
+    down or leaning on the spot (body height or pitch, when the keyframes carry them) is a new view too."""
     if prev is None:
         return True
     dyaw = abs((k["yaw"] - prev["yaw"] + np.pi) % (2 * np.pi) - np.pi)
-    return float(np.hypot(k["x"] - prev["x"], k["y"] - prev["y"])) >= min_m or float(np.degrees(dyaw)) >= min_deg
+    if float(np.hypot(k["x"] - prev["x"], k["y"] - prev["y"])) >= min_m or float(np.degrees(dyaw)) >= min_deg:
+        return True
+    try:
+        if abs(float(k["z"]) - float(prev["z"])) >= min_m:
+            return True
+    except (KeyError, TypeError, ValueError):
+        pass
+    try:
+        return float(np.degrees(abs(float(k["pitch"]) - float(prev["pitch"])))) >= min_deg
+    except (KeyError, TypeError, ValueError):
+        return False
 
 
 class LiveCloud:
@@ -598,6 +691,11 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
         for f in list(pending):
             f.result()
         pending.clear()
+    # the session's upright tilt and body height (geometry.keyframe_tilt), settled once TILT_REF_FRAMES keyframes are in
+    # and kept from then on, so frames already in the map don't move under later ones
+    tilt_ref: Dict[str, float] = {}
+    tilt_fixed = False
+    gravity: list = []  # [keyframe i, floor vs pose down in degrees] (gravity_summary)
     while True:
         try:  # a new keyframe appends to poses.jsonl: look at it only when it changed, 10 times a second
             st = (session.path / "poses.jsonl").stat()
@@ -611,6 +709,9 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
             continue
         poses_seen = sig
         frames = session.keyframes()
+        if not tilt_fixed:
+            tilt_ref = keyframe_tilt(frames)
+            tilt_fixed = len(frames) >= TILT_REF_FRAMES
         todo = []
         for k in frames:
             if k["i"] in cloud.done:
@@ -619,7 +720,7 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
                 cloud.add(k["i"], np.zeros((0, 3), np.float32), np.zeros((0, 3), np.uint8))
                 skipped += 1
                 continue
-            prev_pose = {"x": k["x"], "y": k["y"], "yaw": k["yaw"]}
+            prev_pose = {key: k[key] for key in ("x", "y", "yaw", "z", "pitch") if key in k}
             todo.append(k)
         if todo and rect is None:
             rect = Rectifier(session.camera(session.path / todo[0]["file"]), W, H)
@@ -642,7 +743,8 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
             else:
                 rgb, valid, pred, t1, t2, t3 = prepare(k)
             got: Dict[str, Any] = {}
-            pts, cols, info = frame_points(rgb, valid, pred, rect.pinhole, fkind, k, max_range, out=got)
+            c2w = keyframe_c2w(k, tilt_ref, rect.pinhole.pitch_deg, rect.pinhole.height_m)
+            pts, cols, info = frame_points(rgb, valid, pred, rect.pinhole, fkind, k, max_range, out=got, c2w=c2w)
             # the depth thumbnail is written for the newest frame; the fused map, top-down and status at most every
             # out_every_s (the viewer polls them every 1.5 s, and together they cost more than fusing a frame), and once
             # more when the keyframes stop (flushed below)
@@ -651,13 +753,14 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
             out_now = time.time() - last_snap >= out_every_s
             n = cloud.add(k["i"], pts if chunks else pts[:0], cols if chunks else cols[:0])
             t4 = time.time()
-            c2w = camera_to_map(k["x"], k["y"], k["yaw"], rect.pinhole.pitch_deg, rect.pinhole.height_m)
             if "depth" in got:
                 fused.integrate(got["depth"], valid, rgb, rect.pinhole, c2w)
+                if fused.last_floor_deg is not None:
+                    gravity.append((k["i"], fused.last_floor_deg))
             t5 = time.time()
             if plan is not None and processed % max(1, plan_every) == 0:
                 got_plan: Dict[str, Any] = {}
-                frame_points(rgb, valid, plan_depth(rgb), rect.pinhole, "moge", k, max_range, out=got_plan)
+                frame_points(rgb, valid, plan_depth(rgb), rect.pinhole, "moge", k, max_range, out=got_plan, c2w=c2w)
                 if "depth" in got_plan:
                     plan.integrate(got_plan["depth"], valid, rgb, rect.pinhole, c2w)
             processed += 1
@@ -676,7 +779,7 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
             if out_now:
                 avg = {key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]}
                 cloud.status(**base, state="running", last=infos, ms_per_frame=avg, frames_total=len(frames),
-                             skipped_still=skipped, fused_frames=fused.frames)
+                             skipped_still=skipped, fused_frames=fused.frames, gravity=gravity_summary(gravity), tilt_ref=tilt_ref)
         if not follow or (idle_exit_s and time.time() - last_new > idle_exit_s):
             break
         frames_done_once = True
@@ -688,6 +791,7 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
             infos["fused_points"], stale = infos_fused, False
         if todo or time.time() - last_idle_status >= 5.0:  # idle: the status changes little, so every 5 s
             cloud.status(**base, state="waiting for keyframes", last=infos, skipped_still=skipped, fused_frames=fused.frames,
+                         gravity=gravity_summary(gravity), tilt_ref=tilt_ref,
                          ms_per_frame={key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]} if times else None)
             last_idle_status = time.time()
         time.sleep(0.1)
@@ -700,7 +804,8 @@ def run(session_dir: Path, follow: bool = False, kind: str = "metric", voxel: fl
         fused.snapshot(topdown=plan is None)
         if plan is not None and plan.frames:
             plan.topdown()
-    summary = dict(base, running=False, state="done", last=infos, fused_frames=fused.frames,
+    summary = dict(base, running=False, state="done", last=infos, fused_frames=fused.frames, gravity=gravity_summary(gravity),
+                   tilt_ref=tilt_ref,
                    ms_per_frame={key: round(float(np.mean([t[key] for t in times[1:] or times])), 1) for key in times[0]} if times else None)
     cloud.status(**summary)
     return dict(summary, points=cloud.points, frames_done=len(cloud.done))

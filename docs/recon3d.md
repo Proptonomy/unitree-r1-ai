@@ -11,7 +11,7 @@ an older session):
 | Model | Depth Anything V2 **Small**, metric indoor (`depth-anything/Depth-Anything-V2-Metric-Indoor-Small-hf`) | MapAnything, `facebook/map-anything-apache` |
 | Licence | Apache-2.0 (the upstream `Depth-Anything-V2-Metric-Hypersim-Small` checkpoint is tagged Apache-2.0; the `-hf` copy carries no tag). Base/Large are CC-BY-NC and not used | Apache-2.0 (the default `facebook/map-anything` is CC-BY-NC; not used) |
 | Poses | dead reckoning (drifts 10-30 %) | MapAnything's own, then aligned to dead reckoning (similarity) |
-| Scale | from the floor: camera 1.05 m above it | MapAnything's metric scale, rescaled to the map frame |
+| Scale | from the floor: camera 1.05 m above it when upright, tilted and lowered with the body (below) | MapAnything's metric scale, rescaled to the map frame |
 | Speed (measured) | ~85-100 ms per keyframe on an M1 Max (MPS): rectify 20, depth 40-60, points 20; model load 8-25 s | 3.5-7 min pod lifetime per run (pod start 0.5-4 min, install 2 min, model load 30 s, inference 3-5 s for 11-22 views) |
 | Cost | free | $0.035-0.07 per run on an RTX A6000 or A40 ($0.59/h secure; community is cheaper when available) |
 | Quality | rough: walls within ~10-20 % at 2-5 m in the simulator, smeared where dead reckoning and depth disagree | sharp geometry; alignment residual 9 cm / 6.1 deg on the real lobby walk; fails on the simulator's flat-shaded room |
@@ -40,7 +40,8 @@ the pod's output, `recon/pod.log`, `recon/status.json`).
 1. Rectify (above). 2. Depth Anything V2 Small, metric indoor. Its metres assume a normal field of view, so on our
 110° view it overestimates depth by about 2.6× (the measured floor scale is 0.36-0.42 on every real keyframe,
 inliers 94-100 %). 3. Floor-anchored scale: every floor pixel's true depth follows from the camera height and pitch;
-the median ratio over the lower 40 % of the image (rays that meet the floor within 4 m) rescales the prediction.
+the median ratio over rays at least 30° below the horizontal that meet the floor within 4 m rescales the prediction
+(upright, that is the lower 40 % of the image; YOLO26-depth gets a power law instead, below).
 4. Drop flying pixels at depth jumps, points beyond 6 m and above 3 m; back-project; move into the map frame with the
 keyframe's pose; keep only points in 5 cm voxels nobody filled before. 5. Append as a chunk; the page polls
 `/api/recon/live/points?since=<last chunk>`.
@@ -109,11 +110,52 @@ Runs so far:
 `scripts/session_from_autowalk.py autowalk-runs/<stamp> ~/.r1ai/sessions/autowalk-<stamp>` turns an autowalk run into a
 session (each `stepNN.jpg` is taken before step NN's move).
 
+## Body tilt, frame timing and the gravity check (2026-11-02)
+
+Lessons from the walkthrough-video 3D work in Codex ("Cleaner video 3d model", 2026-10-31 to 11-02), where depth was
+never the problem and wrong camera poses bent every whole-video map:
+
+- **Each keyframe has its own tilt and height.** `poses.jsonl` lines carry the IMU's `roll` and `pitch` and the
+  odometry's body height `z` when the robot reports them (`memory.py`). The live layer, the `/map3d` frustums and the
+  MapAnything alignment place the camera with `geometry.keyframe_c2w`: the upright 1.05 m / 20° camera, tilted by how far
+  the frame's roll and pitch differ from the session's upright frames (`keyframe_tilt`: the medians of its highest
+  frames), lowered by the body-height difference, turning about the pelvis 0.32 m below the camera. The floor is found
+  by gravity (rays 30° or more below the horizontal), not by "the bottom of the image". A crouch to 0.55 m with a 0.4 rad
+  lean, placed as if upright, gets its floor scale 50 % wrong while the inlier check still reads 0.93
+  (`tests/test_recon_live.py`). Frames without those fields are upright, as before; implausible values (tilt beyond
+  0.5 / 0.9 rad, height beyond -0.45 / +0.10 m) are ignored. Bending or leaning on the spot is now a new view
+  (`moved_enough`).
+- **The pose of the frame, not of the save.** Keyframes record `frame_age_s` (how long ago the video frame arrived)
+  and the pose interpolated at that moment from the last 3 s of ticks; before, a frame 0.3 s old at 0.4 m/s was placed
+  12 cm ahead of where it was seen. Network latency before the frame arrived is still not counted.
+- **The gravity check.** Every fused frame's floor plane (a trimmed fit, rms under 3 cm, else skipped) is compared with
+  the down its pose says; `live/status.json` `gravity` has the median, 90th percentile, where new stretches start
+  (`jumps`) and the series, and `/map3d` shows it under the live controls with a sparkline. Gates from the Codex work:
+  median under 3°, p90 under 6°. Small everywhere: poses and depth agree. Small in stretches with jumps between them:
+  the map is bent there, however clean it looks.
+- **What it found at once:** on a 288-keyframe simulator walk (exact, upright poses) YOLO26n-depth's floors tilt 10.3°
+  median / 19.3° p90 off gravity, and only 16 of 85 fused frames give a clean floor plane; MoGe-2 passes (2.7° / 5.9°,
+  43 frames). YOLO's raw depth isn't proportional to depth there, so the live layer now fits it with a power law on
+  the floor (`floor_scale(power=True)`, exponent kept in 0.7-1.4): 2.1° / 7.2° on the same walk (fitted exponent 0.72).
+  On the real LiDAR frame the exponent comes out 1.05 and the obstacle error within 3 m goes 15.5 -> 14.7 cm, so it
+  costs nothing where YOLO is straight. The obstacle path (`obstacle.py`) keeps its single scale.
+
+Not taken from that work: SuperPoint/LightGlue/COLMAP over whole videos (offline, and it still failed there), photo
+and hand-marked landmark tricks (the robot has odometry), its hand-drawn floor plans.
+
 ## Not done yet
 
 - SAM 3 labels on the keyframes (the team's vocabulary approach) → landmarks in 3D.
 - The ready-made pod image (above), once a registry is chosen.
 - The page loads three.js from cdnjs/jsDelivr, so it needs internet on the laptop.
-- The live layer doesn't correct poses (no ICP against the cloud); the fisheye constants are not calibrated.
+- The live layer doesn't correct poses (no ICP against the cloud). If it ever does, the Codex work's rules apply:
+  several reference frames must agree on a match (accepted frames went 2 -> 10 there), mask doors and people, and keep
+  window reflections (below the fitted floor) out of the floor.
+- The fisheye constants are not calibrated: in the Codex work a wrong focal length (793 vs ~470 px) bent whole maps.
+  One GeoCalib run on a few keyframes (it runs on the Mac's GPU) would check our 502 px.
+- The pelvis-to-camera lever (0.32 m) and the IMU's sign conventions are from the URDF and Unitree's docs, not measured
+  on our robot: lean it forward once on robot day and check that /map3d's floor stays flat.
+- The 3D view (`web/src/lib/world3d.ts`) does not recover from a lost WebGL context (the Codex work's page blanked
+  that way).
 
 See docs/depth-models.md for the 2026-10-30 benchmark of single-camera depth models (MoGe-2 ViT-S recommended; RK3588 NPU build).

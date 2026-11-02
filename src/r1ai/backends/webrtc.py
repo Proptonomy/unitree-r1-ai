@@ -800,6 +800,11 @@ class UnitreeR1WebRTC(Backend):
             except Exception:
                 pass
 
+    def frame_age(self) -> Optional[float]:
+        """Seconds since the newest video frame arrived (its capture was earlier still, by the stream's latency)."""
+        with self._lock:
+            return None if self._frame is None else time.monotonic() - self._frame_t
+
     def latest_frame(self) -> Optional[np.ndarray]:
         with self._lock:
             if self._frame is None or time.monotonic() - self._frame_t > 2.0:
@@ -823,3 +828,6 @@ class WebRTCCamera(Camera):
 
     def frame(self) -> Optional[np.ndarray]:
         return self.backend.latest_frame()
+
+    def frame_age(self) -> Optional[float]:
+        return self.backend.frame_age()

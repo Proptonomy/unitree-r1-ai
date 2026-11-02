@@ -129,8 +129,11 @@
         <button id="b-live">Start</button>
       </div>
       <div class="row"><span class="note" id="s-live"></span></div>
-      <p class="note">Single-camera depth on each keyframe, scale from the floor (camera 1.05 m up), placed with the
-        dead-reckoned pose.</p>
+      <div class="row" id="grav" hidden><span class="note" id="grav-txt"></span>
+        <svg id="grav-plot" width="120" height="28" role="img" aria-label="Floor against gravity per keyframe"></svg></div>
+      <p class="note">Single-camera depth on each keyframe, scale from the floor (camera 1.05 m up, tilted and lowered
+        with the body when the robot reports it), placed with the robot's pose. Floor vs gravity: how far each frame's
+        floor tilts from the down its pose says; small everywhere is good, jumps mean the map is bent there.</p>
     </div>
 
     <div class="sec">
@@ -351,6 +354,23 @@ function drawLandmarks(list) {
 
 function fmt(v, d = 2) { return v == null ? "–" : Number(v).toFixed(d); }
 
+// the live worker's gravity check (recon/live.py gravity_summary): text against the gates, and a sparkline of the series
+function showGravity(G) {
+  $("grav").hidden = !G;
+  if (!G) return;
+  const t = $("grav-txt");
+  t.className = G.ok ? "note" : "note err";
+  t.textContent = "Floor vs gravity: median " + fmt(G.median_deg, 1) + "°, p90 " + fmt(G.p90_deg, 1) + "° " +
+    (G.ok ? "(within " + G.gate_deg[0] + "° / " + G.gate_deg[1] + "°)" : "(over " + G.gate_deg[0] + "° / " + G.gate_deg[1] + "°: bent)") +
+    (G.jumps.length ? " · jumps at " + G.jumps.slice(-4).join(", ") : "");
+  const svg = $("grav-plot"), W = 120, H = 28, s = G.series;
+  const top = Math.max(G.gate_deg[1] * 1.5, ...s.map((p) => p[1]));
+  const x = (j) => s.length > 1 ? (j / (s.length - 1)) * (W - 2) + 1 : W / 2, y = (v) => H - 1 - (v / top) * (H - 2);
+  const pts = s.map((p, j) => x(j).toFixed(1) + "," + y(p[1]).toFixed(1)).join(" ");
+  svg.innerHTML = '<line x1="0" x2="' + W + '" y1="' + y(G.gate_deg[0]).toFixed(1) + '" y2="' + y(G.gate_deg[0]).toFixed(1) +
+    '" stroke="var(--grid)" stroke-dasharray="2 2"/><polyline fill="none" stroke="var(--accent)" stroke-width="1.5" points="' + pts + '"/>';
+}
+
 function showStatus() {
   if (!S) return;
   const L = S.live;
@@ -369,6 +389,7 @@ function showStatus() {
       L ? (L.frames_done + " frames · " + (L.ms_per_frame ? Math.round(L.ms_per_frame.total_ms) + " ms/frame on " + L.device : "")) : "not run yet";
   }
   $("n-live").textContent = live.n ? "(" + (live.n / 1000).toFixed(0) + "k)" : "";
+  showGravity(L && L.gravity);
   const R = S.run && S.run.status ? S.run.status : S.run;
   const rs = $("s-run");
   if (Date.now() < runErrorUntil) {

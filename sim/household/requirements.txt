@@ -5,3 +5,7 @@ pyyaml
 imageio
 imageio-ffmpeg
 pillow
+usd-core
+scipy
+fast-simplification
+coacd

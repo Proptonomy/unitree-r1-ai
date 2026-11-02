@@ -20,6 +20,7 @@ from g1 import MOTORS
 GRASP_OFFSET = [0.15, 0.0, 0.0]   # in the wrist_yaw_link frame: between the thumb and the two fingers
 PINCH_R = 0.10      # about half the cloth grid spacing (apartment.Layout.sheet_count)
 PINCH_MAX = 3
+SLIP_N = 20.0     # a pinch between two fingers holds roughly this much before the cloth slips out
 
 
 def add_grasp_sites(spec: mujoco.MjSpec, prefix: str = ""):
@@ -86,6 +87,25 @@ class Pinch:
         self.held[side] = got
         return len(got)
 
+    def slip(self, d, limit: float = SLIP_N) -> list[tuple[str, float]]:
+        """Let go of pinched vertices pulled harder than `limit` newtons, as cloth slips out of real fingers.
+        Without it a snag (cloth caught under something) pulls on the hand with no limit."""
+        out = []
+        for side, held in self.held.items():
+            if not held:
+                continue
+            keep = []
+            for e in held:
+                rows = np.nonzero((d.efc_type == mujoco.mjtConstraint.mjCNSTR_EQUALITY) & (d.efc_id == e))[0]
+                f = float(np.linalg.norm(d.efc_force[rows])) if len(rows) else 0.0
+                if f > limit:
+                    d.eq_active[e] = 0
+                    out.append((side, f))
+                else:
+                    keep.append(e)
+            self.held[side] = keep
+        return out
+
     def open(self, d, side: str):
         for e in self.held[side]:
             d.eq_active[e] = 0
@@ -112,9 +132,11 @@ class ArmIK:
         self.hi[robot.waist] = robot.waist_hi
 
     def solve(self, d, goals: dict, q_arm: dict | None = None, iters: int = 40, orient: dict | None = None,
-              w_rot: float = 0.3, waist: bool = False) -> dict[int, float]:
+              w_rot: float = 0.3, waist: bool = False, keep_above: float | None = None) -> dict[int, float]:
         """goals: side -> world point; orient: side -> (axis in the grasp frame, world direction), e.g. the held
-        sponge's up axis -> world up, so it stays flat. Returns motor index -> joint target."""
+        sponge's up axis -> world up, so it stays flat. keep_above: a height the elbow and the forearm's start stay
+        over (a counter's edge: below it the elbow catches on the counter and the hand never gets there).
+        Returns motor index -> joint target."""
         s = self.scratch
         s.qpos[:] = d.qpos
         r = self.r
@@ -126,6 +148,14 @@ class ArmIK:
         jacp = np.zeros((3, self.m.nv))
         jacr = np.zeros((3, self.m.nv))
         orient = orient or {}
+        above = []   # (body id, min z): keep the elbow and forearm over a counter edge (keep_above)
+        if keep_above is not None:
+            for side in goals:
+                for link in ("elbow_link", "wrist_roll_link"):
+                    b = mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, f"{side}_{link}")
+                    if b >= 0:
+                        above.append((b, keep_above))
+        jacb = np.zeros((3, self.m.nv))
         for _ in range(iters):
             mujoco.mj_kinematics(self.m, s)
             mujoco.mj_comPos(self.m, s)
@@ -142,6 +172,11 @@ class ArmIK:
                     R = s.site_xmat[sid].reshape(3, 3)
                     rows.append(w_rot * jacr[:, cols].copy())
                     errs.append(w_rot * np.cross(R @ axis, want))
+            for b, zmin in above:
+                if s.xpos[b][2] < zmin:
+                    mujoco.mj_jacBody(self.m, s, jacb, None, b)
+                    rows.append(jacb[2:3, cols].copy())
+                    errs.append(np.array([zmin - s.xpos[b][2]]))
             J = np.vstack(rows)
             e = np.concatenate(errs)
             if np.linalg.norm(e) < 1e-3:

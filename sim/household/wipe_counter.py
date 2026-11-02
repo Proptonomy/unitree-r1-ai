@@ -36,38 +36,49 @@ def run(opts: dict, summary: str | None) -> dict:
     kx, ky = lay.counter
     front = ky - lay.counter_size[1] / 2
     top = lay.counter_top
-    result = {"task": "wipe_counter", "robot": "Unitree G1 29-dof + 3-finger hands", "crumbs_start": None}
+    result = {"task": "wipe_counter", "robot": sim.robot, "crumbs_start": None}
     try:
         sim.hold(0.6)
         result["crumbs_start"] = crumbs(sim)
         sim.caption = "walk through the door to the kitchen"
         sim.walk_to(3.6, 1.3, tol=0.15)
         sim.walk_to(4.6, 1.3, tol=0.15)
-        sim.walk_to(5.25, front - 0.25, heading=np.pi / 2)
+        stand_y = front - 0.2
+        right_stand = kx - 0.65                 # the sponge and the sink edge are within reach from here
+        sim.walk_to(right_stand, stand_y, heading=np.pi / 2)
 
         sim.caption = "pick up the sponge"
+        edge = top + 0.03                       # elbow and forearm stay over the counter's edge
         sp = sim.body_pos("sponge")
-        sim.reach_over({"right": sp + [0, 0, 0.035]}, 2.5)
+        sim.reach_over({"right": sp + [0, 0, 0.045]}, 2.5, keep_above=edge)
         sim.grip("sponge", "right")
-        # the hand holds the sponge rigidly, so the sponge's bottom sits a fixed height below the grasp point
-        below = sim.grasp_point("right")[2] - (sim.body_pos("sponge")[2] - 0.02)
-        z_wipe = top - 0.012 + below           # sponge pressed 1.2 cm into the counter: the arm pushes down
-        result["sponge_below_hand_m"] = round(float(below), 3)
-        sim.reach({"right": sim.grasp_point("right") + [0, 0, 0.08]}, 0.6)
+        # held at its top by a ball joint: the counter lays it flat when the hand presses down
+        above = sim.grasp_point("right")[2] - (sim.body_pos("sponge")[2] + 0.02)
+        z_wipe = top + 0.04 + above - 0.02      # pressed 2 cm: the arm pushes the sponge onto the counter
+        result["hand_above_sponge_m"] = round(float(above), 3)
+        sim.reach({"right": sim.grasp_point("right") + [0, 0, 0.06]}, 0.6, keep_above=edge)
 
+        # Strokes go to the right, toward the sink, inside the hand's reach at counter height (measured: up to
+        # 0.55 m forward, 0.2 m left to 0.4 m right of the pelvis); the robot side-steps between two stands, as a
+        # short person would along a counter.
         sim.caption = "wipe the crumbs toward the sink"
-        for row in (front + 0.12, front + 0.27, front + 0.42):
-            x0, x1 = kx - lay.counter_size[0] / 2 + 0.08, kx - 0.22
-            sim.reach_over({"right": np.array([x0, row, z_wipe + 0.06])}, 1.5, clear=0.02)
-            sim.reach({"right": np.array([x0, row, z_wipe])}, 0.4)
-            for x in np.linspace(x0, x1, 7)[1:]:
-                sim.reach({"right": np.array([x, row, z_wipe])}, 0.35)
-            sim.reach({"right": np.array([x1 + 0.06, row, z_wipe + 0.08])}, 0.4)
-            result.setdefault("crumbs_after_stroke", []).append(crumbs(sim))
+        x_left = kx - lay.counter_size[0] / 2 + 0.06
+        stands = [(x_left + 0.12, x_left, x_left + 0.42), (right_stand, x_left + 0.36, kx - 0.24)]
+        for px, x0, x1 in stands:
+            sim.reach({"right": np.array([sim.grasp_point("right")[0], front + 0.1, z_wipe + 0.07])}, 0.6,
+                      keep_above=edge)
+            sim.walk_to(px, stand_y, heading=np.pi / 2, tol=0.05)
+            for row in (front + 0.10, front + 0.22, front + 0.34):
+                sim.reach_over({"right": np.array([x0, row, z_wipe + 0.05])}, 1.0, clear=0.02, keep_above=edge)
+                sim.reach({"right": np.array([x0, row, z_wipe])}, 0.3, keep_above=edge)
+                for x in np.linspace(x0, x1, 5)[1:]:
+                    sim.reach({"right": np.array([x, row, z_wipe])}, 0.3, settle=0.05, keep_above=edge)
+                sim.reach({"right": np.array([x1 + 0.03, row, z_wipe + 0.07])}, 0.3, keep_above=edge)
+                result.setdefault("crumbs_after_stroke", []).append(crumbs(sim))
 
         sim.caption = "put the sponge back"
-        sim.reach_over({"right": np.array([kx - 0.42, front + 0.12, top + 0.10])}, 1.5, clear=0.02)
-        sim.reach({"right": np.array([kx - 0.42, front + 0.12, top + 0.06])}, 0.5)
+        back = np.array([kx - 0.42, front + 0.15, top + 0.04 + above])
+        sim.reach_over({"right": back}, 1.5, clear=0.03, keep_above=edge)
         sim.grip("sponge", "right", on=False)
         sim.hold(0.5)
         sim.arms_home()
@@ -78,7 +89,8 @@ def run(opts: dict, summary: str | None) -> dict:
         result["error"] = str(e)
     result["crumbs_end"] = crumbs(sim)
     out = sim.close(summary, **result)
-    print(json.dumps({k: v for k, v in out.items() if k != "events"}, indent=1))
+    if not opts.get("emit"):
+        print(json.dumps({k: v for k, v in out.items() if k != "events"}, indent=1))
     return out
 
 

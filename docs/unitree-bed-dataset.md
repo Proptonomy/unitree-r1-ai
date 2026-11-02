@@ -167,7 +167,7 @@ the bed.
 | Stroke direction | 80 % sideways along the bed edge, 19 % toward the body (MB 97 % sideways; TTB 58 % toward the body) | make_bed: walk up the side pulling a corner | the same: stand at the side, pull parallel to the edge |
 | Lift during the hold | 0.13-0.15 m (p90 0.26) | — | lift 0.15 m after closing, lay the cloth back at pinch height |
 | Hand speed while holding | p90 0.33 m/s (MB 0.47) | — | 0.3 m/s |
-| Pinch height | 0.51 m above the floor (p10-p90 0.44-0.65), 0.22 m below the pelvis (p90 0.28) | mattress top 0.55 m = 0.24 m below the pelvis | our bed is in the real robot's range (MB 0.18, MTB 0.22 m below the pelvis); no change needed |
+| Pinch height | 0.51 m above the floor (p10-p90 0.44-0.65), 0.22 m below the pelvis (p90 0.28) | mattress top 0.55 m = 0.24 m below the pelvis | our bed is in the real robot's range (MB 0.18, MTB 0.22 m below the pelvis); no change needed. The real mattress height is not in the data; the pinch heights bound it from above (p5 0.42 m MTB, 0.47 m MB), so the comparison is made relative to the pelvis |
 | Final approach | hand at pinch height 0.5 s before closing; less than 1 cm of descent in that time | hands go up, across, then down | keep; slow the last 2-3 cm, close only once the hand has stopped |
 | Forward reach at the pinch | 0.41 m horizontal (p10-p90 0.30-0.53) | R1 reach 0.39 m at the mattress edge (bedmaking-research.md) | target 0.40 m; past 0.5 m take a step instead |
 | Lateral offset of the pinching hand | 0.23 m out from the body centre on its own side (p90 0.39) | — | pinch in front of the same-side shoulder, not across the body |

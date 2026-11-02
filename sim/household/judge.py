@@ -1,0 +1,187 @@
+"""Rate a run from still frames: does a vision model see the bed changed? And the measured checks against the bars.
+
+Two independent verdicts per run, so neither can pass a run alone:
+  measured  the simulation's own numbers against the bars in docs/household-sim.md (CHECKS)
+  judged    a vision model (OpenRouter, anthropic/claude-sonnet-5.5) looks at still frames of the bed after the run
+            and answers per item (sheet on the mattress, each duvet in its cover, each pillow in its case)
+
+The judge is calibrated on states we know (calibrate()): covers fully on vs only started. The OpenRouter key is read
+the way the rest of the repo reads it (src/r1ai/jev.py openrouter_key: OPENROUTER_API_KEY, the macOS Keychain item
+`openrouter-api-key`, this laptop's dev settings), only into this process, never logged.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import os
+import subprocess
+import sys
+import urllib.error
+import urllib.request
+from pathlib import Path
+
+MODEL = os.environ.get("R1AI_JUDGE_MODEL", "anthropic/claude-sonnet-5.5")
+URL = "https://openrouter.ai/api/v1/chat/completions"
+
+# task -> [(check, key in the summary, bar, how)]: how is ">=" or "==" (False for 'fell')
+CHECKS = {
+    "strip_bed": [("old sheet off the mattress", "sheet_on_bed_end", 0.05, "<="), ("did not fall", "fell", False, "==")],
+    "make_bed": [("new sheet covers the mattress", "coverage_end", 0.80, ">="), ("did not fall", "fell", False, "==")],
+    "duvet_cover": [("duvet 1 inside its cover", "duvet1_inside", 0.90, ">="),
+                    ("duvet 2 inside its cover", "duvet2_inside", 0.90, ">="), ("did not fall", "fell", False, "==")],
+    "pillowcase": [("pillow 1 in its case", "case1_inside", 0.90, ">="), ("pillow 2 in its case", "case2_inside", 0.90, ">="),
+                   ("pillow 1 at the head of the bed", "pillow1_on_bed_head", True, "=="),
+                   ("pillow 2 at the head of the bed", "pillow2_on_bed_head", True, "=="),
+                   ("did not fall", "fell", False, "==")],
+    "wipe_counter": [("counter wiped (share)", "counter_wiped_share", 0.6, ">="), ("did not fall", "fell", False, "==")],
+}
+
+PROMPT = """You are checking a robot simulation of changing a bed. The images show the same bed from above and from the
+side after the robot finished. Colours: the mattress and the bottom sheet are white/off-white; the duvet is cream white;
+the NEW duvet cover and the NEW pillowcases are BLUE; pillows are white boxes.
+Be strict. A duvet is "in its cover" ONLY if no cream-white duvet is visible beyond the blue cover's open end (a small
+sliver under 5 cm at most); any visible patch of cream duvet at the foot end means in_cover is false, and estimate the
+share inside from how much of the duvet's length is blue. A pillow is "in its case" ONLY if it is entirely blue, with
+no white pillow end showing. Judge only what you can see; if an item
+is not visible, say so. Answer with JSON only:
+{"sheet_on_mattress": true|false|null, "duvets": [{"in_cover": true|false|null, "visible_share_inside": 0-1}],
+ "pillows": [{"in_case": true|false|null, "on_bed_at_head": true|false|null}], "confidence": 0-1, "notes": "..."}"""
+
+
+def _key() -> str | None:
+    k = os.environ.get("OPENROUTER_API_KEY")
+    if k:
+        return k
+    if sys.platform == "darwin":
+        try:
+            r = subprocess.run(["security", "find-generic-password", "-s", "openrouter-api-key", "-w"],
+                               capture_output=True, text=True, timeout=5)
+            if r.returncode == 0 and r.stdout.strip():
+                return r.stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            pass
+    # the same third place src/r1ai/jev.py.openrouter_key() reads (this laptop's dev settings)
+    import re
+    settings = Path.home() / "Documents/GitHub/Proptonomy/Proptonomy.Backend/src/appsettings.Development.json"
+    try:
+        m = re.search(r'"OpenRouter"\s*:\s*\{[^}]*?"ApiKey"\s*:\s*"([^"]+)', settings.read_text(), re.S)
+        return m.group(1) if m else None
+    except OSError:
+        return None
+
+
+def ask(images: list[bytes], prompt: str = PROMPT, model: str = MODEL) -> dict:
+    """Ask the vision judge. R1AI_JUDGE=claude (default): a fresh Claude Code instance (`claude -p`) that sees only the
+    images and the prompt; R1AI_JUDGE=openrouter: the OpenRouter API with the repo's key lookup."""
+    if os.environ.get("R1AI_JUDGE", "claude") == "claude":
+        return ask_claude(images, prompt)
+    key = _key()
+    if not key:
+        return {"error": "no OpenRouter key"}
+    content = [{"type": "text", "text": prompt}] + [
+        {"type": "image_url", "image_url": {"url": "data:image/png;base64," + base64.b64encode(b).decode()}}
+        for b in images]
+    body = json.dumps({"model": model, "messages": [{"role": "user", "content": content}], "temperature": 0,
+                       "max_tokens": 600}).encode()
+    req = urllib.request.Request(URL, data=body, headers={"Authorization": f"Bearer {key}",
+                                                          "Content-Type": "application/json",
+                                                          "User-Agent": "r1ai-household-judge/1.0",
+                                                          "X-Title": "r1ai household sim judge"})
+    try:
+        with urllib.request.urlopen(req, timeout=90) as r:
+            out = json.loads(r.read())
+        text = out["choices"][0]["message"]["content"]
+        i, j = text.find("{"), text.rfind("}")
+        return json.loads(text[i:j + 1]) | {"model": model}
+    except urllib.error.HTTPError as e:
+        return {"error": f"HTTP {e.code}: {e.read()[:200].decode(errors='replace')}"}
+    except Exception as e:  # noqa: BLE001 - a judge failure must not fail the run
+        return {"error": f"{type(e).__name__}: {e}"[:300]}
+
+
+def ask_claude(images: list[bytes], prompt: str = PROMPT) -> dict:
+    """The judge as a fresh Claude Code instance: the frames are written to a temp folder it may only read, it gets
+    the prompt and nothing about the run, and answers JSON."""
+    import shutil
+    import tempfile
+    exe = shutil.which("claude")
+    if not exe:
+        return {"error": "no claude CLI"}
+    tmp = Path(tempfile.mkdtemp(prefix="r1ai-judge-"))
+    paths = []
+    for i, b in enumerate(images):
+        p = tmp / f"view{i}.png"
+        p.write_bytes(b)
+        paths.append(str(p))
+    q = prompt + "\n\nThe images: " + ", ".join(paths) + ". Read each image file, then answer with the JSON only."
+    try:
+        r = subprocess.run([exe, "-p", q, "--allowedTools", "Read", "--model", "sonnet"], capture_output=True,
+                           text=True, timeout=240, cwd=tmp)
+        text = r.stdout
+        i, j = text.find("{"), text.rfind("}")
+        if i < 0:
+            return {"error": "no JSON from the judge: " + text[:200]}
+        return json.loads(text[i:j + 1]) | {"model": "claude-code sonnet"}
+    except Exception as e:  # noqa: BLE001
+        return {"error": f"{type(e).__name__}: {e}"[:300]}
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+def measured(task: str, summary: dict) -> list[dict]:
+    out = []
+    for label, key, bar, how in CHECKS.get(task, []):
+        v = summary.get(key)
+        ok = v is not None and ((v >= bar) if how == ">=" else (v <= bar) if how == "<=" else (v == bar))
+        out.append({"check": label, "value": v, "bar": f"{how} {bar}", "pass": bool(ok)})
+    return out
+
+
+def judged_pass(task: str, j: dict) -> bool | None:
+    """What the judge's answer means for this task (None when it does not apply or failed)."""
+    if not j or "error" in j:
+        return None
+    if task == "duvet_cover":
+        return bool(j.get("duvets")) and all(x.get("in_cover") for x in j["duvets"])
+    if task == "pillowcase":
+        return bool(j.get("pillows")) and all(x.get("in_case") and x.get("on_bed_at_head") for x in j["pillows"])
+    if task in ("make_bed", "strip_bed"):
+        s = j.get("sheet_on_mattress")
+        return None if s is None else (bool(s) if task == "make_bed" else not s)
+    return None
+
+
+def rate(task: str, summary: dict, images: list[bytes] | None) -> dict:
+    checks = measured(task, summary)
+    j = ask(images) if images and task in ("duvet_cover", "pillowcase", "make_bed", "strip_bed", "change_bed") else None
+    jp = judged_pass(task, j) if j else None
+    failed = [c["check"] for c in checks if not c["pass"]]
+    if jp is False:
+        failed.append("the judge does not see it done")
+    passed = bool(checks) and not failed and jp is not False
+    return {"pass": passed, "task": task, "checks": checks, "judge": j, "judge_pass": jp, "failed": failed}
+
+
+def calibrate():
+    """Ask the judge about states we know: the duvet with its cover fully on vs only started, pillows likewise."""
+    sys.path.insert(0, str(Path(__file__).parent))
+    import numpy as np  # noqa: F401
+    from sim import Sim
+    import linen as L
+    results = []
+    for kind, label, prepared in (("cover", "cover fully on", False), ("cover", "cover started (about 55 %)", True),
+                                  ("case", "cases started (60-80 %)", True)):
+        s = Sim(linen=(kind,), cloths=("sheet",), prepared=prepared)
+        s.hold(1.0)
+        imgs = s.bed_views()
+        j = ask(imgs)
+        truth = {"cover fully on": True}.get(label, False)
+        got = judged_pass("duvet_cover" if kind == "cover" else "pillowcase", j)
+        results.append({"state": label, "truth_done": truth, "judge_done": got, "judge": j})
+        print(json.dumps(results[-1])[:400], flush=True)
+    return results
+
+
+if __name__ == "__main__":
+    calibrate()

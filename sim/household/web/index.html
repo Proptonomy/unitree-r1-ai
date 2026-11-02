@@ -20,6 +20,12 @@ select,input[type=number],input[type=text]{font:inherit;font-size:13px;padding:4
 button{font:inherit;font-size:13px;padding:6px 12px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
 button.ghost{background:transparent;color:var(--accent)} button:disabled{opacity:.5;cursor:default}
 #runs{list-style:none;margin:0;padding:0}
+#goals{display:grid;grid-template-columns:repeat(4,1fr);gap:4px}
+#goals figure{margin:0;cursor:pointer;border:2px solid transparent;border-radius:5px;overflow:hidden}
+#goals figure.hot{border-color:var(--accent)} #goals img{width:100%;display:block}
+#goals figcaption{font-size:10px;line-height:1.2;padding:2px}
+#goalbig{position:fixed;inset:5%;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px;z-index:9;display:none}
+#goalbig img{width:100%;max-height:80vh;object-fit:contain}
 #runs li{padding:7px 8px;border:1px solid var(--line);border-radius:7px;margin:0 0 6px;cursor:pointer;font-size:12px}
 #runs li.sel{border-color:var(--accent)} #runs li b{font-size:13px}
 .ok{color:var(--ok)} .bad{color:var(--bad)} .muted{color:var(--muted)}
@@ -32,6 +38,10 @@ main{position:relative;display:grid;grid-template-rows:1fr auto;min-width:0}
 #bar input[type=range]{width:100%}
 #info{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:0 12px 10px;background:var(--panel);max-height:28vh;overflow:auto}
 #info ol{margin:4px 0;padding-left:18px;font-size:12px;color:var(--muted)}
+.badge{display:inline-block;font-size:11px;font-weight:600;padding:1px 6px;border-radius:4px;margin-left:4px}
+.badge.pass{background:var(--ok);color:#fff} .badge.fail{background:var(--bad);color:#fff}
+#rating img{width:48%;border-radius:4px;margin:4px 1% 0 0;border:1px solid var(--line)}
+#rating .judge{font-size:12px;color:var(--muted);margin:4px 0}
 table{border-collapse:collapse;font-size:12px;width:100%} td{border-bottom:1px solid var(--line);padding:2px 6px 2px 0;vertical-align:top;word-break:break-word}
 td:first-child{color:var(--muted);white-space:nowrap}
 @media (max-width:760px){body{grid-template-columns:1fr;grid-template-rows:auto 70vh}#info{grid-template-columns:1fr}}
@@ -45,9 +55,12 @@ td:first-child{color:var(--muted);white-space:nowrap}
   <h2>New run</h2>
   <form id="form"></form>
   <div style="display:flex;gap:8px;margin-top:8px"><button id="go">Run</button><button id="stop" class="ghost" disabled>Stop</button></div>
+  <h2>Goal at each step</h2>
+  <div id="goals"></div>
   <h2>Runs</h2>
   <ul id="runs"></ul>
 </aside>
+<div id="goalbig" role="dialog"><img alt=""><p></p><button class="ghost">Close</button></div>
 <main>
   <div id="view"><div id="empty">Start a run, or pick one from the list.</div><div id="cap" hidden></div></div>
   <div>
@@ -59,7 +72,7 @@ td:first-child{color:var(--muted);white-space:nowrap}
       <label style="display:flex;gap:6px;margin:0"><input id="follow" type="checkbox" checked> Follow</label>
       <label style="display:flex;gap:6px;margin:0"><input id="cut" type="checkbox" checked> Cut walls</label>
     </div>
-    <div id="info"><div><b>Events</b><ol id="events"></ol></div><div><b>Outcome</b><div id="summary" class="muted">—</div></div></div>
+    <div id="info"><div><b>Rating</b><div id="rating" class="muted">—</div><b>Events</b><ol id="events"></ol></div><div><b>Outcome</b><div id="summary" class="muted">—</div></div></div>
   </div>
 </main>
 <script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
@@ -221,7 +234,8 @@ async function refreshRuns() {
     const state = r.running ? `<span class="muted">running · t = ${r.t.toFixed(0)} s</span>` :
       r.error && !r.sim_seconds ? `<span class="bad">${esc(r.error.slice(0, 60))}</span>` :
       r.fell ? `<span class="bad">fell</span> · ${r.sim_seconds} s` : r.fell === false ? `<span class="ok">done</span> · ${r.sim_seconds} s sim in ${r.wall_seconds} s` : "";
-    return `<li data-id="${r.id}" class="${r.id === current ? "sel" : ""}"><b>${esc(cfg.tasks[s.task] || s.task)}</b> · ${esc(cfg.robots[s.robot] || s.robot)}<br>${state}${r.video ? ` · <a href="${r.video}" target="_blank">mp4</a>` : ""}</li>`;
+    const badge = r.pass === true ? `<span class="badge pass">PASS</span>` : r.pass === false ? `<span class="badge fail" title="${esc((r.failed || []).join("; "))}">FAIL</span>` : "";
+    return `<li data-id="${r.id}" class="${r.id === current ? "sel" : ""}"><b>${esc(cfg.tasks[s.task] || s.task)}</b> · ${esc(cfg.robots[s.robot] || s.robot)}${badge}<br>${state}${r.pass === false && r.failed?.length ? `<br><span class="bad">${esc(r.failed.join("; "))}</span>` : ""}</li>`;
   }).join("") || `<li class="muted">No runs yet.</li>`;
   const cur = runs.find((r) => r.id === current);
   $("stop").disabled = !(cur && cur.running);
@@ -231,7 +245,8 @@ $("runs").onclick = (e) => { const li = e.target.closest("li[data-id]"); if (li 
 function watch(id) {
   if (src) src.close();
   current = id; frames = []; idx = 0; playT = 0; live = true; playing = true; $("play").textContent = "Pause";
-  $("events").innerHTML = ""; $("summary").textContent = "—";
+  $("events").innerHTML = ""; $("summary").textContent = "—"; $("rating").textContent = "—";
+  history.replaceState(null, "", `?run=${encodeURIComponent(id)}`);
   src = new EventSource(`/api/runs/${id}/stream`);
   src.onmessage = (m) => {
     const msg = JSON.parse(m.data);
@@ -239,9 +254,22 @@ function watch(id) {
     else if (msg.type === "frame") { frames.push(msg); $("scrub").max = frames.length - 1; }
     else if (msg.type === "event") $("events").insertAdjacentHTML("beforeend", `<li>${esc(msg.t)} s: ${esc(msg.event)} ${esc(JSON.stringify(Object.fromEntries(Object.entries(msg).filter(([k]) => !["type", "t", "event"].includes(k)))))}</li>`);
     else if (msg.type === "summary") showSummary(msg);
+    else if (msg.type === "rating") showRating(msg);
   };
   src.addEventListener("end", () => { src.close(); live = false; refreshRuns(); });
   refreshRuns();
+}
+function goalFor(task) {
+  const ph = goalMeta.task_phase[task]; const p = goalMeta.phases.find((x) => x.phase === ph);
+  return p ? p.image : null;
+}
+function showRating(r) {
+  const j = r.judge || {};
+  const checks = (r.checks || []).map((c) => `<tr><td>${esc(c.check)}</td><td class="${c.pass ? "ok" : "bad"}">${c.pass ? "pass" : "fail"} · ${esc(JSON.stringify(c.value))} (${esc(c.bar)})</td></tr>`).join("");
+  const judge = j.error ? `judge: ${esc(j.error)}` : r.judge ? `judge (${esc(j.model || "")}, confidence ${esc(j.confidence ?? "?")}): ${r.judge_pass === true ? "sees it done" : r.judge_pass === false ? "does NOT see it done" : "no verdict"}. ${esc(j.notes || "")}` : "no judge for this task";
+  $("rating").innerHTML = `<p class="${r.pass ? "ok" : "bad"}" style="margin:2px 0;font-weight:600">${r.pass ? "PASS" : "FAIL"}${r.failed?.length ? ": " + esc(r.failed.join("; ")) : ""}</p><table>${checks}</table><div class="judge">${judge}</div>` +
+    `<img src="/out/runs/${current}-view0.png" alt="the bed from above at the end"><img src="/out/runs/${current}-view1.png" alt="the bed from the foot at the end">` +
+    (goalFor(r.task) ? `<p class="muted" style="margin:6px 0 2px">The goal (staged reference):</p><img src="/${goalFor(r.task)}" alt="the goal" style="width:98%">` : "");
 }
 function showSummary(s) {
   const skip = new Set(["type", "events", "crumbs_after_stroke", "grasp_targets"]);
@@ -273,7 +301,24 @@ function tick(now) {
   renderer.render(scene3, camera);
   requestAnimationFrame(tick);
 }
+// the goal at each step of the bed change (staged reference images, refs.py)
+let goalMeta = { phases: [], task_phase: {} };
+fetch("/ref/phases.json").then((r) => r.json()).then((g) => { goalMeta = g; showGoals(); }).catch(() => {});
+function showGoals() {
+  const hot = goalMeta.task_phase[(form.elements.task || {}).value];
+  $("goals").innerHTML = goalMeta.phases.map((p) => `<figure data-p="${p.phase}" class="${p.phase === hot ? "hot" : ""}" title="${esc(p.about)}"><img src="/${p.image}" alt="${esc(p.title)}"><figcaption>${esc(p.phase)} ${esc(p.title)}</figcaption></figure>`).join("");
+}
+$("goals").onclick = (e) => {
+  const f = e.target.closest("figure"); if (!f) return;
+  const p = goalMeta.phases.find((x) => x.phase === f.dataset.p);
+  $("goalbig").querySelector("img").src = "/" + p.image; $("goalbig").querySelector("p").textContent = `Goal ${p.phase}: ${p.title}. ${p.about}`;
+  $("goalbig").style.display = "block";
+};
+$("goalbig").querySelector("button").onclick = () => { $("goalbig").style.display = "none"; };
+form.addEventListener("change", showGoals);
 resize(); refreshRuns(); requestAnimationFrame(tick);
+const wanted = new URLSearchParams(location.search).get("run");
+if (wanted) watch(wanted);
 </script>
 </body>
 </html>

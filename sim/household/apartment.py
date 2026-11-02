@@ -228,8 +228,8 @@ def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: f
             LN.add_pillow(s, LN.S, f"pillow{k + 1}", c)
             flex.append(LN.case_xml(LN.S, f"case{k + 1}", c))
     if "cover" in linen:
-        c = LN.cover_place(layout)
-        flex += [LN.duvet_xml(LN.S, c), LN.cover_xml(LN.S, c)]
+        for k, c in zip(LN.DUVETS, LN.cover_places(layout)):
+            flex += [LN.duvet_xml(LN.S, c, f"duvet{k}"), LN.cover_xml(LN.S, c, name=f"cover{k}")]
 
     # kitchen worktop on the north wall: cabinets and a worktop around the sink, the dishwasher under its left end
     kx, ky = layout.counter

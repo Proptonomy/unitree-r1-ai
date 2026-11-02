@@ -28,16 +28,17 @@ import numpy as np
 import bags
 
 CACHE = Path(os.environ.get("R1AI_HOUSEHOLD_CACHE", Path.home() / ".cache/r1ai/household")) / "linen"
-VERSION = 12          # bump when prepare() changes how a start state is made (it is part of the cache key)
+VERSION = 15          # bump when prepare() changes how a start state is made (it is part of the cache key)
 
 
 @dataclass(frozen=True)
 class Spec:
-    duvet_size: tuple = (1.55, 1.85)
-    duvet_count: tuple = (8, 10)
-    duvet_mass: float = 1.6
-    cover_size: tuple = (1.74, 2.04)
-    cover_count: tuple = (9, 11)
+    # two single duvets side by side on the double bed (Nordic and many hotels), covers open on the short end
+    duvet_size: tuple = (0.74, 1.85)
+    duvet_count: tuple = (4, 10)
+    duvet_mass: float = 0.9
+    cover_size: tuple = (0.86, 2.02)
+    cover_count: tuple = (5, 11)
     cover_gap: float = 0.035
     cover_mass: float = 0.5
     pillow_half: tuple = (0.22, 0.35, 0.06)       # x, y (length), z
@@ -56,21 +57,22 @@ S = Spec()
 # cloth contact the stack curled up and crept off the bed by itself (measured); the sheet is thin, so the duvet
 # resting on the mattress through it changes little.
 SHEET_T = 0.0
-CLOTHS = {"cover": ("duvet", "cover"), "case": ("case1", "case2")}   # the cloths each kind of start state adds
+CLOTHS = {"cover": ("duvet1", "cover1", "duvet2", "cover2"), "case": ("case1", "case2")}
+DUVETS = (1, 2)   # the cloths each kind of start state adds
 
 
-def duvet_xml(spec: Spec, center) -> str:
+def duvet_xml(spec: Spec, center, name: str = "duvet1") -> str:
     (sx, sy), (nx, ny) = spec.duvet_size, spec.duvet_count
-    return f"""<flexcomp name="duvet" type="grid" dim="2" count="{nx} {ny} 1" spacing="{sx / (nx - 1):.4f} {sy / (ny - 1):.4f} 0.05"
+    return f"""<flexcomp name="{name}" type="grid" dim="2" count="{nx} {ny} 1" spacing="{sx / (nx - 1):.4f} {sy / (ny - 1):.4f} 0.05"
   pos="{center[0]} {center[1]} {center[2]}" radius="0.02" mass="{spec.duvet_mass}" rgba="0.98 0.97 0.92 1">
  <contact condim="3" solref="0.01 1" selfcollide="none" friction="0.8 0.01 0.001" contype="2" conaffinity="3"/>
  <edge equality="true" damping="0.05"/>
 </flexcomp>"""
 
 
-def cover_xml(spec: Spec, center, yaw=0.0) -> str:
-    return bags.bag_xml("cover", center=center, size=spec.cover_size, count=spec.cover_count, gap=spec.cover_gap,
-                        mass=spec.cover_mass, yaw=yaw, rgba=(0.45, 0.62, 0.86, 1.0), radius=0.008)
+def cover_xml(spec: Spec, center, yaw=0.0, name: str = "cover1", rgba=(0.45, 0.62, 0.86, 1.0)) -> str:
+    return bags.bag_xml(name, center=center, size=spec.cover_size, count=spec.cover_count, gap=spec.cover_gap,
+                        mass=spec.cover_mass, yaw=yaw, rgba=rgba, radius=0.008)
 
 
 def case_xml(spec: Spec, name, center, yaw=0.0) -> str:
@@ -87,10 +89,15 @@ def add_pillow(s: mujoco.MjSpec, spec: Spec, name, pos, yaw=0.0):
 
 
 # ---- where things are in the apartment ------------------------------------------------------------------------------
-def cover_place(layout) -> tuple:
-    """The duvet and its cover lie on the bed, the cover's opening toward the foot."""
+def cover_places(layout) -> list[tuple]:
+    """The two duvets and their covers lie side by side on the bed (duvet 1 on the left, -x), openings toward the foot."""
     cx, cy = layout.bed_center
-    return (cx, cy - 0.03, layout.mattress_top + SHEET_T + 0.06)
+    z = layout.mattress_top + SHEET_T + 0.06
+    return [(cx - 0.44, cy - 0.03, z), (cx + 0.44, cy - 0.03, z)]   # 2 cm apart: overlapping covers start inside each other
+
+
+def cover_place(layout) -> tuple:
+    return cover_places(layout)[0]
 
 
 def case_places(layout) -> list[tuple]:
@@ -118,8 +125,8 @@ def _side_model(kind: str, spec: Spec, support: dict):
 <geom name="support" type="box" size="{sx} {sy} {sz}" pos="{cxy[0]} {cxy[1]} {sz}" friction="0.9 0.01 0.001"/>
 <body name="pin" mocap="true" pos="0 0 2"/><body name="pull" mocap="true" pos="0 0 2"/>"""]
     if kind == "cover":
-        c = support["place"]
-        xml += [duvet_xml(spec, c), cover_xml(spec, c)]
+        for k, c in zip(support.get("ids", DUVETS), support["places"]):
+            xml += [duvet_xml(spec, c, f"duvet{k}"), cover_xml(spec, c, name=f"cover{k}")]
     xml.append("</worldbody></mujoco>")
     s = mujoco.MjSpec.from_string("\n".join(xml))
     if kind == "case":
@@ -142,6 +149,10 @@ def _verts(m, d, name):
     return d.flexvert_xpos[a:a + n].copy(), m.flex_vertbodyid[a:a + n]
 
 
+def _prepare_cover_pair(layout, spec, support) -> dict:
+    return _prepare_side("cover", layout, spec, support)
+
+
 def prepare(kind: str, layout, spec: Spec = S) -> dict:
     """Run the start state backwards (cached). kind 'cover': the duvet on the bed with its cover started;
     kind 'case': both pillows at the foot of the bed with their cases started. Returns {cloth: vertex positions,
@@ -153,15 +164,30 @@ def prepare(kind: str, layout, spec: Spec = S) -> dict:
     # layers start inside the sheet in the full scene and get pushed out (measured)
     support = {"half": [bw / 2, bl / 2, (top + SHEET_T) / 2], "center": [cx, cy]}
     if kind == "cover":
-        support["place"] = list(cover_place(layout))
+        support["places"] = [list(p) for p in cover_places(layout)]
     else:
         support["places"] = [list(p) for p in case_places(layout)]
     path = CACHE / f"{kind}-{_key(kind, spec, support)}.json"
     if path.exists():
         return json.loads(path.read_text())
+    if kind == "cover" and "ids" not in support:
+        # each duvet and its cover in a side simulation of its own (together, the second pair went unstable)
+        out = {}
+        for k, c in zip(DUVETS, support["places"]):
+            out.update(_prepare_cover_pair(layout, spec, dict(support, places=[c], ids=[k])))
+        CACHE.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(out))
+        return out
+    out = _prepare_side(kind, layout, spec, support)
+    CACHE.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(out))
+    return out
+
+
+def _prepare_side(kind: str, layout, spec: Spec, support: dict) -> dict:
     s = _side_model(kind, spec, support)
     # connect constraints from the two helpers to every cloth vertex body (and the pillows), inactive
-    names = ["duvet", "cover"] if kind == "cover" else ["case1", "case2"]
+    names = [f"{c}{k}" for k in support["ids"] for c in ("duvet", "cover")] if kind == "cover" else list(CLOTHS[kind])
     m0 = s.compile()
     for nm in names:
         f = mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_FLEX, nm)
@@ -201,22 +227,24 @@ def prepare(kind: str, layout, spec: Spec = S) -> dict:
 
     steps(1.0)
     if kind == "cover":
-        c = cover_place(layout)
-        P, _ = _verts(m, d, "duvet")
-        d.mocap_pos[m.body("pin").mocapid[0]] = [c[0], c[1] - 0.9, c[2]]
-        d.mocap_pos[m.body("pull").mocapid[0]] = [c[0], c[1] - 1.0, c[2]]
-        mujoco.mj_forward(m, d)
-        attach("pin", "duvet", list(range(len(P))))      # the whole duvet held flat (holding only its foot part
-        # let the cover drag its head end into a 30 cm pile: measured)
-        attach("pull", "cover", bags.opening(spec.cover_count))
-        # drag the opening toward the head until about `started` of the duvet's length is still covered
-        drag("pull", [0, spec.cover_size[1] * (1 - spec.started) - 0.0, 0.05], 4.0)
-        # let the bunched cover settle with the duvet still held flat (released at once, the bunch sprang back and
-        # pushed the duvet into a 30 cm tent: measured)
-        for k in range(m.neq):
-            if (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_EQUALITY, k) or "").startswith("pull_"):
-                d.eq_active[k] = 0
-        steps(3.0)
+        for k, c in zip(support["ids"], support["places"]):
+            P, _ = _verts(m, d, f"duvet{k}")
+            d.mocap_pos[m.body("pin").mocapid[0]] = [c[0], c[1] - 0.9, c[2]]
+            d.mocap_pos[m.body("pull").mocapid[0]] = [c[0], c[1] - 1.0, c[2]]
+            mujoco.mj_forward(m, d)
+            attach("pin", f"duvet{k}", list(range(len(P))))   # the whole duvet held flat (holding only its foot
+            # part let the cover drag its head end into a 30 cm pile: measured)
+            attach("pull", f"cover{k}", bags.opening(spec.cover_count))
+            # drag the opening toward the head until about `started` of the duvet's length is still covered
+            drag("pull", [0, spec.cover_size[1] * (1 - spec.started), 0.05], 3.0)
+            # let the bunched cover settle with the duvet still held flat (released at once, the bunch sprang back
+            # and pushed the duvet into a 30 cm tent: measured)
+            for e in range(m.neq):
+                if (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_EQUALITY, e) or "").startswith("pull_"):
+                    d.eq_active[e] = 0
+            steps(2.0)
+            d.eq_active[:] = 0
+            steps(0.3)
     else:
         # the case fully on, the pillow held still: push the opening back toward the closed end along the bed (kept
         # level: lifting it let the bottom layer ride up over the pillow), until `case_started` is still covered
@@ -246,8 +274,6 @@ def prepare(kind: str, layout, spec: Spec = S) -> dict:
         for k in (1, 2):
             b = m.body(f"pillow{k}").id
             out[f"pillow{k}"] = [d.xpos[b].round(5).tolist(), d.xquat[b].round(6).tolist()]
-    CACHE.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps(out))
     return out
 
 

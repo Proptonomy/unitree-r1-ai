@@ -1,0 +1,53 @@
+{
+ "phases": [
+  {
+   "phase": "0",
+   "title": "As found",
+   "about": "sheet on, both duvets in their old covers, pillows in old cases",
+   "image": "ref/phase0.png"
+  },
+  {
+   "phase": "1",
+   "title": "Duvet covers off",
+   "about": "both duvets bare on the bed, old covers removed",
+   "image": "ref/phase1.png"
+  },
+  {
+   "phase": "2",
+   "title": "Pillowcases off",
+   "about": "both pillows bare",
+   "image": "ref/phase2.png"
+  },
+  {
+   "phase": "3",
+   "title": "Sheet off",
+   "about": "bare mattress; duvets and pillows put aside",
+   "image": "ref/phase3.png"
+  },
+  {
+   "phase": "4",
+   "title": "Fresh sheet on",
+   "about": "the fresh bottom sheet covers the mattress",
+   "image": "ref/phase4.png"
+  },
+  {
+   "phase": "5",
+   "title": "Fresh duvet covers on",
+   "about": "both duvets fully inside their fresh covers",
+   "image": "ref/phase5.png"
+  },
+  {
+   "phase": "6",
+   "title": "Fresh pillowcases on",
+   "about": "both pillows fully in their fresh cases, at the head of the bed",
+   "image": "ref/phase6.png"
+  }
+ ],
+ "task_phase": {
+  "strip_bed": "3",
+  "make_bed": "4",
+  "duvet_cover": "5",
+  "pillowcase": "6",
+  "change_bed": "6"
+ }
+}

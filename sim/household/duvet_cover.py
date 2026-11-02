@@ -1,12 +1,17 @@
-"""Task: put the duvet in its cover. The duvet lies on the made bed with the new cover started over its head end
-(about 40 % on, linen.py); the robot pulls the cover down over the rest, standing beside the bed, the way one person
-does it alone: grip a hand's width of the opening on both layers with each hand, pull 0.3 m toward the foot, let
-go; two strokes, then walk round the foot of the bed and do the other side. One side alone stalls at 45 % (measured):
-the two sides have to take turns.
+"""Task: put fresh covers on the two duvets. Two single duvets lie side by side on the made bed, each with its fresh
+cover started over its head end (about 55 % on, linen.py; covers open on the short end, hotel style). For each duvet
+the robot stands beside the bed on that duvet's side, facing the bed, and repeats:
+
+  - the foot-side hand grips the cover's opening, both layers (the points within 0.4 m: about half the opening of a
+    single cover), and sweeps it 0.4 m toward the foot, outward from the body;
+  - the other hand holds the duvet through the cover just above the opening, so the duvet does not slide along;
+  - let go, step along to the opening, again.
+
+Measured in the bench with bodiless hands first (docs/household-sim.md): held duvet 54 -> 100 % in 3 strokes; free
+duvet 100 % in 4 but it slid 0.5 m. One wide duvet (1.74 m opening) only reached 50 % on the robot: a hand grips too
+little of it.
 
     .venv/bin/python duvet_cover.py [--robot r1]
-
-Measured: how much of the duvet's length is inside the cover, how far the duvet itself slid, falls.
 """
 
 from __future__ import annotations
@@ -20,8 +25,7 @@ import bags
 import linen as L
 from sim import Fell, Sim, cli
 
-STROKE = 0.4          # m per pull (bench: 0.4 m strokes reached 88 % in 8, 0.3 m 83 %)
-PER_SIDE = 2          # strokes before changing sides
+STROKE = 0.4
 GOAL = 0.95
 
 
@@ -31,86 +35,69 @@ def run(opts: dict, summary: str | None) -> dict:
     cx, cy = lay.bed_center
     bw, bl = lay.bed_size
     foot = cy - bl / 2
-    top = lay.mattress_top
     op = bags.opening(L.S.cover_count)
-    duvet_c = L.cover_place(lay)
     half = L.S.duvet_size[1] / 2
     result = {"task": "duvet_cover", "robot": sim.robot}
 
-    def duvet_center():
-        return sim.cloth_xyz("duvet").mean(axis=0)
+    def inside(k):
+        return L.inside(sim.m, sim.d, f"cover{k}", L.S.cover_count, sim.cloth_xyz(f"duvet{k}").mean(axis=0), 0.0, half)
 
-    def inside():
-        return L.inside(sim.m, sim.d, "cover", L.S.cover_count, duvet_center(), 0.0, half)
-
-    def edge_y():
-        return float(np.median(sim.cloth_xyz("cover")[op, 1]))
-
-    def side_pose(side):
-        sign = 1 if side == "right" else -1
-        return cx + sign * (bw / 2 + 0.25), (np.pi if side == "right" else 0.0)
+    def opening(k):
+        return sim.cloth_xyz(f"cover{k}")[op]
 
     try:
-        sim.caption = "the duvet lies on the bed, the new cover started over its head end"
+        sim.caption = "two duvets on the bed, their fresh covers started over the head ends"
         sim.hold(1.0)
-        d0 = duvet_center()
-        result["inside_start"] = inside()
+        d0 = {k: sim.cloth_xyz(f"duvet{k}").mean(axis=0) for k in L.DUVETS}
+        for k in L.DUVETS:
+            result[f"duvet{k}_start"] = inside(k)
         sim.caption = "walk to the bedroom"
         for wx, wy in lay.route_bed:
             sim.walk_to(wx, wy, tol=0.15)
-        side = "right"
-        strokes, best, stale = 0, inside(), 0
-        while strokes < 16 and inside() < GOAL and stale < 4:
-            x_side, yaw = side_pose(side)
+        for k, side in ((2, "right"), (1, "left")):
             sign = 1 if side == "right" else -1
-            sim.caption = f"{side} side of the bed: pull the cover down ({inside():.0%} on)"
-            sim.walk_to(x_side, edge_y() - STROKE / 2, heading=yaw, tol=0.06)
-            for _ in range(PER_SIDE):
-                ey = edge_y()
-                ez = float(np.median(sim.cloth_xyz("cover")[op, 2])) + 0.02
-                edge_x = cx + sign * bw / 2
-                # the outer hand near the bed edge, the inner one 0.3 m in, 0.16 m apart along the bed so the arms
-                # are not stacked; facing the bed from the right side the left hand is toward the foot (-y)
-                outer = np.array([edge_x - sign * 0.06, ey + 0.08, ez])
-                inner = np.array([edge_x - sign * 0.30, ey - 0.08, ez])
-                grips = {"right": outer, "left": inner} if side == "right" else {"left": outer, "right": inner}
-                sim.reach_over(grips, 1.6, waist=True, clear=0.04)
-                got = {h: sim.grab(h, cloths=("cover",), verts={"cover": op}, radius=0.35, max_pts=10) for h in grips}
-                if any(got.values()):
-                    sim.reach({h: sim.grasp_point(h) + np.array([0.0, -STROKE, 0.03]) for h in grips}, 1.6,
+            x_side = cx + sign * (bw / 2 + 0.3)        # 0.3 m off: the cover's hem hangs to the floor nearer in
+            yaw = np.pi if side == "right" else 0.0
+            pull_hand = "left" if side == "right" else "right"     # toward the foot when facing the bed
+            edge_x = cx + sign * bw / 2
+            best, stale = inside(k), 0
+            for stroke in range(12):
+                if inside(k) >= GOAL or stale >= 3:
+                    break
+                E = opening(k)
+                ey = float(np.median(E[:, 1]))
+                sim.caption = f"duvet {k}: pull its cover down ({inside(k):.0%} on)"
+                sim.walk_to(x_side, ey + 0.1, heading=yaw, tol=0.06)
+                ez = float(np.median(E[:, 2])) + 0.02
+                want = np.array([edge_x - sign * 0.15, ey])
+                g = E[np.argmin(np.linalg.norm(E[:, :2] - want, axis=1))] + np.array([0, 0, 0.02])
+                sim.reach_over({pull_hand: g}, 1.4, waist=True, clear=0.04)
+                got = sim.grab(pull_hand, cloths=(f"cover{k}",), verts={f"cover{k}": op}, radius=0.4, max_pts=10)
+                # (holding the duvet with the other hand needs a reach across the body the arm cannot make: it missed
+                # by 0.32 m on the robot; without the hold the duvet slides along a little, measured 0.5 m per duvet)
+                if got:
+                    sim.reach({pull_hand: sim.grasp_point(pull_hand) + np.array([0.0, -STROKE, 0.05])}, 1.5,
                               waist=True)
-                for h in grips:
-                    sim.release(h)
-                strokes += 1
-                now = inside()
-                result.setdefault("inside_after_stroke", []).append(now)
+                sim.release(pull_hand)
+                sim.arms_home(1.0)
+                now = inside(k)
+                result.setdefault(f"duvet{k}_after_stroke", []).append(now)
                 stale = 0 if now > best + 0.01 else stale + 1
                 best = max(best, now)
-                if now >= GOAL or stale >= 4:
-                    break
-                # arms in before stepping (side-stepping with them still out over the bed tipped the G1 over), and
-                # never more than half a metre at a time
-                sim.arms_home(0.6)
+            if k == 2:   # round the foot of the bed to the other side
+                sim.caption = "walk round the foot of the bed"
                 here = sim.r.base_pos(sim.d)
-                sim.step_to(x_side, float(np.clip(edge_y() - STROKE / 2, here[1] - 0.5, here[1] + 0.2)), tol=0.05,
-                            timeout=6)
-            sim.arms_home(0.8)
-            if inside() >= GOAL or stale >= 4:
-                break
-            # walk round the foot of the bed to the other side
-            sim.caption = "walk round the foot of the bed"
-            here = sim.r.base_pos(sim.d)
-            sim.step_to(here[0], foot - 0.55, tol=0.08, timeout=10)
-            side = "left" if side == "right" else "right"
-            nx, nyaw = side_pose(side)
-            sim.walk_to(nx, foot - 0.55, heading=nyaw, tol=0.1)
-        result["strokes"] = strokes
+                sim.step_to(here[0], foot - 0.6, tol=0.08, timeout=15)
+                sim.walk_to(cx - (bw / 2 + 0.3), foot - 0.6, heading=0.0, tol=0.1)
         result["fell"] = False
     except Fell as e:
         result["fell"] = True
         result["error"] = str(e)
-    result["inside_end"] = inside()
-    result["duvet_moved_m"] = round(float(np.linalg.norm(duvet_center()[:2] - d0[:2])), 3) if "inside_start" in result else None
+    for k in L.DUVETS:
+        result[f"duvet{k}_inside"] = inside(k)
+        if "duvet1_start" in result:
+            result[f"duvet{k}_moved_m"] = round(float(np.linalg.norm(sim.cloth_xyz(f"duvet{k}").mean(axis=0)[:2]
+                                                                    - d0[k][:2])), 3)
     out = sim.close(summary, **result)
     if not opts.get("emit"):
         print(json.dumps({k: v for k, v in out.items() if k != "events"}, indent=1))

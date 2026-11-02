@@ -46,27 +46,32 @@ def case_one(sim: Sim, k: int, result: dict):
     p = sim.body_pos(f"pillow{k}")
     half = L.S.pillow_half
     sim.caption = f"pillow {k}: hold its end, pull the case on"
-    sim.walk_to(p[0] + 0.05, foot - 0.22, heading=np.pi / 2, tol=0.05)
-    p = sim.body_pos(f"pillow{k}")
-    bare = p + np.array([0.0, -half[1] + 0.03, half[2] + 0.005])
-    sim.reach_over({"left": bare}, 1.4, waist=True, clear=0.05)
-    sim.grip(f"pillow{k}", "left")
+    sim.walk_to(p[0], foot - 0.22, heading=np.pi / 2, tol=0.05)
+    # each hand works its own half: one holds the bare end's corner on its side, the other pulls the opening's
+    # other half, then they swap (reaching across the holding arm left the pulling hand 0.26-0.48 m short: measured)
     for stroke in range(8):
         if case_inside(sim, k) >= GOAL:
             break
+        pull_hand = "right" if stroke % 2 == 0 else "left"
+        hold_hand = "left" if pull_hand == "right" else "right"
+        sgn = 1 if pull_hand == "right" else -1
+        p = sim.body_pos(f"pillow{k}")
+        corner = p + np.array([-sgn * (half[0] - 0.06), -half[1] + 0.04, half[2] + 0.005])
+        sim.reach_over({hold_hand: corner}, 1.0, waist=True, clear=0.05)
+        sim.grip(f"pillow{k}", hold_hand)
         e = sim.cloth_xyz(name)[op]
-        em = np.median(e, axis=0)
-        gx = em[0] + (0.12 if stroke % 2 == 0 else -0.12)
-        g = np.array([gx, em[1], em[2] + 0.01])
-        sim.reach_over({"right": g}, 1.2, waist=True, clear=0.04)
-        if sim.grab("right", cloths=(name,), verts={name: op}, radius=0.2, max_pts=6):
+        mine = e[(e[:, 0] - p[0]) * sgn > 0]
+        em = np.median(mine if len(mine) else e, axis=0)
+        g = np.array([p[0] + sgn * 0.12, em[1], em[2] + 0.01])
+        sim.reach_over({pull_hand: g}, 1.2, waist=True, clear=0.04)
+        if sim.grab(pull_hand, cloths=(name,), verts={name: op}, radius=0.2, max_pts=6):
             end_y = sim.body_pos(f"pillow{k}")[1] - half[1]
-            pull = float(np.clip(sim.grasp_point("right")[1] - end_y - 0.05, 0.0, 0.25))
-            sim.reach({"right": sim.grasp_point("right") + np.array([0.0, -pull, 0.01])}, 1.0, waist=True)
-        sim.release("right")
+            pull = float(np.clip(sim.grasp_point(pull_hand)[1] - end_y - 0.04, 0.0, 0.25))
+            sim.reach({pull_hand: sim.grasp_point(pull_hand) + np.array([0.0, -pull, 0.01])}, 1.0, waist=True)
+        sim.release(pull_hand)
+        sim.grip(f"pillow{k}", hold_hand, on=False)
+        sim.arms_home(0.5)
         result.setdefault(f"case{k}_after_stroke", []).append(case_inside(sim, k))
-    sim.grip(f"pillow{k}", "left", on=False)
-    sim.arms_home(0.6)
     result[f"case{k}_inside"] = case_inside(sim, k)
 
 

@@ -15,12 +15,11 @@ from __future__ import annotations
 import mujoco
 import numpy as np
 
-from g1 import ARM_L, ARM_R, MOTORS, G1
+from g1 import MOTORS
 
 GRASP_OFFSET = [0.15, 0.0, 0.0]   # in the wrist_yaw_link frame: between the thumb and the two fingers
 PINCH_R = 0.10      # about half the cloth grid spacing (apartment.Layout.sheet_count)
 PINCH_MAX = 3
-WAIST_PITCH_MAX = 0.25
 
 
 def add_grasp_sites(spec: mujoco.MjSpec, prefix: str = ""):
@@ -94,34 +93,39 @@ class Pinch:
 
 
 class ArmIK:
-    """Damped least squares for one or both arms on a scratch MjData."""
+    """Damped least squares for one or both arms on a scratch MjData.
 
-    def __init__(self, m: mujoco.MjModel, robot: G1, prefix: str = ""):
+    The robot object says which motors are its arms and waist (`arms`, `waist`, `waist_lo`, `waist_hi`), so the
+    same solver serves the G1 (7-joint arms, 3-joint waist) and the R1 EDU (5-joint arms, 2-joint waist)."""
+
+    def __init__(self, m: mujoco.MjModel, robot, prefix: str = ""):
         self.m = m
         self.r = robot
         self.scratch = mujoco.MjData(m)
         self.site = {s: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, prefix + f"{s}_grasp") for s in ("left", "right")}
-        self.idx = {"left": ARM_L, "right": ARM_R}
-        self.lo = np.array([m.jnt_range[m.dof_jntid[robot.vadr[i]]][0] for i in range(29)])
-        self.hi = np.array([m.jnt_range[m.dof_jntid[robot.vadr[i]]][1] for i in range(29)])
-        # the waist bends only as far as the walking policy keeps its balance: measured in strip_bed (a 0.5 rad
-        # forward bend with the arms out tipped the G1 onto the bed)
-        self.lo[12:15] = [-0.15, -0.05, -0.05]     # yaw, roll, pitch
-        self.hi[12:15] = [0.15, 0.05, WAIST_PITCH_MAX]
+        self.idx = robot.arms
+        n = len(robot.qadr)
+        self.lo = np.array([m.jnt_range[m.dof_jntid[robot.vadr[i]]][0] for i in range(n)])
+        self.hi = np.array([m.jnt_range[m.dof_jntid[robot.vadr[i]]][1] for i in range(n)])
+        # the waist bends only as far as the walking policy keeps its balance (robot.waist_lo / waist_hi)
+        self.lo[robot.waist] = robot.waist_lo
+        self.hi[robot.waist] = robot.waist_hi
 
-    def solve(self, d, goals: dict, q_arm: dict | None = None, iters: int = 40, palm_down: float = 0.3,
-              waist: bool = False) -> dict[int, float]:
-        """goals: side -> world point. Returns motor index -> joint target (arms, and the waist if waist=True)."""
+    def solve(self, d, goals: dict, q_arm: dict | None = None, iters: int = 40, orient: dict | None = None,
+              w_rot: float = 0.3, waist: bool = False) -> dict[int, float]:
+        """goals: side -> world point; orient: side -> (axis in the grasp frame, world direction), e.g. the held
+        sponge's up axis -> world up, so it stays flat. Returns motor index -> joint target."""
         s = self.scratch
         s.qpos[:] = d.qpos
         r = self.r
         if q_arm:
             for i, v in q_arm.items():
                 s.qpos[r.qadr[i]] = v
-        idx = sorted(i for side in goals for i in self.idx[side]) + ([12, 13, 14] if waist else [])
+        idx = sorted(i for side in goals for i in self.idx[side]) + (list(r.waist) if waist else [])
         cols = r.vadr[idx]
         jacp = np.zeros((3, self.m.nv))
         jacr = np.zeros((3, self.m.nv))
+        orient = orient or {}
         for _ in range(iters):
             mujoco.mj_kinematics(self.m, s)
             mujoco.mj_comPos(self.m, s)
@@ -131,12 +135,13 @@ class ArmIK:
                 mujoco.mj_jacSite(self.m, s, jacp, jacr, sid)
                 rows.append(jacp[:, cols].copy())
                 errs.append(np.asarray(goal) - s.site_xpos[sid])
-                if palm_down:
-                    # the grasp axis (wrist x) should point forward-down; the palm normal (wrist z... ) is left free
-                    z = s.site_xmat[sid].reshape(3, 3)[:, 2]
-                    want = np.array([0, 0, 1.0]) if side == "left" else np.array([0, 0, 1.0])
-                    rows.append(palm_down * jacr[:, cols].copy())
-                    errs.append(palm_down * np.cross(z, want))
+                if side in orient:
+                    # orient[side] = (axis in the grasp frame, world direction it should point): two angles held,
+                    # the third left free (a sponge only has to stay face down)
+                    axis, want = orient[side]
+                    R = s.site_xmat[sid].reshape(3, 3)
+                    rows.append(w_rot * jacr[:, cols].copy())
+                    errs.append(w_rot * np.cross(R @ axis, want))
             J = np.vstack(rows)
             e = np.concatenate(errs)
             if np.linalg.norm(e) < 1e-3:
@@ -155,15 +160,22 @@ class ArmIK:
 __all__ = ["add_grasp_sites", "add_pinch_constraints", "Pinch", "ArmIK", "MOTORS"]
 
 
+# How each tool is held. "weld": rigid in the hand. "ball": held at one point and free to swivel, like a sponge in a
+# loose grip: the surface it is pressed on lays it flat (a rigid face-down hold needs wrist angles the G1 does not
+# have: the reach missed by up to 0.5 m, measured in wipe_counter).
+TOOL_HOLD = {"sponge": ("ball", [0.0, 0.0, 0.02])}   # tool -> (kind, hold point in the tool's frame)
+
+
 def add_tool_weld(spec: mujoco.MjSpec, tool: str, side: str, prefix: str = ""):
-    """An inactive weld between a hand and a rigid tool (sponge, mop); Tool.grip turns it on where the tool is."""
-    spec.add_equality(name=f"grip_{side}_{tool}", type=mujoco.mjtEq.mjEQ_WELD,
+    """An inactive hold between a hand and a tool (TOOL_HOLD); grip_tool turns it on where the tool is."""
+    kind = TOOL_HOLD.get(tool, ("weld", None))[0]
+    spec.add_equality(name=f"grip_{side}_{tool}", type=mujoco.mjtEq.mjEQ_WELD if kind == "weld" else mujoco.mjtEq.mjEQ_CONNECT,
                       name1=prefix + f"{side}_wrist_yaw_link", name2=tool, objtype=mujoco.mjtObj.mjOBJ_BODY,
-                      active=False, solref=[0.01, 1.0], data=np.zeros(11 + 1))
+                      active=False, solref=[0.01, 1.0], data=np.zeros(12))
 
 
 def grip_tool(m: mujoco.MjModel, d: mujoco.MjData, tool: str, side: str, prefix: str = "", on: bool = True):
-    """Weld (or free) a tool to the hand at their current relative pose: no jump."""
+    """Hold (or let go of) a tool at the hand and tool's current relative pose: no jump."""
     e = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_EQUALITY, f"grip_{side}_{tool}")
     if not on:
         d.eq_active[e] = 0
@@ -171,6 +183,15 @@ def grip_tool(m: mujoco.MjModel, d: mujoco.MjData, tool: str, side: str, prefix:
     w = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, prefix + f"{side}_wrist_yaw_link")
     t = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, tool)
     Rw = d.xmat[w].reshape(3, 3)
+    kind, point = TOOL_HOLD.get(tool, ("weld", None))
+    if kind == "ball":
+        # connect: anchor in the hand's frame (data 0:3) = the hold point where it is now; the same point in the
+        # tool's frame (data 3:6)
+        p = d.xpos[t] + d.xmat[t].reshape(3, 3) @ np.asarray(point)
+        m.eq_data[e, 0:3] = Rw.T @ (p - d.xpos[w])
+        m.eq_data[e, 3:6] = point
+        d.eq_active[e] = 1
+        return
     # weld data: anchor (in body2), relpose = body2's pose in body1's frame (pos, quat), torquescale
     rel_pos = Rw.T @ (d.xpos[t] - d.xpos[w])
     qw_inv = np.zeros(4)

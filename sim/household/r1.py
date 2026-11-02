@@ -231,6 +231,11 @@ class R1:
         self.hand_target = {"left": HAND_OPEN.copy(), "right": HAND_OPEN.copy()}
         self.target = self.default.copy()
         self.arm_override: dict[int, float] = {}
+        # for manip.ArmIK: arms and waist (roll, yaw), and how far the waist may turn under an arm override
+        self.arms = {"left": ARM_L, "right": ARM_R}
+        self.waist = list(WAIST)
+        self.waist_lo = [-0.05, -0.15]
+        self.waist_hi = [0.05, 0.15]
         self.cmd = np.zeros(3)
         self.fw_cmd = np.zeros(3, dtype=np.float32)    # the command the net sees (after the firmware's shaping)
         self.model_name = "default"

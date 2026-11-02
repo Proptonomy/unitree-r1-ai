@@ -10,14 +10,11 @@ commands, the arms are inverse kinematics to points on the cloth found in the si
 
 from __future__ import annotations
 
-import argparse
 import json
-import sys
-from pathlib import Path
 
 import numpy as np
 
-from sim import Fell, Sim
+from sim import Fell, Sim, cli
 
 
 def foot_points(sim: Sim, xs=(-0.25, 0.25), band=(0.03, 0.25)) -> dict:
@@ -37,8 +34,8 @@ def foot_points(sim: Sim, xs=(-0.25, 0.25), band=(0.03, 0.25)) -> dict:
     return out
 
 
-def run(video: str | None, summary: str | None) -> dict:
-    sim = Sim(video=video, start=(0.7, 0.9, np.pi / 2))
+def run(opts: dict, summary: str | None) -> dict:
+    sim = Sim(**opts, start=(0.7, 0.9, np.pi / 2))
     cx, cy = sim.layout.bed_center
     foot = cy - sim.layout.bed_size[1] / 2
     result = {"task": "strip_bed", "robot": "Unitree G1 29-dof + 3-finger hands", "policy": "unitree_rl_lab velocity v0"}
@@ -63,7 +60,7 @@ def run(video: str | None, summary: str | None) -> dict:
         sim.caption = "lift and pull: walk backwards"
         lift = {s: sim.grasp_point(s) + np.array([0, -0.20, 0.25]) for s in ("left", "right")}
         sim.reach(lift, 1.2, waist=False)
-        sim.walk_to(cx, foot - 2.6, tol=0.12, timeout=40, backwards=True)
+        sim.walk_to(cx, foot - 2.4, tol=0.12, timeout=40, backwards=True, vmax=0.3)
         result["sheet_on_bed_after_pull"] = sim.cloth_on_bed()
 
         sim.caption = "carry to the laundry basket"
@@ -93,11 +90,4 @@ def run(video: str | None, summary: str | None) -> dict:
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--video")
-    ap.add_argument("--summary")
-    a = ap.parse_args()
-    for p in (a.video, a.summary):
-        if p:
-            Path(p).parent.mkdir(parents=True, exist_ok=True)
-    sys.exit(0 if not run(a.video, a.summary).get("fell") else 1)
+    cli(run, __doc__, "strip_bed")

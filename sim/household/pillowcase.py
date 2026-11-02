@@ -1,0 +1,140 @@
+"""Task: put the pillows in their cases and lay them at the head of the bed. Two pillows lie at the foot of the made
+bed with their new cases started (closed end over the far end, linen.py). For each: stand at the foot, grip the
+case's opening with both hands (both layers), pull it toward you over the pillow in short strokes; then take the
+pillow by its sides with both hands, carry it round to the side of the bed near the head and put it down there.
+
+    .venv/bin/python pillowcase.py [--robot r1]
+
+Measured: how much of each pillow is inside its case, where each pillow ended up, falls.
+"""
+
+from __future__ import annotations
+
+import json
+
+import numpy as np
+
+import apartment as A
+import bags
+import linen as L
+from sim import Fell, Sim, cli
+
+GOAL = 0.92
+
+
+def case_inside(sim: Sim, k: int) -> float:
+    return L.inside(sim.m, sim.d, f"case{k}", L.S.case_count, sim.body_pos(f"pillow{k}"), 0.0, L.S.pillow_half[1])
+
+
+def pillow_on_bed_head(sim: Sim, k: int) -> bool:
+    lay = sim.layout
+    cx, cy = lay.bed_center
+    bw, bl = lay.bed_size
+    p = sim.body_pos(f"pillow{k}")
+    return bool(abs(p[0] - cx) < bw / 2 and cy + bl / 2 - 0.75 < p[1] < cy + bl / 2 and p[2] > lay.mattress_top)
+
+
+def case_one(sim: Sim, k: int, result: dict):
+    """Hold the pillow's bare end with the left hand; with the right hand pull the case's opening toward it, the two
+    halves of the opening taking turns, until it is near the holding hand. Holding the pillow is what people do: in
+    the measured tests it kept the pillow from sliding (a free pillow slid 1-6 cm a stroke)."""
+    lay = sim.layout
+    cx, cy = lay.bed_center
+    foot = cy - lay.bed_size[1] / 2
+    op = bags.opening(L.S.case_count)
+    name = f"case{k}"
+    p = sim.body_pos(f"pillow{k}")
+    half = L.S.pillow_half
+    sim.caption = f"pillow {k}: hold its end, pull the case on"
+    sim.walk_to(p[0] + 0.05, foot - 0.22, heading=np.pi / 2, tol=0.05)
+    p = sim.body_pos(f"pillow{k}")
+    bare = p + np.array([0.0, -half[1] + 0.03, half[2] + 0.005])
+    sim.reach_over({"left": bare}, 1.4, waist=True, clear=0.05)
+    sim.grip(f"pillow{k}", "left")
+    for stroke in range(8):
+        if case_inside(sim, k) >= GOAL:
+            break
+        e = sim.cloth_xyz(name)[op]
+        em = np.median(e, axis=0)
+        gx = em[0] + (0.12 if stroke % 2 == 0 else -0.12)
+        g = np.array([gx, em[1], em[2] + 0.01])
+        sim.reach_over({"right": g}, 1.2, waist=True, clear=0.04)
+        if sim.grab("right", cloths=(name,), verts={name: op}, radius=0.2, max_pts=6):
+            end_y = sim.body_pos(f"pillow{k}")[1] - half[1]
+            pull = float(np.clip(sim.grasp_point("right")[1] - end_y - 0.05, 0.0, 0.25))
+            sim.reach({"right": sim.grasp_point("right") + np.array([0.0, -pull, 0.01])}, 1.0, waist=True)
+        sim.release("right")
+        result.setdefault(f"case{k}_after_stroke", []).append(case_inside(sim, k))
+    sim.grip(f"pillow{k}", "left", on=False)
+    sim.arms_home(0.6)
+    result[f"case{k}_inside"] = case_inside(sim, k)
+
+
+def to_head(sim: Sim, k: int, side: str, result: dict):
+    """Slide the cased pillow up the bed to the head: from the side of the bed, hold its outer side and side-step
+    along the bed (no carrying: carrying it at arm's length tipped the G1 over, measured)."""
+    lay = sim.layout
+    cx, cy = lay.bed_center
+    bw, bl = lay.bed_size
+    head = cy + bl / 2
+    sign = 1 if side == "right" else -1
+    x_side = cx + sign * (bw / 2 + 0.25)
+    p = sim.body_pos(f"pillow{k}")
+    sim.caption = f"pillow {k}: slide it up to the head of the bed"
+    here = sim.r.base_pos(sim.d)
+    sim.step_to(here[0], here[1] - 0.25, tol=0.08, timeout=6)
+    sim.walk_to(x_side, p[1], heading=np.pi if side == "right" else 0.0, tol=0.06)
+    hand = "left" if side == "right" else "right"        # the hand toward the head when facing the bed
+    p = sim.body_pos(f"pillow{k}")
+    g = p + np.array([sign * (L.S.pillow_half[0] + 0.01), 0.05, 0.0])
+    sim.reach_over({hand: g}, 1.4, waist=True, clear=0.05)
+    sim.grip(f"pillow{k}", hand)
+    sim.reach({hand: sim.grasp_point(hand) + np.array([0.0, 0.0, 0.03])}, 0.5)
+    target_y = head - 0.42
+    for _ in range(6):
+        p = sim.body_pos(f"pillow{k}")
+        if p[1] >= target_y - 0.05:
+            break
+        here = sim.r.base_pos(sim.d)
+        sim.step_to(x_side, here[1] + min(0.35, target_y - p[1]), tol=0.05, timeout=6)
+    sim.grip(f"pillow{k}", hand, on=False)
+    sim.hold(0.5)
+    sim.arms_home(0.6)
+    result[f"pillow{k}_at"] = [round(float(v), 2) for v in sim.body_pos(f"pillow{k}")]
+    result[f"pillow{k}_on_bed_head"] = pillow_on_bed_head(sim, k)
+
+
+def run(opts: dict, summary: str | None) -> dict:
+    lay = opts.get("layout", A.L)
+    sim = Sim(**opts, start=lay.start, linen=("case",), cloths=("sheet",), tools=("pillow1", "pillow2"))
+    result = {"task": "pillowcase", "robot": sim.robot}
+    try:
+        sim.caption = "two pillows at the foot of the bed, their new cases started"
+        sim.hold(1.0)
+        result["case1_start"], result["case2_start"] = case_inside(sim, 1), case_inside(sim, 2)
+        sim.caption = "walk to the bedroom"
+        for wx, wy in lay.route_bed:
+            sim.walk_to(wx, wy, tol=0.15)
+        cx, cy = lay.bed_center
+        foot = cy - lay.bed_size[1] / 2
+        for k, side in ((2, "right"), (1, "left")):
+            case_one(sim, k, result)
+            to_head(sim, k, side, result)
+            if k == 2:   # back round the foot of the bed
+                here = sim.r.base_pos(sim.d)
+                sim.walk_to(here[0], foot - 0.5, tol=0.12)
+        result["fell"] = False
+    except Fell as e:
+        result["fell"] = True
+        result["error"] = str(e)
+    for k in (1, 2):
+        result.setdefault(f"case{k}_inside", case_inside(sim, k))
+        result.setdefault(f"pillow{k}_on_bed_head", pillow_on_bed_head(sim, k))
+    out = sim.close(summary, **result)
+    if not opts.get("emit"):
+        print(json.dumps({k: v for k, v in out.items() if k != "events"}, indent=1))
+    return out
+
+
+if __name__ == "__main__":
+    cli(run, __doc__, "pillowcase")

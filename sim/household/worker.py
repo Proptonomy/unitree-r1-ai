@@ -22,6 +22,7 @@ import threading
 import apartment as A
 
 TASKS = {"strip_bed": "Strip the bed", "make_bed": "Make the bed (spread a clean sheet)",
+         "duvet_cover": "Put the duvet in its cover", "pillowcase": "Pillows into their cases, onto the bed",
          "wipe_counter": "Wipe the kitchen counter"}
 ROBOTS = {"g1": "Unitree G1 + hands", "r1": "Unitree R1 EDU + hands"}
 SETTINGS = {   # name -> (default, description): the web app builds its form from this

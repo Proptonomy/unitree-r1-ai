@@ -21,6 +21,7 @@ GRASP_OFFSET = [0.15, 0.0, 0.0]   # in the wrist_yaw_link frame: between the thu
 PINCH_R = 0.10      # about half the cloth grid spacing (apartment.Layout.sheet_count)
 PINCH_MAX = 3
 SLIP_N = 20.0     # a pinch between two fingers holds roughly this much before the cloth slips out
+FIST_N = 60.0     # a fist gathering a hand's width of hem, the whole hand (measured pulls needed under 12 N)
 
 
 def add_grasp_sites(spec: mujoco.MjSpec, prefix: str = ""):
@@ -45,6 +46,7 @@ class Pinch:
         self.prefix = prefix
         self.cloths = cloths
         self.held: dict[str, list[int]] = {"left": [], "right": []}
+        self.hand_limit: dict[str, float | None] = {"left": None, "right": None}   # set for fist grips (close)
         self.site = {s: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, prefix + f"{s}_grasp") for s in self.held}
         self.wrist = {s: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, prefix + f"{s}_wrist_yaw_link")
                       for s in self.held}
@@ -57,22 +59,32 @@ class Pinch:
                                 for k in range(n)]) for s in self.held}
             self.verts[c] = (bodies, eqs)
 
-    def nearest(self, d, side: str):
+    def nearest(self, d, side: str, cloths=None, verts: dict | None = None, n: int = PINCH_MAX):
+        """(distance, cloth, vertex) nearest the hand, closest first; optionally only some cloths, and for a cloth
+        only some of its vertices (verts: cloth -> indices, e.g. a bag's opening)."""
         p = d.site_xpos[self.site[side]]
         best = []
         for c, (bodies, eqs) in self.verts.items():
-            dist = np.linalg.norm(d.xpos[bodies] - p, axis=1)
-            for k in np.argsort(dist)[:PINCH_MAX]:
-                best.append((float(dist[k]), c, int(k)))
+            if cloths is not None and c not in cloths:
+                continue
+            ks = np.asarray(verts[c]) if verts and c in verts else np.arange(len(bodies))
+            dist = np.linalg.norm(d.xpos[bodies[ks]] - p, axis=1)
+            for i in np.argsort(dist)[:n]:
+                best.append((float(dist[i]), c, int(ks[i])))
         best.sort()
         return best
 
-    def close(self, d, side: str) -> int:
-        """Attach up to PINCH_MAX cloth vertices within PINCH_R of the grasp point. Returns how many."""
+    def close(self, d, side: str, cloths=None, verts: dict | None = None, radius: float = PINCH_R,
+              max_pts: int = PINCH_MAX) -> int:
+        """Attach up to max_pts cloth vertices within `radius` of the grasp point. Returns how many.
+
+        A pinch takes the nearest few points (PINCH_R, about half the cloth grid). A grip on a bag's opening takes
+        both layers over a hand's width (radius 0.25 on the duvet cover's 22 cm grid: 2-3 points per layer), which
+        is what moved the cover in the measured tests; a narrower grip only stretched a patch of it."""
         self.open(d, side)
         got = []
-        for dist, c, k in self.nearest(d, side)[:PINCH_MAX]:
-            if dist > PINCH_R:
+        for dist, c, k in self.nearest(d, side, cloths, verts, max_pts):
+            if dist > radius or len(got) >= max_pts:
                 continue
             self.last_dist = dist
             bodies, eqs = self.verts[c]
@@ -85,6 +97,8 @@ class Pinch:
             d.eq_active[e] = 1
             got.append(e)
         self.held[side] = got
+        # a fist gathering a hand's width of hem holds the load as one: limit the hand's total, not each point
+        self.hand_limit[side] = FIST_N if radius > PINCH_R else None
         return len(got)
 
     def slip(self, d, limit: float = SLIP_N) -> list[tuple[str, float]]:
@@ -93,6 +107,19 @@ class Pinch:
         out = []
         for side, held in self.held.items():
             if not held:
+                continue
+            if self.hand_limit.get(side):
+                tot = np.zeros(3)
+                for e in held:
+                    rows = np.nonzero((d.efc_type == mujoco.mjtConstraint.mjCNSTR_EQUALITY) & (d.efc_id == e))[0]
+                    if len(rows) == 3:
+                        tot += d.efc_force[rows]
+                f = float(np.linalg.norm(tot))
+                if f > self.hand_limit[side]:
+                    for e in held:
+                        d.eq_active[e] = 0
+                    self.held[side] = []
+                    out.append((side, f))
                 continue
             keep = []
             for e in held:

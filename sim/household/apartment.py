@@ -130,7 +130,7 @@ def _simready_ok() -> bool:
 
 
 def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: float = 0.004,
-          furnish: bool = True) -> mujoco.MjSpec:
+          furnish: bool = True, linen: tuple = ()) -> mujoco.MjSpec:
     s = mujoco.MjSpec()
     s.option.timestep = timestep
     # Measured on an M1 Max (docs/household-sim.md): cloth with bending stiffness needs the discrete integrator and
@@ -216,10 +216,20 @@ def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: f
                      ("bk_w", (-0.24, 0, 0.17), (0.01, 0.18, 0.17)), ("bk_e", (0.24, 0, 0.17), (0.01, 0.18, 0.17)),
                      ("bk_s", (0, -0.17, 0.17), (0.25, 0.01, 0.17)), ("bk_n", (0, 0.17, 0.17), (0.25, 0.01, 0.17))]:
         box(nm, c, h, "basket", bk)
-    # pillow on the bed, on top of the sheet (rigid; a pillowcase is step 10 of docs/household-sim.md)
-    pil = wb.add_body(name="pillow", pos=[cx, cy + bl / 2 - 0.3, top + 0.08])
-    pil.add_freejoint()
-    box("pillow", (0, 0, 0), (0.35, 0.22, 0.06), "pillow", pil, mass=0.6, friction=[1.0, 0.01, 0.001])
+    # pillow on the bed, on top of the sheet (rigid); with linen, the pillows are linen.py's (in their cases)
+    if not linen:
+        pil = wb.add_body(name="pillow", pos=[cx, cy + bl / 2 - 0.3, top + 0.08])
+        pil.add_freejoint()
+        box("pillow", (0, 0, 0), (0.35, 0.22, 0.06), "pillow", pil, mass=0.6, friction=[1.0, 0.01, 0.001])
+    import linen as LN
+    flex = []
+    if "case" in linen:
+        for k, c in enumerate(LN.case_places(layout)):
+            LN.add_pillow(s, LN.S, f"pillow{k + 1}", c)
+            flex.append(LN.case_xml(LN.S, f"case{k + 1}", c))
+    if "cover" in linen:
+        c = LN.cover_place(layout)
+        flex += [LN.duvet_xml(LN.S, c), LN.cover_xml(LN.S, c)]
 
     # kitchen worktop on the north wall: cabinets and a worktop around the sink, the dishwasher under its left end
     kx, ky = layout.counter
@@ -279,8 +289,8 @@ def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: f
             b.add_freejoint()
             b.add_geom(type=mujoco.mjtGeom.mjGEOM_CYLINDER, size=[0.015, 0.003, 0], material="dirt", mass=0.002)
 
-    if sheet:
-        s = with_cloth(s, [sheet_xml(layout)])
+    if sheet or flex:
+        s = with_cloth(s, ([sheet_xml(layout)] if sheet else []) + flex)
     return s
 
 
@@ -334,6 +344,6 @@ def sheet_xml(layout: Layout = L, name: str = "sheet", z_extra: float = 0.0, rgb
     return f"""<flexcomp name="{name}" type="grid" dim="2" count="{nx} {ny} 1"
   spacing="{sx / (nx - 1):.4f} {sy / (ny - 1):.4f} 0.05" pos="{cx} {cy - 0.2} {layout.mattress_top + 0.02 + z_extra}"
   radius="0.008" mass="0.55" rgba="{' '.join(str(v) for v in rgba)}">
- <contact condim="3" solref="0.01 1" selfcollide="none" friction="0.9 0.01 0.001"/>
+ <contact condim="3" solref="0.01 1" selfcollide="none" friction="0.9 0.01 0.001" contype="4" conaffinity="1"/>
  <edge equality="true" damping="0.02"/>
 </flexcomp>"""

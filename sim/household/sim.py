@@ -14,6 +14,7 @@ import mujoco
 import numpy as np
 
 import apartment as A
+import linen as L
 from g1 import G1, g1_spec, hand_pose
 from manip import ArmIK, Pinch, add_grasp_sites, add_pinch_constraints, add_tool_weld, grip_tool
 
@@ -30,13 +31,15 @@ class Sim:
     def __init__(self, layout: A.Layout = A.L, start=None, video: str | None = None,
                  size=(960, 540), fps: int = 25, cloths=("sheet",), tools=("sponge",), live: bool = False,
                  speed: float = 1.0, realtime: bool = False, key_callback=None, robot: str = "g1",
-                 emit=None, stream_fps: float = 25.0):
+                 emit=None, stream_fps: float = 25.0, linen: tuple = ()):
         """video: mp4 path. speed: the video plays this many times faster than real time (frames are taken every
         speed/fps simulated seconds). live: a MuJoCo window shows the run as it simulates (needs `mjpython` on
         macOS); realtime: the run is held to `speed` x real time instead of running as fast as it can.
         emit: a function taking one dict per message (stream.py): the scene once, frames at stream_fps of simulated
         time, events and the summary; worker.py prints them as JSON lines for the web app (server.py)."""
-        spec = A.build(layout, sheet="sheet" in cloths)
+        spec = A.build(layout, sheet="sheet" in cloths, linen=linen)
+        self.linen = linen
+        cloths = tuple(cloths) + tuple(c for kind in linen for c in L.CLOTHS[kind])
         self.robot = robot
         if robot == "r1":
             from r1 import R1, r1_spec   # Unitree R1 EDU with the G1's hands, Unitree's 816 arm-SDK net (r1.py)
@@ -59,6 +62,8 @@ class Sim:
         self.r = Robot(self.m)
         self.r.place(self.d, *(start or layout.start))
         mujoco.mj_forward(self.m, self.d)
+        for kind in linen:      # the duvet cover / pillowcases started (cached backwards run, linen.py)
+            L.apply(self.m, self.d, L.prepare(kind, layout))
         self.ik = ArmIK(self.m, self.r)
         self.emit = emit
         self._next_stream = 0.0
@@ -310,10 +315,12 @@ class Sim:
         for _ in range(int(round(sec / self.r.step_dt))):
             self.tick()
 
-    def grab(self, side: str) -> int:
+    def grab(self, side: str, cloths=None, verts: dict | None = None, radius: float | None = None,
+             max_pts: int | None = None) -> int:
         self.hand(side, 1.0)
-        n = self.pinch.close(self.d, side)
-        self.event("pinch", side=side, vertices=n)
+        kw = {k: v for k, v in (("radius", radius), ("max_pts", max_pts)) if v is not None}
+        n = self.pinch.close(self.d, side, cloths, verts, **kw)
+        self.event("pinch", side=side, vertices=n, **({"cloth": list(cloths)} if cloths else {}))
         return n
 
     def release(self, side: str):

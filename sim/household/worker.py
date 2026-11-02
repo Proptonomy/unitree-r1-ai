@@ -31,6 +31,7 @@ SETTINGS = {   # name -> (default, description): the web app builds its form fro
     "pace": (0.0, "0 = as fast as possible; N = N x real time"),
     "cloth": ("16x18", "sheet grid: vertices along width x length"),
     "fps": (25.0, "frames per simulated second sent to the browser"),
+    "rate": (True, "rate the run at the end: checks against the bars + a vision judge on still frames"),
 }
 
 _lock = threading.Lock()
@@ -56,10 +57,18 @@ def main():
         raise SystemExit("bad numbers")
     layout = dataclasses.replace(A.L, sheet_count=(nx, ny))
     # no video: the run is recorded as movements (the JSON lines the backend keeps) and replayed in the browser
+    rid = cfg.get("run_id")
     opts = dict(robot=cfg["robot"], layout=layout, emit=emit, stream_fps=fps,
-                realtime=pace > 0, speed=pace if pace > 0 else 1.0, video=None)
+                realtime=pace > 0, speed=pace if pace > 0 else 1.0, video=None,
+                final_prefix=f"out/runs/{rid}" if rid else None)
     task = importlib.import_module(cfg["task"])
-    task.run(opts, None)
+    out = task.run(opts, None)
+    if cfg.get("rate", True) and out:
+        # rate the run: the measured checks against the bars, and a vision judge on the still frames (judge.py)
+        import judge
+        from pathlib import Path
+        imgs = [Path("out/runs", v).read_bytes() for v in out.get("final_views", [])]
+        emit({"type": "rating", **judge.rate(cfg["task"], out, imgs)})
 
 
 if __name__ == "__main__":

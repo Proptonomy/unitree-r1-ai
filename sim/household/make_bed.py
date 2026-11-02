@@ -109,6 +109,43 @@ def pull_up_side(sim: Sim, fold: dict, side_of_bed: str, result: dict):
     result.setdefault("coverage_after", {})[side_of_bed] = coverage(sim)
 
 
+def edge_pass(sim: Sim, fold: dict, side_of_bed: str, result: dict, strokes: int = 3):
+    """Both hands take a fistful of the folded-over layer's free edge on this side of the bed and the robot
+    side-steps toward the head holding them, a stroke at a time (the method that works for the duvet cover; one
+    corner per side dragged the layer into a V and stalled at 47 %)."""
+    lay = sim.layout
+    cx, cy = lay.bed_center
+    bw, bl = lay.bed_size
+    head = cy + bl / 2
+    sign = 1 if side_of_bed == "right" else -1
+    x_side = cx + sign * (bw / 2 + 0.25)
+    yaw = np.pi if side_of_bed == "right" else 0.0
+    nx, ny = fold["nx"], fold["ny"]
+    free = [ix * ny + ny - 1 for ix in range(nx)]                 # the head edge, folded over to the foot
+    edge_x = cx + sign * bw / 2
+    for _ in range(strokes):
+        P = sim.cloth_xyz()[free]
+        near = P[(P[:, 0] - cx) * sign > 0]
+        ey = float(np.median(near[:, 1])) if len(near) else float(np.median(P[:, 1]))
+        if ey > head - 0.2:
+            break
+        sim.caption = f"{side_of_bed} side: pull the sheet's free edge up ({coverage(sim):.0%} of the mattress)"
+        sim.walk_to(x_side, ey - 0.05, heading=yaw, tol=0.06)
+        ez = float(np.median(near[:, 2])) if len(near) else lay.mattress_top + 0.03
+        outer = np.array([edge_x - sign * 0.06, ey - 0.08, ez + 0.02])
+        inner = np.array([edge_x - sign * 0.30, ey + 0.08, ez + 0.02])
+        grips = {"left": outer, "right": inner} if side_of_bed == "right" else {"right": outer, "left": inner}
+        sim.reach_over(grips, 1.6, waist=True, clear=0.04)
+        got = {h: sim.grab(h, cloths=("sheet",), verts={"sheet": free}, radius=0.35, max_pts=6) for h in grips}
+        if any(got.values()):
+            sim.carry_stroke(list(grips), [0.0, min(0.6, head - 0.25 - sim.grasp_point(list(grips)[0])[1]), 0.06],
+                             sec=3.6)
+        for h in grips:
+            sim.release(h)
+        sim.arms_home(0.6)
+        result.setdefault("coverage_after_stroke", []).append(coverage(sim))
+
+
 def run(opts: dict, summary: str | None) -> dict:
     lay = opts.get("layout", A.L)
     sim = Sim(**opts, start=lay.start)
@@ -124,16 +161,19 @@ def run(opts: dict, summary: str | None) -> dict:
         sim.caption = "walk to the bedroom"
         for wx, wy in lay.route_bed:
             sim.walk_to(wx, wy, tol=0.15)
-        pull_up_side(sim, fold, "right", result)
-        sim.caption = "walk round the foot of the bed"
         cx, cy = lay.bed_center
         foot = cy - lay.bed_size[1] / 2
-        # back off and side-step across, well clear of the sheet hanging over the foot (walking round it at 0.5 m
-        # dragged the sheet back down: measured), without turning
-        here = sim.r.base_pos(sim.d)
-        sim.step_to(here[0], foot - 0.75, tol=0.08, timeout=15)
-        sim.step_to(cx - lay.bed_size[0] / 2 - 0.38, foot - 0.75, tol=0.08, timeout=25)
-        pull_up_side(sim, fold, "left", result)
+        for rnd, side in enumerate(("right", "left", "right", "left")):
+            edge_pass(sim, fold, side, result)
+            if coverage(sim) >= 0.85 or rnd == 3:
+                break
+            # back off and round the foot of the bed to the other side, clear of the cloth hanging over the foot
+            sim.caption = "walk round the foot of the bed"
+            here = sim.r.base_pos(sim.d)
+            sim.step_to(here[0], foot - 0.6, tol=0.08, timeout=15)
+            other = "left" if side == "right" else "right"
+            sim.walk_to(cx + (1 if other == "right" else -1) * (lay.bed_size[0] / 2 + 0.25), foot - 0.6,
+                        heading=np.pi if other == "right" else 0.0, tol=0.1)
         result["fell"] = False
     except Fell as e:
         result["fell"] = True

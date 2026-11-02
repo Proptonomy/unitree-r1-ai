@@ -31,7 +31,8 @@ class Sim:
     def __init__(self, layout: A.Layout = A.L, start=None, video: str | None = None,
                  size=(960, 540), fps: int = 25, cloths=("sheet",), tools=("sponge",), live: bool = False,
                  speed: float = 1.0, realtime: bool = False, key_callback=None, robot: str = "g1",
-                 emit=None, stream_fps: float = 25.0, linen: tuple = ()):
+                 emit=None, stream_fps: float = 25.0, linen: tuple = (), arms_through_cloth: bool = True,
+                 prepared: bool = True, final_prefix: str | None = None):
         """video: mp4 path. speed: the video plays this many times faster than real time (frames are taken every
         speed/fps simulated seconds). live: a MuJoCo window shows the run as it simulates (needs `mjpython` on
         macOS); realtime: the run is held to `speed` x real time instead of running as fast as it can.
@@ -56,16 +57,19 @@ class Sim:
         for tool in tools:
             for side in ("left", "right"):
                 add_tool_weld(spec, tool, side)
+        if arms_through_cloth:
+            _arms_through_cloth(spec, robot)
         self.m = spec.compile()
         self.d = mujoco.MjData(self.m)
         self.layout = layout
         self.r = Robot(self.m)
         self.r.place(self.d, *(start or layout.start))
         mujoco.mj_forward(self.m, self.d)
-        for kind in linen:      # the duvet cover / pillowcases started (cached backwards run, linen.py)
+        for kind in (linen if prepared else ()):   # the cover / cases started (cached backwards run, linen.py)
             L.apply(self.m, self.d, L.prepare(kind, layout))
         self.ik = ArmIK(self.m, self.r)
         self.emit = emit
+        self.final_prefix = final_prefix          # still frames of the bed at the end, for judge.py
         self._next_stream = 0.0
         self.stream_dt = 1.0 / stream_fps
         if emit:
@@ -203,6 +207,20 @@ class Sim:
         self.event("walked", to=[round(x, 2), round(y, 2)], at=[round(float(p[0]), 2), round(float(p[1]), 2)],
                    yaw=round(r.yaw(d), 2))
 
+    def carry_stroke(self, hands, delta, sec: float = 3.0, speed: float = 0.2):
+        """Move the hands holding cloth along a straight world path `delta` while side-stepping the same way: the IK
+        follows the path every step, so the held cloth travels the whole way (with the arms fixed and only the legs
+        stepping, the held points travelled 10-16 cm of a 0.4-0.5 m step: measured)."""
+        delta = np.asarray(delta, dtype=float)
+        yaw = self.r.yaw(self.d)
+        fwd = np.array([np.cos(yaw), np.sin(yaw)])
+        left = np.array([-np.sin(yaw), np.cos(yaw)])
+        u = delta[:2] / (np.linalg.norm(delta[:2]) + 1e-9)
+        walk = [float(speed * u @ fwd), float(speed * u @ left), 0.0]
+        goals = {h: self.grasp_point(h) + delta for h in hands}
+        self.reach(goals, sec, waist=True, walk=walk)
+        self.r.cmd = np.zeros(3)
+
     def release_waist(self, sec: float = 0.8):
         """Ease waist joints held by an earlier reach back to the walking policy's own, arms staying put."""
         held = [i for i in self.r.waist if i in self.r.arm_override]
@@ -219,10 +237,13 @@ class Sim:
         for i in held:
             self.r.arm_override.pop(i, None)
 
-    def step_to(self, x: float, y: float, tol: float = 0.06, timeout: float = 8.0):
-        """Small correction without turning: forward/back and sideways steps toward (x, y)."""
+    def step_to(self, x: float, y: float, tol: float = 0.06, timeout: float = 8.0, keep_waist: bool = False):
+        """Small correction without turning: forward/back and sideways steps toward (x, y). keep_waist: leave a bent
+        waist as it is (side-stepping with cloth in hand: straightening it pulled the hands back toward the body and
+        undid the pull, measured); otherwise the waist is straightened first."""
         r, d = self.r, self.d
-        self.release_waist()
+        if not keep_waist:
+            self.release_waist()
         t0 = self.t
         while self.t - t0 < timeout:
             p = r.base_pos(d)[:2]
@@ -343,6 +364,26 @@ class Sim:
             self.hand(side, 0.0)
         self.event("grip" if on else "let go", tool=tool, side=side)
 
+    def bed_views(self, size=(640, 480)) -> list[bytes]:
+        """Still frames of the bed for the judge (judge.py): from above and from the foot, PNG bytes."""
+        import io
+
+        from PIL import Image
+        cx, cy = self.layout.bed_center
+        r = mujoco.Renderer(self.m, size[1], size[0])
+        cam = mujoco.MjvCamera()
+        cam.type = mujoco.mjtCamera.mjCAMERA_FREE
+        out = []
+        for dist, el, az in ((3.0, -89.0, 90.0), (2.8, -38.0, 90.0)):
+            cam.lookat[:] = [cx, cy - (0.0 if el < -80 else 0.2), self.layout.mattress_top]
+            cam.distance, cam.elevation, cam.azimuth = dist, el, az
+            r.update_scene(self.d, cam)
+            buf = io.BytesIO()
+            Image.fromarray(r.render()).save(buf, format="PNG")
+            out.append(buf.getvalue())
+        r.close()
+        return out
+
     def site_pos(self, name: str) -> np.ndarray:
         return self.d.site_xpos[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_SITE, name)].copy()
 
@@ -398,11 +439,34 @@ class Sim:
         out = {"sim_seconds": round(self.t, 2), "wall_seconds": round(time.time() - self.wall0, 1),
                "realtime_factor": round(self.t / max(1e-6, time.time() - self.wall0), 3),
                "min_pelvis_z": round(self.min_z, 3), "events": self.events, **extra}
+        if self.final_prefix:
+            views = []
+            for i, b in enumerate(self.bed_views()):
+                p = Path(f"{self.final_prefix}-view{i}.png")
+                p.write_bytes(b)
+                views.append(p.name)
+            out["final_views"] = views
         if summary_path:
             Path(summary_path).write_text(json.dumps(out, indent=1))
         if self.emit:
             self.emit({"type": "summary", **out})
         return out
+
+
+ARM_WORDS = ("shoulder", "elbow", "wrist", "hand", "rubber_hand")
+
+
+def _arms_through_cloth(spec: mujoco.MjSpec, robot: str):
+    """The arms and hands pass through cloth; cloth moves only where a hand grips it (Pinch). They still collide
+    with furniture, rigid objects and the robot's own body. Without this, the arms sweeping over the bed while
+    reaching shoved the bunched cover and the pillowcases out of place before each grip, and the strokes that worked
+    with bodiless hands in the bench did nothing on the robot (measured). Cloth contact groups: the sheet has
+    contype 4, the duvet stack contype 2 (apartment.py, linen.py); arm geoms get contype 8, conaffinity 9."""
+    for g in spec.geoms:
+        b = g.parent
+        name = b.name if b is not None else ""
+        if any(w in name for w in ARM_WORDS) and (g.contype or g.conaffinity):
+            g.contype, g.conaffinity = 8, 9
 
 
 def cli(run, doc: str, name: str):

@@ -86,6 +86,51 @@ counter edge (else it catches and the hand never arrives); hold the sponge by a 
 sponge (SimReady's 20 g went numerically unstable on the hold); stop on any MuJoCo instability warning (MuJoCo resets
 the state silently, which once teleported the robot to the room's corner).
 
+## Duvet cover and pillowcases (2026-11-02/03, in progress)
+
+**Done when** (the bar for "changing the bed"): the sheet covers at least 80 % of the mattress, at least 90 % of the
+duvet's length is inside its cover, at least 90 % of each pillow is inside its case, the duvet and both pillows lie on
+the bed, and the robot does not fall; on both robots.
+
+**The cloth.** A cover or a case is a bag (`sim/household/bags.py`): two cloth layers sharing their vertices along
+three edges, open at the fourth; the duvet is a cloth grid inside it (cloth-on-cloth contact works in MuJoCo 3.17:
+about 1,500 contacts between duvet and cover), pillows are rigid boxes. A 9 x 11 cover grid with an 8 x 10 duvet runs
+at 0.7x real time on its own; everything together with a robot at about 0.2-0.4x.
+
+**The method, measured with bodiless "hands" first** (pin a point of cloth to a moving target):
+
+| what | result |
+|---|---|
+| pull the whole opening of a started cover (both layers) 0.3 m a stroke | 42 % -> 100 % in 4 strokes, duvet moved 7.5 cm |
+| two narrow grips (two points on the top layer) | nothing: the rest of the opening stays |
+| the two corners | nothing: they spring back |
+| two hand-wide grips of both layers, hands +-0.3 m | 42 % -> 100 % in 7 strokes, no pin needed |
+| from one side of the bed only | stalls at 45 %: the sides have to take turns |
+| from the sides, grips 5 and 25 cm in from the edge, sides taking turns | 42 % -> 100 % in 8 strokes |
+| robot-style grips (the points within 0.35 m of a hand, at most 10), the sheet underneath, 0.4 m strokes | 42 % -> 88 % in 8, 91 % in 12; peak pull 12 N per hand |
+| pillowcase, pillow held, whole opening | 37 % -> 100 % in 3 strokes |
+| pillowcase, pillow free | about 90 %, wobbling; the case slides along with the pillow |
+| pillowcase, one hand per stroke on one half of the opening, halves taking turns | 95-99 % in 5-6 strokes |
+| pillow lifted upright by its bare end | fails: the pillow comes straight out of the case, which stays on the bed |
+
+**On the robot, what went wrong first and what it took** (each measured):
+- Start states. A started cover/case is made by running the job backwards in a small side simulation and cached
+  (`sim/household/linen.py`). Dragging a case's opening back while lifting it scrunched the case on top of the pillow;
+  holding only the duvet's foot let the cover drag its head end into a 30 cm pile; letting the bunched cover go at once
+  made it spring back and tent the duvet. Fixes: drag level, hold the whole duvet, let the bunch settle before saving.
+- Cloth on cloth on cloth: with the sheet in contact with the duvet stack, the stack curled up and crept off the bed by
+  itself. The sheet is kept out of contact with the duvet, cover and cases (it still touches the mattress, the robot
+  and rigid things).
+- A grip is a fist: a hand takes the points within 0.35 m on the cover's 22 cm grid (2-3 per layer) and holds them as
+  one, released above 60 N for the hand (a two-finger pinch: 20 N per point). Measured pulls needed under 12 N.
+- Sweeping the arms only lifted a flap of the cover that fell back; holding and side-stepping is how the real G1 makes
+  its long pulls (80 % of them sideways along the bed: docs/unitree-bed-dataset.md), so the robot side-steps.
+- **The arms and hands pass through cloth** (they still collide with furniture, rigid objects and the robot's body):
+  sweeping over the bed while reaching, they shoved the bunched cover and the cases out of place before every grip, and
+  strokes that worked in the bench did nothing on the robot. This is the second simplification, next to the pinch.
+- Carrying a pillow at arm's length, or with both hands welded to it, tipped the G1 over: pillows are slid up the bed
+  instead, held by one hand from the side.
+
 ## What we measured (2026-11-02)
 
 **Cloth speed** (M1 Max, a 1.6 x 2.0 m sheet on the bed, the G1 standing next to it):

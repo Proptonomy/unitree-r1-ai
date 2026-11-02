@@ -45,10 +45,13 @@ class Run:
         self.started = time.time()
         self.t = 0.0
         self.error = ""
+        self.rating: dict | None = None
 
     def info(self) -> dict:
         s = self.summary or {}
+        rt = self.rating or {}
         return {"id": self.id, "settings": self.settings, "running": not self.done, "t": self.t,
+                "pass": rt.get("pass"), "failed": rt.get("failed"),
                 "started": self.started, "fell": s.get("fell"), "error": self.error or s.get("error", ""),
                 "sim_seconds": s.get("sim_seconds"), "wall_seconds": s.get("wall_seconds"),
                 "video": (f"/out/runs/{self.id}.mp4" if (RUNS / f"{self.id}.mp4").exists() and self.done else None)}
@@ -61,6 +64,11 @@ class Run:
             try:
                 self.t = float(line.split('"t":', 1)[1].split(",", 1)[0])
             except (IndexError, ValueError):
+                pass
+        elif line.startswith('{"type":"rating"'):
+            try:
+                self.rating = json.loads(line)
+            except ValueError:
                 pass
         elif line.startswith('{"type":"summary"'):
             try:
@@ -94,6 +102,7 @@ def load_old_runs():
         r = Run(info["id"], info.get("settings", {}))
         r.done, r.t, r.started = True, info.get("t", 0.0), info.get("started", 0.0)
         r.summary = {k: info.get(k) for k in ("fell", "sim_seconds", "wall_seconds", "error")}
+        r.rating = {"pass": info.get("pass"), "failed": info.get("failed")} if info.get("pass") is not None else None
         r.lines = sum(1 for _ in open(r.path)) if r.path.exists() else 0
         RUNS_BY_ID[r.id] = r
 
@@ -150,7 +159,7 @@ class Handler(BaseHTTPRequestHandler):
         if not p.is_file():
             return self._send(404, b"not found", "text/plain")
         ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mp4": "video/mp4",
-                 ".css": "text/css"}.get(p.suffix, "application/octet-stream")
+                 ".css": "text/css", ".png": "image/png"}.get(p.suffix, "application/octet-stream")
         data = p.read_bytes()
         rng = self.headers.get("Range")
         if rng and p.suffix == ".mp4":     # Safari needs byte ranges for video
@@ -182,6 +191,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._stream(parts[2])
         if parts[:2] == ["out", "runs"] and len(parts) == 3 and ".." not in parts[2]:
             return self._file(RUNS / parts[2])
+        if parts[0] == "ref" and len(parts) == 2 and ".." not in parts[1]:      # goal reference images (refs.py)
+            return self._file(WEB / "ref" / parts[1])
         self._send(404, b"not found", "text/plain")
 
     def _stream(self, rid: str):

@@ -117,7 +117,12 @@ class Sim:
             self.event("slipped", side=side, force_n=f, still_held=len(self.pinch.held[side]))
         z = float(r.base_pos(d)[2])
         self.min_z = min(self.min_z, z)
-        if not np.isfinite(d.qpos).all():
+        bad = [w for w in (mujoco.mjtWarning.mjWARN_BADQACC, mujoco.mjtWarning.mjWARN_BADCTRL,
+                           mujoco.mjtWarning.mjWARN_BADQPOS, mujoco.mjtWarning.mjWARN_BADQVEL)
+               if d.warning[w].number > 0]
+        if bad or not np.isfinite(d.qpos).all():
+            # MuJoCo resets the whole state when it goes unstable; carrying on would teleport the robot
+            self.event("unstable", warning=[mujoco.mjtWarning(w).name for w in bad])
             raise Fell(f"simulation went unstable at t={self.t:.2f}")
         tilt = self.tilt()
         if z < FALL_Z or tilt > FALL_TILT:

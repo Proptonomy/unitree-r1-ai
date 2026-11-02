@@ -206,7 +206,7 @@ def add_tool_weld(spec: mujoco.MjSpec, tool: str, side: str, prefix: str = ""):
     kind = TOOL_HOLD.get(tool, ("weld", None))[0]
     spec.add_equality(name=f"grip_{side}_{tool}", type=mujoco.mjtEq.mjEQ_WELD if kind == "weld" else mujoco.mjtEq.mjEQ_CONNECT,
                       name1=prefix + f"{side}_wrist_yaw_link", name2=tool, objtype=mujoco.mjtObj.mjOBJ_BODY,
-                      active=False, solref=[0.01, 1.0], data=np.zeros(12))
+                      active=False, solref=[0.02, 1.0], data=np.zeros(12))
 
 
 def grip_tool(m: mujoco.MjModel, d: mujoco.MjData, tool: str, side: str, prefix: str = "", on: bool = True):

@@ -59,6 +59,25 @@ def _colour(m: mujoco.MjModel, g: int) -> np.ndarray:
     return rgba
 
 
+def simplify(v: np.ndarray, f: np.ndarray, max_faces: int = MESH_MAX_FACES) -> tuple[np.ndarray, np.ndarray]:
+    """The browser copy of a mesh: welded on a fine grid, then quadric decimation down to max_faces (shape-keeping;
+    a coarse grid alone turned a washing machine into a block)."""
+    v, f = thin_mesh(v, f)
+    if len(f) <= max_faces:
+        return v, f
+    try:
+        import fast_simplification
+        v2, f2 = fast_simplification.simplify(v.astype(np.float32), f.astype(np.int64),
+                                             target_reduction=1.0 - max_faces / len(f))
+        return v2.astype(np.float32), f2.astype(np.uint32)
+    except Exception:  # noqa: BLE001 - fall back to a coarser grid
+        cell = MESH_CELL
+        while len(f) > max_faces and cell < 0.05:
+            cell *= 1.5
+            v, f = thin_mesh(v, f, cell)
+        return v, f
+
+
 def _visible(m: mujoco.MjModel) -> list[int]:
     """Visual geoms (no contacts) everywhere; colliding geoms only on bodies with no visual geom (furniture boxes,
     props); never group 3 (the robots' collision meshes)."""
@@ -106,11 +125,7 @@ def scene(m: mujoco.MjModel, d: mujoco.MjData, title: str = "") -> dict:
             if str(mid) not in meshes:
                 va, vn = m.mesh_vertadr[mid], m.mesh_vertnum[mid]
                 fa, fn = m.mesh_faceadr[mid], m.mesh_facenum[mid]
-                v, f = thin_mesh(m.mesh_vert[va:va + vn], m.mesh_face[fa:fa + fn])
-                cell = MESH_CELL
-                while len(f) > MESH_MAX_FACES and cell < 0.1:
-                    cell *= 1.6
-                    v, f = thin_mesh(m.mesh_vert[va:va + vn], m.mesh_face[fa:fa + fn], cell)
+                v, f = simplify(m.mesh_vert[va:va + vn], m.mesh_face[fa:fa + fn])
                 meshes[str(mid)] = {"v": _b64(v), "f": _b64(f), "nf": int(len(f))}
             e["mesh"] = str(mid)
         geoms.append(e)

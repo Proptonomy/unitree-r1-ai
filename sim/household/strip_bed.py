@@ -70,6 +70,10 @@ def run(opts: dict, summary: str | None) -> dict:
             sim.step_to(here[0], here[1] + min(short, 0.12), tol=0.03)
             pts = foot_points(sim)
             err = sim.reach_over({s: p + np.array([0, 0.0, 0.01]) for s, p in pts.items()}, 2.5, waist=True)
+        for side in ("left", "right"):   # no cloth within the pinch yet: press the fingers down into it
+            near = sim.pinch.nearest(sim.d, side)
+            if near and near[0][0] > 0.09:
+                sim.reach({side: sim.grasp_point(side) + np.array([0.0, 0.03, -0.05])}, 0.8, waist=True)
         sim.caption = "pinch"
         got = {s: sim.grab(s) for s in ("left", "right")}
         result["pinched_vertices"] = got

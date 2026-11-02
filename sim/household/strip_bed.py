@@ -38,7 +38,7 @@ def run(opts: dict, summary: str | None) -> dict:
     sim = Sim(**opts, start=(0.7, 0.9, np.pi / 2))
     cx, cy = sim.layout.bed_center
     foot = cy - sim.layout.bed_size[1] / 2
-    result = {"task": "strip_bed", "robot": "Unitree G1 29-dof + 3-finger hands", "policy": "unitree_rl_lab velocity v0"}
+    result = {"task": "strip_bed", "robot": sim.robot}
     try:
         sim.caption = "G1 settles; the sheet drapes over the bed"
         sim.hold(1.0)
@@ -50,7 +50,16 @@ def run(opts: dict, summary: str | None) -> dict:
         sim.caption = "reach for the hanging end of the sheet"
         pts = foot_points(sim)
         result["grasp_targets"] = {s: [round(float(v), 3) for v in p] for s, p in pts.items()}
-        sim.reach_over({s: p + np.array([0, 0.0, 0.01]) for s, p in pts.items()}, 2.5, waist=True)
+        err = sim.reach_over({s: p + np.array([0, 0.0, 0.01]) for s, p in pts.items()}, 2.5, waist=True)
+        if max(err.values()) > 0.06:
+            # out of reach from here (the R1 has shorter arms and no waist pitch): step closer and try again
+            short = max(err.values())
+            result["stepped_closer_m"] = round(min(short, 0.15), 3)
+            sim.arms_home(0.8)
+            here = sim.r.base_pos(sim.d)
+            sim.step_to(here[0], here[1] + min(short, 0.15), tol=0.03)
+            pts = foot_points(sim)
+            sim.reach_over({s: p + np.array([0, 0.0, 0.01]) for s, p in pts.items()}, 2.5, waist=True)
         sim.caption = "pinch"
         got = {s: sim.grab(s) for s in ("left", "right")}
         result["pinched_vertices"] = got
@@ -59,7 +68,7 @@ def run(opts: dict, summary: str | None) -> dict:
 
         sim.caption = "lift and pull: walk backwards"
         lift = {s: sim.grasp_point(s) + np.array([0, -0.20, 0.25]) for s in ("left", "right")}
-        sim.reach(lift, 1.2, waist=False)
+        sim.reach(lift, 2.0, waist=False)     # slowly: a fast lift spikes the pull on the pinched cloth
         sim.walk_to(cx, foot - 2.4, tol=0.12, timeout=40, backwards=True, vmax=0.3)
         result["sheet_on_bed_after_pull"] = sim.cloth_on_bed()
 
@@ -85,7 +94,8 @@ def run(opts: dict, summary: str | None) -> dict:
     result["sheet_on_bed_end"] = sim.cloth_on_bed()
     result["sheet_in_basket"] = sim.cloth_in_basket()
     out = sim.close(summary, **result)
-    print(json.dumps({k: v for k, v in out.items() if k != "events"}, indent=1))
+    if not opts.get("emit"):
+        print(json.dumps({k: v for k, v in out.items() if k != "events"}, indent=1))
     return out
 
 

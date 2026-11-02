@@ -56,15 +56,15 @@ reach, joint limits, torque) is physical.
 
 ```bash
 scripts/household.sh setup          # once: models, Unitree's policies, the venv
-scripts/household.sh drive          # drive the G1 yourself in a 3D window: arrow keys walk and turn, Home/End arms
-scripts/household.sh watch strip_bed   # watch a task live in a 3D window
-scripts/household.sh all            # run every task at once in the background, then open the video gallery
-scripts/household.sh show           # the gallery: sim/household/out/index.html, videos at 2x with the outcome of each run
+scripts/household.sh                # web app, http://127.0.0.1:8790: task, robot and settings; Run; watch in 3D
+scripts/household.sh drive          # drive the G1 yourself in a MuJoCo window: arrow keys walk and turn, Home/End arms
 ```
 
-Tasks run as fast as the Mac allows, not tied to the clock: the kitchen task (no cloth) runs at about 1.3x real time,
-the bed task (cloth) at about 0.6x, on an M1 Max with other work running. `all` runs the tasks in parallel, one per
-core. Videos are written at 2x speed (`--speed N`).
+Each run is a worker process (`sim/household/worker.py`) that streams the scene and its movements as JSON lines; the
+backend (`server.py`) stores them and relays them to the browser, which draws the robots, furniture and cloth in 3D
+(three.js) live, and replays any earlier run at any speed. No video is recorded. Without video the simulation is
+much faster: the kitchen task ran 46.6 simulated seconds in 6.3 s (7.4x real time); the bed task with cloth runs at
+about 1-2x. A worker on another machine can post its lines to the same backend (`/api/runs/<id>/ingest`).
 
 ## What we measured (2026-11-02)
 

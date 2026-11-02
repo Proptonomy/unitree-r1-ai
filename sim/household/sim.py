@@ -29,12 +29,22 @@ class Fell(RuntimeError):
 class Sim:
     def __init__(self, layout: A.Layout = A.L, start=(1.0, 0.8, np.pi / 2), video: str | None = None,
                  size=(960, 540), fps: int = 25, cloths=("sheet",), tools=("sponge",), live: bool = False,
-                 speed: float = 1.0, realtime: bool = False, key_callback=None):
+                 speed: float = 1.0, realtime: bool = False, key_callback=None, robot: str = "g1",
+                 emit=None, stream_fps: float = 25.0):
         """video: mp4 path. speed: the video plays this many times faster than real time (frames are taken every
         speed/fps simulated seconds). live: a MuJoCo window shows the run as it simulates (needs `mjpython` on
-        macOS); realtime: the live window is held to `speed` x real time instead of running as fast as it can."""
+        macOS); realtime: the run is held to `speed` x real time instead of running as fast as it can.
+        emit: a function taking one dict per message (stream.py): the scene once, frames at stream_fps of simulated
+        time, events and the summary; worker.py prints them as JSON lines for the web app (server.py)."""
         spec = A.build(layout, sheet="sheet" in cloths)
-        g = g1_spec()
+        self.robot = robot
+        if robot == "r1":
+            from r1 import R1, r1_spec   # Unitree R1 EDU with the G1's hands, Unitree's 816 arm-SDK net (r1.py)
+            g, Robot = r1_spec(), R1
+        elif robot == "g1":
+            g, Robot = g1_spec(), G1
+        else:
+            raise ValueError(f"robot: g1 or r1, not {robot!r}")
         add_grasp_sites(g)
         spec.worldbody.add_frame().attach_body(g.body("pelvis"), "", "")
         for c in cloths:
@@ -46,10 +56,18 @@ class Sim:
         self.m = spec.compile()
         self.d = mujoco.MjData(self.m)
         self.layout = layout
-        self.r = G1(self.m)
+        self.r = Robot(self.m)
         self.r.place(self.d, *start)
         mujoco.mj_forward(self.m, self.d)
         self.ik = ArmIK(self.m, self.r)
+        self.emit = emit
+        self._next_stream = 0.0
+        self.stream_dt = 1.0 / stream_fps
+        if emit:
+            import stream
+            sc = stream.scene(self.m, self.d, title=f"{robot}")
+            self._moving = sc.pop("_moving")
+            emit(sc)
         self.pinch = Pinch(self.m, list(cloths))
         self.dec = int(round(self.r.step_dt / self.m.opt.timestep))
         self.t = 0.0
@@ -92,6 +110,8 @@ class Sim:
             r.apply_pd(d)
             mujoco.mj_step(self.m, d)
         self.t += r.step_dt
+        for side, f in self.pinch.slip(d):
+            self.event("slipped", side=side, force_n=f, still_held=len(self.pinch.held[side]))
         z = float(r.base_pos(d)[2])
         self.min_z = min(self.min_z, z)
         if not np.isfinite(d.qpos).all():
@@ -102,14 +122,18 @@ class Sim:
             self._frame(force=True)
             raise Fell(f"pelvis at {z:.2f} m, tilted {np.degrees(tilt):.0f} deg at t={self.t:.2f}")
         self._frame()
+        if self.emit and self.t >= self._next_stream:
+            import stream
+            self._next_stream += self.stream_dt
+            self.emit(stream.frame(self.m, d, self._moving, self.t, self.caption))
         if self.viewer is not None:
             if not self.viewer.is_running():
                 raise KeyboardInterrupt("viewer closed")
             self.viewer.sync()
-            if self.realtime:
-                lag = self.t / self.speed - (time.time() - self.wall0)
-                if lag > 0:
-                    time.sleep(lag)
+        if self.realtime:
+            lag = self.t / self.speed - (time.time() - self.wall0)
+            if lag > 0:
+                time.sleep(lag)
 
     def tilt(self) -> float:
         """Angle between the pelvis's up axis and the world's up, radians."""
@@ -125,7 +149,10 @@ class Sim:
         e = {"t": round(self.t, 2), "event": what, **{k: (round(v, 3) if isinstance(v, float) else v)
                                                        for k, v in kw.items()}}
         self.events.append(e)
-        print(json.dumps(e), flush=True)
+        if self.emit:
+            self.emit({"type": "event", **e})
+        else:
+            print(json.dumps(e), flush=True)
 
     # ---- walking ----------------------------------------------------------------------------------------------
     def walk_to(self, x: float, y: float, heading: float | None = None, tol: float = 0.08, timeout: float = 40.0,
@@ -155,11 +182,32 @@ class Sim:
             self.tick()
         if heading is not None:
             self.turn_to(heading)
+            self.step_to(x, y, tol)      # turning in place drifts (0.1-0.4 m): step back onto the spot
         r.cmd = np.zeros(3)
         self.hold(0.6)
         p = r.base_pos(d)
         self.event("walked", to=[round(x, 2), round(y, 2)], at=[round(float(p[0]), 2), round(float(p[1]), 2)],
                    yaw=round(r.yaw(d), 2))
+
+    def step_to(self, x: float, y: float, tol: float = 0.06, timeout: float = 8.0):
+        """Small correction without turning: forward/back and sideways steps toward (x, y)."""
+        r, d = self.r, self.d
+        t0 = self.t
+        while self.t - t0 < timeout:
+            p = r.base_pos(d)[:2]
+            dx, dy = x - p[0], y - p[1]
+            if np.hypot(dx, dy) < tol:
+                break
+            yaw = r.yaw(d)
+            c, s = np.cos(-yaw), np.sin(-yaw)
+            bx, by = c * dx - s * dy, s * dx + c * dy
+            vx = float(np.clip(2.0 * bx, -0.3, 0.3))
+            vy = float(np.clip(2.0 * by, -0.3, 0.3))
+            vx = vx if abs(vx) >= 0.12 or abs(bx) < tol / 2 else 0.12 * np.sign(bx)
+            vy = vy if abs(vy) >= 0.15 or abs(by) < tol / 2 else 0.15 * np.sign(by)
+            r.cmd = np.array([vx, vy, 0.0])
+            self.tick()
+        r.cmd = np.zeros(3)
 
     def turn_to(self, heading: float, tol: float = 0.05, timeout: float = 30.0):
         t0 = self.t
@@ -173,7 +221,7 @@ class Sim:
 
     # ---- arms and hands ---------------------------------------------------------------------------------------
     def reach(self, goals: dict, sec: float = 1.5, waist: bool = False, walk=None, settle: float = 0.3,
-              keep_orient: bool = False):
+              keep_orient: bool = False, keep_above: float | None = None):
         """Move the hands to world points over `sec`.
 
         Closed loop: each policy step the hand's goal moves along a min-jerk path from where the hand is to the
@@ -198,7 +246,7 @@ class Sim:
                             del seed[i]
             orient = {side: self.grip_R[side] for side in goals if keep_orient and side in self.grip_R}
             self.r.arm_override = {**seed, **self.ik.solve(self.d, via, q_arm=seed, waist=waist, orient=orient,
-                                                            iters=12)}
+                                                            iters=12, keep_above=keep_above)}
             if walk is not None:
                 self.r.cmd = np.asarray(walk, dtype=float)
             self.tick()
@@ -316,6 +364,8 @@ class Sim:
                "min_pelvis_z": round(self.min_z, 3), "events": self.events, **extra}
         if summary_path:
             Path(summary_path).write_text(json.dumps(out, indent=1))
+        if self.emit:
+            self.emit({"type": "summary", **out})
         return out
 
 
@@ -330,11 +380,12 @@ def cli(run, doc: str, name: str):
     ap.add_argument("--live", action="store_true", help="show a MuJoCo window while it runs (run with mjpython)")
     ap.add_argument("--realtime", action="store_true", help="hold the live window to --speed x real time")
     ap.add_argument("--speed", type=float, default=2.0, help="video plays this many times faster than real time")
+    ap.add_argument("--robot", choices=("g1", "r1"), default="g1")
     a = ap.parse_args()
     for p in (a.video, a.summary):
         if p:
             Path(p).parent.mkdir(parents=True, exist_ok=True)
-    out = run(dict(video=a.video or None, live=a.live, speed=a.speed, realtime=a.realtime), a.summary)
+    out = run(dict(video=a.video or None, live=a.live, speed=a.speed, realtime=a.realtime, robot=a.robot), a.summary)
     sys.exit(1 if out.get("fell") else 0)
 
 

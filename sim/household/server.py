@@ -1,0 +1,278 @@
+"""The household simulation's backend: starts simulation workers and serves their stream to the web app.
+
+    .venv/bin/python server.py [--port 8790] [--open]       then http://127.0.0.1:8790/
+
+The web app (web/index.html) picks the task, robot and settings and draws the 3D scene live with three.js. Each run
+is a worker process (worker.py) that writes JSON lines (stream.py: scene, frames, events, summary). The backend
+stores every line in out/runs/<id>.jsonl and relays it to browsers over Server-Sent Events, so a run can be watched
+live, replayed later, or watched from several browsers. The backend never simulates: a worker on another machine can
+post its lines to /api/runs/<id>/ingest instead of being started here, so moving the simulation to cloud compute
+changes where workers start, not the web app.
+
+API: GET /api/config  ·  GET /api/runs  ·  POST /api/runs {settings}  ·  POST /api/runs/<id>/stop
+     GET /api/runs/<id>/stream (SSE)  ·  POST /api/runs/<id>/ingest (JSON lines, remote workers)
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlparse
+
+HERE = Path(__file__).parent
+RUNS = HERE / "out" / "runs"
+WEB = HERE / "web"
+sys.path.insert(0, str(HERE))
+from worker import ROBOTS, SETTINGS, TASKS  # noqa: E402
+
+
+class Run:
+    def __init__(self, rid: str, settings: dict):
+        self.id = rid
+        self.settings = settings
+        self.path = RUNS / f"{rid}.jsonl"
+        self.proc: subprocess.Popen | None = None
+        self.cond = threading.Condition()
+        self.lines = 0
+        self.done = False
+        self.summary: dict | None = None
+        self.started = time.time()
+        self.t = 0.0
+        self.error = ""
+
+    def info(self) -> dict:
+        s = self.summary or {}
+        return {"id": self.id, "settings": self.settings, "running": not self.done, "t": self.t,
+                "started": self.started, "fell": s.get("fell"), "error": self.error or s.get("error", ""),
+                "sim_seconds": s.get("sim_seconds"), "wall_seconds": s.get("wall_seconds"),
+                "video": (f"/out/runs/{self.id}.mp4" if (RUNS / f"{self.id}.mp4").exists() and self.done else None)}
+
+    def add(self, line: str):
+        line = line.strip()
+        if not line.startswith("{"):
+            if line:
+                self.error = line[-300:]
+            return
+        if line.startswith('{"type":"frame"'):
+            try:
+                self.t = float(line.split('"t":', 1)[1].split(",", 1)[0])
+            except (IndexError, ValueError):
+                pass
+        elif line.startswith('{"type":"summary"'):
+            try:
+                self.summary = json.loads(line)
+            except ValueError:
+                pass
+            if self.proc is None:       # a remote worker: its summary ends the run
+                threading.Timer(0.1, self.finish).start()
+        with self.cond:
+            with open(self.path, "a") as f:
+                f.write(line + "\n")
+            self.lines += 1
+            self.cond.notify_all()
+
+    def finish(self):
+        with self.cond:
+            self.done = True
+            self.cond.notify_all()
+        (RUNS / f"{self.id}.meta.json").write_text(json.dumps(self.info()))
+
+
+RUNS_BY_ID: dict[str, Run] = {}
+
+
+def load_old_runs():
+    for meta in sorted(RUNS.glob("*.meta.json")):
+        try:
+            info = json.loads(meta.read_text())
+        except ValueError:
+            continue
+        r = Run(info["id"], info.get("settings", {}))
+        r.done, r.t, r.started = True, info.get("t", 0.0), info.get("started", 0.0)
+        r.summary = {k: info.get(k) for k in ("fell", "sim_seconds", "wall_seconds", "error")}
+        r.lines = sum(1 for _ in open(r.path)) if r.path.exists() else 0
+        RUNS_BY_ID[r.id] = r
+
+
+def start_run(settings: dict) -> Run:
+    s = {k: v[0] for k, v in SETTINGS.items()}
+    for k, v in settings.items():
+        if k in SETTINGS:
+            s[k] = v
+    if s["task"] not in TASKS or s["robot"] not in ROBOTS:
+        raise ValueError("unknown task or robot")
+    rid = time.strftime("%Y%m%d-%H%M%S") + f"-{s['task']}-{s['robot']}"
+    s["run_id"] = rid
+    run = Run(rid, s)
+    RUNS_BY_ID[rid] = run
+    RUNS.mkdir(parents=True, exist_ok=True)
+    if settings.get("remote"):     # a worker elsewhere posts its lines to /api/runs/<id>/ingest
+        return run
+    run.proc = subprocess.Popen([sys.executable, "-u", "worker.py", json.dumps(s)], cwd=HERE,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, bufsize=1)
+
+    def pump():
+        for line in run.proc.stdout:
+            run.add(line)
+        run.proc.wait()
+        if run.proc.returncode not in (0, 1) and not run.summary:
+            run.error = run.error or f"worker exited with {run.proc.returncode}"
+        run.finish()
+
+    threading.Thread(target=pump, daemon=True).start()
+    return run
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *a):
+        pass
+
+    def _send(self, code: int, body: bytes, ctype: str):
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _json(self, obj, code=200):
+        self._send(code, json.dumps(obj).encode(), "application/json")
+
+    def _file(self, p: Path):
+        if not p.is_file():
+            return self._send(404, b"not found", "text/plain")
+        ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".mp4": "video/mp4",
+                 ".css": "text/css"}.get(p.suffix, "application/octet-stream")
+        data = p.read_bytes()
+        rng = self.headers.get("Range")
+        if rng and p.suffix == ".mp4":     # Safari needs byte ranges for video
+            a, _, b = rng.replace("bytes=", "").partition("-")
+            a = int(a or 0)
+            b = int(b) if b else len(data) - 1
+            chunk = data[a:b + 1]
+            self.send_response(206)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Range", f"bytes {a}-{a + len(chunk) - 1}/{len(data)}")
+            self.send_header("Accept-Ranges", "bytes")
+            self.send_header("Content-Length", str(len(chunk)))
+            self.end_headers()
+            self.wfile.write(chunk)
+            return
+        self._send(200, data, ctype)
+
+    def do_GET(self):
+        u = urlparse(self.path)
+        parts = u.path.strip("/").split("/")
+        if u.path in ("/", "/index.html"):
+            return self._file(WEB / "index.html")
+        if u.path == "/api/config":
+            return self._json({"tasks": TASKS, "robots": ROBOTS,
+                               "settings": {k: {"default": v[0], "about": v[1]} for k, v in SETTINGS.items()}})
+        if u.path == "/api/runs":
+            return self._json(sorted((r.info() for r in RUNS_BY_ID.values()), key=lambda i: -i["started"]))
+        if len(parts) == 4 and parts[:2] == ["api", "runs"] and parts[3] == "stream":
+            return self._stream(parts[2])
+        if parts[:2] == ["out", "runs"] and len(parts) == 3 and ".." not in parts[2]:
+            return self._file(RUNS / parts[2])
+        self._send(404, b"not found", "text/plain")
+
+    def _stream(self, rid: str):
+        run = RUNS_BY_ID.get(rid)
+        if not run:
+            return self._send(404, b"no such run", "text/plain")
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        sent = 0
+        try:
+            while not run.path.exists():          # the worker has not written its scene yet
+                if run.done:
+                    self.wfile.write(b"event: end\ndata: {}\n\n")
+                    return
+                with run.cond:
+                    run.cond.wait(timeout=1.0)
+            with open(run.path) as f:
+                while True:
+                    line = f.readline()
+                    if line:
+                        self.wfile.write(b"data: " + line.rstrip("\n").encode() + b"\n\n")
+                        sent += 1
+                        if sent % 50 == 0:
+                            self.wfile.flush()
+                        continue
+                    self.wfile.flush()
+                    if run.done and sent >= run.lines:
+                        self.wfile.write(b"event: end\ndata: {}\n\n")
+                        self.wfile.flush()
+                        return
+                    with run.cond:
+                        run.cond.wait(timeout=1.0)
+        except (BrokenPipeError, ConnectionResetError):
+            return
+
+    def do_POST(self):
+        u = urlparse(self.path)
+        parts = u.path.strip("/").split("/")
+        n = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(n) if n else b""
+        if u.path == "/api/runs":
+            try:
+                settings = json.loads(body or b"{}")
+                if not isinstance(settings, dict):
+                    raise ValueError("settings must be an object")
+                return self._json(start_run(settings).info())
+            except ValueError as e:
+                return self._json({"error": str(e)}, 400)
+        if len(parts) == 4 and parts[:2] == ["api", "runs"]:
+            run = RUNS_BY_ID.get(parts[2])
+            if not run:
+                return self._json({"error": "no such run"}, 404)
+            if parts[3] == "stop":
+                if run.proc and run.proc.poll() is None:
+                    run.proc.terminate()
+                    run.error = "stopped"
+                return self._json(run.info())
+            if parts[3] == "ingest":     # a remote worker posting its JSON lines
+                for line in body.decode(errors="replace").splitlines():
+                    run.add(line)
+                return self._json({"lines": run.lines})
+        self._json({"error": "not found"}, 404)
+
+
+def main():
+    import argparse
+
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--port", type=int, default=8790)
+    ap.add_argument("--open", action="store_true")
+    a = ap.parse_args()
+    RUNS.mkdir(parents=True, exist_ok=True)
+    load_old_runs()
+    srv = ThreadingHTTPServer(("127.0.0.1", a.port), Handler)
+    srv.daemon_threads = True
+    url = f"http://127.0.0.1:{a.port}/"
+    print("household sim:", url, flush=True)
+    if a.open:
+        webbrowser.open(url)
+    try:
+        srv.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        for r in RUNS_BY_ID.values():
+            if r.proc and r.proc.poll() is None:
+                r.proc.terminate()
+
+
+if __name__ == "__main__":
+    main()

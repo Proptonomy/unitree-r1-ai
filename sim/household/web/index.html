@@ -1,0 +1,277 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Household Sim</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#f4f4f1;--panel:#fff;--fg:#1c1c1a;--muted:#6d6d67;--line:#e0e0da;--accent:#2457c5;--ok:#1a7f37;--bad:#b42318;--chip:#efefea}
+@media (prefers-color-scheme:dark){:root{--bg:#121211;--panel:#1b1b19;--fg:#ececE8;--muted:#9a9a94;--line:#31312d;--accent:#7aa2ff;--ok:#4ac26b;--bad:#ff7b72;--chip:#262623}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:14px/1.45 -apple-system,system-ui,sans-serif;display:grid;grid-template-columns:320px 1fr;grid-template-rows:100%}
+aside{background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:14px}
+h1{font-size:17px;margin:0 0 2px} .sub{color:var(--muted);font-size:12px;margin:0 0 12px}
+h2{font-size:13px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:16px 0 6px}
+label{display:grid;grid-template-columns:90px 1fr;align-items:center;gap:8px;margin:5px 0;font-size:13px}
+label small{grid-column:2;color:var(--muted);font-size:11px;margin-top:-4px}
+select,input[type=number],input[type=text]{font:inherit;font-size:13px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);width:100%}
+button{font:inherit;font-size:13px;padding:6px 12px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
+button.ghost{background:transparent;color:var(--accent)} button:disabled{opacity:.5;cursor:default}
+#runs{list-style:none;margin:0;padding:0}
+#runs li{padding:7px 8px;border:1px solid var(--line);border-radius:7px;margin:0 0 6px;cursor:pointer;font-size:12px}
+#runs li.sel{border-color:var(--accent)} #runs li b{font-size:13px}
+.ok{color:var(--ok)} .bad{color:var(--bad)} .muted{color:var(--muted)}
+main{position:relative;display:grid;grid-template-rows:1fr auto;min-width:0}
+#view{position:relative;min-height:0}
+#view canvas{display:block;width:100%;height:100%}
+#cap{position:absolute;left:10px;top:10px;background:rgba(0,0,0,.6);color:#fff;padding:4px 9px;border-radius:6px;font-size:13px;pointer-events:none}
+#empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted)}
+#bar{background:var(--panel);border-top:1px solid var(--line);padding:8px 12px;display:grid;grid-template-columns:auto 1fr auto auto auto auto;gap:10px;align-items:center}
+#bar input[type=range]{width:100%}
+#info{display:grid;grid-template-columns:1fr 1fr;gap:12px;padding:0 12px 10px;background:var(--panel);max-height:28vh;overflow:auto}
+#info ol{margin:4px 0;padding-left:18px;font-size:12px;color:var(--muted)}
+table{border-collapse:collapse;font-size:12px;width:100%} td{border-bottom:1px solid var(--line);padding:2px 6px 2px 0;vertical-align:top;word-break:break-word}
+td:first-child{color:var(--muted);white-space:nowrap}
+@media (max-width:760px){body{grid-template-columns:1fr;grid-template-rows:auto 70vh}#info{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<aside>
+  <h1>Household simulation</h1>
+  <p class="sub">Unitree humanoids with hands in a MuJoCo apartment: Unitree's walking policies, our arm control,
+    cloth and contact physics. Runs happen in worker processes; this page only draws what they stream.</p>
+  <h2>New run</h2>
+  <form id="form"></form>
+  <div style="display:flex;gap:8px;margin-top:8px"><button id="go">Run</button><button id="stop" class="ghost" disabled>Stop</button></div>
+  <h2>Runs</h2>
+  <ul id="runs"></ul>
+</aside>
+<main>
+  <div id="view"><div id="empty">Start a run, or pick one from the list.</div><div id="cap" hidden></div></div>
+  <div>
+    <div id="bar">
+      <button id="play" class="ghost">Pause</button>
+      <input id="scrub" type="range" min="0" max="0" value="0">
+      <span id="clock" class="muted">0.0 s</span>
+      <label style="display:flex;gap:6px;margin:0">Speed <select id="pspeed"><option>0.5</option><option selected>1</option><option>2</option><option>4</option><option>8</option></select></label>
+      <label style="display:flex;gap:6px;margin:0"><input id="follow" type="checkbox" checked> Follow</label>
+      <label style="display:flex;gap:6px;margin:0"><input id="cut" type="checkbox" checked> Cut walls</label>
+    </div>
+    <div id="info"><div><b>Events</b><ol id="events"></ol></div><div><b>Outcome</b><div id="summary" class="muted">—</div></div></div>
+  </div>
+</main>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;" }[c]));
+
+// ---------- settings form, from the backend ----------
+const cfg = await (await fetch("/api/config")).json();
+const form = $("form");
+for (const [k, s] of Object.entries(cfg.settings)) {
+  let input;
+  if (k === "task" || k === "robot") {
+    const opts = k === "task" ? cfg.tasks : cfg.robots;
+    input = `<select name="${k}">${Object.entries(opts).map(([v, l]) => `<option value="${v}" ${v === s.default ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>`;
+  } else if (typeof s.default === "boolean") {
+    input = `<input type="checkbox" name="${k}" ${s.default ? "checked" : ""} style="justify-self:start">`;
+  } else if (typeof s.default === "number") {
+    input = `<input type="number" step="any" name="${k}" value="${s.default}">`;
+  } else {
+    input = `<input type="text" name="${k}" value="${esc(s.default)}">`;
+  }
+  form.insertAdjacentHTML("beforeend", `<label>${k}${input}<small>${esc(s.about)}</small></label>`);
+}
+const settings = () => {
+  const out = {};
+  for (const el of form.elements) {
+    if (!el.name) continue;
+    out[el.name] = el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value) : el.value;
+  }
+  return out;
+};
+
+// ---------- three.js view ----------
+const view = $("view");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+view.prepend(renderer.domElement);
+const scene3 = new THREE.Scene();
+scene3.background = new THREE.Color(matchMedia("(prefers-color-scheme: dark)").matches ? 0x1a1a19 : 0xdde3ea);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.02, 100);
+camera.up.set(0, 0, 1);
+camera.position.set(-1.5, -2.5, 2.5);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(1.5, 1.5, 0.6);
+scene3.add(new THREE.HemisphereLight(0xffffff, 0x8a7a66, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+sun.position.set(2, -3, 6); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -8, right: 8, top: 8, bottom: -8, near: 0.5, far: 20 });
+scene3.add(sun, sun.target);
+function resize() {
+  const r = view.getBoundingClientRect();
+  renderer.setSize(r.width, r.height, false);
+  camera.aspect = r.width / Math.max(1, r.height); camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(view);
+
+const b64 = (s, T) => { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new T(u.buffer); };
+const qmj = (q) => new THREE.Quaternion(q[1], q[2], q[3], q[0]);   // MuJoCo (w,x,y,z) -> three (x,y,z,w)
+
+let world = null, bodies = [], cloths = {}, pelvis = -1, walls = [], placed = false;
+// tall walls are cut down to CUT m so the camera sees into the rooms (architectural cutaway); toggle in the bar
+const CUT = 0.5;
+function applyCutaway() {
+  const on = $("cut").checked;
+  for (const w of walls) {
+    const top = w.z + w.h, h = on ? Math.min(CUT, top) : top;
+    w.mesh.scale.z = on ? (Math.min(top, CUT) - Math.max(0, w.z - w.h)) / (2 * w.h) : 1;
+    w.mesh.position.z = on ? (Math.max(0, w.z - w.h) + Math.min(top, CUT)) / 2 : w.z;
+    w.mesh.visible = !on || w.z - w.h < CUT;
+  }
+}
+function buildScene(sc) {
+  if (world) scene3.remove(world);
+  world = new THREE.Group(); bodies = []; cloths = {}; walls = [];
+  for (let i = 0; i < sc.bodies.length; i++) { const g = new THREE.Group(); bodies.push(g); world.add(g); }
+  pelvis = sc.bodies.indexOf("pelvis");
+  const meshGeo = {};
+  for (const [id, m] of Object.entries(sc.meshes)) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(b64(m.v, Float32Array), 3));
+    g.setIndex(new THREE.BufferAttribute(b64(m.f, Uint32Array), 1));
+    g.computeVertexNormals(); meshGeo[id] = g;
+  }
+  for (const e of sc.geoms) {
+    const [a, b, c] = e.size; let geo, axisZ = false;
+    switch (e.type) {
+      case "plane": geo = new THREE.PlaneGeometry(a ? 2 * a : 40, b ? 2 * b : 40); break;
+      case "box": geo = new THREE.BoxGeometry(2 * a, 2 * b, 2 * c); break;
+      case "sphere": geo = new THREE.SphereGeometry(a, 20, 14); break;
+      case "ellipsoid": geo = new THREE.SphereGeometry(1, 20, 14); geo.scale(a, b, c); break;
+      case "capsule": geo = new THREE.CapsuleGeometry(a, 2 * b, 6, 14); axisZ = true; break;
+      case "cylinder": geo = new THREE.CylinderGeometry(a, a, 2 * b, 20); axisZ = true; break;
+      case "mesh": geo = meshGeo[e.mesh]; break;
+    }
+    if (!geo) continue;
+    if (axisZ) { geo = geo.clone(); geo.rotateX(Math.PI / 2); }
+    const [r, g, bb, al] = e.rgba;
+    const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(r, g, bb), roughness: 0.75, metalness: e.type === "mesh" && e.body >= 0 ? 0.25 : 0.0, transparent: al < 1, opacity: al });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(...e.pos); mesh.quaternion.copy(qmj(e.quat));
+    if (e.body < 0 && e.type === "box" && c > 0.9) walls.push({ mesh, z: e.pos[2], h: c });
+    mesh.castShadow = e.type !== "plane"; mesh.receiveShadow = true;
+    (e.body >= 0 ? bodies[e.body] : world).add(mesh);
+  }
+  for (const f of sc.flex) {
+    const tri = b64(f.tri, Uint32Array);
+    const n = Math.max(...tri) + 1;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3 * n), 3));
+    g.setIndex(new THREE.BufferAttribute(tri, 1));
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: new THREE.Color(...f.rgba.slice(0, 3)), side: THREE.DoubleSide, roughness: 0.9 }));
+    m.castShadow = m.receiveShadow = true;
+    world.add(m); cloths[f.name] = m;
+  }
+  scene3.add(world);
+  applyCutaway();
+  $("empty").style.display = "none"; $("cap").hidden = false;
+  placed = false;
+}
+function showFrame(fr) {
+  const b = fr.b;
+  for (let i = 0; i < bodies.length; i++) {
+    const k = 7 * i;
+    bodies[i].position.set(b[k], b[k + 1], b[k + 2]);
+    bodies[i].quaternion.set(b[k + 4], b[k + 5], b[k + 6], b[k + 3]);
+  }
+  for (const [name, pts] of Object.entries(fr.f || {})) {
+    const m = cloths[name]; if (!m) continue;
+    m.geometry.attributes.position.array.set(pts); m.geometry.attributes.position.needsUpdate = true;
+    m.geometry.computeVertexNormals(); m.geometry.computeBoundingSphere();
+  }
+  $("cap").textContent = `t = ${fr.t.toFixed(1)} s   ${fr.c || ""}`;
+  $("clock").textContent = `${fr.t.toFixed(1)} s`;
+  if (!placed && pelvis >= 0) {
+    const p = bodies[pelvis].position;
+    controls.target.set(p.x, p.y, 0.7); camera.position.set(p.x - 2.2, p.y - 2.6, 2.6); placed = true;
+  }
+  if ($("follow").checked && pelvis >= 0) {
+    const p = bodies[pelvis].position, d = new THREE.Vector3().subVectors(p, controls.target);
+    d.z = 0; controls.target.add(d.multiplyScalar(0.08)); camera.position.add(d);
+    controls.target.z += (0.7 - controls.target.z) * 0.1;
+  }
+}
+
+// ---------- runs, streaming, playback ----------
+let src = null, frames = [], idx = 0, playing = true, live = false, current = null, lastTick = performance.now(), playT = 0;
+async function refreshRuns() {
+  const runs = await (await fetch("/api/runs")).json();
+  $("runs").innerHTML = runs.map((r) => {
+    const s = r.settings || {};
+    const state = r.running ? `<span class="muted">running · t = ${r.t.toFixed(0)} s</span>` :
+      r.error && !r.sim_seconds ? `<span class="bad">${esc(r.error.slice(0, 60))}</span>` :
+      r.fell ? `<span class="bad">fell</span> · ${r.sim_seconds} s` : r.fell === false ? `<span class="ok">done</span> · ${r.sim_seconds} s sim in ${r.wall_seconds} s` : "";
+    return `<li data-id="${r.id}" class="${r.id === current ? "sel" : ""}"><b>${esc(cfg.tasks[s.task] || s.task)}</b> · ${esc(cfg.robots[s.robot] || s.robot)}<br>${state}${r.video ? ` · <a href="${r.video}" target="_blank">mp4</a>` : ""}</li>`;
+  }).join("") || `<li class="muted">No runs yet.</li>`;
+  const cur = runs.find((r) => r.id === current);
+  $("stop").disabled = !(cur && cur.running);
+  if (runs.some((r) => r.running)) setTimeout(refreshRuns, 2000);
+}
+$("runs").onclick = (e) => { const li = e.target.closest("li[data-id]"); if (li && !e.target.closest("a")) watch(li.dataset.id); };
+function watch(id) {
+  if (src) src.close();
+  current = id; frames = []; idx = 0; playT = 0; live = true; playing = true; $("play").textContent = "Pause";
+  $("events").innerHTML = ""; $("summary").textContent = "—";
+  src = new EventSource(`/api/runs/${id}/stream`);
+  src.onmessage = (m) => {
+    const msg = JSON.parse(m.data);
+    if (msg.type === "scene") buildScene(msg);
+    else if (msg.type === "frame") { frames.push(msg); $("scrub").max = frames.length - 1; }
+    else if (msg.type === "event") $("events").insertAdjacentHTML("beforeend", `<li>${esc(msg.t)} s: ${esc(msg.event)} ${esc(JSON.stringify(Object.fromEntries(Object.entries(msg).filter(([k]) => !["type", "t", "event"].includes(k)))))}</li>`);
+    else if (msg.type === "summary") showSummary(msg);
+  };
+  src.addEventListener("end", () => { src.close(); live = false; refreshRuns(); });
+  refreshRuns();
+}
+function showSummary(s) {
+  const skip = new Set(["type", "events", "crumbs_after_stroke", "grasp_targets"]);
+  $("summary").innerHTML = `<p class="${s.fell ? "bad" : "ok"}" style="margin:2px 0">${s.fell ? "Fell" : "Did not fall"}</p><table>` +
+    Object.entries(s).filter(([k]) => !skip.has(k)).map(([k, v]) => `<tr><td>${esc(k)}</td><td>${esc(JSON.stringify(v))}</td></tr>`).join("") + "</table>";
+}
+$("go").onclick = async () => {
+  const r = await (await fetch("/api/runs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(settings()) })).json();
+  if (r.error) { alert(r.error); return; }
+  watch(r.id);
+};
+$("stop").onclick = () => current && fetch(`/api/runs/${current}/stop`, { method: "POST" }).then(refreshRuns);
+$("cut").onchange = applyCutaway;
+$("play").onclick = () => { playing = !playing; $("play").textContent = playing ? "Pause" : "Play"; };
+$("scrub").oninput = (e) => { idx = +e.target.value; playT = frames[idx]?.t ?? 0; if (frames[idx]) showFrame(frames[idx]); };
+
+function tick(now) {
+  const dt = (now - lastTick) / 1000; lastTick = now;
+  if (frames.length && playing) {
+    playT += dt * Number($("pspeed").value);
+    // live runs never wait for the playhead to fall behind more than 2 s of simulated time
+    const newest = frames[frames.length - 1].t;
+    if (live && newest - playT > 2) playT = newest - 0.2;
+    while (idx < frames.length - 1 && frames[idx + 1].t <= playT) idx++;
+    if (playT > newest) playT = newest;
+    showFrame(frames[idx]); $("scrub").value = idx;
+  }
+  controls.update();
+  renderer.render(scene3, camera);
+  requestAnimationFrame(tick);
+}
+resize(); refreshRuns(); requestAnimationFrame(tick);
+</script>
+</body>
+</html>

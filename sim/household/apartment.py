@@ -45,7 +45,7 @@ class Layout:
     bed_door_x: tuple = (2.85, 3.75)   # on y = bed_wall_y
     hall_open_y: tuple = (0.3, 1.9)    # on x = living_x
     start: tuple = (3.3, 0.9, np.pi / 2)   # in the hall, facing north
-    bed_center: tuple = (1.7, 5.95)    # mattress centre; headboard on the north wall
+    bed_center: tuple = (1.7, 5.88)    # mattress centre; headboard on the north wall
     bed_size: tuple = (1.6, 2.0)       # x (width), y (length)
     mattress_top: float = 0.55
     basket: tuple = (2.55, 2.65)       # inside the bedroom, beside the door
@@ -60,38 +60,48 @@ class Layout:
 
 L = Layout()
 
-# (catalog item, x, y, yaw in degrees, z): yaw turns the model's own front (SimReady fronts face -y) toward the room
+# Which way each SimReady model's front points before any rotation, in degrees (0 = +x, -90 = -y, 180 = -x),
+# checked by rendering every model from four sides (2026-11-02): the LG appliances, the sofa, the TV and the bedside
+# table face +x; most others -y; the faucet's spout -x. Items not listed are symmetric enough not to matter.
+FRONT = {
+    "fridge": 0, "stove": 0, "dishwasher": 0, "laundry_wm4000hwa": 0, "couch": 0, "tv": 0, "bedside_table": 0,
+    "microwave": -90, "stovetop": -90, "toaster": -90, "kettle": -90, "air_fryer": -90, "pedal_trash_can": -90,
+    "dining_chair": -90, "chest_of_drawers": -90, "toilet": -90, "vanity_sink_faucet": -90, "washbasin": -90,
+    "towel_rail": -90, "faucet": 180, "coffee_table": 0,
+}
+N, S_, E, W_ = 90, -90, 0, 180   # the direction an item's front should face in the room
+# (catalog item, x, y, facing, z): z None = stood on the surface below it (SURFACE_Z)
 FURNITURE = [
-    # bedroom
-    ("bedside_table", 0.5, 6.72, 0, 0), ("bedside_table", 2.9, 6.72, 0, 0),
-    ("bedside_lamp", 0.5, 6.72, 0, None), ("chest_of_drawers", 3.68, 5.6, 90, 0),
-    ("towel", 3.55, 5.45, 90, None), ("towel", 3.55, 5.75, 90, None),
+    # bedroom: bedside tables against the headboard wall facing the room, the chest of drawers on the east wall
+    ("bedside_table", 0.5, 6.74, S_, 0), ("bedside_table", 2.9, 6.74, S_, 0),
+    ("bedside_lamp", 0.5, 6.74, S_, None), ("chest_of_drawers", 3.68, 5.6, W_, 0),
+    ("towel", 3.86, 4.85, W_, 1.1), ("towel", 3.86, 5.05, W_, 1.1),
     # bathroom
-    ("toilet", 0.4, 1.6, -90, 0), ("vanity_sink_faucet", 1.55, 1.9, 180, 0), ("washbasin", 0.75, 0.25, 0, 0.55),
-    ("laundry_wm4000hwa", 2.05, 0.42, 0, 0), ("cleaning_soap_dispenser", 1.2, 1.95, 180, None),
-    ("towel_rail", 0.06, 0.9, -90, 1.0),
+    ("toilet", 0.4, 1.6, E, 0), ("vanity_sink_faucet", 1.55, 1.9, S_, 0), ("washbasin", 0.75, 0.33, N, 0.4),
+    ("laundry_wm4000hwa", 1.9, 0.45, N, 0), ("cleaning_soap_dispenser", 1.75, 0.3, S_, 1.3),
+    ("towel_rail", 0.06, 0.9, E, 1.0),
     # kitchen: worktop on the north wall (boxes in build(): dishwasher end, the wiped part, sink, right part),
-    # then the LG range and fridge
-    ("dishwasher", 4.45, 6.7, 180, 0), ("microwave", 4.42, 6.82, 180, None),
-    ("faucet", 5.9, 6.93, 180, 0.9), ("dish_drying_set", 6.42, 6.78, 180, None),
-    ("cleaning_dishsoap", 6.22, 6.93, 180, None), ("cleaning_cloth", 6.3, 6.52, 180, None),
-    ("stovetop", 6.98, 6.72, 180, 0.9 - 0.06), ("kettle", 7.42, 6.62, 180, None),
-    ("toaster", 7.42, 6.9, 180, None), ("air_fryer", 7.78, 6.76, 180, None),
-    ("stove", 8.32, 6.68, 180, 0), ("cookware_set", 8.32, 6.68, 180, None), ("fridge", 9.12, 6.6, 180, 0),
-    ("microfiber_towel", 4.95, 6.93, 180, None), ("pedal_trash_can", 4.3, 6.05, 90, 0),
-    # dining
-    ("dining_chair", 6.2, 4.15, 0, 0), ("dining_chair", 6.8, 4.15, 0, 0), ("dining_chair", 7.4, 4.15, 0, 0),
-    ("dining_chair", 6.2, 5.45, 180, 0), ("dining_chair", 6.8, 5.45, 180, 0), ("dining_chair", 7.4, 5.45, 180, 0),
-    ("plates", 6.2, 4.6, 0, 0.76), ("plates", 6.8, 4.6, 0, 0.76), ("plates", 7.4, 4.6, 0, 0.76),
-    ("mugs", 6.5, 4.85, 0, 0.76), ("glasses", 7.1, 4.85, 0, 0.76), ("cutlery_set", 6.8, 5.0, 0, 0.76),
-    # living room
-    ("couch", 6.8, 0.45, 90, 0), ("coffee_table", 6.8, 1.55, 90, 0), ("tv", 6.8, 3.12, -90, 0.45),
+    # then the LG range and fridge; everything faces into the room (south)
+    ("dishwasher", 4.45, 6.56, S_, 0), ("air_fryer", 4.42, 6.72, S_, 1.25),
+    ("faucet", 5.9, 6.88, S_, 0.9), ("dish_drying_set", 6.42, 6.78, S_, None),
+    ("cleaning_dishsoap", 5.5, 6.9, S_, None), ("cleaning_cloth", 6.3, 6.43, S_, None),
+    ("stovetop", 6.98, 6.63, S_, 0.9 - 0.06), ("kettle", 7.48, 6.5, S_, None),
+    ("toaster", 7.48, 6.86, S_, None),
+    ("stove", 8.12, 6.52, S_, 0), ("cookware_set", 6.98, 6.6, S_, 1.0), ("fridge", 9.05, 6.5, S_, 0),
+    ("microfiber_towel", 5.1, 6.9, S_, None), ("pedal_trash_can", 4.3, 5.7, E, 0),
+    # dining: chairs face the table
+    ("dining_chair", 6.2, 4.05, N, 0), ("dining_chair", 6.8, 4.05, N, 0), ("dining_chair", 7.4, 4.05, N, 0),
+    ("dining_chair", 6.2, 5.55, S_, 0), ("dining_chair", 6.8, 5.55, S_, 0), ("dining_chair", 7.4, 5.55, S_, 0),
+    ("plates", 6.2, 4.6, N, 0.76), ("plates", 6.8, 4.6, N, 0.76), ("plates", 7.4, 4.6, N, 0.76),
+    ("mugs", 6.5, 4.85, N, 0.76), ("glasses", 7.1, 4.85, N, 0.76), ("cutlery_set", 6.8, 5.0, N, 0.76),
+    # living room: the sofa on the south wall faces the TV, the TV faces the sofa, the coffee table between
+    ("couch", 6.8, 0.45, N, 0), ("coffee_table", 6.8, 1.55, N, 0), ("tv", 6.8, 3.12, S_, 0.45),
 ]
 # boxes for what SimReady has no model of, or a model that is not converted: (name, centre, half size, material)
 BOXES = [
-    ("bed_bench", (0.3, 4.4, 0.22), (0.22, 0.6, 0.22), "wood"),
-    ("duvet_folded_1", (0.3, 4.15, 0.49), (0.2, 0.28, 0.05), "duvet"),
-    ("duvet_folded_2", (0.3, 4.7, 0.49), (0.2, 0.28, 0.05), "duvet"),
+    ("bed_bench", (3.72, 4.0, 0.22), (0.22, 0.6, 0.22), "wood"),
+    ("duvet_folded_1", (3.72, 3.75, 0.49), (0.2, 0.28, 0.05), "duvet"),
+    ("duvet_folded_2", (3.72, 4.3, 0.49), (0.2, 0.28, 0.05), "duvet"),
     ("linen_folded", (3.62, 5.95, 1.04), (0.15, 0.18, 0.04), "pillow"),
     ("dining_table_top", (6.8, 4.8, 0.735), (0.9, 0.45, 0.025), "wood"),
     ("dining_table_legs", (6.8, 4.8, 0.36), (0.8, 0.35, 0.35), "wood_dark"),
@@ -215,7 +225,7 @@ def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: f
     kx, ky = layout.counter
     kw, kd = layout.counter_size
     kt = layout.counter_top
-    left0, sink0, sink1, right1 = kx - kw / 2, kx - 0.3, kx + 0.3, kx + kw / 2 + 0.9
+    left0, sink0, sink1, right1 = kx - kw / 2, kx - 0.3, kx + 0.3, kx + kw / 2 + 0.68
     ext0 = layout.living_x + WALL_T / 2       # worktop over the dishwasher, left of the wiped part
     box("counter_ext", ((ext0 + left0) / 2, ky, kt - 0.02), ((left0 - ext0) / 2, kd / 2, 0.02), "counter")
     box("counter_l", ((left0 + sink0) / 2, ky, kt - 0.02), ((sink0 - left0) / 2, kd / 2, 0.02), "counter")
@@ -292,7 +302,7 @@ def _attach_item(s, item, x, y, yaw_deg, z, name=None):
 
 
 SURFACE_Z = {   # where small items stand when FURNITURE gives no z
-    "bedside_lamp": 0.6, "towel": 1.0, "cleaning_soap_dispenser": 0.86,
+    "bedside_lamp": 0.9, "cleaning_soap_dispenser": 0.86,
 }
 
 
@@ -300,8 +310,9 @@ def _furnish(s, wb):
     _count.clear()
     if not _simready_ok():
         return
-    for item, x, y, yaw, z in FURNITURE:
+    for item, x, y, facing, z in FURNITURE:
         zz = z if z is not None else SURFACE_Z.get(item, 0.9) + 0.01
+        yaw = facing - FRONT.get(item, -90)
         if _attach_item(s, item, x, y, yaw, zz) is None and item in FALLBACK:
             h = FALLBACK[item]
             wb.add_geom(name=f"{item}_box_{x:.2f}_{y:.2f}", type=mujoco.mjtGeom.mjGEOM_BOX,

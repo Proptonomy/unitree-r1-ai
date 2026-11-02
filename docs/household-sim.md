@@ -51,3 +51,33 @@ reach, joint limits, torque) is physical.
 | 8. Kitchen and floor | wipe a counter, clean floor dirt | |
 | 9. Through the SDK | the same task driven over DDS with `unitree_sdk2py` | |
 | 10. Duvet cover, pillowcase | attempt; record what fails | |
+
+## R1 (EDU) with hands
+
+`sim/household/r1.py` (`R1`, `r1_spec()`): Unitree's R1 EDU model (`R1_C++.xml`, 24 joints, as vendored in
+`sim/mujoco-web`) with the G1's three-finger hands fixed to the end of each `*_wrist_roll_link` (the R1 EDU has no
+hands in Unitree's model and only a wrist roll; the hand body is named `*_wrist_yaw_link` so `manip.py`'s grasp
+sites, pinch and tool welds work unchanged). Unitree's R1 firmware policies run in Python as
+`sim/mujoco-web/src/core/drivers/r1_fw.ts` runs them (packs read from the zips in `~/.cache/r1ai/policy-packs/r1-all`,
+nothing committed): 10-frame history, firmware stick shaping and slew, turn/run nets, motor-space ankle damping.
+
+Measured 2026-11-02 on a flat floor (MuJoCo 3.17, 2 ms; the 816 rows repeat within 0.01-0.02 m/s at the apartment's
+4 ms CG settings), steady speed over the last half of each phase. "Arms forward" overrides both arms to reach
+forward at hip height, as at a bed:
+
+| | 811 AmpLocomotion (EDU default, full-body net) | 816 ArmSdkLocomotion, shipping net (1.0.2.154), fed a command | 816 from 1.0.2.223 (policy_32.5k) |
+|---|---|---|---|
+| stand 3 s | 0.73 m | 0.73 m | 0.73 m |
+| forward, half stick | 0.38 m/s (browser sim / bench: 0.35) | 0.20 m/s (cmd 0.25) | 0.00 (cmd 0.25: dead zone, browser sim 0.02) |
+| forward, full stick | 0.88 m/s (bench 0.71; the browser sim notes 10-20 % too fast at speed) | 0.52 m/s (cmd 0.5) | 0.53 m/s (browser sim 0.49) |
+| turn, full stick | 2.48 rad/s (turn net, cmd 2.5) | 0.81 rad/s (cmd 0.8) | 0.80 rad/s |
+| sidestep, full stick | 0.52 m/s (cmd 0.6) | 0.36 m/s (cmd 0.4) | 0.36 m/s |
+| arms forward, standing | **falls at once** | stands | stands |
+| arms forward, walking half / full | falls | 0.30 / 0.54 m/s | 0.19 / 0.53 m/s |
+
+811 is a whole-body net: it drives the arms itself, and overriding them topples it. The 816 nets drive only the legs
+and waist (14 actions) and leave the arms to an arm-SDK client, so they are the ones for manipulation; `R1` defaults
+to the shipping 816 net fed a command (`policy="816_154", feed_cmd=True`). **That is a simulation-only setting:** on
+the shipping firmware 816 forces the walking command to 0 (docs/community-firmware-and-sim.md), so on a real R1 EDU
+the arms can be driven while it stands, not while it walks, until the firmware changes. Hand mass: about 0.78 kg per
+hand (the G1's), not something these nets were trained with; 816 carried it without trouble.

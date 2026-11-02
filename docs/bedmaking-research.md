@@ -139,8 +139,9 @@ Stripping took 59 s at teaching pace; the real-speed make (M1-M6) took 163 s for
 
 ![Reach](img/bedmaking-reach.png)
 
-*Primary video, wrists seen from above relative to the pelvis (forward = across the bed), with the 0.6 m reach
-from the hip that docs/household-sim.md gives for the R1.*
+*Primary video, wrists seen from above relative to the pelvis (forward = across the bed), with the R1's hand
+reach: 0.51 m from the pelvis axis with the hand at pelvis height, any direction (sampled over the arm's soft joint
+limits with `r1ai.kinematics.keypoints`, waist straight, no step).*
 
 ## What an efficient human does
 
@@ -167,23 +168,27 @@ reaching across it.
 
 ## What this means for a 1.3 m humanoid
 
-- **Height is not the problem; reach is.** For these people the mattress top was 0.18-0.19 m below the pelvis,
-  0.67-0.69 m above the floor: about 0.42 of their height. Our 0.55 m mattress is about 0.42 of a 1.3 m robot's
-  height too, so the robot works at the same relative height as a human at a hotel bed: hands at about pelvis
-  height for stripping and spreading, no deep bend needed for anything on top of the mattress.
-- **The far side of a 1.6 m bed is out of reach for both.** The humans' p90 reach was 0.68-0.81 m from the pelvis
-  on single beds 0.9 m wide; a 1.6 m bed's centre line is 0.8 m from the edge, the R1's reach is about 0.6 m. Plan
-  the task as the professionals do: work one side, then walk round (at least 2 sides for the bottom sheet, 4
-  corners for tucking), never reach across. Budget 5-7 relocations per tucking lap.
+- **Height is not the problem; reach is.** For these people the mattress top was 0.18-0.19 m below the pelvis
+  (0.67-0.69 m above the floor). The R1's pelvis is 0.72 m above its feet (`r1ai.kinematics.keypoints` at zero
+  pose), so our 0.55 m mattress top is 0.17 m below it: the robot works at the same height relative to its pelvis
+  as a human at a hotel bed. Hands at about pelvis height for stripping and spreading; no deep bend for anything on
+  top of the mattress.
+- **The robot reaches less than half as far as the humans did.** The humans' p90 reach was 0.68-0.81 m from the
+  pelvis (with up to 50-60 deg of trunk lean), on single beds 0.9 m wide. The R1's hand reaches 0.51 m from the
+  pelvis axis at pelvis height in any direction, 0.39 m straight forward, and 0.39 m (0.27 m forward) with the hand
+  0.1-0.3 m below the pelvis, i.e. at the mattress edge (repo kinematics, waist straight, no step). A 1.6 m bed's
+  centre line is 0.8 m from the edge. So: work from the bed's edge with the hands near it, walk round (both long
+  sides for every layer, all four corners for tucking), and move cloth to the hands by pulling rather than reaching
+  out to it. Budget at least the humans' 5-7 relocations per tucking lap, likely more.
 - **Strip by pulling toward the body, not by lifting.** S2-S3 are pulls toward the pelvis at mattress-top height
   with both hands; the sim's current strip (pinch the foot end and walk backwards, docs/household-sim.md) matches
   this. The human gathers all linen into one bundle and makes one trip: grasp-and-gather is the useful skill, not
   more trips to the basket.
-- **Tucking is where humans bend 50-65 deg; the robot cannot.** The G1/R1 waist is limited to 0.25 rad (14 deg)
-  under an arm override in our sim, and a 0.5 rad bend tipped the G1 over. So: tuck between topper and mattress (top
+- **Tucking is where humans bend 50-65 deg; the robot cannot.** In our sim the waist bend is limited to 0.25 rad
+  (14 deg) under an arm override, because a 0.5 rad bend tipped the G1 over. So: tuck between topper and mattress (top
   of the mattress, the PAN & BROOM hotel does this), use a fitted sheet, or squat with the trunk upright instead of
-  bending. Hands must reach 0.05-0.2 m below the mattress top at the edge (0.35-0.5 m above the floor for our bed)
-  while the body stays upright.
+  bending. The humans' hands went down to about 0.1 m below the mattress top at the edge (p10 0.04-0.12 m); for our bed
+  that is about 0.45 m above the floor, 0.27 m below the R1's pelvis, with the body upright.
 - **Spreading is a two-handed flick with hands 0.5-0.8 m apart** (M1 hand separation p50 0.77 m), wrists rising
   0.35-0.5 m above the pelvis at the flick. A slower alternative for the robot: unfold on the centre line and pull
   each half open toward the edge, which needs only planar two-handed pulls at mattress height.

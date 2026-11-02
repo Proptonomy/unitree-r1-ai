@@ -18,6 +18,8 @@ from g1 import G1, g1_spec, hand_pose
 from manip import ArmIK, Pinch, add_grasp_sites, add_pinch_constraints, add_tool_weld, grip_tool
 
 FALL_Z = 0.5
+TURN_MIN, TURN_MAX, TURN_CREEP = 0.6, 0.8, 0.1   # measured: see g1.TURN_CMD_MAX
+FALL_TILT = np.radians(50)   # lying across a bed keeps the pelvis above FALL_Z: measured in strip_bed
 
 
 class Fell(RuntimeError):
@@ -26,7 +28,11 @@ class Fell(RuntimeError):
 
 class Sim:
     def __init__(self, layout: A.Layout = A.L, start=(1.0, 0.8, np.pi / 2), video: str | None = None,
-                 size=(960, 540), fps: int = 25, cloths=("sheet",), tools=("sponge",)):
+                 size=(960, 540), fps: int = 25, cloths=("sheet",), tools=("sponge",), live: bool = False,
+                 speed: float = 1.0, realtime: bool = False, key_callback=None):
+        """video: mp4 path. speed: the video plays this many times faster than real time (frames are taken every
+        speed/fps simulated seconds). live: a MuJoCo window shows the run as it simulates (needs `mjpython` on
+        macOS); realtime: the live window is held to `speed` x real time instead of running as fast as it can."""
         spec = A.build(layout, sheet="sheet" in cloths)
         g = g1_spec()
         add_grasp_sites(g)
@@ -49,6 +55,7 @@ class Sim:
         self.t = 0.0
         self.log: list[dict] = []
         self.events: list[dict] = []
+        self.grip_R: dict[str, tuple] = {}
         self.wall0 = time.time()
         self.min_z = 9.0
         self.video = video
@@ -60,6 +67,16 @@ class Sim:
         self.cam.distance, self.cam.elevation = 2.8, -25
         self.scene_opt = mujoco.MjvOption()
         self._next_frame = 0.0
+        self.speed = max(0.1, float(speed))
+        self.realtime = realtime
+        self.viewer = None
+        if live:
+            from mujoco import viewer as mjviewer
+            self.viewer = mjviewer.launch_passive(self.m, self.d, key_callback=key_callback, show_left_ui=False,
+                                                  show_right_ui=False)
+            self.viewer.cam.type = mujoco.mjtCamera.mjCAMERA_TRACKING
+            self.viewer.cam.trackbodyid = self.r.pelvis
+            self.viewer.cam.distance, self.viewer.cam.elevation, self.viewer.cam.azimuth = 3.0, -25, -60
         self.caption = ""
         self.writer = None
         if video:
@@ -79,11 +96,25 @@ class Sim:
         self.min_z = min(self.min_z, z)
         if not np.isfinite(d.qpos).all():
             raise Fell(f"simulation went unstable at t={self.t:.2f}")
-        if z < FALL_Z:
-            self.event("fell", z=z)
+        tilt = self.tilt()
+        if z < FALL_Z or tilt > FALL_TILT:
+            self.event("fell", z=z, tilt_deg=float(np.degrees(tilt)))
             self._frame(force=True)
-            raise Fell(f"pelvis at {z:.2f} m at t={self.t:.2f}")
+            raise Fell(f"pelvis at {z:.2f} m, tilted {np.degrees(tilt):.0f} deg at t={self.t:.2f}")
         self._frame()
+        if self.viewer is not None:
+            if not self.viewer.is_running():
+                raise KeyboardInterrupt("viewer closed")
+            self.viewer.sync()
+            if self.realtime:
+                lag = self.t / self.speed - (time.time() - self.wall0)
+                if lag > 0:
+                    time.sleep(lag)
+
+    def tilt(self) -> float:
+        """Angle between the pelvis's up axis and the world's up, radians."""
+        w, x, y, z = self.r.base_quat(self.d)
+        return float(np.arccos(np.clip(1 - 2 * (x * x + y * y), -1, 1)))
 
     def hold(self, sec: float):
         self.r.cmd = np.zeros(3)
@@ -98,7 +129,7 @@ class Sim:
 
     # ---- walking ----------------------------------------------------------------------------------------------
     def walk_to(self, x: float, y: float, heading: float | None = None, tol: float = 0.08, timeout: float = 40.0,
-                vmax: float = 0.5, backwards: bool = False):
+                vmax: float = 0.8, backwards: bool = False):
         """Velocity commands to the policy, like a person on the remote: turn toward the goal, walk, face `heading`."""
         r, d = self.r, self.d
         t0 = self.t
@@ -119,8 +150,8 @@ class Sim:
                 vx = 0.15 * np.sign(bx)
             vy = np.clip(by * 1.2, -0.3, 0.3)
             if abs(err) > 0.6:
-                vx *= 0.3
-            r.cmd = np.array([vx, vy, np.clip(1.5 * err, -0.2, 0.2)])
+                vx = TURN_CREEP
+            r.cmd = np.array([vx, vy, _turn_cmd(err)])
             self.tick()
         if heading is not None:
             self.turn_to(heading)
@@ -136,13 +167,13 @@ class Sim:
             err = _wrap(heading - self.r.yaw(self.d))
             if abs(err) < tol:
                 break
-            self.r.cmd = np.array([0.0, 0.0, np.clip(2.0 * err, -0.2, 0.2)])
+            self.r.cmd = np.array([TURN_CREEP, 0.0, _turn_cmd(err)])
             self.tick()
         self.r.cmd = np.zeros(3)
 
     # ---- arms and hands ---------------------------------------------------------------------------------------
-    def reach(self, goals: dict, sec: float = 1.5, waist: bool = False, palm_down: float = 0.0, walk=None,
-              settle: float = 0.3):
+    def reach(self, goals: dict, sec: float = 1.5, waist: bool = False, walk=None, settle: float = 0.3,
+              keep_orient: bool = False):
         """Move the hands to world points over `sec`.
 
         Closed loop: each policy step the hand's goal moves along a min-jerk path from where the hand is to the
@@ -157,8 +188,17 @@ class Sim:
             s = 10 * s ** 3 - 15 * s ** 4 + 6 * s ** 5
             via = {side: start[side] + s * (goals[side] - start[side]) for side in goals}
             seed = dict(self.r.arm_override)
-            self.r.arm_override = {**seed, **self.ik.solve(self.d, via, q_arm=seed, waist=waist,
-                                                            palm_down=palm_down, iters=12)}
+            if not waist:
+                # a waist bent by an earlier reach eases back to the walking policy's own waist
+                own = getattr(self.r, "policy_target", self.r.target)
+                for i in self.r.waist:
+                    if i in seed:
+                        seed[i] += s * (float(own[i]) - seed[i])
+                        if s >= 1.0:
+                            del seed[i]
+            orient = {side: self.grip_R[side] for side in goals if keep_orient and side in self.grip_R}
+            self.r.arm_override = {**seed, **self.ik.solve(self.d, via, q_arm=seed, waist=waist, orient=orient,
+                                                            iters=12)}
             if walk is not None:
                 self.r.cmd = np.asarray(walk, dtype=float)
             self.tick()
@@ -178,11 +218,8 @@ class Sim:
         return self.reach(goals, sec * 0.25, **kw)
 
     def _arm_idx(self, goals, waist):
-        from g1 import ARM_L, ARM_R
-        idx = []
-        for side in goals:
-            idx += ARM_L if side == "left" else ARM_R
-        return idx + ([12, 13, 14] if waist else [])
+        idx = [i for side in goals for i in self.r.arms[side]]
+        return idx + (list(self.r.waist) if waist else [])
 
     def arms_home(self, sec: float = 1.2):
         """Hand the arms (and the waist) back to the policy, smoothly."""
@@ -214,6 +251,12 @@ class Sim:
         """Close the hand on a rigid tool and hold it (weld at the current relative pose), or let go."""
         if on:
             self.hand(side, 0.7)
+            # the tool's up axis in the hand frame: reach(keep_orient=True) keeps it pointing up (a flat sponge)
+            Rh = self.d.site_xmat[self.pinch.site[side]].reshape(3, 3)
+            Rt = self.d.xmat[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, tool)].reshape(3, 3)
+            self.grip_R[side] = (Rh.T @ Rt[:, 2], np.array([0.0, 0.0, 1.0]))
+        else:
+            self.grip_R.pop(side, None)
         grip_tool(self.m, self.d, tool, side, on=on)
         if not on:
             self.hand(side, 0.0)
@@ -249,7 +292,7 @@ class Sim:
     def _frame(self, force: bool = False):
         if not self.renderer or (self.t < self._next_frame and not force):
             return
-        self._next_frame += 1.0 / self.fps
+        self._next_frame += self.speed / self.fps
         p = self.r.base_pos(self.d)
         # follow from behind, over the right shoulder; the azimuth eases toward the heading
         want = np.degrees(self.r.yaw(self.d)) + 30.0
@@ -259,18 +302,47 @@ class Sim:
         self.renderer.update_scene(self.d, self.cam, self.scene_opt)
         img = self.renderer.render()
         if self.caption:
-            img = _caption(img, f"t={self.t:5.1f}s  {self.caption}")
+            fast = f"  (x{self.speed:g})" if self.speed != 1 else ""
+            img = _caption(img, f"t={self.t:5.1f}s{fast}  {self.caption}")
         self.writer.append_data(img)
 
     def close(self, summary_path: str | None = None, **extra) -> dict:
         if self.writer:
             self.writer.close()
+        if self.viewer is not None:
+            self.viewer.close()
         out = {"sim_seconds": round(self.t, 2), "wall_seconds": round(time.time() - self.wall0, 1),
                "realtime_factor": round(self.t / max(1e-6, time.time() - self.wall0), 3),
                "min_pelvis_z": round(self.min_z, 3), "events": self.events, **extra}
         if summary_path:
             Path(summary_path).write_text(json.dumps(out, indent=1))
         return out
+
+
+def cli(run, doc: str, name: str):
+    """The same command line for every task: --video/--summary default to out/<name>.*, --live, --speed."""
+    import argparse
+    import sys
+
+    ap = argparse.ArgumentParser(description=doc, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--video", default=f"out/{name}.mp4", help="mp4 to write ('' for none)")
+    ap.add_argument("--summary", default=f"out/{name}.json")
+    ap.add_argument("--live", action="store_true", help="show a MuJoCo window while it runs (run with mjpython)")
+    ap.add_argument("--realtime", action="store_true", help="hold the live window to --speed x real time")
+    ap.add_argument("--speed", type=float, default=2.0, help="video plays this many times faster than real time")
+    a = ap.parse_args()
+    for p in (a.video, a.summary):
+        if p:
+            Path(p).parent.mkdir(parents=True, exist_ok=True)
+    out = run(dict(video=a.video or None, live=a.live, speed=a.speed, realtime=a.realtime), a.summary)
+    sys.exit(1 if out.get("fell") else 0)
+
+
+def _turn_cmd(err: float) -> float:
+    """Turn command for a heading error: Unitree's G1 net ignores turn commands under about 0.5 (g1.TURN_CMD_MAX)."""
+    if abs(err) < 0.03:
+        return 0.0
+    return float(np.sign(err) * np.clip(abs(err) * 3.0, TURN_MIN, TURN_MAX))
 
 
 def _wrap(a: float) -> float:

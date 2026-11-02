@@ -8,14 +8,11 @@ Success is counted on the crumbs: how many ended in the sink or off the counter 
 
 from __future__ import annotations
 
-import argparse
 import json
-import sys
-from pathlib import Path
 
 import numpy as np
 
-from sim import Fell, Sim
+from sim import Fell, Sim, cli
 
 
 def crumbs(sim: Sim) -> dict:
@@ -33,8 +30,8 @@ def crumbs(sim: Sim) -> dict:
     return out
 
 
-def run(video: str | None, summary: str | None) -> dict:
-    sim = Sim(video=video, start=(2.7, 0.55, 0.0), cloths=())
+def run(opts: dict, summary: str | None) -> dict:
+    sim = Sim(**opts, start=(2.7, 0.55, 0.0), cloths=())
     lay = sim.layout
     kx, ky = lay.counter
     front = ky - lay.counter_size[1] / 2
@@ -52,9 +49,11 @@ def run(video: str | None, summary: str | None) -> dict:
         sp = sim.body_pos("sponge")
         sim.reach_over({"right": sp + [0, 0, 0.035]}, 2.5)
         sim.grip("sponge", "right")
-        lift = sim.grasp_point("right") + [0, 0, 0.08]
-        sim.reach({"right": lift}, 0.6)
-        z_wipe = sim.grasp_point("right")[2] - 0.08 - 0.012   # the sponge's height when it was picked up, pressed 1 cm
+        # the hand holds the sponge rigidly, so the sponge's bottom sits a fixed height below the grasp point
+        below = sim.grasp_point("right")[2] - (sim.body_pos("sponge")[2] - 0.02)
+        z_wipe = top - 0.012 + below           # sponge pressed 1.2 cm into the counter: the arm pushes down
+        result["sponge_below_hand_m"] = round(float(below), 3)
+        sim.reach({"right": sim.grasp_point("right") + [0, 0, 0.08]}, 0.6)
 
         sim.caption = "wipe the crumbs toward the sink"
         for row in (front + 0.12, front + 0.27, front + 0.42):
@@ -84,11 +83,4 @@ def run(video: str | None, summary: str | None) -> dict:
 
 
 if __name__ == "__main__":
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--video")
-    ap.add_argument("--summary")
-    a = ap.parse_args()
-    for p in (a.video, a.summary):
-        if p:
-            Path(p).parent.mkdir(parents=True, exist_ok=True)
-    sys.exit(0 if not run(a.video, a.summary).get("fell") else 1)
+    cli(run, __doc__, "wipe_counter")

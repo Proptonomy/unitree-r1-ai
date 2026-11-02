@@ -42,15 +42,67 @@ reach, joint limits, torque) is physical.
 | Step | Done when | Status |
 |---|---|---|
 | 1. Resources | docs/humanoid-sim-resources.md | done 2026-11-02 |
-| 2. Apartment scene, rigid | bedroom + doorway + kitchen in MuJoCo; a robot stands in it | |
-| 3. G1 walks in it | Unitree's G1 policy walks to the bed in MuJoCo | |
-| 4. Hands | G1 with hands; R1 with hands fitted | |
-| 5. Cloth | a sheet on the mattress; steps per second measured at several cloth sizes | |
-| 6. Strip the bed | the robot walks to the bed, grabs a sheet corner, pulls it off, drops it in the basket, without falling | |
+| 2. Apartment scene, rigid | bedroom + doorway + kitchen in MuJoCo; a robot stands in it | done (boxes); SimReady furniture and the full apartment (bedroom, bathroom, kitchen-dining, living room) in progress |
+| 3. G1 walks in it | Unitree's G1 policy walks to the bed in MuJoCo | done: 0.48 m/s at command 0.5, 0.92 at 1.0, sideways 0.32 at 0.3; turning needs the wider command (below) |
+| 4. Hands | G1 with hands; R1 with hands fitted | done: G1 (Menagerie, three-finger hands); R1 EDU with the G1's hands on Unitree's 816 arm-SDK net (section below) |
+| 5. Cloth | a sheet on the mattress; steps per second measured at several cloth sizes | done (table below): limp cloth, local Mac, no GPU needed |
+| 6. Strip the bed | the robot walks to the bed, grabs a sheet corner, pulls it off, drops it in the basket, without falling | in progress: walks there, pinches the sheet with both hands, lifts it; tips over while pulling it back (being fixed) |
 | 7. Make the bed | a new flat sheet spread with two hands | |
-| 8. Kitchen and floor | wipe a counter, clean floor dirt | |
+| 8. Kitchen and floor | wipe a counter, clean floor dirt | in progress: walks through the door to the counter, picks up the sponge, wipes, puts it back without falling; the strokes move few crumbs yet (reach at counter height, below) |
 | 9. Through the SDK | the same task driven over DDS with `unitree_sdk2py` | |
 | 10. Duvet cover, pillowcase | attempt; record what fails | |
+
+## Run it and watch it
+
+```bash
+scripts/household.sh setup          # once: models, Unitree's policies, the venv
+scripts/household.sh drive          # drive the G1 yourself in a 3D window: arrow keys walk and turn, Home/End arms
+scripts/household.sh watch strip_bed   # watch a task live in a 3D window
+scripts/household.sh all            # run every task at once in the background, then open the video gallery
+scripts/household.sh show           # the gallery: sim/household/out/index.html, videos at 2x with the outcome of each run
+```
+
+Tasks run as fast as the Mac allows, not tied to the clock: the kitchen task (no cloth) runs at about 1.3x real time,
+the bed task (cloth) at about 0.6x, on an M1 Max with other work running. `all` runs the tasks in parallel, one per
+core. Videos are written at 2x speed (`--speed N`).
+
+## What we measured (2026-11-02)
+
+**Cloth speed** (M1 Max, a 1.6 x 2.0 m sheet on the bed, the G1 standing next to it):
+
+| cloth model | solver | grid | speed |
+|---|---|---|---|
+| with bending stiffness (needs the `discrete` integrator) | Newton | 14 x 12 | 0.22x real time |
+| with bending stiffness | Newton | 20 x 17 | 0.04x |
+| limp (edge constraints only), no robot | Newton | 20 x 17 | 0.24x |
+| limp, no robot | CG, sparse | 14 x 12 / 20 x 17 | 1.75x / 0.8x |
+| limp, with the G1, the default | CG, sparse | 16 x 18 | about 0.6-0.7x |
+
+Bed sheets are limp, so the limp model is the default. A rented GPU is not needed for this; it would be for many
+cloths at once (MuJoCo's GPU version, or Isaac Lab).
+
+**Driving Unitree's G1 policy with our own arms** (`unitree_rl_lab` velocity v0, 29 joints, all of them commanded
+by the network):
+
+- **The policy must be shown its own arm targets.** It sees every joint; when the arms are where *we* put them, it is
+  outside its training and starts stepping: 0.41 m of drift while one arm reached for a sponge. Feeding it its own arm
+  targets for the overridden joints (the arms' real weight still reaches it through the body) cut that to 1 cm, hand
+  within 2.4 cm (`g1.py`, `mask_override`).
+- **Arm gains:** the policy's own arm gains (kp 40, kd 10) sag 0.2-0.4 rad under gravity. With Unitree's arm-SDK style
+  gains (kp 80, kd 2) plus gravity feed-forward the joints track within 0.04 rad.
+- **Turning:** the deploy config clips the turn command to 0.2 rad/s, where this network hardly turns (0.018 rad/s).
+  It turns from about 0.5: 0.8 with a 0.1 m/s creep gives 0.24 rad/s with 0.1 m drift in 3 s; 1.2 gives 0.58 rad/s
+  but drifts 1 m. With this the kitchen route took 16 s instead of 40 s.
+- **Reaching through furniture pushes the robot away.** A straight hand path from the hip to a point on a counter or a
+  mattress goes through the edge; the arm then shoves the robot back (1.2 m). Hands now go up, across, then down.
+- **Bending the waist with the arms out tips it over.** A 0.5 rad forward bend to reach the sheet hanging below the
+  mattress tipped the G1 onto the bed. The waist is limited to 0.25 rad under an arm override; the sheet is taken on
+  top of the mattress (0.55 m), where the hands hang anyway.
+- **Counter height:** a 0.9 m counter is at the 1.32 m G1's chest. Its right hand cannot reach more than about
+  0.3 m across its body at that height (errors of 0.3-0.7 m), so wiping a counter means short strokes and stepping
+  sideways, as a short person would. Same finding for the R1 (about the same height).
+- **R1 EDU:** Unitree's default walking net (811) falls as soon as the arms are taken over; the arm-SDK net (816)
+  carries both arms reaching forward while walking (section below).
 
 ## R1 (EDU) with hands
 

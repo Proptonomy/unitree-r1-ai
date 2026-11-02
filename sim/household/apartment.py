@@ -43,7 +43,7 @@ class Layout:
     counter_size: tuple = (2.4, 0.6)
     counter_top: float = 0.9
     sheet_count: tuple = (16, 18)      # cloth vertices along x, y: 14 cm grid (docs/household-sim.md: speed vs size)
-    sheet_size: tuple = (2.1, 2.4)     # flat sheet: hangs ~0.25 m over the sides and foot
+    sheet_size: tuple = (2.1, 2.3)     # flat sheet: hangs ~0.25 m over the sides and foot, clear of the headboard
 
 
 L = Layout()
@@ -174,7 +174,7 @@ def sheet_xml(layout: Layout = L, name: str = "sheet", z_extra: float = 0.0, rgb
     sx, sy = layout.sheet_size
     cx, cy = layout.bed_center
     return f"""<flexcomp name="{name}" type="grid" dim="2" count="{nx} {ny} 1"
-  spacing="{sx / (nx - 1):.4f} {sy / (ny - 1):.4f} 0.05" pos="{cx} {cy - 0.12} {layout.mattress_top + 0.02 + z_extra}"
+  spacing="{sx / (nx - 1):.4f} {sy / (ny - 1):.4f} 0.05" pos="{cx} {cy - 0.2} {layout.mattress_top + 0.02 + z_extra}"
   radius="0.008" mass="0.55" rgba="{' '.join(str(v) for v in rgba)}">
  <contact condim="3" solref="0.01 1" selfcollide="none" friction="0.9 0.01 0.001"/>
  <edge equality="true" damping="0.02"/>

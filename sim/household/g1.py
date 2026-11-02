@@ -47,6 +47,7 @@ HAND_JOINTS = ["thumb_0", "thumb_1", "thumb_2", "middle_0", "middle_1", "index_0
 EFFORT = {"hip_pitch": 88, "hip_yaw": 88, "hip_roll": 139, "knee": 139, "ankle_pitch": 50, "ankle_roll": 50,
           "waist_yaw": 88, "waist_roll": 50, "waist_pitch": 50, "shoulder_pitch": 25, "shoulder_roll": 25,
           "shoulder_yaw": 25, "elbow": 25, "wrist_roll": 25, "wrist_pitch": 5, "wrist_yaw": 5}
+TURN_CMD_MAX = 1.0
 OVERRIDE_KP, OVERRIDE_KD = 80.0, 2.0   # arm joints under arm_override (apply_pd)
 HAND_EFFORT = 2.45   # Dex3-1 finger joints
 HAND_KP, HAND_KD = 2.0, 0.05
@@ -99,6 +100,9 @@ class G1:
         r = cfg["commands"]["base_velocity"]["ranges"]
         self.cmd_lo = np.array([r["lin_vel_x"][0], r["lin_vel_y"][0], r["ang_vel_z"][0]])
         self.cmd_hi = np.array([r["lin_vel_x"][1], r["lin_vel_y"][1], r["ang_vel_z"][1]])
+        # deploy.yaml clips the turn command to +-0.2 rad/s, where this network hardly turns (0.018 rad/s measured);
+        # it turns from about 0.5 up: 0.8 with a slow forward creep gives 0.24 rad/s and 0.1 m of drift in 3 s
+        self.cmd_lo[2], self.cmd_hi[2] = -TURN_CMD_MAX, TURN_CMD_MAX
         self.obs_cfg = cfg["observations"]
         self.sess = ort.InferenceSession(str(POLICY_DIR / "exported/policy.onnx"))
         self.step_dt = float(cfg["step_dt"])
@@ -123,6 +127,12 @@ class G1:
         self.arm_override: dict[int, float] = {}   # motor index -> target, applied over the policy (arm-SDK style)
         self.cmd = np.zeros(3)
         self.mask_override = True
+        # for manip.ArmIK: which motors are the arms and the waist, and how far the waist may bend under an arm
+        # override (a 0.5 rad forward bend with the arms out tipped the G1 onto the bed: strip_bed)
+        self.arms = {"left": ARM_L, "right": ARM_R}
+        self.waist = [12, 13, 14]                  # yaw, roll, pitch
+        self.waist_lo = [-0.15, -0.05, -0.05]
+        self.waist_hi = [0.15, 0.05, 0.25]
         self.policy_target = self.default.copy()
         self.reset_policy = True
         self.last_action = np.zeros(29)

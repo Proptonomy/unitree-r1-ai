@@ -31,7 +31,7 @@ from fastapi import Depends, FastAPI, HTTPException
 from fastapi.responses import FileResponse, Response
 from pydantic import BaseModel
 
-from .geometry import camera_to_map
+from .geometry import keyframe_c2w, keyframe_tilt
 from .session import Session, list_sessions, open_session
 
 STATIC = Path(__file__).resolve().parents[1] / "bridge" / "static"
@@ -199,8 +199,9 @@ def mount_recon(app: FastAPI, memory, auth, procs: Optional[ReconProcesses] = No
         kfs = s.keyframes()
         cam = s.camera(s.path / kfs[0]["file"]) if kfs else None
         depth_dir = s.path / "live" / "depth"
-        for k in kfs:  # the dead-reckoned head-camera pose (rectified view: pitched down, centred), for the frustums
-            k["c2w"] = [[round(v, 5) for v in row] for row in camera_to_map(k["x"], k["y"], k["yaw"]).tolist()]
+        ref = keyframe_tilt(kfs)
+        for k in kfs:  # the head-camera pose (rectified view: pitched down, centred, tilted with the body), for the frustums
+            k["c2w"] = [[round(v, 5) for v in row] for row in keyframe_c2w(k, ref).tolist()]
             k["depth"] = (depth_dir / ("%06d.png" % k["i"])).exists()
         recon = _read_json(s.path / "recon" / "meta.json")
         cams = _read_json(s.path / "recon" / "cameras.json") if recon else None

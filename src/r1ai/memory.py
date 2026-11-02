@@ -14,7 +14,11 @@
 - Keyframes: while recording, the current camera frame plus pose and time is saved twice a second
   while moving (every few seconds when standing still) to ~/.r1ai/sessions/<session>/:
       frames/000001.jpg ...           camera images
-      poses.jsonl                     one line per frame: {"i", "t", "file", "x", "y", "yaw", "moving", "odom"}
+      poses.jsonl                     one line per frame: {"i", "t", "file", "x", "y", "yaw", "moving", "odom"}, and
+                                      when known "roll", "pitch" (IMU, rad), "z" (odometry body height, m) and
+                                      "frame_age_s"; the pose is the one when the frame arrived (interpolated over
+                                      the last few ticks), not when it was saved, so a lagging stream doesn't
+                                      misplace it
       landmarks.json                  the landmark list (rewritten on change)
       session.json                    {"backend", "profile"}: which camera took the frames
   Nothing leaves the laptop from here; the 3D step decides what to upload.
@@ -32,6 +36,7 @@ import os
 import threading
 import time
 import uuid
+from collections import deque
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional
 
@@ -53,6 +58,7 @@ ODOM_MOVING_MPS = 0.05  # odometry speed above this counts as moving
 ODOM_MOVING_RADPS = 0.1
 ODOM_JUMP_M = 0.5  # odometry moving further than this plus ODOM_JUMP_MPS * elapsed is an estimator reset, not a walk
 ODOM_JUMP_MPS = 1.5
+POSE_HISTORY_S = 3.0  # poses kept to look up where the robot was when a (lagging) camera frame arrived
 
 
 def _wrap(a: float) -> float:
@@ -92,6 +98,10 @@ class Memory:
         with getattr(self, "_lock", threading.Lock()):
             self.map_id = uuid.uuid4().hex
             self.x = self.y = self.yaw = 0.0
+            self.roll: Optional[float] = None  # body tilt from the IMU and body height from odometry, when known
+            self.pitch: Optional[float] = None
+            self.z: Optional[float] = None
+            self._hist: deque = deque(maxlen=int(POSE_HISTORY_S / TICK_S) + 1)  # (t, x, y, yaw, roll, pitch, z)
             self._yaw0: Optional[float] = None  # IMU yaw minus map yaw (set from the first IMU reading, and again after odometry)
             self._last_imu: Optional[float] = None
             self._odom_T: Optional[tuple] = None  # map pose = rotate(dyaw) * odom pose + (tx, ty), while odometry is used
@@ -153,14 +163,20 @@ class Memory:
         now = self.clock()
         imu_yaw = None
         odom = None
+        tilt = None
         try:
             st = self.backend.state()
             rpy = st.get("rpy") if st.get("connected", True) else None
             if rpy and _finite(rpy[2]):
                 imu_yaw = float(rpy[2])
+            if rpy and len(rpy) >= 3 and _finite(rpy[0], rpy[1]):
+                tilt = (float(rpy[0]), float(rpy[1]))
             odom = _fresh_odom(st)
         except Exception:
             pass
+        if odom is not None and tilt is None and _finite(odom.get("roll"), odom.get("pitch")):
+            tilt = (float(odom["roll"]), float(odom["pitch"]))
+        z = float(odom["z"]) if odom is not None and _finite(odom.get("z")) else None
         with self._lock:
             dt = min(max(now - self._t, 0.0), 0.5)
             self._t = now
@@ -190,9 +206,14 @@ class Memory:
                 self.path.append([round(self.x, 3), round(self.y, 3), round(self.yaw, 3)])
                 if len(self.path) > MAX_PATH:
                     self.path = self.path[::2]
+            if tilt is not None:
+                self.roll, self.pitch = tilt
+            if z is not None:
+                self.z = z
+            self._hist.append((now, self.x, self.y, self.yaw, self.roll, self.pitch, self.z))
             due = KEYFRAME_MOVING_S if self._moving else KEYFRAME_IDLE_S
             take = self.recording and now - self._last_kf >= due
-            pose = (self.x, self.y, self.yaw, self._moving, self.pose_source == "odom")
+            pose = (self.x, self.y, self.yaw, self._moving, self.pose_source == "odom", self.roll, self.pitch, self.z)
         if take:
             self._keyframe(now, pose)
 
@@ -230,21 +251,54 @@ class Memory:
         speed = math.hypot(float(od["vx"]), float(od["vy"])) if has_v else 0.0
         return speed > ODOM_MOVING_MPS or (has_w and abs(float(od["wz"])) > ODOM_MOVING_RADPS)
 
+    def _pose_at(self, t: float) -> Optional[tuple]:
+        """(x, y, yaw, roll, pitch, z) at time t, interpolated between the two ticks around it (under the lock); None
+        when the history doesn't reach back that far."""
+        h = list(self._hist)
+        if not h or t < h[0][0] or t >= h[-1][0]:
+            return None
+        for a, b in zip(h, h[1:]):
+            if a[0] <= t < b[0]:
+                w = (t - a[0]) / max(b[0] - a[0], 1e-9)
+
+                def mix(i):
+                    if a[i] is None or b[i] is None:
+                        return b[i] if a[i] is None else a[i]
+                    return a[i] + w * (b[i] - a[i])
+
+                yaw = _wrap(a[3] + w * _wrap(b[3] - a[3]))
+                return (mix(1), mix(2), yaw, mix(4), mix(5), mix(6))
+        return None
+
     def _keyframe(self, now: float, pose) -> None:
         if self.camera is None or self.session is None:
             return
         jpeg = self.camera.jpeg(width=1280, quality=85)
         if jpeg is None:
             return
+        try:
+            age = self.camera.frame_age()
+        except Exception:
+            age = None
+        age = float(age) if age is not None and _finite(age) and 0.0 <= float(age) <= POSE_HISTORY_S else None
         with self._lock:
             self.frames += 1
             i = self.frames
             self._last_kf = now
+            at = self._pose_at(now - age) if age else None
         name = "frames/%06d.jpg" % i
         (self.session / name).write_bytes(jpeg)
-        x, y, yaw, moving, from_odom = pose
-        line = {"i": i, "t": round(time.time(), 3), "file": name, "x": round(x, 3), "y": round(y, 3), "yaw": round(yaw, 4), "moving": moving,
-                "odom": from_odom}
+        x, y, yaw, moving, from_odom, roll, pitch, z = pose
+        if at is not None:  # where the robot was when this frame arrived
+            x, y, yaw, roll, pitch, z = at
+        line = {"i": i, "t": round(time.time() - (age or 0.0), 3), "file": name, "x": round(x, 3), "y": round(y, 3),
+                "yaw": round(yaw, 4), "moving": moving, "odom": from_odom}
+        if roll is not None and pitch is not None:
+            line["roll"], line["pitch"] = round(roll, 4), round(pitch, 4)
+        if z is not None:
+            line["z"] = round(z, 3)
+        if age is not None:
+            line["frame_age_s"] = round(age, 3)
         with open(self.session / "poses.jsonl", "a") as f:
             f.write(json.dumps(line) + "\n")
 

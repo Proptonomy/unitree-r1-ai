@@ -21,7 +21,7 @@ GESTURES: List[str] = ["wave", "wave_and_turn", "shake_hand"]
 
 def odom_reading(data: Any, rpy_fallback: Any = None) -> Optional[Dict[str, float]]:
     """The robot's own pose estimate from one SportModeState_-shaped message (rt/odommodestate and friends):
-    {"x", "y", "yaw"} in the robot's odometry frame, plus "vx", "vy" (velocity, frame not assumed: use only its
+    {"x", "y", "yaw"} in the robot's odometry frame, "z" (body height) and "roll", "pitch" (IMU, rad), plus "vx", "vy" (velocity, frame not assumed: use only its
     size) and "wz" (yaw rate) when the message carries them. None for anything malformed: a missing field, a
     non-finite number (JSON allows NaN), or an all-zero position (an unfilled message, not a pose: the body
     height alone is about 0.7 m)."""
@@ -44,7 +44,7 @@ def odom_reading(data: Any, rpy_fallback: Any = None) -> Optional[Dict[str, floa
     rpy = nums(imu.get("rpy") if isinstance(imu, dict) else None, 3) or nums(rpy_fallback, 3)
     if rpy is None:
         return None
-    out = {"x": pos[0], "y": pos[1], "yaw": rpy[2]}
+    out = {"x": pos[0], "y": pos[1], "yaw": rpy[2], "z": pos[2], "roll": rpy[0], "pitch": rpy[1]}
     vel = nums(data.get("velocity"), 2)
     if vel is not None:
         out["vx"], out["vy"] = vel

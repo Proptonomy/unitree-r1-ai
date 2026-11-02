@@ -21,7 +21,7 @@ import numpy as np
 from PIL import Image
 
 from .align import align_cameras, apply_to_poses
-from .geometry import Rectifier, camera_to_map, read_ply, transform, voxel_downsample, write_ply
+from .geometry import Rectifier, keyframe_c2w, keyframe_tilt, read_ply, transform, voxel_downsample, write_ply
 from .session import Session
 
 PROC_W, PROC_H = 518, 336  # MapAnything's 3:2 bucket
@@ -65,7 +65,8 @@ def finish(session: Session, raw_dir: Path, prep: Dict[str, Any], run_info: Opti
     kfs = [by_name[f] for f in files]
     src = raw["cams2world"].astype(np.float64)
     pitch, height = prep["rectified"]["pitch_deg"], prep["rectified"]["height_m"]
-    dst = np.stack([camera_to_map(k["x"], k["y"], k["yaw"], pitch, height) for k in kfs])
+    ref = keyframe_tilt(session.keyframes())
+    dst = np.stack([keyframe_c2w(k, ref, pitch, height) for k in kfs])
     al = align_cameras(src, dst, with_scale=with_scale)
     pts, cols = read_ply(raw_dir / "points.ply")
     pts = transform(al["T"], pts.astype(np.float64)).astype(np.float32)

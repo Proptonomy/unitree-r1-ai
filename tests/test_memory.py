@@ -331,3 +331,41 @@ def test_r1air_sim_memory_follows_the_robot_on_odometry(tmp_path):
     dist = math.hypot(tx, ty)
     assert dist > 1.0
     assert math.hypot(m.x - tx, m.y - ty) < 0.1 * dist  # odometry: a few % off, not the 10-30 % of dead reckoning
+
+
+def test_keyframes_carry_tilt_height_and_the_pose_when_the_frame_arrived(tmp_path):
+    # a frame 0.3 s old is placed where the robot was 0.3 s ago, with the body tilt and height of that moment
+    class Cam:
+        age = 0.3
+        at = None  # the map pose when the frame was saved
+
+        def jpeg(self, width=0, quality=0):
+            self.at = (m.x, m.pitch, m.z)
+            return b"\xff\xd8" + b"0" * 2000
+
+        def frame_age(self):
+            return self.age
+
+    cam = Cam()
+    m, bot, clock = stub_memory(tmp_path, cam)
+    bot.set_odom(0.0, 0.0, 0.0)
+    step(m, clock)
+    m.set_recording(True)
+    ox = 0.0
+    for i in range(12):
+        ox += 0.04  # 0.4 m/s
+        bot.st["rpy"] = [0.01, 0.05 * i, 1.3]  # leaning forward a little more each tick
+        bot.set_odom(ox, 0.0, 0.0, vx=0.4)
+        bot.st["odom"]["z"] = 0.73 - 0.01 * i
+        step(m, clock)
+    lines = [json.loads(l) for l in (m.session / "poses.jsonl").read_text().splitlines()]
+    k = lines[-1]
+    assert k["frame_age_s"] == pytest.approx(0.3) and {"roll", "pitch", "z"} <= set(k)
+    # three ticks (0.12 m, 0.15 rad, 3 cm) behind the pose at the tick that saved it
+    x, pitch, z = cam.at
+    assert k["x"] == pytest.approx(x - 0.12, abs=1e-6)
+    assert k["pitch"] == pytest.approx(pitch - 0.15, abs=1e-6) and k["z"] == pytest.approx(z + 0.03, abs=1e-6)
+    cam.age = float("nan")  # an unusable age: the pose of the tick, as before
+    step(m, clock, 6)
+    k = json.loads((m.session / "poses.jsonl").read_text().splitlines()[-1])
+    assert "frame_age_s" not in k and k["x"] == pytest.approx(cam.at[0], abs=1e-6)

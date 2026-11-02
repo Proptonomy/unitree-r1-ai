@@ -38,6 +38,10 @@ class Camera:
         """Latest RGB frame, or None if there is none yet."""
         raise NotImplementedError
 
+    def frame_age(self) -> Optional[float]:
+        """Seconds since the newest frame arrived, or None when the camera doesn't know (then it counts as current)."""
+        return None
+
     def jpeg(self, width: Optional[int] = None, quality: int = 80) -> Optional[bytes]:
         rgb = self.frame()
         return None if rgb is None else encode_jpeg(rgb, width, quality)
@@ -106,6 +110,10 @@ class OpenCVCamera(Camera):
             if self._frame is None or time.monotonic() - self._t > 2.0:
                 return None  # stale frames are worse than none: the AI would act on an old view
             return self._frame
+
+    def frame_age(self) -> Optional[float]:
+        with self._lock:
+            return None if self._frame is None else time.monotonic() - self._t
 
     def close(self) -> None:
         self._stop.set()

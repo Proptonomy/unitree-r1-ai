@@ -35,6 +35,8 @@ CHECKS = {
                    ("pillow 2 at the head of the bed", "pillow2_on_bed_head", True, "=="),
                    ("did not fall", "fell", False, "==")],
     "wipe_counter": [("counter wiped (share)", "counter_wiped_share", 0.6, ">="), ("did not fall", "fell", False, "==")],
+    "autonav": [("every room reached (share)", "rooms_reached_share", 1.0, ">="), ("back at the start", "returned", True, "=="),
+                ("no collisions", "collisions", 0, "<="), ("did not fall", "fell", False, "==")],
 }
 
 PROMPT = """You are checking a robot simulation of changing a bed. The images show the same bed from above and from the

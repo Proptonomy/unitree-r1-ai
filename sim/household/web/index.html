@@ -34,6 +34,8 @@ button.ghost{background:transparent;color:var(--accent)} button:disabled{opacity
 main{position:relative;display:grid;grid-template-rows:1fr auto;min-width:0}
 #view{position:relative;min-height:0}
 #view canvas{display:block;width:100%;height:100%}
+#sens{position:absolute;left:10px;bottom:10px;display:flex;gap:6px;align-items:flex-end;pointer-events:none}
+#sens img{max-height:160px;max-width:45%;border-radius:4px;background:#000;image-rendering:pixelated}
 #cap{position:absolute;left:10px;top:10px;background:rgba(0,0,0,.6);color:#fff;padding:4px 9px;border-radius:6px;font-size:13px;pointer-events:none}
 #empty{position:absolute;inset:0;display:grid;place-items:center;color:var(--muted)}
 #bar{background:var(--panel);border-top:1px solid var(--line);padding:8px 12px;display:grid;grid-template-columns:auto 1fr auto auto auto auto;gap:10px;align-items:center}
@@ -67,7 +69,7 @@ td:first-child{color:var(--muted);white-space:nowrap}
 </aside>
 <div id="goalbig" role="dialog"><img alt=""><p></p><button class="ghost">Close</button></div>
 <main>
-  <div id="view"><div id="empty">Start a run, or pick one from the list.</div><div id="cap" hidden></div></div>
+  <div id="view"><div id="empty">Start a run, or pick one from the list.</div><div id="cap" hidden></div><div id="sens" hidden><img id="senscam" alt="the robot's head camera"><img id="sensmap" alt="the robot's lidar map: white free, dark occupied, blue path, red robot"></div></div>
   <div>
     <div id="bar">
       <button id="play" class="ghost">Pause</button>
@@ -286,7 +288,7 @@ async function refreshLoop() {
 $("runs").onclick = (e) => { const li = e.target.closest("li[data-id]"); if (li && !e.target.closest("a")) watch(li.dataset.id); };
 function watch(id) {
   if (src) src.close();
-  current = id; frames = []; idx = 0; playT = 0; live = true; playing = true; $("play").textContent = "Pause";
+  current = id; frames = []; idx = 0; sensors = []; $("sens").hidden = true; lidarPts.visible = false; playT = 0; live = true; playing = true; $("play").textContent = "Pause";
   $("events").innerHTML = ""; $("summary").textContent = "—"; $("rating").textContent = "—";
   history.replaceState(null, "", $("followNew").checked ? "?follow=latest" : `?run=${encodeURIComponent(id)}`);
   src = new EventSource(`/api/runs/${id}/stream`);
@@ -297,6 +299,7 @@ function watch(id) {
     else if (msg.type === "event") $("events").insertAdjacentHTML("beforeend", `<li>${esc(msg.t)} s: ${esc(msg.event)} ${esc(JSON.stringify(Object.fromEntries(Object.entries(msg).filter(([k]) => !["type", "t", "event"].includes(k)))))}</li>`);
     else if (msg.type === "summary") showSummary(msg);
     else if (msg.type === "rating") showRating(msg);
+    else if (msg.type === "sensor") addSensor(msg);
   };
   src.addEventListener("end", () => { src.close(); live = false; refreshRuns(); });
   refreshRuns();
@@ -328,6 +331,25 @@ $("cut").onchange = applyCutaway;
 $("play").onclick = () => { playing = !playing; $("play").textContent = playing ? "Pause" : "Play"; };
 $("scrub").oninput = (e) => { idx = +e.target.value; playT = frames[idx]?.t ?? 0; if (frames[idx]) showFrame(frames[idx]); };
 
+// ---------- the robot's own sensors (autonav): head camera, lidar points in the 3D view, the map it built ----------
+let sensors = [], shownSensor = -1, lastMap = null;
+const lidarPts = new THREE.Points(new THREE.BufferGeometry(), new THREE.PointsMaterial({ color: 0xff3b30, size: 0.04 }));
+lidarPts.visible = false; scene3.add(lidarPts);
+function addSensor(m) { sensors.push(m); }
+function showSensor(t) {
+  let k = -1;
+  for (let i = sensors.length - 1; i >= 0; i--) if (sensors[i].t <= t + 1e-6) { k = i; break; }
+  if (k === shownSensor) return;
+  shownSensor = k; $("sens").hidden = k < 0; lidarPts.visible = k >= 0;
+  if (k < 0) return;
+  const m = sensors[k];
+  if (m.jpg) $("senscam").src = "data:image/jpeg;base64," + m.jpg;
+  let map = null;
+  for (let i = k; i >= 0 && !map; i--) map = sensors[i].map;
+  if (map && map !== lastMap) { lastMap = map; $("sensmap").src = "data:image/png;base64," + map.png; }
+  lidarPts.geometry.setAttribute("position", new THREE.BufferAttribute(new Float32Array(m.lidar || []), 3));
+  lidarPts.geometry.computeBoundingSphere();
+}
 function tick(now) {
   const dt = (now - lastTick) / 1000; lastTick = now;
   if (frames.length && playing) {
@@ -339,6 +361,7 @@ function tick(now) {
     if (playT > newest) playT = newest;
     showFrame(frames[idx]); $("scrub").value = idx;
   }
+  if (frames[idx]) showSensor(frames[idx].t);
   controls.update();
   renderer.render(scene3, camera);
   requestAnimationFrame(tick);

@@ -51,6 +51,14 @@ PARAMS = {
     "above": (0.07, (0.02, 0.15)),
     "strokes": (5, (2, 10)),
     "case_res": (2, (1, 4)),              # the case's grid: CASE_COUNT refined this many times per edge
+    # Isaac's own knobs (isaac_worker.py; docs/isaac-sim.md has what each did)
+    "hz": (120, (60, 240)),               # physics steps per second
+    "cloth_E": (5e6, (1e5, 5e7)),         # Pa, the case's Young's modulus (1 mm thick, cotton's 0.14 kg/m2)
+    "cloth_thickness": (0.001, (0.0005, 0.003)),
+    "cloth_iters": (16, (4, 32)),         # the case's solver position iterations
+    "self_collision": (True, [True, False]),
+    "robot_collide": ("all", ["all", "hands", "none"]),   # which robot links collide (the cloth never: filtered)
+    "robot_iters": (None, (4, 64)),       # the articulation's solver position iterations (None: the importer's)
 }
 
 

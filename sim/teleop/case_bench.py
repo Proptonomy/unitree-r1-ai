@@ -32,6 +32,7 @@ def main():
     ap.add_argument("--friction", type=float, help="the case's friction (default: linen.CASE_FRICTION, 0.8)")
     ap.add_argument("--width", type=float, help="the case's width, m (linen.S: 0.54)")
     ap.add_argument("--hold", choices=["seam", "level", "in"], default="seam")
+    ap.add_argument("--case-nx", type=int, help="the case's grid points across (linen.S: 6)")
     ap.add_argument("--pitch", type=float, default=45.0)
     ap.add_argument("--pull", type=float, default=0.4, help="m the right hand draws the pillow toward the foot")
     ap.add_argument("--apart", type=float, default=0.0,
@@ -51,6 +52,13 @@ def main():
     ap.add_argument("--hold-d", type=float, default=0.10, help="liftpull: m from the entering end the pillow is held")
     ap.add_argument("--raise", dest="raise_", type=float, default=0.06, help="liftpull: m the entering end is raised")
     ap.add_argument("--lp-pull", dest="pull_lp", type=float, default=0.35, help="liftpull: m the case is drawn per stroke")
+    ap.add_argument("--pin", action="store_true",
+                    help="liftpull, two phases: draw only until the mouth is just past the raised end, set the pillow "
+                         "down onto the bottom layer (pinning it), let go of it, then draw --pin-draw m more")
+    ap.add_argument("--pin-draw", type=float, default=0.3, help="liftpull --pin: m drawn after the pillow is set down")
+    ap.add_argument("--pin-hold", action="store_true",
+                    help="liftpull --pin: the right hand takes the pillow again at its far end and holds it while the "
+                         "left draws the second phase")
     ap.add_argument("--both-after", type=int, default=-1,
                     help="liftpull: from this stroke on the left takes both layers (auto) instead of the top one")
     a = ap.parse_args()
@@ -66,14 +74,18 @@ def main():
         spec = dataclasses.replace(spec, case_friction=a.friction)
     if a.width is not None:
         spec = dataclasses.replace(spec, case_size=(a.width, spec.case_size[1]))
+    if a.case_nx is not None:
+        spec = dataclasses.replace(spec, case_count=(a.case_nx, spec.case_count[1]))
     S.CASE_SPEC = spec
     out = {"variant": {"friction": a.friction if a.friction is not None else L.CASE_FRICTION,
-                       "case_size": spec.case_size, "hold": a.hold, "pitch": a.pitch, "pull": a.pull,
+                       "case_size": spec.case_size, "case_count": spec.case_count, "hold": a.hold, "pitch": a.pitch,
+                       "pull": a.pull,
                        "apart": a.apart}}
     t0 = time.time()
     if a.liftpull:
         out["variant"].update({"mouth": a.mouth, "hold_d": a.hold_d, "raise": a.raise_, "pull": a.pull_lp,
-                               "both_after": a.both_after})
+                               "both_after": a.both_after, "pin": a.pin, "pin_draw": a.pin_draw,
+                               "pin_hold": a.pin_hold})
         out["liftpull"] = liftpull(S, a)
         out["wall_s"] = round(time.time() - t0, 1)
         print(json.dumps(out))
@@ -236,6 +248,7 @@ def liftpull(S, a) -> dict:
             for s, w in (wrist or {}).items():
                 act[s]["pos"] = (sw[s] + u * (np.asarray(w) - sw[s])).tolist()
             sc.tick(act)
+            peak[0] = max(peak[0], sc.hand_state()["left"]["grip_force"])
 
     def grip(side, on, mode="auto"):
         act[side]["grip"], act[side]["mode"] = int(on), mode
@@ -243,10 +256,12 @@ def liftpull(S, a) -> dict:
         return sc.grip_kind[side] if (sc.pinch.held[side] or sc.welded.get(side)) else ""
 
     strokes = []
+    peak = [0.0]
     x0 = sc.place()[0]
     for k in range(a.strokes):
         for s in S.HANDS:
             grip(s, False)
+        peak[0] = 0.0
         act["right"]["quat"] = S.palm_down_quat("right").tolist()
         p = sc.d.xpos[b].copy()
         C = sc.cloth("case1")
@@ -290,15 +305,37 @@ def liftpull(S, a) -> dict:
         end_y = float(sc.d.xpos[b][1] + hy * np.cos(th))
         move({"left": [g[0], max(g[1], end_y + 0.02), top_ + a.mouth]}, 0.6)
         y_bot0 = float(np.median(sc.cloth("case1")[nb, 1]))
-        move({"left": gp("left") + [0, -a.pull_lp, -max(0.0, a.mouth - 0.2) * 0.5]}, max(0.9, a.pull_lp / 0.3))
-        # set the pillow down, let go
-        move({}, 0.5, wrist={"right": w}, quats={"right": S.palm_down_quat("right")})
+        if a.pin:
+            # phase 1: only until the mouth (the top layer's hem) is 5 cm past the raised end
+            hem_y = float(np.median(sc.cloth("case1")[sc.hem_top, 1]))
+            end_y = float(sc.d.xpos[b][1] + hy * np.cos(th))
+            d1 = float(np.clip(hem_y - (end_y - 0.05), 0.0, a.pull_lp))
+            if d1 > 0.01:
+                move({"left": gp("left") + [0, -d1, 0.0]}, max(0.5, d1 / 0.3))
+            # set the pillow down onto the bottom layer inside the mouth, and let go of it
+            move({}, 0.5, wrist={"right": w}, quats={"right": S.palm_down_quat("right")})
+            grip("right", False)
+            move({"right": gp("right") + [0, 0, 0.12]}, 0.3)
+            if a.pin_hold:
+                # hold the pillow at its far end (bare) while the case is drawn over it
+                pp = sc.d.xpos[b].copy()
+                fh = np.array([pp[0] - 0.05, pp[1] - hy + 0.06, pp[2] + hz])
+                move({"right": fh + [0, 0, 0.1]}, 0.4)
+                move({"right": fh + [0, 0, -0.01]}, 0.3)
+                grip("right", True, "duvet")
+            # phase 2: keep drawing the top layer over the pillow, lowering toward it
+            move({"left": gp("left") + [0, -a.pin_draw, -max(0.0, a.mouth - 0.15) * 0.5]}, max(0.9, a.pin_draw / 0.3))
+        else:
+            move({"left": gp("left") + [0, -a.pull_lp, -max(0.0, a.mouth - 0.2) * 0.5]}, max(0.9, a.pull_lp / 0.3))
+            # set the pillow down, let go
+            move({}, 0.5, wrist={"right": w}, quats={"right": S.palm_down_quat("right")})
         for s in S.HANDS:
             grip(s, False)
         move({"left": gp("left") + [0, 0, 0.1], "right": gp("right") + [0, 0, 0.1]}, 0.3)
         C = sc.cloth("case1")
         sco = sc.score()
         strokes.append({"inside": sco["inside"], "on_bed": sco["on_bed"], "right": rk, "left": lk,
+                        "left_peak_n": round(peak[0], 1),
                         "pillow_dy": round(float(sc.d.xpos[b][1] - p[1]), 3), "pillow_z": round(float(sc.d.xpos[b][2]), 3),
                         "bottom_hem_dy": round(float(np.median(C[nb, 1])) - y_bot0, 3),
                         "hem_y": round(float(np.median(C[sc.hem_top, 1])), 3)})

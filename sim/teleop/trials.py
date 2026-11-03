@@ -142,7 +142,7 @@ def main():
     out = REPORTS / f"{stamp}-{a.task}.md"
     out.write_text(head_md + md.replace("# Teleop episodes: what happened", "## Episodes") + f"\n## Bot log (tail)\n\n```\n{tail}\n```\n")
     ok = sum(r["success"] for r in reps)
-    best = max((r["inside"]["best"] for r in reps), default=None) if a.("_on" in task) else \
+    best = max((r["inside"]["best"] for r in reps), default=None) if ("_on" in a.task) else \
         min((r["inside"]["best"] for r in reps), default=None)
     idx = REPORTS / "README.md"
     if not idx.exists():

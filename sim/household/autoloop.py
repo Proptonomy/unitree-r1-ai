@@ -23,6 +23,7 @@ import argparse
 import hashlib
 import importlib
 import json
+import os
 import random
 import subprocess
 import sys
@@ -148,6 +149,8 @@ def main():
     ap.add_argument("--fps", type=float, default=8.0)
     ap.add_argument("--solver-iters", type=int, default=30)
     ap.add_argument("--max-runs", type=int, default=100000)
+    ap.add_argument("--max-load", type=float, default=0.8 * (os.cpu_count() or 8),
+                    help="no new local run while the 1-minute load average is above this")
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     hosts_cfg = json.loads((HERE / "out" / "hosts.json").read_text()) if (HERE / "out" / "hosts.json").exists() else {}
@@ -247,6 +250,10 @@ def main():
             while sum(1 for j in running.values() if j["host"] == host) < cap and started_total < a.max_runs \
                     and (host == "local" or burst < 3):
                 burst += 1
+                if host == "local" and os.getloadavg()[0] > a.max_load:
+                    # keep this laptop under about 95 % CPU (the user's limit): no new local run while the load
+                    # average is above max_load (default 0.8 x the cores); runs already going finish
+                    break
                 if host != "local":
                     if host_down[host]:
                         # a quick check first: a sync to a host that does not answer blocked the whole loop (and

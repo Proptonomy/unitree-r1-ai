@@ -23,7 +23,8 @@ import apartment as A
 
 TASKS = {"strip_bed": "Strip the bed", "make_bed": "Make the bed (spread a clean sheet)",
          "duvet_cover": "Put the duvet in its cover", "pillowcase": "Pillows into their cases, onto the bed",
-         "wipe_counter": "Wipe the kitchen counter"}
+         "wipe_counter": "Wipe the kitchen counter",
+         "autonav": "Walk every room on its own camera + lidar (autonav.py)"}
 ROBOTS = {"g1": "Unitree G1 + hands", "r1": "Unitree R1 EDU + hands"}
 SETTINGS = {   # name -> (default, description): the web app builds its form from this
     "task": ("strip_bed", "what the robot does"),
@@ -43,9 +44,10 @@ SETTINGS = {   # name -> (default, description): the web app builds its form fro
 # the bed's side crossed the bed's corner and tripped the robot: measured)
 ROOM_START = {"bed": lambda lay: (lay.bed_center[0] + lay.bed_size[0] / 2 + 0.7, lay.bed_center[1] - lay.bed_size[1] / 2
                                  - 0.3, 1.5708),
-              "kitchen": lambda lay: (lay.route_kitchen[-1][0], lay.route_kitchen[-1][1], 1.5708)}
+              "kitchen": lambda lay: (lay.route_kitchen[-1][0], lay.route_kitchen[-1][1], 1.5708),
+              "hall": lambda lay: lay.start}
 TASK_ROOM = {"strip_bed": "bed", "make_bed": "bed", "duvet_cover": "bed", "pillowcase": "bed",
-             "wipe_counter": "kitchen"}
+             "wipe_counter": "kitchen", "autonav": "hall"}
 
 _lock = threading.Lock()
 KNOWN_SCENES: set = set()      # scene hashes the backend already has (settings "known_scenes")

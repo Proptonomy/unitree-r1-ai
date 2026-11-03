@@ -1085,8 +1085,9 @@ done
             raise HTTPException(404, "bridge started without a camera")
         rgb = camera.frame()
         h, w = (rgb.shape[:2] if rgb is not None else (720, 1280))
-        pinhole = getattr(backend, "name", "") == "sim" and getattr(backend, "profile_name", "ideal") != "r1air"
-        model = sim_pinhole(w, h) if pinhole else r1_fisheye(w, h)
+        is_sim = getattr(backend, "name", "") == "sim"
+        pinhole = is_sim and getattr(backend, "profile_name", "ideal") != "r1air"
+        model = sim_pinhole(w, h) if pinhole else r1_fisheye(w, h, sim=is_sim)
         return {"kind": model.kind, "height_m": model.height_m, "pitch_deg": model.pitch_deg,
                 "rings": [{"radius_m": r, "runs": floor_ring(model, r)} for r in rs]}
 
@@ -1385,7 +1386,7 @@ done
                 depth, kind = Depth("yolo"), "yolo"
             is_sim = getattr(backend, "name", "") == "sim"
             ideal = is_sim and getattr(backend, "profile_name", "ideal") != "r1air"
-            model = sim_pinhole(1280, 800) if ideal else r1_fisheye(1280, 720)
+            model = sim_pinhole(1280, 800) if ideal else r1_fisheye(1280, 720, sim=is_sim)
             # the real head camera is 6.2 cm ahead of the pelvis; the sim's sits right above it (press.py)
             task_ctx["locator"] = Locator(model, depth, kind, cam_forward_m=0.0 if is_sim else 0.062)
         return task_ctx["locator"]

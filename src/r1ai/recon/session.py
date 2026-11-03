@@ -85,7 +85,7 @@ class Session:
         pinhole_sim = backend == "sim" and profile in (None, "ideal")
         if abs(w / h - 1.6) < 0.02 and (pinhole_sim or backend is None):
             return sim_pinhole(w, h)
-        return r1_fisheye(w, h)
+        return r1_fisheye(w, h, sim=backend == "sim")
 
     def frame_path(self, file: str) -> Path:
         if not FRAME_RE.match(file):

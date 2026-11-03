@@ -348,7 +348,7 @@ class ObstacleScanner:
         self.device = device
         self._depth = None
         self._depth_failed = False
-        self._rect_fisheye = Rectifier(r1_fisheye(1280, 720), W, H)
+        self._rect_fisheye = Rectifier(r1_fisheye(1280, 720, sim=True), W, H)  # TODO real robot: R1 calibration (geometry.R1_CAM_*)
         self._rect_pinhole = Rectifier(sim_pinhole(1280, 800), W, H)
 
     def _get_depth(self):
@@ -735,7 +735,7 @@ def locate_box_3d(
         valid_d = patch[np.isfinite(patch) & (patch > 0.2) & (patch < 12.0)]
         if len(valid_d) > 0:
             z_d = float(np.median(valid_d))
-            pin = Rectifier(sim_pinhole(1280, 800) if camera_kind == "pinhole" else r1_fisheye(1280, 720), dw, dh).pinhole
+            pin = Rectifier(sim_pinhole(1280, 800) if camera_kind == "pinhole" else r1_fisheye(1280, 720, sim=True), dw, dh).pinhole
             uc, vc = cx * dw, cy * dh
             ray_c = np.array([(uc - pin.cx) / pin.f, (vc - pin.cy) / pin.f, 1.0]) * z_d
             pt_b = body_from_camera(pin.pitch_deg) @ ray_c

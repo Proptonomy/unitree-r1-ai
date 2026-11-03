@@ -98,7 +98,11 @@ def run(opts: dict, summary: str | None) -> dict:
         if held:   # the sheet is off the bed now and light: raise its edge a little so the feet don't step on it
             sim.reach({s: sim.grasp_point(s) + np.array([0.0, -0.05, 0.10]) for s in held}, 2.0)
         here = sim.r.base_pos(sim.d)
-        sim.step_to(bx - 0.3, here[1], tol=0.06, timeout=12)
+        if sim.robot != "r1":
+            sim.step_to(bx - 0.3, here[1], tol=0.06, timeout=12)
+        # (the R1 does not side-step with the sheet in hand: at 0.38, the least sideways command it steps at, it
+        # tipped over dragging the sheet, and 0.3 m from the basket's centre its wider body hit the rim; it lets the
+        # sheet go where it stands, off the bed beside the basket)
         sim.caption = "beside the basket, let go"
         held = [s for s in ("left", "right") if sim.pinch.held[s]]
         side = {"left": np.array([bx - 0.12, by + 0.05, 0.55]), "right": np.array([bx + 0.02, by - 0.02, 0.5])}

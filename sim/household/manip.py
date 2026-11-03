@@ -75,15 +75,26 @@ class Pinch:
         return best
 
     def close(self, d, side: str, cloths=None, verts: dict | None = None, radius: float = PINCH_R,
-              max_pts: int = PINCH_MAX, groups: list | None = None) -> int:
+              max_pts: int = PINCH_MAX, groups: list | None = None, box=None) -> int:
         """Attach up to max_pts cloth vertices within `radius` of the grasp point. Returns how many.
 
         A pinch takes the nearest few points (PINCH_R, about half the cloth grid). A grip on a bag's opening takes
         both layers over a hand's width (radius 0.25 on the duvet cover's 22 cm grid: 2-3 points per layer), which
-        is what moved the cover in the measured tests; a narrower grip only stretched a patch of it."""
+        is what moved the cover in the measured tests; a narrower grip only stretched a patch of it.
+
+        box (hx, hy, hz): instead of the nearest points within `radius`, every candidate vertex within this box around
+        the grasp point (half sizes along the world axes), nearest first, up to max_pts; with groups an even share
+        from each. The nearest few points of a 10 cm grid switch to the next column when the cloth has drifted 3 cm,
+        and on the pillow bench that alone decided whether the case came off (gpu_cloth/README.md); a box as wide as
+        2-3 columns takes the same patch either way. A box grip is a fist (FIST_N for the hand)."""
         self.open(d, side)
         got = []
-        cand = self.nearest(d, side, cloths, verts, 10 ** 6 if groups else max_pts)
+        cand = self.nearest(d, side, cloths, verts, 10 ** 6 if (groups or box is not None) else max_pts)
+        if box is not None:
+            p = d.site_xpos[self.site[side]]
+            hb = np.asarray(box, dtype=float)
+            cand = [x for x in cand if np.all(np.abs(d.xpos[self.verts[x[1]][0][x[2]]] - p) <= hb)]
+            radius = np.inf       # the box replaces the radius
         if groups:
             # an even share from each group (a bag's two layers): from above the cover the nearest points were all
             # top-layer ones, and pulling one layer sheared it against the other, which sprang back on release
@@ -112,7 +123,7 @@ class Pinch:
             got.append(e)
         self.held[side] = got
         # a fist gathering a hand's width of hem holds the load as one: limit the hand's total, not each point
-        self.hand_limit[side] = FIST_N if radius > PINCH_R else None
+        self.hand_limit[side] = FIST_N if radius > PINCH_R or box is not None else None
         return len(got)
 
     def slip(self, d, limit: float = SLIP_N) -> list[tuple[str, float]]:

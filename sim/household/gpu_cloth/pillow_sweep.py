@@ -96,9 +96,10 @@ def stroke_off(b, p, active):
     move_over(b, {"left": take, "right": hold}, active)
     b.hand("left", 1.0)
     both = p["layers"] == "both"
+    box = np.column_stack([p["box_x"], p["box_y"], p["box_z"]]) if "box_x" in p else None   # zeros: no box
     got = b.close("left", "case1", verts=[None if x else TOP for x in both],
                   groups=[[TOP, BOT] if x else None for x in both], radius=p["grip_r"], max_pts=p["max_pts"],
-                  active=active)
+                  active=active, box=box)
     b.hand("right", 1.0, 0.2)
     b.grip_tool("pillow1", "right", active=active)
     a = active.astype(float)
@@ -195,6 +196,8 @@ def stroke_on3(b, p, active):
 
 def run(engine, task: str, p: dict, settle=1.0) -> dict:
     b = BB.BatchBench(engine)
+    if "drift_x" in p:      # the case's start position relative to the pillow, as it drifts on the robot (3 cm seen)
+        b.shift_case(np.column_stack([p["drift_x"], p["drift_y"], np.zeros(b.n)]))
     b.step(settle)
     done = np.zeros(b.n, bool)
     ins = [b.inside(1)]
@@ -365,7 +368,7 @@ def main():
     ap.add_argument("--target", type=float, default=0.8)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--nconmax", type=int, default=600)
-    ap.add_argument("--dup", type=float, default=4.0, help="GPU cloth contacts as stiff as CPU's duplicates "
+    ap.add_argument("--dup", type=float, default=2.0, help="GPU cloth contacts as stiff as CPU's duplicates "
                     "(batch_bench.stiffen_cloth_contacts); 1 = stock MuJoCo Warp, which passed strokes CPU fails")
     ap.add_argument("--save", default="", help="npz with every world's parameters and outcome")
     a = ap.parse_args()

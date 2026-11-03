@@ -80,7 +80,8 @@ several K, 4 copies each:
 | put-on (38 %): pass/fail agrees with CPU | 52 % | 47 % | 44 % | 52 % | 56 % | 67 % |
 | put-on: enclosed share at the end, mean difference | 0.084 | 0.084 | 0.087 | 0.095 | 0.071 | 0.063 |
 
-**K = 4 is the default** in `batch_bench.py` and `pillow_sweep.py`; calibrate again for a new bench. Put-on's
+K = 4 was the default until the case's edges were stiffened (bags.EDGE_SOLREF 0.008, linen.VERSION 22). Since
+then **K = 2 is the default**; see the recalibration at the end. Calibrate again for a new bench or cloth. Put-on's
 pass/fail sits at the chaos floor: CPU agrees with itself on only 67 % of settings, and the GPU's copies agree on 75 %.
 No engine finds a robust put-on region there, so score it on the enclosed share, not on a 0.9 cut.
 
@@ -156,3 +157,39 @@ pillow hand's weld force over the first 0.3 m, median / peak.
 - **Calibration:** a real cotton case barely stretches. If the luggage-scale pull-out force comes out at a few newtons,
   the duplicate-contact stiffness is the artifact, and CPU MuJoCo is the model to fix: drop duplicate cloth contacts,
   stiffen the case's edge constraint, or lower its friction to match.
+
+### After the stiffer case edges (bags.EDGE_SOLREF 0.008, linen v22, 2026-11-03)
+
+**Pull-out force** (`pullout.py`, same test as above). The case no longer stretches (0.80 m before and after), and the
+pillow comes out (enclosed 0.33 after 0.6 m) at every friction:
+
+| engine | case_mu 0.2 | 0.35 | 0.5 | 0.65 | 0.8 |
+|---|---|---|---|---|---|
+| CPU MuJoCo, median / peak | 1.9 / 26 N | 3.9 / 32 N | 5.9 / 34 N | 8.2 / 37 N | 10.7 / 39 N |
+| GPU, K = 4 | 1.5 / 29 N | 4.3 / 35 N | 6.5 / 38 N | 9.1 / 41 N | 14.2 / 45 N |
+| GPU, K = 1 | 0.6 / 10 N | 1.6 / 12 N | 2.7 / 14 N | 3.9 / 15 N | 5.1 / 17 N |
+
+The median grows with friction, about as μ times the pillow's weight would (CPU: 13 N per unit of friction). The peak
+is the start, before the pillow moves.
+
+**The robot's take-off on the bench.** Replaying the robot's wrist poses now gives 0.67 after stroke 2 and 0.17 at
+the end (the robot: 0.58 and 0.0). Before the stiffer edges it was 1.0 and 0.92.
+
+**Recalibrated K** (`calibrate_dup.py`, take-off, 24 random settings; CPU passes 33 %, CPU agrees with itself 96 %):
+
+| K | 1 | 1.5 | 2 | 3 | 4 |
+|---|---|---|---|---|---|
+| pass/fail agrees with CPU | 45 % | 73 % | **88 %** | 78 % | 71 % |
+| enclosed share at the end, mean difference (CPU floor 0.07) | 0.61 | 0.31 | 0.21 | 0.16 | 0.31 |
+
+**Grip selection under drift** (`grip_test.py`). The robot's pillow_off stroke was run with the case's start moved up to
+±3 cm in x and y relative to the pillow:
+- **CPU, default nearest grip** (radius 0.26, 10 points, both layers): 24 of 24 pass.
+- **CPU, box grips** (`manip.Pinch.close(box=...)`): 0.06 x 0.1 x 0.2 m with 20 points, and 0.1 x 0.1 x 0.2 m with 12
+  points, each pass 22 of 24.
+- **GPU at K = 2:** the default passes 96 of 96, and so do the box grips.
+- **GPU at K = 4:** passes only 0-10 %. K = 4 is now too sticky.
+
+With stiff edges the default grip is no longer fragile, and the box grip does not beat it. `box=(hx, hy, hz)` stays
+available as an option; it takes every vertex in a world-axis box around the grasp point, with an even share per
+layer.

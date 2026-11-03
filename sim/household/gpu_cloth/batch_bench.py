@@ -150,6 +150,11 @@ class CpuEngine(_Common):
     def eq_get(self):
         return self.eqd.copy(), np.stack([d.eq_active.copy() for d in self.ds]).astype(np.uint8)
 
+    def set_qpos(self, q):
+        for w, d in enumerate(self.ds):
+            d.qpos[:] = q[w]
+            mujoco.mj_forward(self.m, d)
+
     def eq_set(self, eqd, act):
         self.eqd[:] = eqd
         for w, d in enumerate(self.ds):
@@ -434,6 +439,10 @@ class GpuEngine(_Common):
     def eq_get(self):
         return self.mm.eq_data.numpy().astype(np.float64), self.d.eq_active.numpy().astype(np.uint8)
 
+    def set_qpos(self, q):
+        self.d.qpos.assign(q.astype(np.float32))
+        self.mjw.forward(self.mm, self.d)
+
     def eq_set(self, eqd, act):
         self.mm.eq_data.assign(eqd.astype(np.float32))
         self.d.eq_active.assign(act.astype(bool))
@@ -537,17 +546,19 @@ class BatchBench:
             self.e.eq_set(eqd, act)
         return eqd, act
 
-    def close(self, side, cloth, verts=None, radius=None, max_pts=None, groups=None, active=None):
+    def close(self, side, cloth, verts=None, radius=None, max_pts=None, groups=None, active=None, box=None):
         """manip.Pinch.close in every world: up to max_pts cloth vertices within radius of the grasp point, anchored
         where they are; with groups (lists of vertex indices, e.g. a bag's two layers) an even share from each.
         radius, max_pts, verts and groups may differ per world (an array, or a list with one entry per world);
-        worlds where `active` is False are left open."""
+        worlds where `active` is False are left open. box (hx, hy, hz), or one row per world (a row of zeros: no
+        box): every candidate within that box around the grasp point instead of within radius (manip.Pinch.close)."""
         meta = self.meta
         per_world = lambda x: x if isinstance(x, list) and len(x) == self.n and (x[0] is None or not np.isscalar(x[0])) else [x] * self.n
         radius = np.broadcast_to(np.asarray(meta["pinch_r"] if radius is None else radius, dtype=float), (self.n,))
         max_pts = np.broadcast_to(np.asarray(meta["pinch_max"] if max_pts is None else max_pts, dtype=int), (self.n,))
         verts, groups = per_world(verts), per_world(groups)
         active = np.ones(self.n, bool) if active is None else np.asarray(active, bool)
+        box = None if box is None else np.broadcast_to(np.asarray(box, dtype=float), (self.n, 3))
         eqd, act = self.open(side, *self.e.eq_get())
         st = self.e.pull("xpos", "xmat", "site_xpos")
         c = meta["cloth"][cloth]
@@ -561,6 +572,10 @@ class BatchBench:
             dist = np.linalg.norm(st["xpos"][w, bodies[ks]] - gp, axis=1)
             order = np.argsort(dist, kind="stable")
             r, mp, gs = radius[w], int(max_pts[w]), groups[w]
+            if box is not None and box[w].max() > 0:
+                inbox = np.all(np.abs(st["xpos"][w, bodies[ks]] - gp) <= box[w], axis=1)
+                order = np.array([i for i in order if inbox[i]], dtype=int)
+                r = np.inf
             if gs:
                 per = -(-mp // len(gs))
                 pick = []
@@ -580,7 +595,10 @@ class BatchBench:
                 eqd[w, e, 3:6] = gp - st["xpos"][w, bodies[k]]
                 act[w, e] = 1
                 got[w] += 1
-        self.e.hand_limit[:, self.hands_index(side)] = np.where(radius > meta["pinch_r"], meta["fist_n"], 0.0)
+        fist = radius > meta["pinch_r"]
+        if box is not None:
+            fist = fist | (box.max(1) > 0)
+        self.e.hand_limit[:, self.hands_index(side)] = np.where(fist, meta["fist_n"], 0.0)
         self.e.eq_set(eqd, act)
         return got
 
@@ -618,6 +636,17 @@ class BatchBench:
         for k in self.meta["ks"]:
             self.grip_tool(f"pillow{k}", side, False)
         self.hand(side, 0.0, 0.2)
+
+    def shift_case(self, shift):
+        """Move the case's vertices by shift (n, 3) in each world (its slide joints), e.g. start-position noise."""
+        m = self.m
+        c = self.meta["cloth"]["case1"]
+        st = self.e.pull("qpos")["qpos"]
+        for v in range(c["vertnum"]):
+            b = m.flex_vertbodyid[c["vertadr"] + v]
+            for j in range(m.body_jntadr[b], m.body_jntadr[b] + m.body_jntnum[b]):
+                st[:, m.jnt_qposadr[j]] += np.asarray(shift) @ m.jnt_axis[j]
+        self.e.set_qpos(st)
 
     # ---- measures ---------------------------------------------------------------------------------------------------
     def pillow(self, k):
@@ -693,7 +722,7 @@ def main():
     ap.add_argument("--pull", default="0.2,0.5", help="stroke length per world: lo,hi spread over the worlds")
     ap.add_argument("--settle", type=float, default=1.0)
     ap.add_argument("--nconmax", type=int, default=600)
-    ap.add_argument("--dup", type=float, default=4.0, help="GPU only: cloth contacts as stiff as CPU's duplicates "
+    ap.add_argument("--dup", type=float, default=2.0, help="GPU only: cloth contacts as stiff as CPU's duplicates "
                     "(calibrate_dup.py); 1 = stock MuJoCo Warp")
     ap.add_argument("--cpu-check", type=int, default=0, help="rerun this many worlds (evenly spaced) on CPU MuJoCo")
     ap.add_argument("--vs-bench", action="store_true", help="CPU only, on the Mac: compare with pillow_bench.Bench")

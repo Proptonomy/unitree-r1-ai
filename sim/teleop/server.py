@@ -113,7 +113,7 @@ def clean_action(hands: dict, prev: dict) -> dict:
         # rounded here, before the physics sees it: the row stores exactly what was applied (with the rounding only
         # in the record, replays diverged after 0.5 s from 1e-6 m differences, measured)
         out[side] = {"pos": [round(float(v), 5) for v in pos], "quat": [round(float(v), 6) for v in quat],
-                     "grip": 1 if a.get("grip") else 0, "mode": "duvet" if a.get("mode") == "duvet" else "auto"}
+                     "grip": 1 if a.get("grip") else 0, "mode": a.get("mode") if a.get("mode") in ("duvet", "top") else "auto"}
     return out
 
 

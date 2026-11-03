@@ -66,6 +66,7 @@ GRIP_PTS = {"hem": 6, "cover": 4, "duvet": 4}
 # through a cover that stays free: "through_cloth_v1", the first rule) are not possible with a real hand.
 GRIP_RULE = "line_of_sight_v2"
 LOS_MARGIN = 0.015
+HEM_ABOVE = 0.015     # m: fingertips this far above the opening's top layer take that layer only (auto mode)
 PRESS = 0.005         # m the palm's lowest corner may go below the first cloth surface under the palm's centre
 # N a hand presses at most: past it, the hand gives (rises) until it presses less (a surface that gives, a pillow
 # sinking into the mattress, let the depth limit ratchet down a tick at a time: 1660 N on the pillow in 1.3 s; only
@@ -99,6 +100,8 @@ STEPS = {
                 ("covered", "Case on 90 % of the pillow, the pillow on the bed"),
                 ("save", "Save the episode (Enter)")]}
 PILLOW_REACH = 0.06   # m from the grasp point to the pillow's surface: the fingers can take it
+TIP_REACH = 0.03      # ... or from the open hand's straight fingertips (the far end of the finger box), which touch
+                      # the pillow first when the hand comes at it fingers first (a pitched hand into the opening)
 # N: a hand holding the pillow through its case holds the pillow (welded) but the case only by friction between the
 # fingers and the pillow: pulled harder than this, the case slides out from under the hand (how people strip a
 # pillow: hold it through the case, pull the case off by its open end). The fist's 40 N pinned the case with it.
@@ -540,6 +543,21 @@ class Scene:
                 return False
         return True
 
+    def hem_points(self, p, vc: list, near: list, mode: str) -> list:
+        """The opening's points a hem grip takes. mode 'top': the top layer's only (a person pinching the top edge;
+        the bottom layer stays on the bed). 'auto': the top layer's only when the fingertips are above it (the hand
+        came down onto the opening), both layers when they are level with or below it (at the edge from the side,
+        the fingers between the layers). [] when no opening point is in reach."""
+        top = [k for k in vc if k in self.hem_top]
+        if mode == "top":
+            return top[:GRIP_PTS["hem"]] if any(k in self.hem_top for k in near) else []
+        if not any(k in self.hem for k in near):
+            return []
+        near_top = [k for k in near if k in self.hem_top]
+        if near_top and p[2] > float(np.median(self.cloth(self.bag)[near_top, 2])) + HEM_ABOVE:
+            return top[:GRIP_PTS["hem"]]
+        return [k for k in vc if k in self.hem][:GRIP_PTS["hem"]]
+
     def _pin(self, side: str, picks: list) -> int:
         """Attach these (cloth, vertex) points to the hand where they are (manip.Pinch's anchors, a fist's limit)."""
         d, pin = self.d, self.pinch
@@ -589,12 +607,15 @@ class Scene:
         vc = [k for k, ok in zip(cc, vis_c) if ok]
         vd = [k for k, ok in zip(cd, vis_d) if ok]
         cover_near = [k for k in vc if dc[k] <= GRIP_R["cover"]]
+        if mode == "top":
+            hem = self.hem_points(p, vc, cover_near, "top")
+            return "hem" if hem and self._pin(side, [("cover1", k) for k in hem]) else ""
         duvet_first = bool(vd) and (mode == "duvet" or not vc or dd[vd[0]] < dc[vc[0]])
         if duvet_first:
             return "duvet" if self._pin(side, [("duvet1", k) for k in vd[:GRIP_PTS["duvet"]]]) else ""
         # an edge can be taken alone: the opening, if the fingers reach any of it, comes without the duvet
         if mode != "duvet" and any(k in self.hem for k in cover_near):
-            hem = [k for k in vc if k in self.hem][:GRIP_PTS["hem"]]
+            hem = self.hem_points(p, vc, cover_near, mode)
             return "hem" if self._pin(side, [("cover1", k) for k in hem]) else ""
         pts = cover_near[:GRIP_PTS["cover"]]
         if not pts:
@@ -901,13 +922,26 @@ class CaseScene(Scene):
             vis_c = vis_c | (hem & self.visible(p, "case1", cc))
         vc = [k for k, ok in zip(cc, vis_c) if ok]
         near = [k for k in vc if dc[k] <= GRIP_R["cover"]]
+        if mode == "top":
+            hem = self.hem_points(p, vc, near, "top")
+            self.pinch.open(self.d, side)
+            return "hem" if hem and self._pin(side, [("case1", k) for k in hem]) else ""
         q, dp = self._pillow_point(p)
         pillow_ok = dp <= PILLOW_REACH and any(self.seg_clear(e, q) for e in eyes)
+        if not pillow_ok:
+            # the straight fingers' tips (open hand): reach, and a clear line from the palm to them and on to the pillow
+            sg = -1.0 if side == "left" else 1.0
+            w = self.pinch.wrist[side]
+            ft = self.d.xpos[w] + self.d.xmat[w].reshape(3, 3) @ np.array(
+                [FINGERS_POS[0] + FINGERS_HALF[0], sg * FINGERS_POS[1], 0.0])
+            qt, dt = self._pillow_point(ft)
+            if dt <= TIP_REACH and self.clear_between(eye, ft) and self.seg_clear(ft, qt):
+                q, dp, pillow_ok = qt, min(dp, dt), True
         if pillow_ok and (mode == "duvet" or not vc or dp < dc[vc[0]]):
             self.pinch.open(self.d, side)
             return "pillow" if self._weld(side) else ""
         if mode != "duvet" and any(k in self.hem for k in near):
-            hem = [k for k in vc if k in self.hem][:GRIP_PTS["hem"]]
+            hem = self.hem_points(p, vc, near, mode)
             return "hem" if self._pin(side, [("case1", k) for k in hem]) else ""
         pts = near[:GRIP_PTS["cover"]]
         if not pts:

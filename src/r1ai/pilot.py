@@ -381,6 +381,8 @@ class PilotRunner:
                              "probabilities": a.get("probabilities"),
                              "goal": a.get("goal_bearing") if a.get("goal_distance_m") is None else "%s, %s m" % (a.get("goal_bearing"), a.get("goal_distance_m")), "decision": why, "move": move,
                              "sensors": self._sensors()}
+                if "stop_check" in a:  # explore's own check of its stop condition (bridge roam_look)
+                    log_entry["stop_check"] = a["stop_check"]
                 if "obstacle_scan" in a:
                     sc_val = a["obstacle_scan"]
                     log_entry["obstacle_scan"] = sc_val.as_dict() if hasattr(sc_val, "as_dict") else sc_val

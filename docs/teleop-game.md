@@ -204,6 +204,24 @@ The bottom layer goes wherever the top layer takes it. Drawn back, its hem moves
 layer instead of sliding under the raised end. A high mouth (0.35) lifts the bottom layer's corners with the top
 layer through the side seams, so the whole case lands on top of the pillow.
 
+**Two-phase pin, big raise, friction and grid (lift-pull options `--pin`, `--pin-hold`; `--case-nx`, `--friction`).**
+- **Pin:** draw until the mouth is just past the raised end, set the pillow down onto the bottom layer, then draw 0.3 m
+  more.
+  - With nothing holding the pillow in that second phase, the case drags it along and off the bed's foot after 2-3
+    strokes (0.1-0.5 m a stroke).
+  - With the other hand holding it at its far end (`--pin-hold`), at most 0.25 in 8 strokes.
+- **Large raise, low mouth, short draw** (12 or 15 cm, 0.15 m mouth, 0.2 m draw, left on the corner from stroke 0):
+  at most 0.25.
+- **The opening hand's limit.** It peaks at 37-40 N every stroke, the fist's limit, so it slides. The opening stalls
+  10-20 cm onto the pillow's entering end.
+- **Case friction 0.35** doesn't change that (33-40 N peaks; the pin stroke at most 0.25, stuffing 0.42).
+- **An 11-point case grid** (6 across now; the side seams at mid-height leave ~3.5 cm over the pillow's edge where
+  6.6 cm is needed, as the 5-point cover did on the duvet):
+  - It eases the clamp: case_off still wins with the holding hand at 24 N instead of 39 N, and the top-only lift
+    still keeps the bottom flat.
+  - case_on stays at 0.25-0.5 (pin-hold 0.25, lift-pull 0.5, stuffing 0.42).
+  - The game's case is unchanged.
+
 What blocks it:
 - **The bottom layer slides ahead.** The case's bottom layer is light (0.12 kg) and nothing holds it, so the pillow's
   entering end pushes its hem along the bed: the bottom hem moved 0.05-0.24 m per stroke, close to the pillow's own

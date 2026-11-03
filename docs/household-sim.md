@@ -129,6 +129,53 @@ counter edge (else it catches and the hand never arrives); hold the sponge by a 
 sponge (SimReady's 20 g went numerically unstable on the hold); stop on any MuJoCo instability warning (MuJoCo resets
 the state silently, which once teleported the robot to the room's corner).
 
+## Own sensors and autonomous navigation (2026-11-03)
+
+`sim/household/sensors.py` gives the robot a head camera and a lidar from its own pose in MuJoCo;
+`sim/household/autonav.py` (task `autonav` in the web app and the loop) walks the whole apartment on them: from the
+hall to the bedroom, bathroom, kitchen + dining and living room, and back to the start.
+
+**Sensors.** Both see the world only (the robot's geoms are moved out of the cast/render's groups for that moment).
+
+| | G1 | R1 |
+|---|---|---|
+| camera | RealSense D435 as in Unitree's g1_29dof URDF (`d435_joint`: head front, 48 deg down), 87 x 58 deg pinhole, 320 x 186, RGB + depth | the head camera as `src/r1ai/simworld/render.py` models it: 1.05 m up, 20 deg down, 146 deg equidistant fisheye, 320 x 180, RGB + depth (rendered pinhole and remapped; pixels beyond 78 deg off axis are black) |
+| lidar | Livox MID-360 at the URDF's `mid360_joint` (1.25 m up), modelled upside down so it sees -52..+7 deg; 6 rings x 180 azimuths (2 deg, shifted each scan), 2 cm range noise | **hypothetical**: our R1 AIR has no lidar (docs/robot.md: the connector is empty); the same MID-360 on top of the head (1.23 m) |
+| rates (sim time) | lidar 10 Hz, camera 2 Hz | same |
+
+Cost on the M1 Max: a 1080-ray scan 3 ms (`mj_multiRay` on the collision geoms), camera RGB + depth 25-30 ms (the
+first render is slow, about 0.7 s), a plan 12 ms. With the sensors on, a run goes about 2.5-3x real time while 30 other
+workers share the machine (without cloth the walking alone is about 7x). To the browser goes one `{"type":"sensor"}`
+line a second: pose, 360 lidar returns, the camera as a 320 px JPEG, and every 5 s the map as a PNG (about 1 MB per
+90 s run; the scene line is 8 MB). The web app shows the camera and the map in a corner of the 3D view and the lidar
+returns as red points.
+
+**Navigation.** Only the sensors and odometry: a 5 cm log-odds grid (a return 0.08-1.9 m above the floor is an
+obstacle; the part of a ray below 0.3 m clears the cells under it, since anything the robot could hit there would
+have stopped it; camera depth adds the near floor the head lidar cannot see), A* over it with obstacles grown by
+0.3 m and a cost for passing closer than 0.6 m (paths keep to the middle of doors), unknown cells allowed at 1.5x
+cost, planned again every 0.5 s and when a scan shows something in front. Each room is given as one point in world
+coordinates ("go to the bedroom"); walls, doors and furniture are not. The robot walks with velocity commands to
+Unitree's policy like `Sim.walk_to`, aiming 0.45 m along the path, turning on the spot above 0.6 rad of heading
+error, and backs out of tight spots (the bathroom) instead of turning there. Odometry is the sim's exact base pose:
+a real robot would need lidar odometry (FAST-LIO or similar on the MID-360). Ground truth is used only to measure.
+
+| robot | rooms reached | back at start | collisions | sim / wall time | walked | closest pelvis-obstacle | map: floor seen free / free cells wrong |
+|---|---|---|---|---|---|---|---|
+| G1 | 4 / 4 | yes | 0 | 90 s / 29-40 s | 31 m | 0.25 m | 88 % / 3.9 % |
+| R1 | 4 / 4 | yes | 0 | 76 s / 26 s | 27 m | 0.29 m | 87 % / 3.8 % |
+
+Both pass the run's checks (every room, back at the start, no contact with anything but the floor, no fall); the R1
+also passes with the living room before the kitchen (74 s). Runs are deterministic (seeded lidar jitter,
+deterministic physics), so one pass is reproducible but says nothing about how robust it is; that is what the
+loop's PARAMS sampling is for. Where it is marginal: the G1 turns slowly (0.26 rad/s at the largest turn command
+with a forward creep, 0.08 m drift in 3 s; 0.28 m without the creep) where the R1 turns at 0.79 rad/s, so the
+0.8 m bathroom door and the bathroom itself (0.85 m between the washer and the vanity) are tight for it: the G1
+with the bathroom first, or with obstacles grown by 0.35 m, brushes the door jamb or the vanity (1-4 contacts of a
+few ticks each); so did changes that shortened the aim point or treated slow turns as progress. The R1's 816 net
+does not walk backwards at -0.25 m/s (0.03 m in 2 s; 0.19 m/s at -0.35), so backing out uses -0.35. The scene has
+no ceiling, so the camera sees black above the walls.
+
 ## Duvet cover and pillowcases (2026-11-02/03, in progress)
 
 **Done when** (the bar for "changing the bed"): the sheet covers at least 80 % of the mattress, at least 90 % of the

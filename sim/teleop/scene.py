@@ -519,6 +519,14 @@ class Scene:
         ok = (inside >= SUCCESS["cover_on"]) if self.task == "cover_on" else (inside <= SUCCESS["cover_off"])
         return {"inside": inside, "on_bed": on_bed, "success": bool(ok and on_bed >= ON_BED)}
 
+    def start_text(self) -> str:
+        return {"cover_on": "linen's started cover: its closed end over the duvet's head end, about 40 % on",
+                "cover_off": "the cover fully on the duvet, settled 10 s"}.get(self.task, self.task)
+
+    def success_rule(self) -> dict:
+        return {"inside": (">= " if self.task.endswith("_on") else "<= ") + str(SUCCESS[self.task]),
+                "on_bed": f">= {ON_BED}"}
+
     def cloth_settings(self) -> dict:
         """The cloth this episode ran on, as compiled (recorded in every episode's meta.json)."""
         fc, fd = self._flex["cover1"], self._flex["duvet1"]
@@ -556,8 +564,35 @@ class Scene:
             pts = self.held_points(s)
             out[s] = {"holding": self.grip_kind[s] if pts else "", "cover_points": sum(c == "cover1" for c, _ in pts),
                       "duvet_points": sum(c == "duvet1" for c, _ in pts), "grip": int(self.grip[s]),
-                      "height": round(float(self.d.site_xpos[self.pinch.site[s]][2] - self.lay.mattress_top), 3)}
+                      "height": round(float(self.d.site_xpos[self.pinch.site[s]][2] - self.lay.mattress_top), 3),
+                      **self.forces(s)}
         return out
+
+    def forces(self, side: str) -> dict:
+        """grip_force: what the held cloth pulls on the hand (N, the norm of the summed force of its pinch
+        constraints, as manip.Pinch.slip measures it); grip_limit: where that grip starts to slide (a fist's total,
+        manip.FIST_N, or SLIP_N per point; None when nothing is held); press_force: the summed normal force of the
+        hand's palm and finger contacts with anything (N)."""
+        m, d = self.m, self.d
+        held = self.pinch.held[side]
+        grip = 0.0
+        if held:
+            rows = np.isin(d.efc_id[:d.nefc], held) & (d.efc_type[:d.nefc] == mujoco.mjtConstraint.mjCNSTR_EQUALITY)
+            if rows.any():
+                grip = float(np.linalg.norm(d.efc_force[:d.nefc][rows].reshape(-1, 3).sum(axis=0)))
+        lim = self.pinch.hand_limit.get(side) if held else None
+        if held and lim is None:
+            lim = manip.SLIP_N
+        press = 0.0
+        if d.ncon:
+            g = d.contact.geom[:d.ncon]
+            mine = np.isin(g, [self.palm[side], self.fingers[side]]).any(axis=1)
+            F = np.zeros(6)
+            for i in np.nonzero(mine)[0]:
+                mujoco.mj_contactForce(m, d, int(i), F)
+                press += float(F[0])
+        return {"grip_force": round(grip, 1), "press_force": round(press, 1),
+                "grip_limit": None if lim is None else round(float(lim), 1)}
 
     def mouth(self) -> float:
         """The opening's height: median z of its top layer minus its bottom layer's (m)."""

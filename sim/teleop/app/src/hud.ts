@@ -190,7 +190,7 @@ export function renderChips() {
   $("srcChip").classList.toggle("watch", !S.active);
   if (!S.active) $("srcChip").textContent = "watching · touch a control to drive";
   $("taskName").textContent = S.tasks[S.task] ?? S.task.replace("_", " ");
-  $("scoreLabel").textContent = ({ cover_on: "Cover on duvet", cover_off: "Cover still on", case_on: "Case on pillow", case_off: "Case still on" } as Record<string, string>)[S.task] ?? "Score";
+  $("scoreLabel").textContent = ({ cover_on: "Cover on duvet", cover_off: "Cover still on", case_on: "Case on pillow", case_on_started: "Case on pillow", case_off: "Case still on" } as Record<string, string>)[S.task] ?? "Score";
 }
 
 // ---------- help: the controls for the active input ----------

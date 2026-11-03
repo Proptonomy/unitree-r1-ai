@@ -26,6 +26,7 @@ import numpy as np
 import apartment as A
 import bags
 import linen as L
+import strokes
 from sim import Fell, Sim, cli
 
 PARAMS = {
@@ -57,6 +58,7 @@ PARAMS = {
     # (bench, docs/household-sim.md); the robot cannot reach a single duvet's far side (0.6 m+ from its base)
     "shift_out": (0.0, (0.0, 0.3)),       # m the duvet is slid toward the robot first (pulls the duvet out of its cover: measured 61 -> 23 %)
     "shift_grip_r": (0.3, (0.15, 0.45)),
+    **strokes.PARAMS,    # line, or a recorded pull's shape (strokes.py) for the held strokes
 }
 GOAL = 0.95
 
@@ -167,11 +169,14 @@ def run(opts: dict, summary: str | None) -> dict:
                 c0 = sim.cloth_xyz(f"duvet{k}").mean(axis=0)
                 if got:
                     delta = np.array([0.0, -P(sim, "stroke"), P(sim, "lift")])
+                    sec = max(1.5, P(sim, "stroke") / 0.25)
                     if P(sim, "strategy") == "two_hand_step":
-                        sim.carry_stroke([pull_hand, hold_hand], delta, sec=max(1.5, P(sim, "stroke") / 0.25))
+                        if not strokes.pull(sim, [pull_hand, hold_hand], delta, sec, step=True, waist=None):
+                            sim.carry_stroke([pull_hand, hold_hand], delta, sec=sec)
                     elif P(sim, "strategy") == "step_sweep":
-                        sim.carry_stroke([pull_hand], delta, sec=max(1.5, P(sim, "stroke") / 0.25))
-                    else:
+                        if not strokes.pull(sim, [pull_hand], delta, sec, step=True, waist=None):
+                            sim.carry_stroke([pull_hand], delta, sec=sec)
+                    elif not strokes.pull(sim, [pull_hand], delta, 1.5, waist=True):
                         sim.reach({pull_hand: g0 + delta}, 1.5, waist=True)
                 # per stroke: how far the hand, the opening and the duvet actually went along the bed (m, + = head)
                 result.setdefault(f"duvet{k}_stroke_moves", []).append(

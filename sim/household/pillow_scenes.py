@@ -9,9 +9,10 @@ away, out of the R1's reach: measured). It starts on that spot: walking up to th
               draws it toward the head, the right holds the pillow near the opening and draws it toward the foot;
               let go, take new holds, again.
   pillow_on   a bare pillow and a clean (blue) pillowcase lie end to end along the bed in front of the robot, the
-              case's opening facing the pillow's end: put the case on. Method: the right hand lifts the case's top
-              layer at the opening (opens it), the left holds the pillow from above and pushes it in toward the head,
-              a stroke at a time.
+              case's opening facing the pillow's end: put the case on. Method (on_mode pull_over): the right hand
+              lifts the case's top layer at the opening (opens it), the left holds the pillow still, and the right
+              draws the open mouth over the pillow's end, a stroke at a time (best so far 42-67 % in, dex3; pushing
+              the pillow into the held-open case instead reached 33 %). Not solved yet.
 
     .venv/bin/python worker.py '{"task": "pillow_off", "robot": "r1"}'
 """
@@ -43,7 +44,12 @@ PARAMS = {
     "lift": (0.06, (0.0, 0.15)),
     "grip_r": (0.26, (0.06, 0.32)),       # the case's grid is ~10 cm: a 0.15 m grip caught 0-3 points (measured)
     "max_pts": (10, (2, 16)),
-    "on_dy": (-0.15, (-0.35, 0.1)),       # pillow_on: the robot's spot from the junction (toward the pillow: < 0)
+    "on_dy": (-0.15, (-0.35, 0.1)),
+    "on_mode": ("pull_over", ("push", "pull_over")),  # pillow_on: push the pillow into the held-open case, or hold the
+                                          # pillow still and pull the opened case over it
+    "above": (0.07, (0.02, 0.15)),        # pillow_on: m above the flat case's opening the hand closes (the grip's
+                                          # radius reaches down): at 2 cm the open five-finger hand's fingertips
+                                          # jammed into the mattress and shoved the robot 0.6 m back (measured)       # pillow_on: the robot's spot from the junction (toward the pillow: < 0)
     "strokes": (5, (2, 10)),
 }
 _, _, _TOP, _BOT = bags.bag_points((1.0, 1.0), L.S.case_count, 0.01)
@@ -177,7 +183,7 @@ def run_on(opts: dict, summary) -> dict:
                 break
             sim.caption = f"open the case, push the pillow in ({inside(sim):.0%} in)"
             E = sim.cloth_xyz("case1")[op[:nx]]                    # the top layer of the opening
-            g = E.mean(axis=0) + np.array([0, 0, 0.02])
+            g = E.mean(axis=0) + np.array([0, 0, P(sim, "above")])
             p = sim.body_pos("pillow1")
             push = p + np.array([0.0, P(sim, "hold_dy"), half[2] + 0.01])
             sim.reach_over({"right": g, "left": push}, 1.2, waist=True, clear=0.05)
@@ -187,8 +193,12 @@ def run_on(opts: dict, summary) -> dict:
             sim.reach({"right": sim.grasp_point("right") + np.array([0, 0, P(sim, "lift")]),
                        "left": sim.grasp_point("left")}, 0.6, waist=True)          # open it
             sim.grip("pillow1", "left")
-            sim.reach({"left": sim.grasp_point("left") + np.array([0.0, P(sim, "pull"), 0.0]),
-                       "right": sim.grasp_point("right")}, 1.2, waist=True)
+            if P(sim, "on_mode") == "pull_over":     # the open mouth drawn over the held pillow's end
+                sim.reach({"left": sim.grasp_point("left"),
+                           "right": sim.grasp_point("right") + np.array([0.0, -P(sim, "pull"), 0.0])}, 1.2, waist=True)
+            else:
+                sim.reach({"left": sim.grasp_point("left") + np.array([0.0, P(sim, "pull"), 0.0]),
+                           "right": sim.grasp_point("right")}, 1.2, waist=True)
             sim.grip("pillow1", "left", on=False)
             sim.release("right")
             _withdraw(sim)

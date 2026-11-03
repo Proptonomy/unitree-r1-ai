@@ -142,7 +142,7 @@ def good_and_improve(rep: dict, outer: str, inner: str) -> tuple[list, list]:
         imp.append("the opening hold took both layers: lift only the top layer (mode top, Alt+grip) so the bottom stays "
                    "flat and the pillow slides in over it")
     m = rep.get("moved") or {}
-    if m.get("dragged_share") is not None and m["dragged_share"] > 0.6 and task != "case_on":
+    if m.get("dragged_share") is not None and m["dragged_share"] > 0.6 and not task.startswith("case"):
         imp.append(f"the {inner} came along with the {outer} ({m['dragged_share']:.0%}): hold the {inner} closer to "
                    f"where it's pulled, or with more points; if it persists, the cloth is too grippy (physics)")
     if rep["on_bed_min"] < 0.85:
@@ -177,8 +177,8 @@ def diagnose(rep: dict, outer: str, inner: str) -> list:
     if slips:
         d.append(f"{len(slips)} hold(s) slipped out while the hand was still closed: the cloth pulled harder than the grip's limit")
     m = rep.get("moved") or {}
-    stuffing = task == "case_on"          # there the pillow is meant to move (into the case)
-    if m.get("dragged_share") is not None and m["dragged_share"] > 0.6 and not stuffing:
+    pillow_moves = task.startswith("case")    # the pillow is meant to move: stuffed in, or drawn out
+    if m.get("dragged_share") is not None and m["dragged_share"] > 0.6 and not pillow_moves:
         d.append(f"the {inner} was dragged along: it travelled {m['dragged_share']:.0%} as far as the {outer} "
                  f"(it should stay put while the {outer} slides); relative slide only {m['relative_slide_m']} m")
     if rep["on_bed_min"] < 0.8:

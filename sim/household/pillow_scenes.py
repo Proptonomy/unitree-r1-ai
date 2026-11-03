@@ -73,7 +73,15 @@ def side_layout(lay=SMALL):
 
 
 def inside(sim) -> float:
-    return L.inside(sim.m, sim.d, "case1", L.S.case_count, sim.body_pos("pillow1"), 0.0, L.S.pillow_half[1])
+    """Share of the pillow's length inside the case. bags.covered compares positions along the length only, so a
+    pillow on the floor beside the case read 97 % in (measured): the pillow's centre must also be within the case's
+    width and height."""
+    p = sim.body_pos("pillow1")
+    C = sim.cloth_xyz("case1")
+    lo, hi = C.min(axis=0) - 0.03, C.max(axis=0) + 0.03
+    if not (lo[0] <= p[0] <= hi[0] and lo[2] <= p[2] <= hi[2]):
+        return 0.0
+    return L.inside(sim.m, sim.d, "case1", L.S.case_count, p, 0.0, L.S.pillow_half[1])
 
 
 def on_bed(sim) -> bool:

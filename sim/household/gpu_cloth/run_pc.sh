@@ -5,7 +5,7 @@
 #   sim/household/gpu_cloth/run_pc.sh --setup                                   # (re)create the venv, apply the patch
 #   sim/household/gpu_cloth/run_pc.sh [--cap 400] [--model out/gpu/pillow_on] batch_bench.py --worlds 1024 ...
 #
-# --model STEM uploads STEM.mjb/.npz/.json (skipped when the PC already has the same size) to C:\r1ai\gpucloth\models;
+# --model STEM uploads STEM.mjb/.npz/.json (skipped when the PC already has the same file: MD5) to C:\r1ai\gpucloth\models;
 # scripts take it as models/<name>. --cap sets MJW_FLEX_CAP (default 50 = stock MuJoCo Warp).
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -27,8 +27,8 @@ timeout 300 scp -q "$HH"/bags.py "$HH"/linen.py "$HH"/gpu_bench.py "$PC:$ROOT/ru
 for stem in ${MODELS[@]+"${MODELS[@]}"}; do
   for ext in mjb npz json; do
     f="$stem.$ext"; [[ -f "$f" ]] || continue
-    remote=$(ssh "$PC" "if (Test-Path $ROOT/models/$(basename "$f")) { (Get-Item $ROOT/models/$(basename "$f")).Length } else { 0 }" | tr -d '\r')
-    [[ "$remote" == "$(stat -f%z "$f" 2>/dev/null || stat -c%s "$f")" ]] || timeout 900 scp -q "$f" "$PC:$ROOT/models/"
+    remote=$(ssh "$PC" "if (Test-Path $ROOT/models/$(basename "$f")) { (Get-FileHash -Algorithm MD5 $ROOT/models/$(basename "$f")).Hash } else { 0 }" | tr -d '\r' | tr 'A-F' 'a-f')
+    [[ "$remote" == "$(md5 -q "$f" 2>/dev/null || md5sum "$f" | cut -d' ' -f1)" ]] || timeout 900 scp -q "$f" "$PC:$ROOT/models/"
   done
 done
 if [[ $SETUP == 1 ]]; then

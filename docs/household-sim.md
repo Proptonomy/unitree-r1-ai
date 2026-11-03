@@ -360,14 +360,19 @@ three edges, open at the fourth; the duvet is a cloth grid inside it (cloth-on-c
 about 1,500 contacts between duvet and cover), pillows are rigid boxes. A 9 x 11 cover grid with an 8 x 10 duvet runs
 at 0.7x real time on its own; everything together with a robot at about 0.2-0.4x.
 
-**The method, measured with bodiless "hands" first** (pin a point of cloth to a moving target):
+**The method, measured with bodiless "hands" first** (pin a point of cloth to a moving target). *These rows were
+measured on rubber cloth* (before linen VERSION 21 the cloth's edge constraints were off, and a cover stretched 20-35 %
+under a pull): the "duvet moved 7.5 cm" results came from the hem stretching while the bottom layer under the duvet
+barely moved. On inextensible cloth the duvet lies on the cover's bottom layer (no contact with the mattress), so a
+pull on both layers carries a free duvet along: one hand must hold the duvet. The test since VERSION 23 is that held
+pull (2026-11-03, sim/teleop/cloth_bench.py; see "Cover grid" below).
 
 | what | result |
 |---|---|
-| pull the whole opening of a started cover (both layers) 0.3 m a stroke | 42 % -> 100 % in 4 strokes, duvet moved 7.5 cm |
+| pull the whole opening of a started cover (both layers) 0.3 m a stroke | 42 % -> 100 % in 4 strokes, duvet moved 7.5 cm (rubber cloth; on VERSION 22 the duvet moves 0.24-0.30 m per stroke with the cover and inside stays 0.56) |
 | two narrow grips (two points on the top layer) | nothing: the rest of the opening stays |
 | the two corners | nothing: they spring back |
-| two hand-wide grips of both layers, hands +-0.3 m | 42 % -> 100 % in 7 strokes, no pin needed |
+| two hand-wide grips of both layers, hands +-0.3 m | 42 % -> 100 % in 7 strokes, no pin needed (rubber cloth) |
 | from one side of the bed only | stalls at 45 %: the sides have to take turns |
 | from the sides, grips 5 and 25 cm in from the edge, sides taking turns | 42 % -> 100 % in 8 strokes |
 | robot-style grips (the points within 0.35 m of a hand, at most 10), the sheet underneath, 0.4 m strokes | 42 % -> 88 % in 8, 91 % in 12; peak pull 12 N per hand |
@@ -375,6 +380,26 @@ at 0.7x real time on its own; everything together with a robot at about 0.2-0.4x
 | pillowcase, pillow free | about 90 %, wobbling; the case slides along with the pillow |
 | pillowcase, one hand per stroke on one half of the opening, halves taking turns | 95-99 % in 5-6 strokes |
 | pillow lifted upright by its bare end | fails: the pillow comes straight out of the case, which stays on the bed |
+
+**Cover grid (linen VERSION 23, 2026-11-03).** With inextensible edges (VERSION 21+, EDGE_SOLREF 0.008 in 22) the
+5-point cover grid clamped the duvet: bags.bag_points puts the side seams at mid-height and the first inner column
+(21.5 cm in) at +-gap, so over the duvet's long edges the top layer was ~1 cm up where the duvet's and the cover's radii
+need 2.8 cm. The cover squeezed the duvet with 150 N (the duvet weighs 8.8 N), the fully-on cover tented to 1.05 m
+(duvet top 0.92 m; flat is 0.61), and a pull with the duvet held slid at the fist's 40 N. Measured in the teleop scene
+(sim/teleop/cloth_bench.py, settle 10 s with nothing held; the whole opening pulled 0.3 m x 5):
+
+| variant | fully-on cover after 10 s: duvet top / cover peak | squeeze | pull, duvet held: inside per stroke |
+|---|---|---|---|
+| 5 points across (VERSION 22) | 0.92 / 1.05 m | 150 N | 0.61 0.63 0.50 0.0 0.0 (peak 68 N) |
+| cover friction 0.1 / 0.05 | 0.71 / 0.66 m | | start states already slide off while preparing (0.49 / 0.27) |
+| duvet 0.66 m wide | 0.76 / 0.91 m | | |
+| 7 points across | 0.69-0.72 / 0.76 m | | |
+| **9 points across (VERSION 23)** | **0.634 / 0.681 m, still** | **53 N** | **0.62 0.72 0.76** 0.65 0.54 (~25 N) |
+| edges off | blows up (cover peak 39 m) | | |
+
+Free (nothing holding the duvet) every variant carries the duvet along. 9 points costs about twice the cover's contacts
+(169 vertices, was 85). The held pull's late drop is the cover's closed end pulled past the held duvet's head end:
+cloth-on-cloth penetration under a kinematic hold, a known limitation.
 
 **On the robot, what went wrong first and what it took** (each measured):
 - Start states. A started cover/case is made by running the job backwards in a small side simulation and cached

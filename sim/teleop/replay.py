@@ -23,8 +23,11 @@ DATA = S.HOUSEHOLD / "data" / "teleop"
 TOL = 1e-3      # m: the recorded vertices are rounded to 0.1 mm
 
 
-def replay(ep: Path, threads: int = 0) -> dict:
+def replay(ep: Path, threads: int | None = None) -> dict:
+    """threads: MuJoCo's thread pool (default: as recorded)."""
     meta = json.loads((ep / "meta.json").read_text())
+    if threads is None:
+        threads = meta.get("threads", 0)
     rows = [json.loads(line) for line in open(ep / "episode.jsonl")]
     sc = S.Scene(threads=threads, edges=meta.get("edges", True))
     sc.reset(meta["task"], meta["seed"])
@@ -45,7 +48,7 @@ def replay(ep: Path, threads: int = 0) -> dict:
     now = {"teleop": S.VERSION, "linen": S.L.VERSION, "mujoco": S.mujoco.__version__}
     # an episode recorded on other cloth (a linen VERSION bump) or another MuJoCo is not expected to reproduce
     changed = {k: [meta.get("versions", {}).get(k), v] for k, v in now.items() if meta.get("versions", {}).get(k) != v}
-    return {"episode": meta["episode_id"], "task": meta["task"], "rows": len(rows), "edges": sc.edges,
+    return {"episode": meta["episode_id"], "task": meta["task"], "rows": len(rows), "edges": sc.edges, "threads": threads,
             "start_score_match": sc.start_score == meta["start_score"] if "start_score" in meta else None,
             "recorded_end": rec, "replayed_end": end,
             "score_reproduces": abs(end["inside"] - rec["inside"]) < 1e-9 and end["success"] == rec["success"],
@@ -58,6 +61,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("episodes", nargs="*")
     ap.add_argument("--all", action="store_true")
+    ap.add_argument("--threads", type=int, help="MuJoCo thread pool (default: as recorded)")
     a = ap.parse_args()
     eps = [Path(p) for p in a.episodes]
     if a.all:
@@ -66,7 +70,7 @@ def main():
         ap.error("no episodes")
     bad = 0
     for ep in eps:
-        r = replay(ep)
+        r = replay(ep, a.threads)
         bad += not r["reproduces"]
         print(json.dumps(r), flush=True)
     sys.exit(1 if bad else 0)

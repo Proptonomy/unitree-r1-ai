@@ -12,9 +12,9 @@ doing the job.
 sim/household/.venv/bin/python sim/teleop/server.py          # then open http://127.0.0.1:8797/
 ```
 
-`--port` picks another port, `--open` opens the browser, and `--edges off` runs the cloth without its edge
-constraints (see [Known problem](#known-problem-the-cover-will-not-slide-over-the-duvet)). Ports in use elsewhere:
-8790 (household server), 5190/5196, 8765/8766.
+`--port` picks another port and `--open` opens the browser. `--threads` sets MuJoCo's thread pool (default 2, or
+`R1AI_MJ_THREADS`). `--edges off` runs the cloth without its edge constraints: that is rubber cloth, kept only as a
+labelled option, not for demonstrations. Ports in use elsewhere: 8790 (household server), 5190/5196, 8765/8766.
 
 An episode starts frozen at its start state and begins on your first input (a hand moves or grips). It then runs in
 real time. When the Mac can't keep up it runs in slow motion, and the page shows the speed. Enter saves the episode
@@ -44,7 +44,8 @@ steering it.
 ## How it works
 
 `sim/teleop/scene.py` holds the physics. It is `linen._side_model("cover")`: the mattress, frame, headboard and wall,
-duvet 1 and its cover (the same flex cloth, contacts and frictions as the robots' scenes). On top of it, two mocap
+duvet 1 and its cover (the same flex cloth, contacts and frictions as the robots' scenes; since linen VERSION 23 the
+cover has 9 grid points across, see docs/household-sim.md "Cover grid"). On top of it, two mocap
 "wrists" (`<side>_wrist_yaw_link`, the frame manip.py and dex5.py use) are placed directly. Each wrist has one box
 for the palm (10 x 8.5 x 2.4 cm), so an open hand can press and flatten the cloth. A closed hand's palm does not
 touch the cloth (see the measurement below). The fingers are not simulated: they are drawn (Dex5-1 meshes,
@@ -94,8 +95,9 @@ Each saved episode is `sim/household/data/teleop/<task>/<episode_id>/` (gitignor
   - `src` (keyboard / gamepad / webcam / script);
   - for the webcam, `input` with the 21 hand landmarks per hand (image coordinates), the pinch ratio, fist and clutch.
     No video is stored or sent anywhere: MediaPipe runs in the page.
-- `meta.json`: task, seed, start state, `edges`, versions (teleop, linen, MuJoCo), the limits and grip radii, start
-  and end score, success and its first time, the input sources, `tags`.
+- `meta.json`: task, seed, start state, versions (teleop, linen, MuJoCo), `cloth` (linen VERSION, edges on/off, edge
+  time constant and friction per cloth, grids, sizes, gap), `threads`, the limits and grip radii, start and end score,
+  success and its first time, the input sources, `tags`.
 
 ```bash
 sim/household/.venv/bin/python sim/teleop/replay.py --all              # re-run every episode, check it reproduces
@@ -103,7 +105,8 @@ sim/household/.venv/bin/python sim/teleop/export_lerobot.py            # LeRobot
 ```
 
 `replay.py` reports the largest deviation of the wrists and of every cloth vertex over the whole episode, the first
-row that diverges, and whether the score reproduces. An episode recorded on another `linen.VERSION` or MuJoCo is
+row that diverges, and whether the score reproduces. It replays with the recorded thread count by default; the result
+is the same with 0 threads (measured). An episode recorded on another `linen.VERSION` or MuJoCo is
 flagged (`versions_changed`) and is not expected to match.
 
 `export_lerobot.py` writes the layout tools/video_collect uses for the human pillowcase data:
@@ -118,43 +121,33 @@ sim/household/sim.py reach) and replayed on the GPU bench for augmentation.
 
 `sim/teleop/smoke.py <task>` is a scripted player over the same WebSocket (pipeline check, tagged `pipeline_test`).
 
-## Measured (2026-11-03, this Mac, other simulations running, load average 20-30)
+## Measured (2026-11-03, this Mac, other simulations running, load average 12-25)
 
 | What | Result |
 |---|---|
-| physics with both hands and palm contacts | 1.5-1.9x real time (`scene.py --speed`: cover_on 1.53x / 346 contacts, cover_off 1.88x / 230; earlier at lower load 1.80x / 1.85x). The game itself runs at 1.0x |
+| physics with both hands and palm contacts, linen VERSION 23 (9-point cover) | 0 threads: cover_on 1.11x, cover_off 0.96x real time (496 / 613 contacts); 2 threads (the default): 1.25x / 1.09x; 4 threads: 1.29x / 1.12x. The game plays at 1.0x and falls back to slow motion when the Mac can't keep up; the page shows the speed. (VERSION 22, 5-point cover: 1.5-1.9x) |
 | input latency, keyboard to the frame that shows it | median 44-45 ms (93 ms under heavier load) |
-| replay | every episode so far reproduces: largest deviation 0.05 mm (the rounding of the record), same score. Before actions were rounded ahead of the physics, replays diverged after 0.5 s (1e-6 m differences grew to 0.36 m) |
+| replay | every episode so far reproduces: largest deviation 0.05 mm (the rounding of the record), same score, with 2 threads and with 0. Before actions were rounded ahead of the physics, replays diverged after 0.5 s (1e-6 m differences grew to 0.36 m) |
 | palm contact while gripping | with the palm pressing while a hand held cloth, a hand holding the duvet through the cover pinned the cover too, and a pull on the opening slid at 40 N (opening moved 2-7 cm of a 38 cm pull). So a closed hand's palm does not touch the cloth |
 | gamepad | tested with a synthetic standard-mapping pad (stick moves the hand, trigger grips and releases with hysteresis); not yet with a real pad |
 | webcam | MediaPipe tasks-vision 0.10.14 and its hand model load in Chrome. The landmark-to-hand mapping, pinch grip and fist clutch were tested with synthetic landmarks. **Not yet tried with a real camera**: the page asks for camera permission, which the user has to grant |
 | LeRobot export | parquet and meta written and read back with pyarrow (shapes, timestamps, episode index). Not loaded with the `lerobot` library (not installed here; current LeRobot reads v3.0 and converts v2.1) |
 
-The first two episodes (one per task) were recorded by Claude through the page with keyboard events. They are
-**pipeline tests, not demonstrations**, and are tagged `pipeline_test`:
-- cover_on: both hands took the opening's hem and pulled 0.38 m twice. The duvet came along, the score stayed
-  0.56, and the duvet ended 60 % on the bed.
-- cover_off: one hand held the duvet. The other hand closed on nothing: it was aimed at the top of the settled cover
-  and missed.
+The test episodes on VERSION 23 (one per task, from `smoke.py`, tagged `pipeline_test`) are **pipeline tests, not
+demonstrations**; both replay exactly. (The first two, recorded by Claude through the page with keyboard events on
+VERSION 22, were deleted: they can't replay on the new cloth.)
 
-Both replay exactly.
+## Known limitations
 
-## Known problem: the cover will not slide over the duvet
-
-With the cloth's edge constraints on (linen VERSION 21 and later, as the robots' scenes run), a pulled cover drags
-its duvet along. docs/household-sim.md's bench stroke pins the whole opening (both layers) and pulls 0.3 m a stroke,
-recorded there as 42 → 100 % in 4 strokes. In this scene on VERSION 22:
-
-| edge constraints | 5 strokes of 0.3 m |
-|---|---|
-| on (default) | opening and duvet both move ~0.29 m per stroke; inside stays 0.56; the duvet slides off the foot (on_bed 1.0 → 0.2) |
-| off (`--edges off`) | 0.56 → 0.71 → 0.85 → 0.97 → 1.0; the duvet moves 2-7 cm per stroke |
-
-Holding the duvet with the other hand doesn't help with edges on: the pulling fist slides at 40 N, and with the limit
-raised to 200 N the opening still moved only 2-7 cm of a 38 cm pull. The fully-on cover also doesn't lie flat: left
-free, the duvet buckles up inside it (duvet top 0.61 → 0.92 m over 10 s).
-
-A likely cause, untested: the 5-point cover grid puts its side seams at mid-height, so at the duvet's edges the
-cover leaves ~1 cm where the duvet and cover radii need 2.8 cm, and inextensible edges clamp the duvet. Until that
-is fixed, cover_on with edges on is very hard. `--edges off` plays like the documented bench, and every episode
-records which physics it used (`edges`, linen VERSION).
+- **Hold the duvet.** The duvet lies on the cover's bottom layer, not on the mattress, so pulling the cover's opening
+  (both layers) carries a free duvet along. Hold the duvet with the other hand (Shift + grip: through the cover) while
+  you pull, as people do.
+- **A held pull goes ~3 strokes, then the cover can slide back.** Measured with the duvet held still and the whole
+  opening pulled 0.3 m a stroke: inside 0.48 -> 0.62 -> 0.72 -> 0.76, then 0.65 and 0.54, because the cover's closed
+  end gets pulled past the duvet's head end. That is cloth passing through cloth under a hold that cannot give
+  (penetration under a kinematic hold), not something a real duvet allows. Re-grip and shorten strokes as you near the
+  end; don't haul the cover past the duvet's head.
+- **The grip is a fist with a 40 N limit** (`manip.FIST_N`): pulling harder slides the cloth through the hand.
+- **History.** On linen VERSION 21-22 (5 points across) the cover clamped the duvet's edges: it tented to 1.05 m and a
+  held pull slid at 40 N. VERSION 23's 9-point cover grid fixed that (docs/household-sim.md, "Cover grid"). Episodes
+  record their linen VERSION; replay flags a mismatch.

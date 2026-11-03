@@ -82,12 +82,12 @@ def clean_action(hands: dict, prev: dict) -> dict:
 class Game:
     """The physics thread: owns the Scene, steps it, records, and hands frames to the event loop."""
 
-    def __init__(self, broadcast, task: str = "cover_on", edges: bool = True):
+    def __init__(self, broadcast, task: str = "cover_on", edges: bool = True, threads: int = 0):
         self.broadcast = broadcast
         self.cmds: queue.Queue = queue.Queue()
         self.lock = threading.Lock()
         self.latest = None          # (action, src, input, seq)
-        self.sc = S.Scene(edges=edges)
+        self.sc = S.Scene(edges=edges, threads=threads)
         self.hv = S.HandViz()
         self.seeds = {t: 0 for t in S.TASKS}
         self.scene_msg = None
@@ -127,7 +127,7 @@ class Game:
                 "start_state": ("linen.prepare('cover'): the cover started over the duvet's head end, its opening at "
                                 "the foot side" if sc.task == "cover_on" else "the cover fully on the duvet, settled 10 s")
                 + (f"; the stack moved by seed {sc.seed}" if sc.seed else ""),
-                "edges": sc.edges, "hz": S.HZ, "timestep": S.DT, "frames": len(self.rows),
+                "edges": sc.edges, "threads": sc.threads, "hz": S.HZ, "timestep": S.DT, "frames": len(self.rows),
                 "duration_s": round(self.rows[-1]["t"], 3),
                 "sources": sorted(self.sources), "start_score": sc.start_score, "end_score": end,
                 "success": bool(end["success"]), "first_success_t": self.first_success,
@@ -217,7 +217,7 @@ class Game:
             self.send_frame(float(np.median(rtf_win)), ack)
 
 
-async def main_async(port: int, open_page: bool, edges: bool):
+async def main_async(port: int, open_page: bool, edges: bool, threads: int):
     clients: set = set()
     loop = asyncio.get_running_loop()
 
@@ -238,7 +238,7 @@ async def main_async(port: int, open_page: bool, edges: bool):
         except Exception:  # noqa: BLE001 - a closed page
             clients.discard(ws)
 
-    game = Game(broadcast, edges=edges)
+    game = Game(broadcast, edges=edges, threads=threads)
     threading.Thread(target=game.run, daemon=True).start()
 
     async def handler(ws):
@@ -297,6 +297,9 @@ def main():
     ap.add_argument("--open", action="store_true")
     ap.add_argument("--edges", choices=["on", "off"], default="on",
                     help="the cloth's edge constraints (linen VERSION 21: on; see scene.Scene)")
+    # MuJoCo's thread pool: 2 threads made the 9-point cover 13 % faster, 4 threads 16 % (measured; R1AI_MJ_THREADS as
+    # in sim/household/sim.py)
+    ap.add_argument("--threads", type=int, default=int(os.environ.get("R1AI_MJ_THREADS", "2")))
     a = ap.parse_args()
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     try:
@@ -304,7 +307,7 @@ def main():
     except OSError:
         pass
     try:
-        asyncio.run(main_async(a.port, a.open, a.edges == "on"))
+        asyncio.run(main_async(a.port, a.open, a.edges == "on", a.threads))
     except KeyboardInterrupt:
         pass
 

@@ -102,6 +102,7 @@ class Scene:
         on, a pulled cover dragged its duvet along 1:1 and never went further on (the docs' bench stroke: 0.56 stays
         0.56 over 5 strokes); off (the cloth before VERSION 21) the same strokes put it on in 4 (measured, teleop)."""
         self.edges = edges
+        self.threads = threads
         self.lay = A.L
         s = L._side_model("cover", L.S, _support(self.lay))
         sgn = {"left": -1.0, "right": 1.0}

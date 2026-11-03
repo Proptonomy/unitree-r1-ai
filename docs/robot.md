@@ -235,6 +235,27 @@ Raw request from the robot (cyclonedds Python + Unitree's IDL from `r1_arm_examp
 `unitree_dds_wrapper.client.Client` helper hung; plain `DataWriter`/`DataReader` on `unitree_api.msg.dds_.Request_`/`Response_`
 works if you wait about 2.5 s for discovery before writing, and resend on a timeout.
 
+### Robot day 2026-11-03: what is on the robot (read-only checks, robot at `10.68.10.69`)
+
+- **`arm_server.py` is modified on the robot.** `/unitree/module/r1_arm_example/scripts/arm_server.py` changed
+  2026-10-26 01:25 (+0800) from the stock file, which sits next to it as `arm_server.py.bak` (2026-06-10). Not from
+  this repo. The change adds a thread that binds **UDP 8891 on all interfaces** and writes `rt/arm_sdk` straight from
+  each JSON packet (`{"q": [...], "weight": w}`, kp/kd fixed in the file). Unlike `onrobot/arm_relay.py`, it has no
+  sender filter, no finite/limit check, no speed or weight ramp, and no freeze/hand-back when packets stop: the arms
+  are released only by `weight <= 0.01`, the server's 20 s holding timeout, or leaving the FSM. The running
+  `arm_server.py` (pid 1417 that day) holds 8891, so our relay cannot bind it, and `webrtc.py` already sends the
+  bridge's arm stream (Rooted + Arms) to 8891. Anything on the same Wi-Fi can drive the arms through it.
+- `unitree_sdk2py` is not on the robot; its Python 3.8 has `unitree_dds_wrapper` (`r1.sub.ArmSdk()`: `msg.motor_cmd[jid]`,
+  `.weight`, `.write()`), which is what `arm_server.py` uses. `SdkArm` in the relay has to use that.
+- Rust kernel (`libr1map-robot.so`, `scripts/build_native.sh robot`) on the robot's Python 3.8 / numpy 1.24.4:
+  bit-identical grid to NumPy, 1.86 ms against 21.2 ms per frame (11.4x), robot services running (`/root/r1exp/native_check.py`).
+- ai_sport: `r1_controller` md5 `7f536611…`, dated 2026-06-12 (OTA 1.4.2); the FSM configs are encrypted (`FMX`
+  header). Arm-SDK nets on the robot, matched by md5 to the r1-all packs: `r1air_armsdk_loco_new_alljoint` = `831_alljoint`
+  (pack source: ai_sport 1.0.2.154, the core that zeroes the stick in 831), `r1air_armsdk_loco_new` = `831_legs_new`,
+  `r1air_armsdk_loco_old` = `r1air_armsdk_loco23000` (the legs-only net that walks), `locomotion_armsdk_gait/policy`
+  = `locomotion_armsdk_gait`, `arm_sdk_locomotion/2026-04-07_13-26-00/policy_37k` = `816_arm_sdk`. Which of them 831
+  loads is in the encrypted config; the stick test in the frame decides.
+
 ### Hardware & community notes from RoboLegion Discord & Wiki (2026-10-25)
 - **Mainboard & MCUs:**
   - Main compute: Rockchip **RK3588** (`Linux 5.10.176-rt86+`). Has an onboard gigabit Ethernet switch IC and 4 unused internal USB 2.0 headers.

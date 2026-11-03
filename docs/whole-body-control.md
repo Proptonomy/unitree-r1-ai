@@ -39,6 +39,11 @@ the legs, which the walking policy owns: that needs a controller of our own eith
 
 Nothing below changes modes; the person at the robot stands it up and holds the remote's emergency stop (L2+B).
 
+**Status 2026-11-03 (docs/robot.md, "Robot day 2026-11-03"):** step 1 done. The robot has no `unitree_sdk2py`
+(use `unitree_dds_wrapper` like `arm_server.py`), and a modified `arm_server.py` already listens on UDP 8891 with no
+watchdog, so steps 2-3 wait until that is sorted out. Expect 831 not to walk with the arms streamed: its all-joint net
+is the 1.0.2.154 one. The legs-only net that walks (`r1air_armsdk_loco_old` = `loco23000`) is on the robot too.
+
 1. Copy and probe (read-only):
    `scp -r src/r1ai root@<robot>:/root/r1exp/py/` then
    `ssh root@<robot> 'cd /root/r1exp && PYTHONPATH=/root/r1exp/py python3 -m r1ai.onrobot.arm_relay --probe'`.

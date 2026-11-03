@@ -25,7 +25,7 @@ TASKS = {"strip_bed": "Strip the bed", "make_bed": "Make the bed (spread a clean
          "duvet_cover": "Put the duvet in its cover", "pillowcase": "Pillows into their cases, onto the bed",
          "wipe_counter": "Wipe the kitchen counter",
          "autonav": "Walk every room on its own camera + lidar (autonav.py)",
-         "duvet_trial": "Trial: duvet 2 into its cover, 3 strokes (trials.py)",
+         "duvet_trial": "Trial: duvet 2 into its cover, 5 strokes (trials.py)",
          "pillow_trial": "Trial: pillow 2 into its case (trials.py)",
          "sheet_trial": "Trial: one side of the sheet (trials.py)"}
 ROBOTS = {"g1": "Unitree G1 + hands", "r1": "Unitree R1 EDU + hands"}

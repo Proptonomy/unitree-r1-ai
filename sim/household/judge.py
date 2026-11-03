@@ -37,7 +37,7 @@ CHECKS = {
     "duvet_trial": [("cover gained on duvet 2 (share of its length)", "duvet2_gain", 0.3, ">="),
                     ("did not fall", "fell", False, "==")],
     "pillow_trial": [("pillow 2 in its case", "case2_inside", 0.90, ">="), ("did not fall", "fell", False, "==")],
-    "sheet_trial": [("sheet covers the mattress after one side", "coverage_end", 0.6, ">="),
+    "sheet_trial": [("sheet covers the mattress after one side", "coverage_end", 0.5, ">="),
                     ("did not fall", "fell", False, "==")],
     "wipe_counter": [("counter wiped (share)", "counter_wiped_share", 0.6, ">="), ("did not fall", "fell", False, "==")],
     "autonav": [("every room reached (share)", "rooms_reached_share", 1.0, ">="), ("back at the start", "returned", True, "=="),

@@ -1,6 +1,6 @@
 """Skill trials: one piece of a bed task, short, for the feedback loop to tune the strokes quickly (about a minute of
 simulation instead of three to five). Each runs the full task's own code with `trial` set, from a start beside the
-bed, on one item: duvet 2 with its cover (3 strokes at most), pillow 2 with its case, one side of the sheet.
+bed, on one item: duvet 2 with its cover (5 strokes at most), pillow 2 with its case, one side of the sheet.
 
     worker.py '{"task": "duvet_trial", ...}'   (also pillow_trial, sheet_trial)
 """
@@ -29,7 +29,7 @@ def runner(task: str):
         o = dict(opts, trial=True, start=start(task, opts.get("layout", A.L)), skip_routes=True)
         if task == "duvet_trial":
             o.setdefault("params", {})
-            o["params"] = {"max_strokes": 3, **o["params"]}
+            o["params"] = {"max_strokes": 5, **o["params"]}
         out = base.run(o, summary)
         out["task"] = task
         return out

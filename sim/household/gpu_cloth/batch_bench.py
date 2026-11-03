@@ -445,6 +445,26 @@ class BatchBench:
         return self.e.pull("flexvert_xpos")["flexvert_xpos"][:, c["vertadr"]:c["vertadr"] + c["vertnum"]]
 
     def inside(self, k):
+        """Share of the pillow's length the case encloses, as pillow_scenes.inside (f989cc4): the pillow cut into 12
+        slices along its own length; a slice counts when the case has cloth both above and below the pillow there,
+        within its width. Measured in the pillow's frame. (The length-only bags.covered behind linen.inside and
+        Bench.inside reads 97 % for a pillow on the floor beside the case: inside_lengthwise, kept for parity.)"""
+        st = self.e.pull("xpos", "xmat")
+        b = self.meta["pillow"][f"pillow{k}"]
+        C = self.case_xyz(k)
+        hx, hy, hz = self.meta["pillow_half"]
+        sl = np.linspace(-hy + 0.04, hy - 0.04, 12)
+        out = np.zeros(self.n)
+        for w in range(self.n):
+            Q = (C[w] - st["xpos"][w, b]) @ st["xmat"][w, b].reshape(3, 3)
+            Q = Q[np.abs(Q[:, 0]) < hx + 0.04]
+            near = np.abs(Q[:, 1][None, :] - sl[:, None]) < 0.07
+            up = (near & (Q[:, 2] > hz - 0.04)[None, :]).any(axis=1)
+            down = (near & (Q[:, 2] < -hz + 0.04)[None, :]).any(axis=1)
+            out[w] = round(float((up & down).mean()), 3)
+        return out
+
+    def inside_lengthwise(self, k):
         fv = self.e.pull("flexvert_xpos")["flexvert_xpos"]
         P = self.pillow(k)
         return np.array([L.inside(self.m, SimpleNamespace(flexvert_xpos=fv[w]), f"case{k}", L.S.case_count, P[w], 0.0,
@@ -456,9 +476,10 @@ class BatchBench:
         return (np.abs(p[:, 0] - cx) < bw / 2 + 0.05) & (np.abs(p[:, 1] - cy) < bl / 2 + 0.05) & (p[:, 2] > self.meta["mattress_top"])
 
 
-def demo_off(b: BatchBench, k=1, strokes=4, pull=0.35) -> list:
-    """pillow_bench.demo_off over all worlds; `pull` may be one value per world."""
-    log = []
+def demo_off(b: BatchBench, k=1, strokes=4, pull=0.35) -> dict:
+    """pillow_bench.demo_off over all worlds; `pull` may be one value per world. Returns (strokes, worlds) arrays:
+    inside (the pillow-frame measure), inside_lengthwise (Bench.inside's) and on_bed, after each stroke."""
+    log = {"inside": [], "inside_lengthwise": [], "on_bed": []}
     half = b.meta["pillow_half"]
     pull = np.broadcast_to(np.asarray(pull, dtype=np.float64), (b.n,))
     for _ in range(strokes):
@@ -475,8 +496,22 @@ def demo_off(b: BatchBench, k=1, strokes=4, pull=0.35) -> list:
                         "pillow_y": b.pillow(k)[:, 1].copy()})
         b.let_go("right")
         b.let_go("left")
-        log.append(b.inside(k))
-    return log
+        log["inside"].append(b.inside(k))
+        log["inside_lengthwise"].append(b.inside_lengthwise(k))
+        log["on_bed"].append(b.on_bed(k))
+    return {key: np.array(v) for key, v in log.items()}
+
+
+def score(log: dict) -> np.ndarray:
+    """Per world: the mean inside share over the strokes (lower: the case came off sooner); NaN where the pillow left
+    the bed at any stroke (a pillow pulled off the bed also reads as out of its case: not a win)."""
+    sc = log["inside"].mean(0)
+    sc[~log["on_bed"].all(0)] = np.nan
+    return sc
+
+
+def best(pulls, sc):
+    return None if np.isnan(sc).all() else round(float(pulls[int(np.nanargmin(sc))]), 3)
 
 
 def main():
@@ -501,49 +536,55 @@ def main():
     t1 = time.perf_counter()
     log = demo_off(b, pull=pulls)
     t2 = time.perf_counter()
-    ins = np.array(log)                       # strokes x worlds
+    ins, sc = log["inside"], score(log)
     sim_s = b.t - a.settle
     out = {"engine": eng.name, "worlds": a.worlds, "dup": a.dup, "pull_m": [lo, hi], "settle_and_compile_s": round(t1 - t0, 1),
            "demo_sim_s": round(sim_s, 2), "demo_wall_s": round(t2 - t1, 1),
            "x_realtime_total": round(a.worlds * sim_s / (t2 - t1), 1), "overflow_bits": eng.overflow(),
            "inside_end": {"min": round(float(ins[-1].min()), 3), "median": round(float(np.median(ins[-1])), 3),
                           "max": round(float(ins[-1].max()), 3)},
-           "on_bed_share": round(float(b.on_bed(1).mean()), 3),
-           "score_median": round(float(np.median(ins.mean(0))), 3),   # mean inside share over the strokes
-           "best_pull_m": round(float(pulls[int(np.argmin(ins.mean(0)))]), 3)}
+           "on_bed_per_stroke": [round(float(x), 3) for x in log["on_bed"].mean(1)],
+           "valid_share": round(float((~np.isnan(sc)).mean()), 3),
+           "score_median": None if np.isnan(sc).all() else round(float(np.nanmedian(sc)), 3),
+           "best_pull_m": best(pulls, sc)}
     picks = np.unique(np.linspace(0, a.worlds - 1, max(1, a.cpu_check)).round().astype(int)) if a.cpu_check else []
-    out["per_stroke"] = {f"pull {pulls[w]:.3f}": [round(float(x), 3) for x in ins[:, w]]
+    out["per_stroke"] = {f"pull {pulls[w]:.3f}": {"inside": [round(float(x), 3) for x in ins[:, w]],
+                                                  "on_bed": [bool(x) for x in log["on_bed"][:, w]]}
                          for w in (picks if len(picks) else [0, a.worlds - 1])}
     print(json.dumps(out), flush=True)
     if len(picks):
         # the GPU against CPU MuJoCo on the same model and schedule, beside the CPU's own chaos floor (CPU against
-        # CPU with 1e-4 m/s start noise). Score per world: mean inside share over the strokes (lower: off faster).
+        # CPU with 1e-4 m/s start noise)
         t0 = time.perf_counter()
         runs = {}
         for name, noise in (("cpu", 0.0), ("cpu_noisy", 1e-4)):
             cb = BatchBench(CpuEngine(m, st, meta, len(picks), noise=noise))
             cb.step(a.settle)
-            runs[name] = (np.array(demo_off(cb, pull=pulls[picks])), cb.case_xyz(1))
-        g, (c, cC), (cn, cnC) = ins[:, picks], runs["cpu"], runs["cpu_noisy"]
+            runs[name] = (demo_off(cb, pull=pulls[picks]), cb.case_xyz(1))
+        gl = {key: v[:, picks] for key, v in log.items()}
+        (cl, cC), (nl, nC) = runs["cpu"], runs["cpu_noisy"]
         gC = b.case_xyz(1)[picks]
 
         def rank_corr(x, y):
+            ok = ~(np.isnan(x) | np.isnan(y))
+            x, y = x[ok], y[ok]
             rx, ry = np.argsort(np.argsort(x)), np.argsort(np.argsort(y))
             return round(float(np.corrcoef(rx, ry)[0, 1]), 2) if len(x) > 2 and rx.std() and ry.std() else None
 
-        sg, sc, sn = g.mean(0), c.mean(0), cn.mean(0)
+        sg, sc_, sn = score(gl), score(cl), score(nl)
+        r3 = lambda v: [None if np.isnan(x) else round(float(x), 3) for x in v]
         print(json.dumps({"cpu_check": {
             "pulls_m": [round(float(x), 3) for x in pulls[picks]],
-            "inside_abs_diff_per_stroke": {"gpu_vs_cpu": [round(float(x), 3) for x in np.abs(g - c).mean(1)],
-                                           "cpu_floor": [round(float(x), 3) for x in np.abs(cn - c).mean(1)]},
+            "inside_abs_diff_per_stroke": {"gpu_vs_cpu": r3(np.abs(gl["inside"] - cl["inside"]).mean(1)),
+                                           "cpu_floor": r3(np.abs(nl["inside"] - cl["inside"]).mean(1))},
+            "on_bed_agree_per_stroke": {"gpu_vs_cpu": r3((gl["on_bed"] == cl["on_bed"]).mean(1)),
+                                        "cpu_floor": r3((nl["on_bed"] == cl["on_bed"]).mean(1))},
             "case_vertex_cm_end": {"gpu_vs_cpu": round(100 * float(np.linalg.norm(gC - cC, axis=2).mean()), 1),
-                                   "cpu_floor": round(100 * float(np.linalg.norm(cnC - cC, axis=2).mean()), 1)},
-            "score_rank_corr": {"gpu_vs_cpu": rank_corr(sg, sc), "cpu_floor": rank_corr(sn, sc)},
-            "best_pull_m": {"gpu": round(float(pulls[picks][np.argmin(sg)]), 3),
-                            "cpu": round(float(pulls[picks][np.argmin(sc)]), 3),
-                            "cpu_noisy": round(float(pulls[picks][np.argmin(sn)]), 3)},
-            "score": {"gpu": [round(float(x), 3) for x in sg], "cpu": [round(float(x), 3) for x in sc],
-                      "cpu_noisy": [round(float(x), 3) for x in sn]}},
+                                   "cpu_floor": round(100 * float(np.linalg.norm(nC - cC, axis=2).mean()), 1)},
+            "score_rank_corr": {"gpu_vs_cpu": rank_corr(sg, sc_), "cpu_floor": rank_corr(sn, sc_)},
+            "best_pull_m": {"gpu": best(pulls[picks], sg), "cpu": best(pulls[picks], sc_),
+                            "cpu_noisy": best(pulls[picks], sn)},
+            "score": {"gpu": r3(sg), "cpu": r3(sc_), "cpu_noisy": r3(sn)}},
             "cpu_wall_s": round(time.perf_counter() - t0, 1)}), flush=True)
     if a.vs_bench:
         import pillow_bench as PB
@@ -551,7 +592,8 @@ def main():
         ref.step(a.settle)
         rlog = PB.demo_off(ref, pull=float(pulls[0]))
         dC = np.linalg.norm(ref.case_xyz(1) - b.case_xyz(1)[0], axis=1).mean()
-        print(json.dumps({"vs_bench": {"bench": rlog, "batch_bench_world0": [round(float(x), 3) for x in ins[:, 0]],
+        print(json.dumps({"vs_bench": {"bench": rlog,
+                                       "batch_bench_world0": [round(float(x), 3) for x in log["inside_lengthwise"][:, 0]],
                                        "case_vertex_cm": round(100 * float(dC), 4)}}), flush=True)
 
 

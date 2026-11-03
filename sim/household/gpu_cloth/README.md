@@ -43,16 +43,26 @@ apart by a few mm in a second. So:
 
 - Judge the GPU on the task measure, against CPU's own chaos floor (CPU vs CPU with 1e-4 m/s start noise), which
   `--cpu-check N` reports for N worlds spread over the sweep. Ranking agreement: `score_rank_corr`.
+- The task measure is `BatchBench.inside`, the pillow-frame slices of `pillow_scenes.inside`: cloth above and below
+  the pillow, within its width. A world whose pillow left the bed is not scored. The length-only `bags.covered` (behind
+  `Bench.inside`, kept here as `inside_lengthwise` for `--vs-bench`) reads 97 % for a pillow on the floor beside its
+  case, and a pillow dragged off the bed reads as "case off": both are false winners.
 - Accept a GPU sweep when its rank correlation with CPU is at least the CPU floor's and the best parameter agrees.
   Otherwise use CPU for that question.
 - Before using a result, confirm the chosen setting on CPU (the bench itself, or `batch_bench.py --engine cpu`).
-- Measured 2026-11-03, `demo_off`, 8 stroke lengths from 0.2 to 0.5 m:
+- Measured 2026-11-03, `demo_off` over 1024 worlds, stroke lengths 0.02 to 0.5 m, 8 of them checked on CPU:
 
   | measure | GPU vs CPU | CPU floor |
   |---|---|---|
-  | inside share per stroke, mean difference | 0.03 / 0.01 / 0.03 / 0.05 | 0.01 / 0.01 / 0.04 / 0.02 |
-  | rank correlation | 1.0 | 0.86 |
-  | best stroke | 0.5 m | 0.5 m (both CPU runs) |
+  | inside share per stroke, mean difference | 0.10 / 0.17 / 0.13 / 0.14 | 0.10 / 0.18 / 0.20 / 0.15 |
+  | pillow on the bed, same answer per stroke | 100 % | 100 % |
+  | cloth shape after the demo (mean vertex distance) | 23 cm | 25 cm |
+
+  The GPU is inside CPU's own spread. The sweep also shows that `demo_off` as written cannot succeed on this bench.
+  The pillow starts at the foot edge, and each stroke draws it toward the foot. Only strokes under ~7 cm (5.5 % of
+  worlds) keep it on the bed, and those barely move the case (score 0.98-1.0). The first version of this check scored
+  with the length-only measure and no bed check, and named 0.5 m the best stroke: that pull drags the pillow off the
+  bed.
 
 ## Sizing
 
@@ -60,7 +70,7 @@ apart by a few mm in a second. So:
   first version's ~290, MuJoCo Warp's flex candidate buffer overflowed (`flex candidate overflow`, bit 8). Watch
   `overflow_bits` in the output: 512 (solver iterations) and 1024 (line search) are normal. Anything else means
   contacts were dropped.
-- Speed, demo included: 256 worlds 148x real time, 1024 worlds 178x. One CPU core runs the same bench at 2.4x (M1 Max)
+- Speed, demo included: 256 worlds 148x real time, 1024 worlds 178-223x. One CPU core runs the same bench at 2.4x (M1 Max)
   to 5.5x (the PC) real time.
 - `--dup K` stiffens the GPU's cloth contacts as if each had K copies. At K = 3-5 the case and pillow rest at the CPU's
   height, but the cloth's mean distance from the CPU run gets no smaller (2.2 cm at K = 1 to 2.9 cm at K = 5 after 1 s),

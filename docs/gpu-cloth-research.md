@@ -25,7 +25,7 @@ MuJoCo Warp 3.17 + Warp 1.19; `.venv`: Newton 1.7.0), while the loop's 16 worker
   1.0 cm and the pillow 1.6 cm from the CPU run after 2 s, and the pillow's covered share differs by 2 points.
 - **Standard method since 2026-11-03:** cloth benches run batched on the GPU and are confirmed on CPU
   ([sim/household/gpu_cloth/README.md](../sim/household/gpu_cloth/README.md)). The Dex5 pillow bench runs at 148-178x real
-  time at 256-1024 worlds and ranks stroke lengths exactly as CPU does.
+  time at 256-1024 worlds, and its task measure stays within CPU's own chaos floor.
 - Recommendation: the GPU pays off only for **batched, scripted cloth benches** (many worlds of one small scene, every
   world stepping in lockstep). Stay on CPU for the full tasks with the robot. Details at the end.
 
@@ -184,9 +184,10 @@ On CPU it reproduces `Bench`'s `demo_off` exactly (case vertices 0.0 cm apart).
 - Speed, `demo_off` included (4 strokes, 9.2 s simulated, host-side pinch events): 256 worlds 148x real time, 1024
   worlds 178x. One PC core does about 5.5x, the M1 Max 2.4x. On the PC that is about 2-3x the whole CPU when it is
   idle, and the GPU's capacity comes on top of the loop's CPU workers.
-- Agreement on the task measure (8 stroke lengths 0.2-0.5 m): the inside share per stroke differs from CPU by 0.01-0.05
-  (CPU's own floor 0.01-0.04). The ranking of the stroke lengths matches CPU exactly (rank correlation 1.0; CPU against
-  noisy CPU 0.86), and the best length agrees (0.5 m). The cloth's shape differs from CPU by 2.2 cm after the 1 s
+- Agreement on the task measure (pillow-frame inside share, pillow on the bed; 8 stroke lengths 0.02-0.5 m on CPU):
+  inside per stroke differs from CPU by 0.10-0.17, within CPU's own floor of 0.10-0.20. Pillow on/off the bed agrees in
+  every case. (A first check with the length-only `bags.covered` named 0.5 m the best stroke. That stroke pulls the
+  pillow off the bed: a false winner. As written, demo_off keeps the pillow on the bed only below ~7 cm per stroke.) The cloth's shape differs from CPU by 2.2 cm after the 1 s
   settle. Identical GPU worlds drift 0.4 cm apart in that time, so the GPU is not bit-reproducible.
 
 ## Recommendation

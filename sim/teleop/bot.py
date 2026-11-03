@@ -290,7 +290,7 @@ async def case_on(b: Bot) -> bool:
         # the pillow's end away from the case: its centre minus half its length along the case's axis
         back = p - ax * (PILLOW_HALF[1] - Q["regrip"]) + np.array([0, 0, PILLOW_HALF[2]])
         await b.move({"right": back + np.array([0, 0, 0.02])}, lift=back[2] + 0.15)
-        h = await b.grip("right")
+        h = await b.grip("right", mode="duvet")          # the pillow first (Shift): its bare end, not the case
         await b.move({"right": b.tgt["right"]["grasp"] + Q["push"] * ax}, speed=0.25)
         b.say(f"push {k + 1}: right held {h.get('holding')}, inside {b.score().get('inside'):.2f}")
         await b.grip("right", False)

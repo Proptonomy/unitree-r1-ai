@@ -414,7 +414,47 @@ async def cover_on(b: Bot) -> bool:
     return bool(b.score().get("success"))
 
 
-STRATEGIES = {"cover_on": cover_on, "cover_off": cover_off, "case_on": case_on, "case_off": case_off}
+S_ON = {"mouth": 0.25, "push": 0.3, "draw": 0.15, "tilt": 3.0, "strokes": 10, "in_from_end": 0.06, "off_centre": 0.08}
+
+
+async def case_on_started(b: Bot) -> bool:
+    """Finish putting the case on (its end already holds the pillow's end): stuffing with a re-grip, the scripted honest
+    method that wins this task (teleop case_bench.py --task case_on_started --stuff --regrip; success in 2 strokes).
+    The left pinches the opening's top layer (mode top) and lifts it into a mouth; the right takes the bare pillow 6 cm
+    in from its far end, tilted 3 degrees so the entering end rises, and pushes it 0.3 m in while the left draws the
+    case 0.15 m back over it; both let go, the left re-takes the opening where it now is, and again."""
+    z = np.array([0, 0, 1.0])
+    for k in range(int(S_ON["strokes"])):
+        C, op, cl, ax = _case(b)
+        p = b.body_pos("pillow1")
+        side = np.array([ax[1], -ax[0], 0.0])                  # across the pillow
+        mid = C[CASE_OPEN_TOP].mean(axis=0)
+        above = 0.12 if k == 0 else 0.10
+        await b.move({"left": mid + (above + 0.025) * z}, lift=C[:, 2].max() + 0.15)
+        await b.move_for({"left": mid + 0.025 * z}, 0.4)
+        h = await b.grip("left", mode="top")
+        await b.move_for({"left": np.array([*b.tgt["left"]["grasp"][:2], BED_TOP + S_ON["mouth"]])}, 0.6)
+        far = p - ax * (PILLOW_HALF[1] - S_ON["in_from_end"]) + side * S_ON["off_centre"] + z * (PILLOW_HALF[2] - 0.01)
+        b.tgt["right"]["pitch"] = -np.radians(S_ON["tilt"])     # fingers up a little: the entering end rises
+        await b.move({"right": far + 0.12 * z}, lift=far[2] + 0.15)
+        await b.move_for({"right": far}, 0.4)
+        hr = await b.grip("right", mode="duvet")
+        await b.move_for({"right": b.tgt["right"]["grasp"] + S_ON["push"] * ax,
+                          "left": b.tgt["left"]["grasp"] - S_ON["draw"] * ax}, 1.5)
+        b.say(f"stroke {k + 1}: left {h.get('holding')} {h.get('cover_points')}, right {hr.get('holding')},"
+              f" left {b.hand('left').get('grip_force')} N")
+        await b.grip("right", False)
+        b.tgt["right"]["pitch"] = 0.0
+        await b.move_for({"right": b.tgt["right"]["grasp"] + 0.15 * z}, 0.3)
+        await b.grip("left", False)
+        if b.score().get("success"):
+            break
+    await b.wait(1.0)
+    b.say("done:", "SUCCESS" if b.score().get("success") else "not yet")
+    return bool(b.score().get("success"))
+
+
+STRATEGIES = {"case_on_started": case_on_started, "cover_on": cover_on, "cover_off": cover_off, "case_on": case_on, "case_off": case_off}
 
 
 LOGS = HERE.parent / "household" / "data" / "teleop" / "bot_logs"
@@ -428,7 +468,7 @@ async def main_async(a):
             eid = b.status.get("id")
             b.say(f"episode {ep + 1}: {a.task}")
             ok = await STRATEGIES[a.task](b)
-            settings = dict(Q if a.task.startswith("case") else C_ON if a.task == "cover_on" else P)
+            settings = dict(S_ON if a.task == "case_on_started" else Q if a.task.startswith("case") else C_ON if a.task == "cover_on" else P)
             note = {"bot": "bot.py", "strategy": a.task, "settings": settings, "success": ok, "events": b.events[-40:]}
             # every episode, not only the successes: the failures are what the analysis learns from (analyze.py)
             LOGS.mkdir(parents=True, exist_ok=True)
@@ -451,7 +491,7 @@ def main():
     a = ap.parse_args()
     for kv in a.set:
         k, v = kv.split("=")
-        (Q if a.task.startswith("case") else C_ON if a.task == "cover_on" else P)[k] = float(v)
+        (S_ON if a.task == "case_on_started" else Q if a.task.startswith("case") else C_ON if a.task == "cover_on" else P)[k] = float(v)
     if ":8797" in a.url:
         sys.exit("not on :8797: that's the game people play on; use the demo server")
     asyncio.run(main_async(a))

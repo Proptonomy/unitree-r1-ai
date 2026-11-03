@@ -78,7 +78,7 @@ def analyze(ep: Path) -> dict:
            "duration_s": round(rows[-1]["t"], 1), "success": bool(meta.get("success")),
            "first_success_t": meta.get("first_success_t"), "operators": meta.get("operators"),
            "inside": {"start": round(float(inside[0]), 3), "end": round(float(inside[-1]), 3),
-                      "best": round(float(inside.max() if task.endswith("_on") else inside.min()), 3)},
+                      "best": round(float(inside.max() if ("_on" in task) else inside.min()), 3)},
            "on_bed_min": round(float(on_bed.min()), 3), "step_reached": max((r.get("step") or 0) for r in rows),
            "steps_done": meta.get("steps_done"), "note": meta.get("note") or _sidecar(meta["episode_id"]),
            "holds": {s: holds(rows, s) for s in HANDS}}
@@ -109,7 +109,7 @@ def analyze(ep: Path) -> dict:
 def good_and_improve(rep: dict, outer: str, inner: str) -> tuple[list, list]:
     """What worked (to keep) and what to change in the next version, from the same numbers as the diagnosis."""
     good, imp, task = [], [], rep["task"]
-    on = task.endswith("_on")
+    on = ("_on" in task)
     kinds = {s: [k for h in rep["holds"][s] for k in h["kinds"]] for s in HANDS}
     gain = (rep["inside"]["best"] - rep["inside"]["start"]) * (1 if on else -1)
     if rep["success"]:
@@ -184,9 +184,9 @@ def diagnose(rep: dict, outer: str, inner: str) -> list:
     if rep["on_bed_min"] < 0.8:
         d.append(f"the {inner} partly left the bed (down to {rep['on_bed_min']:.0%} on it)")
     gain = rep["inside"]["best"] - rep["inside"]["start"]
-    if task.endswith("_on") and gain < 0.1:
+    if ("_on" in task) and gain < 0.1:
         d.append(f"the {outer} barely went on ({rep['inside']['start']:.2f} → best {rep['inside']['best']:.2f})")
-    if task.endswith("_off") and -gain < 0.1:
+    if ("_off" in task) and -gain < 0.1:
         d.append(f"the {outer} barely came off ({rep['inside']['start']:.2f} → best {rep['inside']['best']:.2f})")
     if rep["success"]:
         d.insert(0, f"success at {rep['first_success_t']} s")
@@ -225,7 +225,7 @@ def to_md(reps: list) -> str:
         out += [f"- {n}×: {k}" for k, n in c.most_common(8)]
         ci = Counter(key(x) for r in reps for x in r["improve"])
         out += ["", "**Top improvements for the next version**"] + [f"- {n}×: {k}" for k, n in ci.most_common(6)]
-        best = max(reps, key=lambda r: (r["success"], (r["inside"]["best"] - r["inside"]["start"]) * (1 if r["task"].endswith("_on") else -1)))
+        best = max(reps, key=lambda r: (r["success"], (r["inside"]["best"] - r["inside"]["start"]) * (1 if ("_on" in r["task"]) else -1)))
         out += ["", f"**Best episode**: {best['id']} ({best['inside']['start']} → best {best['inside']['best']})"]
     return "\n".join(out) + "\n"
 

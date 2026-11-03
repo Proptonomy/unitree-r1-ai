@@ -24,6 +24,7 @@ import numpy as np
 
 HH = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, HH)
+import bags         # noqa: E402
 import linen as L   # noqa: E402
 
 EQ = int(mujoco.mjtConstraint.mjCNSTR_EQUALITY)
@@ -372,24 +373,42 @@ class BatchBench:
             self.e.eq_set(eqd, act)
         return eqd, act
 
-    def close(self, side, cloth, verts=None, radius=None, max_pts=None):
+    def close(self, side, cloth, verts=None, radius=None, max_pts=None, groups=None, active=None):
+        """manip.Pinch.close in every world: up to max_pts cloth vertices within radius of the grasp point, anchored
+        where they are; with groups (lists of vertex indices, e.g. a bag's two layers) an even share from each.
+        radius, max_pts, verts and groups may differ per world (an array, or a list with one entry per world);
+        worlds where `active` is False are left open."""
         meta = self.meta
-        radius = meta["pinch_r"] if radius is None else radius
-        max_pts = meta["pinch_max"] if max_pts is None else max_pts
+        per_world = lambda x: x if isinstance(x, list) and len(x) == self.n and (x[0] is None or not np.isscalar(x[0])) else [x] * self.n
+        radius = np.broadcast_to(np.asarray(meta["pinch_r"] if radius is None else radius, dtype=float), (self.n,))
+        max_pts = np.broadcast_to(np.asarray(meta["pinch_max"] if max_pts is None else max_pts, dtype=int), (self.n,))
+        verts, groups = per_world(verts), per_world(groups)
+        active = np.ones(self.n, bool) if active is None else np.asarray(active, bool)
         eqd, act = self.open(side, *self.e.eq_get())
         st = self.e.pull("xpos", "xmat", "site_xpos")
         c = meta["cloth"][cloth]
         bodies = np.array(c["bodies"])
-        ks = np.asarray(verts if verts is not None else range(len(bodies)))
         eqs = np.array(c["pinch_eq"][side])
         w_b, site = meta["wrist_body"][side], meta["grasp_site"][side]
         got = np.zeros(self.n, dtype=int)
-        for w in range(self.n):
+        for w in np.nonzero(active)[0]:
+            ks = np.asarray(verts[w] if verts[w] is not None else range(len(bodies)))
             gp = st["site_xpos"][w, site]
             dist = np.linalg.norm(st["xpos"][w, bodies[ks]] - gp, axis=1)
+            order = np.argsort(dist, kind="stable")
+            r, mp, gs = radius[w], int(max_pts[w]), groups[w]
+            if gs:
+                per = -(-mp // len(gs))
+                pick = []
+                for g in gs:
+                    gset = set(g)
+                    pick += [i for i in order if ks[i] in gset and dist[i] <= r][:per]
+                cand = sorted(pick, key=lambda i: (dist[i], i))
+            else:
+                cand = order[:mp]
             R = st["xmat"][w, w_b].reshape(3, 3)
-            for i in np.argsort(dist, kind="stable")[:max_pts]:
-                if dist[i] > radius:
+            for i in cand:
+                if dist[i] > r or got[w] >= mp:
                     continue
                 k = ks[i]
                 e = eqs[k]
@@ -397,11 +416,11 @@ class BatchBench:
                 eqd[w, e, 3:6] = gp - st["xpos"][w, bodies[k]]
                 act[w, e] = 1
                 got[w] += 1
-        self.e.hand_limit[:, self.hands_index(side)] = meta["fist_n"] if radius > meta["pinch_r"] else 0.0
+        self.e.hand_limit[:, self.hands_index(side)] = np.where(radius > meta["pinch_r"], meta["fist_n"], 0.0)
         self.e.eq_set(eqd, act)
         return got
 
-    def grip_tool(self, tool, side, on=True):
+    def grip_tool(self, tool, side, on=True, active=None):
         e = self.meta["grip"][tool][side]
         eqd, act = self.e.eq_get()
         if not on:
@@ -410,7 +429,7 @@ class BatchBench:
             return
         st = self.e.pull("xpos", "xmat", "xquat")
         w_b, t = self.meta["wrist_body"][side], self.meta["pillow"][tool]
-        for w in range(self.n):
+        for w in (range(self.n) if active is None else np.nonzero(active)[0]):
             Rw = st["xmat"][w, w_b].reshape(3, 3)
             qinv, rq = np.zeros(4), np.zeros(4)
             mujoco.mju_negQuat(qinv, st["xquat"][w, w_b])
@@ -445,24 +464,12 @@ class BatchBench:
         return self.e.pull("flexvert_xpos")["flexvert_xpos"][:, c["vertadr"]:c["vertadr"] + c["vertnum"]]
 
     def inside(self, k):
-        """Share of the pillow's length the case encloses, as pillow_scenes.inside (f989cc4): the pillow cut into 12
-        slices along its own length; a slice counts when the case has cloth both above and below the pillow there,
-        within its width. Measured in the pillow's frame. (The length-only bags.covered behind linen.inside and
-        Bench.inside reads 97 % for a pillow on the floor beside the case: inside_lengthwise, kept for parity.)"""
+        """Share of the pillow's length the case encloses: bags.enclosed per world (as Bench.inside)."""
         st = self.e.pull("xpos", "xmat")
         b = self.meta["pillow"][f"pillow{k}"]
         C = self.case_xyz(k)
-        hx, hy, hz = self.meta["pillow_half"]
-        sl = np.linspace(-hy + 0.04, hy - 0.04, 12)
-        out = np.zeros(self.n)
-        for w in range(self.n):
-            Q = (C[w] - st["xpos"][w, b]) @ st["xmat"][w, b].reshape(3, 3)
-            Q = Q[np.abs(Q[:, 0]) < hx + 0.04]
-            near = np.abs(Q[:, 1][None, :] - sl[:, None]) < 0.07
-            up = (near & (Q[:, 2] > hz - 0.04)[None, :]).any(axis=1)
-            down = (near & (Q[:, 2] < -hz + 0.04)[None, :]).any(axis=1)
-            out[w] = round(float((up & down).mean()), 3)
-        return out
+        return np.array([bags.enclosed(C[w], st["xpos"][w, b], st["xmat"][w, b], self.meta["pillow_half"])
+                         for w in range(self.n)])
 
     def inside_lengthwise(self, k):
         fv = self.e.pull("flexvert_xpos")["flexvert_xpos"]

@@ -60,9 +60,64 @@ def emit(msg: dict):
         h = hashlib.sha1(line.encode()).hexdigest()[:16]
         line = (json.dumps({"type": "scene_ref", "hash": h}) if h in KNOWN_SCENES
                 else line[:-1] + f',"hash":"{h}"}}')
-    with _lock:
-        sys.stdout.write(line + "\n")
-        sys.stdout.flush()
+    _OUT.put(line, frame=msg.get("type") == "frame")
+
+
+class _Writer:
+    """stdout through a buffer the simulation never waits on: when the reader (a slow, relayed ssh link) falls
+    behind, frames waiting to be sent are thinned out (every other one dropped); events, the summary and everything
+    else always go through. On the 4070 PC, workers spent most of their time blocked on a full pipe (0.3 CPU each)."""
+
+    MAX_FRAMES = 40
+
+    def __init__(self):
+        import collections
+        self.q = collections.deque()
+        self.frames = 0
+        self.cond = threading.Condition()
+        self.closed = False
+        self.dropped = 0
+        self.t = threading.Thread(target=self._run, daemon=True)
+        self.t.start()
+
+    def put(self, line: str, frame: bool = False):
+        with self.cond:
+            if frame and self.frames >= self.MAX_FRAMES:
+                kept, drop = [], True
+                for is_frame, ln in self.q:          # thin the queued frames to half
+                    if is_frame:
+                        drop = not drop
+                        if drop:
+                            self.dropped += 1
+                            continue
+                    kept.append((is_frame, ln))
+                self.q.clear()
+                self.q.extend(kept)
+                self.frames = sum(1 for f, _ in kept if f)
+            self.q.append((frame, line))
+            self.frames += frame
+            self.cond.notify()
+
+    def _run(self):
+        while True:
+            with self.cond:
+                while not self.q and not self.closed:
+                    self.cond.wait()
+                if not self.q and self.closed:
+                    return
+                frame, line = self.q.popleft()
+                self.frames -= frame
+            sys.stdout.write(line + "\n")
+            sys.stdout.flush()
+
+    def close(self):
+        with self.cond:
+            self.closed = True
+            self.cond.notify()
+        self.t.join()
+
+
+_OUT = _Writer()
 
 
 def main():
@@ -113,4 +168,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    finally:
+        _OUT.close()

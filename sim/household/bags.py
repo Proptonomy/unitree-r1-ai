@@ -43,8 +43,15 @@ def bag_points(size, count, gap):
     return np.array(pts), np.array(tris), top, bot
 
 
+# A cotton cover slides over a duvet (or a pillow) much more easily than the duvet slides on the bed: that is why a
+# cover can be pulled on at all. With the same friction (0.8) for both, every pull dragged the duvet along with the
+# cover (0.12-0.17 m of a 0.2 m stroke, measured) and the cover never gained on it. Covers get 0.35 and contact
+# priority, so the cover's friction is the one used between cover and duvet (MuJoCo otherwise takes the larger).
+BAG_FRICTION = 0.35
+
+
 def bag_xml(name, center, size, count, gap, mass, yaw=0.0, rgba=(0.9, 0.92, 1.0, 1.0), radius=0.006,
-            friction=0.8) -> str:
+            friction=BAG_FRICTION) -> str:
     P, T, _, _ = bag_points(size, count, gap)
     c, s = np.cos(yaw), np.sin(yaw)
     R = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
@@ -53,7 +60,8 @@ def bag_xml(name, center, size, count, gap, mass, yaw=0.0, rgba=(0.9, 0.92, 1.0,
     els = " ".join(str(int(v)) for v in T.ravel())
     return f"""<flexcomp name="{name}" type="direct" dim="2" point="{pts}" element="{els}" radius="{radius}"
   mass="{mass}" rgba="{' '.join(str(v) for v in rgba)}">
- <contact condim="3" solref="0.01 1" selfcollide="none" friction="{friction} 0.01 0.001" contype="2" conaffinity="3"/>
+ <contact condim="3" solref="0.01 1" selfcollide="none" friction="{friction} 0.01 0.001" contype="2" conaffinity="3"
+  priority="1"/>
  <edge equality="true" damping="0.02"/>
 </flexcomp>"""
 

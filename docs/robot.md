@@ -282,6 +282,36 @@ controller released.
   accepts only the encrypted lowcmd, even in real Debug Mode. Other routes to the legs: the policy-slot hijack (our net run by `r1_controller`,
   docs/community-firmware-and-sim.md) or the encryption in `r1_controller` (`ucontrol::Bridge::init_encrypt`).
 
+### Camera calibration, odometry and the arms in view (measured 2026-11-03, robot standing in 830)
+
+- **Head camera:** 1.115 m from the floor to the lens (tape, pelvis z 0.713) and 17.16 deg below level at body pitch 0
+  (`geometry.R1_CAM_HEIGHT_M` / `R1_CAM_PITCH_DEG`; the simulators keep 1.05 m / 20 deg, `r1_fisheye(sim=True)`).
+  The pitch was fitted on a flat wall at tape distances 0.96 / 1.50 / 2.00 / 2.50 / 3.00 m (the floor-wall line's row on
+  the centre column, the IMU body pitch added): 0.97 / 1.49 / 2.02 / 2.51 / 2.97 m, 0.9 % rms; a tape end on the floor at
+  0.60 m comes out 0.60-0.64 m at the picture's bottom edge. The old 20 deg / 1.05 m gave 15-17 % short distances (the
+  viewer's "2 m" ring sat at the true 2.4-2.5 m). **The body leans 0-8 deg forward while standing** (IMU pitch, e.g. 5.3
+  deg at rest): `/api/camera/floor_rings` adds it, the viewer refreshes the rings every second. Rings measure horizontal
+  floor distance from the point below the camera (a level tape from the face), not the slant line from the eye. The
+  nearest floor in view is about 0.56-0.69 m away, so a 0.5 m ring is outside the picture.
+- **Ground truth set:** `~/.r1ai/robot-checks/depth-gt-20261103/` (laptop only): `0N_wall_<d>m/` (12 frames + bridge state
+  each, `gt.json` with the tape distance), `07/08_tape_end_*`, `hands_<gesture>/` (frames + state at ~3 Hz through a
+  gesture), `body_measurements.json` (elbow to elbow 0.49 m in the neutral stance). Use it to pick and scale depth models.
+- **Odometry:** state_estimator publishes `rt/odommodestate` (~500 Hz) and `rt/lf/odommodestate` (20 Hz) on the robot,
+  but the AIR's WebRTC never forwards them: the whole first office walk ran on dead reckoning (`"odom": false` on every
+  keyframe) and the live map and explore planner walked into walls. `src/r1ai/ssh_odom.py` relays `rt/lf/odommodestate`
+  over root ssh (~11 Hz, ~40 ms old) into the backend's odom path; `R1AI_SSH_ODOM=0` turns it off.
+- **The arms in the camera:** in the neutral pose they are out of view. `hands_up` (on the AIR: arms straight forward,
+  shoulder pitch -0.26, elbows 0.03) puts both fists in the bottom of the picture (about x 410-770, rows 600-720 of
+  1280 x 720); `hug` raises both forearms and fists into the bottom quarter at the sides (x 170-330 and 840-990, fists up
+  to row ~495); `shake_hand` barely grazes the bottom centre but the body leans to balance and the view tilts. The live
+  depth map and the obstacle scan see these as obstacles 0.3-0.5 m ahead: they need a self-mask from the joint state,
+  and the planner's footprint needs the arms' reach (not done yet).
+- **BLE Wi-Fi (`scripts/robot.sh wifi`):** `status` worked for the session that wrote it (serial read back); at 14:55 the
+  same day `status` and `connect` both timed out with the robot at -72 dBm and **no connection logged** in
+  `/unitree/var/log/network_manager/btgatt-server.LOG`, so the failure was before GATT (radio range or the Mac side).
+  Retry with the laptop within ~2 m, `tail -f` that log on the robot while running `wifi status`, and make sure no phone
+  holds the app's BLE link. `connect` is still unproven on the robot. The app sends country `NO`, connection mode 1.
+
 ### Hardware & community notes from RoboLegion Discord & Wiki (2026-10-25)
 - **Mainboard & MCUs:**
   - Main compute: Rockchip **RK3588** (`Linux 5.10.176-rt86+`). Has an onboard gigabit Ethernet switch IC and 4 unused internal USB 2.0 headers.

@@ -29,8 +29,9 @@ Measured facts: docs/robot.md.
 - Forward has a dead zone: the robot doesn't walk below half stick, so the bridge walks at about 0.4 m/s and shortens
   the time. Steps under about 0.3 m are unreliable; 0.3 m is a good forward step.
 - Turns are open loop and imprecise by about ±30%: check the camera after each turn.
-- Moves are open loop: distances are estimates. The memory map uses the robot's odometry when it arrives (untested
-  while walking), else dead reckoning. Trust the image, not the numbers.
+- Moves are open loop: distances are estimates. The memory map uses the robot's own odometry, relayed over root ssh
+  (`ssh_odom.py`, ~11 Hz; the AIR's WebRTC never sends it), else dead reckoning. Leg odometry misses the robot being
+  carried or pushed. Trust the image, not the numbers.
 - State arrives about once a second, so `get_state` right after a move can lag by a second.
 - `look_direction` does not work on the AIR (no head motors): scan by turning the body in small steps instead.
 - No direct arm control over WebRTC alone; arms go through `gesture` (or custom/taught YAML motions in `/unitree/etc/r1_arm_example/`). Some gestures

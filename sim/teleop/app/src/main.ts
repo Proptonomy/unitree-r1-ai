@@ -5,6 +5,7 @@ import { buildScene, nextView, render, showFrame, zoom } from "./view";
 import { applyHands, gamepadTick, gripMode, keyboardTick, keys, onWheel, startWebcam, stopWebcam, toggleGrip, webcamTick, kbHands } from "./inputs";
 import { episode, noteSaved, renderChips, renderFrame, renderHelp, renderSession, resetEpisode, toast } from "./hud";
 import { renderer } from "./view";
+import { startReplay } from "./replay";
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 let lastFrameT = 0;
@@ -38,7 +39,10 @@ function onFrame(fr: Frame) {
   for (const s of HANDS) { const w = fr.wrists?.[s]; if (w && S.tgt[s].pos[2] < w.pos[2] - 0.02) S.tgt[s].pos[2] = w.pos[2] - 0.02; }
   renderFrame(fr);
 }
-connect({
+// ?replay=<episode_id> plays a saved episode (replay.ts) instead of joining the game
+const REPLAY = new URLSearchParams(location.search).get("replay");
+if (REPLAY) startReplay(REPLAY, { scene: buildScene, frame: onFrame, status: onStatus }, toast);
+else connect({
   welcome: () => renderName(),
   scene: buildScene, frame: onFrame, status: onStatus,
   closed: () => { $("rec").textContent = "OFFLINE · start sim/teleop/server.py"; $("rec").classList.remove("on"); S.ready = false; },
@@ -126,7 +130,7 @@ $("modeChip").onclick = () => dispatchEvent(new KeyboardEvent("keydown", { key: 
 for (const b of document.querySelectorAll<HTMLButtonElement>(".choice")) {
   b.onclick = () => { store("teleop.onboarded", "1"); modal("onboard", false); setSource(b.dataset.src as Source); renderHelp(); modal("help", true); };
 }
-try { if (!localStorage.getItem("teleop.onboarded")) modal("onboard", true); } catch { /* private mode: skip */ }
+try { if (!REPLAY && !localStorage.getItem("teleop.onboarded")) modal("onboard", true); } catch { /* private mode: skip */ }
 if (S.src === "webcam") setSource("webcam").catch(() => {}); else stopWebcam();
 renderChips(); renderSession(); renderHelp();
 addEventListener("gamepadconnected", () => { renderHelp(); toast("Gamepad connected"); });

@@ -146,7 +146,19 @@ def load_old_runs():
         RUNS_BY_ID[r.id] = r
 
 
+def _worker_cfg():
+    """The task list and settings, read fresh: a task added to worker.py is runnable without a backend restart."""
+    import ast
+    out = {}
+    for node in ast.parse((HERE / "worker.py").read_text()).body:
+        if isinstance(node, ast.Assign) and len(node.targets) == 1 and getattr(node.targets[0], "id", "") in (
+                "TASKS", "ROBOTS", "SETTINGS"):
+            out[node.targets[0].id] = ast.literal_eval(node.value)
+    return out.get("TASKS", TASKS), out.get("ROBOTS", ROBOTS), out.get("SETTINGS", SETTINGS)
+
+
 def start_run(settings: dict) -> Run:
+    TASKS, ROBOTS, SETTINGS = _worker_cfg()
     s = {k: v[0] for k, v in SETTINGS.items()}
     for k, v in settings.items():
         if k in SETTINGS:
@@ -272,6 +284,7 @@ class Handler(BaseHTTPRequestHandler):
         if u.path in ("/", "/index.html"):
             return self._file(WEB / "index.html")
         if u.path == "/api/config":
+            TASKS, ROBOTS, SETTINGS = _worker_cfg()
             return self._json({"tasks": TASKS, "robots": ROBOTS,
                                "settings": {k: {"default": v[0], "about": v[1]} for k, v in SETTINGS.items()}})
         if u.path == "/api/runs":

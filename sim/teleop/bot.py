@@ -50,10 +50,19 @@ def rotate(q, v):
     return R @ np.asarray(v)
 
 
-# the cover's grid (bags.bag_points: the same order as its flex vertices): top/bottom layers, opening and closed end
-_, _, TOP, BOT = bags.bag_points((1.0, 1.0), L.S.cover_count, 0.01)
-OPEN_TOP = [int(TOP[i, 0]) for i in range(L.S.cover_count[0])]
-CLOSED = bags.closed_end(L.S.cover_count)
+# the cloth the game runs (scene.SPEC, linen.NORDIC since v24) and its cover's grid (bags.bag_points: the same order
+# as its flex vertices): top/bottom layers, the opening (both layers), its top edge, and the closed end
+SPEC = getattr(L, "NORDIC", L.S)
+_, _, TOP, BOT = bags.bag_points((1.0, 1.0), SPEC.cover_count, 0.01)
+OPEN_TOP = [int(TOP[i, 0]) for i in range(SPEC.cover_count[0])]
+HEM = bags.opening(SPEC.cover_count)
+CLOSED = bags.closed_end(SPEC.cover_count)
+# palm-down hand geometry (as scene.py): the grasp point and the palm's centre relative to the wrist
+sys.path.insert(0, str(HERE))
+import scene as SC  # noqa: E402
+_Q0 = {s: palm_down_quat(s) for s in HANDS}
+G_OFF = {s: rotate(_Q0[s], dex5.GRASP[s]) for s in HANDS}
+P_OFF = {s: rotate(_Q0[s], [SC.PALM_POS[0], (-1 if s == "left" else 1) * SC.PALM_POS[1], 0]) for s in HANDS}
 
 
 class Bot:
@@ -311,7 +320,51 @@ async def case_off(b: Bot) -> bool:
     return bool(b.score().get("success"))
 
 
-STRATEGIES = {"cover_off": cover_off, "case_on": case_on, "case_off": case_off}
+C_ON = {"strokes": 12, "hold_from_head": 0.25, "pull": 0.3}
+
+
+async def cover_on(b: Bot) -> bool:
+    """The method that won with honest grips (cloth_bench.honest, --hold head, on linen.NORDIC): the left hand presses
+    onto cover + duvet together 0.25 m from the duvet's head end and closes (a stack grip: it keeps the cover's closed
+    end on the duvet's head); the right takes the opening's edge from the foot side and pulls 0.3 m toward the foot,
+    a stroke at a time, the opening's two sides taking turns."""
+    D = b.cloth("duvet1")
+    x0 = float(D[:, 0].mean())
+    xl = x0 - 0.3 * SPEC.duvet_size[0] / 0.74 * 0.5
+    hy = float(D[:, 1].max()) - C_ON["hold_from_head"]
+    C = b.cloth("cover1")
+    near = np.linalg.norm(np.r_[C[:, :2], D[:, :2]] - [xl, hy], axis=1) < 0.15
+    top = float(np.r_[C[:, 2], D[:, 2]][near].max()) if near.any() else 0.75
+    # the wrist so that the palm's bottom is 1 cm into the stack's top, then the grasp point that goes with it
+    w = np.array([xl - P_OFF["left"][0], hy - P_OFF["left"][1], top - 0.01 - P_OFF["left"][2]])
+    await b.move({"left": w + G_OFF["left"] + np.array([0, 0, 0.15])}, lift=top + 0.25)
+    await b.move({"left": w + G_OFF["left"]}, speed=0.25)
+    h = await b.grip("left")
+    b.say("left on the head end:", h.get("holding"), h.get("cover_points"), h.get("duvet_points"))
+    for k in range(int(C_ON["strokes"])):
+        C, D = b.cloth("cover1"), b.cloth("duvet1")
+        E = C[HEM]
+        xr = x0 + (x0 - xl) * (1 if k % 2 == 0 else -0.6)            # the opening's two sides take turns
+        g = E[np.argmin(np.abs(E[:, 0] - xr) - 0.3 * E[:, 2])]
+        await b.move({"right": g + [0, -0.2, 0.06]}, lift=g[2] + 0.2)
+        await b.move({"right": g + [0, -0.08, 0.01]}, speed=0.3)
+        await b.move({"right": g + [0, 0.02, 0.0]}, speed=0.2)
+        h = await b.grip("right")
+        await b.move({"right": b.tgt["right"]["grasp"] + [0, -C_ON["pull"], 0.04]}, speed=0.25)
+        f = b.hand("right")
+        b.say(f"stroke {k + 1}: right held {h.get('holding')} {h.get('cover_points')}+{h.get('duvet_points')},"
+              f" grip {f.get('grip_force')} N")
+        await b.grip("right", False)
+        await b.move({"right": b.tgt["right"]["grasp"] + [0, 0, 0.15]}, speed=0.4)
+        if b.score().get("success"):
+            break
+    await b.grip("left", False)
+    await b.wait(1.0)
+    b.say("done:", "SUCCESS" if b.score().get("success") else "not yet")
+    return bool(b.score().get("success"))
+
+
+STRATEGIES = {"cover_on": cover_on, "cover_off": cover_off, "case_on": case_on, "case_off": case_off}
 
 
 LOGS = HERE.parent / "household" / "data" / "teleop" / "bot_logs"
@@ -325,7 +378,7 @@ async def main_async(a):
             eid = b.status.get("id")
             b.say(f"episode {ep + 1}: {a.task}")
             ok = await STRATEGIES[a.task](b)
-            settings = dict(Q if a.task.startswith("case") else P)
+            settings = dict(Q if a.task.startswith("case") else C_ON if a.task == "cover_on" else P)
             note = {"bot": "bot.py", "strategy": a.task, "settings": settings, "success": ok, "events": b.events[-40:]}
             # every episode, not only the successes: the failures are what the analysis learns from (analyze.py)
             LOGS.mkdir(parents=True, exist_ok=True)
@@ -347,7 +400,7 @@ def main():
     a = ap.parse_args()
     for kv in a.set:
         k, v = kv.split("=")
-        (Q if k in Q and a.task.startswith("case") else P)[k] = float(v)
+        (Q if a.task.startswith("case") else C_ON if a.task == "cover_on" else P)[k] = float(v)
     if ":8797" in a.url:
         sys.exit("not on :8797: that's the game people play on; use the demo server")
     asyncio.run(main_async(a))

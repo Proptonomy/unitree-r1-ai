@@ -75,7 +75,7 @@ class Pinch:
         return best
 
     def close(self, d, side: str, cloths=None, verts: dict | None = None, radius: float = PINCH_R,
-              max_pts: int = PINCH_MAX) -> int:
+              max_pts: int = PINCH_MAX, groups: list | None = None) -> int:
         """Attach up to max_pts cloth vertices within `radius` of the grasp point. Returns how many.
 
         A pinch takes the nearest few points (PINCH_R, about half the cloth grid). A grip on a bag's opening takes
@@ -83,17 +83,31 @@ class Pinch:
         is what moved the cover in the measured tests; a narrower grip only stretched a patch of it."""
         self.open(d, side)
         got = []
-        for dist, c, k in self.nearest(d, side, cloths, verts, max_pts):
+        cand = self.nearest(d, side, cloths, verts, 10 ** 6 if groups else max_pts)
+        if groups:
+            # an even share from each group (a bag's two layers): from above the cover the nearest points were all
+            # top-layer ones, and pulling one layer sheared it against the other, which sprang back on release
+            per = -(-max_pts // len(groups))
+            pick = []
+            for g in groups:
+                gs = set(g)
+                pick += [x for x in cand if x[2] in gs and x[0] <= radius][:per]
+            cand = sorted(pick)
+        for dist, c, k in cand:
             if dist > radius or len(got) >= max_pts:
                 continue
             self.last_dist = dist
             bodies, eqs = self.verts[c]
             e = eqs[side][k]
             w = self.wrist[side]
-            # anchor in the wrist frame = the vertex's current position, so nothing jumps
+            # the hand's grasp point (in the wrist frame) is tied to the vertex plus a fixed world offset (vertex
+            # bodies do not rotate), so the fistful moves with the hand without jumping and is not swung round by the
+            # wrist: anchored in the wrist frame, points 0.2-0.4 m from the wrist swept on a lever arm whenever the
+            # wrist turned during a stroke, and the cover sprang back on release (bodiless bench: no springback)
             R = d.xmat[w].reshape(3, 3)
-            self.m.eq_data[e, 0:3] = R.T @ (d.xpos[bodies[k]] - d.xpos[w])
-            self.m.eq_data[e, 3:6] = 0.0
+            gp = d.site_xpos[self.site[side]]
+            self.m.eq_data[e, 0:3] = R.T @ (gp - d.xpos[w])
+            self.m.eq_data[e, 3:6] = gp - d.xpos[bodies[k]]
             d.eq_active[e] = 1
             got.append(e)
         self.held[side] = got

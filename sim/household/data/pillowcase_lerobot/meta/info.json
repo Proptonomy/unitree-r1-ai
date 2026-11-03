@@ -1,0 +1,365 @@
+{
+ "codebase_version": "v2.1",
+ "robot_type": "human (two hands, video)",
+ "fps": 10.0,
+ "total_episodes": 5,
+ "total_frames": 578,
+ "total_tasks": 3,
+ "chunks_size": 1000,
+ "data_path": "data/chunk-{episode_chunk:03d}/episode_{episode_index:06d}.parquet",
+ "features": {
+  "observation.state": {
+   "dtype": "float32",
+   "shape": [
+    172
+   ],
+   "names": [
+    "left.wrist.x",
+    "left.wrist.y",
+    "left.wrist.z",
+    "left.wrist.qw",
+    "left.wrist.qx",
+    "left.wrist.qy",
+    "left.wrist.qz",
+    "left.flex.thumb.mcp",
+    "left.flex.thumb.pip",
+    "left.flex.thumb.dip",
+    "left.flex.index.mcp",
+    "left.flex.index.pip",
+    "left.flex.index.dip",
+    "left.flex.middle.mcp",
+    "left.flex.middle.pip",
+    "left.flex.middle.dip",
+    "left.flex.ring.mcp",
+    "left.flex.ring.pip",
+    "left.flex.ring.dip",
+    "left.flex.little.mcp",
+    "left.flex.little.pip",
+    "left.flex.little.dip",
+    "left.aperture",
+    "left.kp0.x",
+    "left.kp0.y",
+    "left.kp0.z",
+    "left.kp1.x",
+    "left.kp1.y",
+    "left.kp1.z",
+    "left.kp2.x",
+    "left.kp2.y",
+    "left.kp2.z",
+    "left.kp3.x",
+    "left.kp3.y",
+    "left.kp3.z",
+    "left.kp4.x",
+    "left.kp4.y",
+    "left.kp4.z",
+    "left.kp5.x",
+    "left.kp5.y",
+    "left.kp5.z",
+    "left.kp6.x",
+    "left.kp6.y",
+    "left.kp6.z",
+    "left.kp7.x",
+    "left.kp7.y",
+    "left.kp7.z",
+    "left.kp8.x",
+    "left.kp8.y",
+    "left.kp8.z",
+    "left.kp9.x",
+    "left.kp9.y",
+    "left.kp9.z",
+    "left.kp10.x",
+    "left.kp10.y",
+    "left.kp10.z",
+    "left.kp11.x",
+    "left.kp11.y",
+    "left.kp11.z",
+    "left.kp12.x",
+    "left.kp12.y",
+    "left.kp12.z",
+    "left.kp13.x",
+    "left.kp13.y",
+    "left.kp13.z",
+    "left.kp14.x",
+    "left.kp14.y",
+    "left.kp14.z",
+    "left.kp15.x",
+    "left.kp15.y",
+    "left.kp15.z",
+    "left.kp16.x",
+    "left.kp16.y",
+    "left.kp16.z",
+    "left.kp17.x",
+    "left.kp17.y",
+    "left.kp17.z",
+    "left.kp18.x",
+    "left.kp18.y",
+    "left.kp18.z",
+    "left.kp19.x",
+    "left.kp19.y",
+    "left.kp19.z",
+    "left.kp20.x",
+    "left.kp20.y",
+    "left.kp20.z",
+    "right.wrist.x",
+    "right.wrist.y",
+    "right.wrist.z",
+    "right.wrist.qw",
+    "right.wrist.qx",
+    "right.wrist.qy",
+    "right.wrist.qz",
+    "right.flex.thumb.mcp",
+    "right.flex.thumb.pip",
+    "right.flex.thumb.dip",
+    "right.flex.index.mcp",
+    "right.flex.index.pip",
+    "right.flex.index.dip",
+    "right.flex.middle.mcp",
+    "right.flex.middle.pip",
+    "right.flex.middle.dip",
+    "right.flex.ring.mcp",
+    "right.flex.ring.pip",
+    "right.flex.ring.dip",
+    "right.flex.little.mcp",
+    "right.flex.little.pip",
+    "right.flex.little.dip",
+    "right.aperture",
+    "right.kp0.x",
+    "right.kp0.y",
+    "right.kp0.z",
+    "right.kp1.x",
+    "right.kp1.y",
+    "right.kp1.z",
+    "right.kp2.x",
+    "right.kp2.y",
+    "right.kp2.z",
+    "right.kp3.x",
+    "right.kp3.y",
+    "right.kp3.z",
+    "right.kp4.x",
+    "right.kp4.y",
+    "right.kp4.z",
+    "right.kp5.x",
+    "right.kp5.y",
+    "right.kp5.z",
+    "right.kp6.x",
+    "right.kp6.y",
+    "right.kp6.z",
+    "right.kp7.x",
+    "right.kp7.y",
+    "right.kp7.z",
+    "right.kp8.x",
+    "right.kp8.y",
+    "right.kp8.z",
+    "right.kp9.x",
+    "right.kp9.y",
+    "right.kp9.z",
+    "right.kp10.x",
+    "right.kp10.y",
+    "right.kp10.z",
+    "right.kp11.x",
+    "right.kp11.y",
+    "right.kp11.z",
+    "right.kp12.x",
+    "right.kp12.y",
+    "right.kp12.z",
+    "right.kp13.x",
+    "right.kp13.y",
+    "right.kp13.z",
+    "right.kp14.x",
+    "right.kp14.y",
+    "right.kp14.z",
+    "right.kp15.x",
+    "right.kp15.y",
+    "right.kp15.z",
+    "right.kp16.x",
+    "right.kp16.y",
+    "right.kp16.z",
+    "right.kp17.x",
+    "right.kp17.y",
+    "right.kp17.z",
+    "right.kp18.x",
+    "right.kp18.y",
+    "right.kp18.z",
+    "right.kp19.x",
+    "right.kp19.y",
+    "right.kp19.z",
+    "right.kp20.x",
+    "right.kp20.y",
+    "right.kp20.z"
+   ]
+  },
+  "observation.valid": {
+   "dtype": "float32",
+   "shape": [
+    2
+   ],
+   "names": [
+    "left",
+    "right"
+   ]
+  },
+  "observation.grip": {
+   "dtype": "string",
+   "shape": [
+    2
+   ],
+   "names": [
+    "left",
+    "right"
+   ]
+  },
+  "action": {
+   "dtype": "float32",
+   "shape": [
+    46
+   ],
+   "names": [
+    "left.wrist.x",
+    "left.wrist.y",
+    "left.wrist.z",
+    "left.wrist.qw",
+    "left.wrist.qx",
+    "left.wrist.qy",
+    "left.wrist.qz",
+    "left.flex.thumb.mcp",
+    "left.flex.thumb.pip",
+    "left.flex.thumb.dip",
+    "left.flex.index.mcp",
+    "left.flex.index.pip",
+    "left.flex.index.dip",
+    "left.flex.middle.mcp",
+    "left.flex.middle.pip",
+    "left.flex.middle.dip",
+    "left.flex.ring.mcp",
+    "left.flex.ring.pip",
+    "left.flex.ring.dip",
+    "left.flex.little.mcp",
+    "left.flex.little.pip",
+    "left.flex.little.dip",
+    "left.aperture",
+    "right.wrist.x",
+    "right.wrist.y",
+    "right.wrist.z",
+    "right.wrist.qw",
+    "right.wrist.qx",
+    "right.wrist.qy",
+    "right.wrist.qz",
+    "right.flex.thumb.mcp",
+    "right.flex.thumb.pip",
+    "right.flex.thumb.dip",
+    "right.flex.index.mcp",
+    "right.flex.index.pip",
+    "right.flex.index.dip",
+    "right.flex.middle.mcp",
+    "right.flex.middle.pip",
+    "right.flex.middle.dip",
+    "right.flex.ring.mcp",
+    "right.flex.ring.pip",
+    "right.flex.ring.dip",
+    "right.flex.little.mcp",
+    "right.flex.little.pip",
+    "right.flex.little.dip",
+    "right.aperture"
+   ]
+  },
+  "timestamp": {
+   "dtype": "float32",
+   "shape": [
+    1
+   ]
+  },
+  "video_time": {
+   "dtype": "float32",
+   "shape": [
+    1
+   ]
+  },
+  "frame_index": {
+   "dtype": "int64",
+   "shape": [
+    1
+   ]
+  },
+  "episode_index": {
+   "dtype": "int64",
+   "shape": [
+    1
+   ]
+  },
+  "index": {
+   "dtype": "int64",
+   "shape": [
+    1
+   ]
+  },
+  "task_index": {
+   "dtype": "int64",
+   "shape": [
+    1
+   ]
+  }
+ },
+ "note": "HUMAN MOTION, NOT ROBOT DATA. Tracked from a public video with WiLoR (hands) and YOLOv8-pose (body); positions are estimates (hand depth from hand size, about +-10-15 %). action = the next step's wrist pose, finger flexions and aperture. observation.valid: 1 measured, 0.5 interpolated, 0 held.",
+ "frame": "bed: origin at the mattress-top head-near corner, x head->foot along the near side, z up, y = z x x (near->far), metres",
+ "wrist_frame": "x wrist->middle knuckle, z out of the palm, y = z cross x (same for both hands)",
+ "flexion": "rad, angle between consecutive bones: thumb CMC/MCP/IP, fingers MCP/PIP/DIP; 0 = straight",
+ "source": {
+  "url": "https://www.youtube.com/watch?v=dqhsllkLM0I",
+  "video_id": "dqhsllkLM0I",
+  "title": "How to making bed with professional housekeeping in  6.15 minutes | by UFO Daily",
+  "channel": "UFO Daily",
+  "licence": "standard YouTube licence: video not redistributed, derived numbers only",
+  "tracked_resolution": 720
+ },
+ "calibration": {
+  "K": [
+   [
+    1288.8143471797848,
+    0.0,
+    640.0
+   ],
+   [
+    0.0,
+    1288.8143471797848,
+    360.0
+   ],
+   [
+    0.0,
+    0.0,
+    1.0
+   ]
+  ],
+  "R_cb": [
+   [
+    0.5489076539904618,
+    0.8349501445008727,
+    -0.03947966044255369
+   ],
+   [
+    0.15022630858041502,
+    -0.14500256244764825,
+    -0.9779602819613472
+   ],
+   [
+    -0.8222727306684745,
+    0.5308790004149605,
+    -0.2050244944327942
+   ]
+  ],
+  "t_cb": [
+   -1.214606055895917,
+   -0.16419674459333694,
+   2.898892057426128
+  ],
+  "width_m": 1.1921427007777754,
+  "length_m": 2.0,
+  "focal_px": 1288.8143471797848,
+  "y_axis": "near->far",
+  "camera_in_bed_m": [
+   3.075053119458548,
+   -0.5486343645869161,
+   0.3858137491911592
+  ],
+  "reprojection_px": 9.094947017729282e-13
+ }
+}

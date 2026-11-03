@@ -5,6 +5,7 @@ simulator and the manufacturer's SDK, to establish how a humanoid robot will fun
 around changing bed sheets, cleaning floor, kitchen.* Robots: Unitree R1 with hands, Unitree G1 with hands, maybe
 others. Where to find robots, models and assets: docs/humanoid-sim-resources.md.
 How professionals strip a bed (pillow out of its case, duvet out of its cover, sheet off, linen to the basket), the success criteria and robot recipes: docs/bed-stripping-research.md.
+What a housekeeper's two hands and ten fingers do to take a pillowcase off and put one on (tracked from video: grips, apertures, hand separation, timings; a LeRobot-style human-motion dataset) and two-hand Dex5 recipes: docs/pillowcase-hands.md.
 
 ## Status, night of 2026-11-03 (updated by the overnight session)
 

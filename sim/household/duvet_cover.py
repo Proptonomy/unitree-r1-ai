@@ -37,12 +37,14 @@ PARAMS = {
     "stroke": (0.4, (0.2, 0.6)),          # m the opening is swept toward the foot per stroke
     "grip_r": (0.4, (0.15, 0.5)),         # m around the hand whose opening points it grips
     "max_pts": (10, (4, 20)),             # opening points gripped at most
-    "standoff": (0.15, (0.08, 0.4)),      # m from the bed edge to the robot's base
+    "standoff": (0.12, (0.05, 0.35)),     # m from the bed edge to the robot's base
     "grip_inset": (0.15, (0.05, 0.5)),    # m in from the bed edge where the pull hand grips the opening
     "hold_inset": (0.12, (0.05, 0.3)),    # m in from the duvet's near edge where the other hand holds it
     "hold_ahead": (0.15, (0.05, 0.35)),   # m head-ward of the opening for the hold
     "hold_r": (0.22, (0.1, 0.35)),        # m around the hold hand whose duvet points it holds (grid ~0.2 m)
-    "stand_dy": (0.0, (-0.25, 0.25)),     # m the robot stands head-ward (+) of the opening
+    # the pull hand's shoulder is ~0.2 m to the side of the body: standing level with the opening the hand stopped
+    # 0.17 m short of the grip in x and y (measured, G1), so stand head-ward by about that much
+    "stand_dy": (0.17, (-0.1, 0.35)),     # m the robot stands head-ward (+) of the opening
     "lift": (0.05, (0.0, 0.2)),           # m the pull hand rises during the stroke (real G1: 0.15, docs/unitree-bed-dataset.md)
     "max_strokes": (10, (4, 16)),
     # slide the duvet (in its cover) out toward the robot's edge first, so one fist reaches the whole opening, and

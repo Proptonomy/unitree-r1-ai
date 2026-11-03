@@ -1,25 +1,28 @@
 /*
  * Control recipes shared by the React components and by the DOM that vision-overlay.js and vision-me.js build
  * (they create .tool, .btn, .icon, .pill and .glass elements). Proptonomy's Button contract: one variant per job
- * (primary / secondary / tertiary / ghost / danger), a 1px edge on every filled button, 4px corners at every size,
- * semibold labels; focus-visible rings in the focus clay; disabled is the attribute and shows not-allowed.
+ * (primary / secondary / tertiary / ghost / danger), a 1px edge on every filled button, semibold labels; focus-visible
+ * rings in the focus clay; disabled is the attribute and shows not-allowed.
+ * The HUD look is the teleop game's (sim/teleop/app/src/style.css): slim glass panels with a 1px hairline and 14px
+ * corners, round status pills, 8px controls, tabular mono numerals and quiet 150-200 ms eases. The scrims keep the
+ * viewer's own alphas (tokens.css --glass / --glass-chip), which contrast.mjs measures over real frames.
  */
 @layer components {
   .glass {
     background: var(--glass);
-    box-shadow: 0 0 0 1px var(--hair), 0 8px 24px rgba(0, 0, 0, 0.28);
-    -webkit-backdrop-filter: blur(16px) saturate(1.2);
-    backdrop-filter: blur(16px) saturate(1.2);
-    border-radius: var(--radius-2xl);
+    box-shadow: inset 0 0 0 1px var(--hair), 0 8px 30px rgba(0, 0, 0, 0.25);
+    -webkit-backdrop-filter: blur(14px) saturate(1.2);
+    backdrop-filter: blur(14px) saturate(1.2);
+    border-radius: var(--radius-hud);
     color: var(--color-foreground);
   }
 
   /* --- buttons */
   .btn {
     display: inline-flex; align-items: center; justify-content: center; gap: 4px;
-    height: 32px; padding: 0 12px; border-radius: var(--radius-lg);
+    height: 32px; padding: 0 12px; border-radius: var(--radius-ctl);
     font: 600 12px/1 var(--font-sans); letter-spacing: 0.005em; white-space: nowrap;
-    color: var(--color-foreground); background: var(--raise); border: 1px solid var(--color-divider);
+    color: var(--color-foreground); background: var(--raise); border: 1px solid var(--hair);
     text-decoration: none;
   }
   .btn.primary, .btn-primary { background: var(--color-primary); color: var(--color-primary-foreground); border-color: var(--edge-primary); }
@@ -36,7 +39,7 @@
   /* status-bar tools (toggles): neutral selection, never the accent (DESIGN.md "Selected chrome") */
   .tool {
     display: inline-flex; align-items: center; gap: 6px; height: 32px; padding: 0 10px;
-    border: 1px solid var(--hair); border-radius: var(--radius-lg);
+    border: 1px solid var(--hair); border-radius: var(--radius-ctl);
     background: var(--glass-chip); -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
     color: var(--color-foreground); font: 600 12px/1 var(--font-sans);
   }
@@ -50,26 +53,27 @@
 
   .icon {
     display: inline-grid; place-items: center; width: 32px; height: 32px; padding: 0; border: 0;
-    border-radius: var(--radius-lg); background: transparent; color: var(--muted); font: 600 14px/1 var(--font-sans);
+    border-radius: var(--radius-ctl); background: transparent; color: var(--muted); font: 600 14px/1 var(--font-sans);
   }
   @media (hover: hover) and (pointer: fine) { .icon:not(:disabled):hover { background: var(--raise-hover); color: var(--color-foreground); } }
 
   /* the overlay's tool icons are inline svgs drawn for stroke */
   .ico { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; flex: none; }
 
-  /* --- chips: one-colour status, on the video */
+  /* --- chips: one-colour status, round, on the video or on the top bar */
   .pill {
-    display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px; white-space: nowrap;
-    border-radius: var(--radius-lg); background: var(--glass-chip); box-shadow: 0 0 0 1px var(--hair);
+    display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; white-space: nowrap;
+    border-radius: 999px; background: var(--glass-chip); box-shadow: inset 0 0 0 1px var(--hair);
     -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
-    color: var(--color-foreground); font: 600 12px/1 var(--font-sans);
+    color: var(--color-foreground); font: 600 11.5px/1 var(--font-sans);
+    transition: background-color 160ms var(--ease-hud), color 160ms var(--ease-hud);
   }
   .pill.bad { background: var(--color-danger); color: var(--color-danger-foreground); box-shadow: none; }
   .pill.warn { color: var(--color-warning); }
 
   kbd {
-    font: 600 11px/1 var(--font-mono); padding: 3px 5px; border-radius: var(--radius-sm);
-    background: rgba(255, 255, 255, 0.1); color: var(--muted);
+    font: 600 10.5px/1 var(--font-mono); padding: 3px 5px; border-radius: 4px;
+    background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 0 0 1px var(--hair); color: var(--muted);
   }
   .tool kbd { color: var(--color-foreground); }  /* on the lighter chip scrim the secondary grey drops under 4.5:1 */
   .tool[aria-pressed="true"] kbd, .tool[aria-expanded="true"] kbd { background: rgba(26, 26, 26, 0.12); color: var(--color-default-300); }
@@ -82,8 +86,8 @@
   .hint { color: var(--muted); font-size: 12px; margin: 12px 0 0; }  /* instructions, so secondary ink: the metadata grey is 3.3:1 over a bright frame */
 
   /* segmented control (radiogroup): exactly one of 2-5 */
-  .seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--radius-lg); background: rgba(0, 0, 0, 0.3); box-shadow: inset 0 0 0 1px var(--hair); }
-  .seg button { height: 28px; padding: 0 10px; border: 0; border-radius: 3px; background: transparent; color: var(--muted); font: 600 12px/1 var(--font-sans); }
+  .seg { display: inline-flex; padding: 2px; gap: 2px; border-radius: var(--radius-ctl); background: rgba(0, 0, 0, 0.3); box-shadow: inset 0 0 0 1px var(--hair); }
+  .seg button { height: 28px; padding: 0 10px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: 600 12px/1 var(--font-sans); }
   .seg button[aria-checked="true"], .seg button[aria-pressed="true"] { background: var(--color-selected); color: var(--color-selected-foreground); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.14); }
   @media (hover: hover) and (pointer: fine) { .seg button:not([aria-checked="true"]):not([aria-pressed="true"]):hover { color: var(--color-foreground); } }
 
@@ -97,13 +101,25 @@
 
   .field {
     height: 32px; min-width: 0; padding: 0 12px; font: 500 13px/1 var(--font-sans); color: var(--color-foreground);
-    background: rgba(0, 0, 0, 0.35); border: 1px solid var(--color-divider); border-radius: var(--radius-lg);
+    background: rgba(0, 0, 0, 0.35); border: 1px solid var(--hair); border-radius: var(--radius-ctl);
   }
   .field::placeholder { color: var(--faint); }
   .field:disabled { opacity: 0.5; cursor: not-allowed; }
   @media (hover: hover) and (pointer: fine) { .field:not(:disabled):hover { border-color: var(--color-default-300); } }
 
-  .eyebrow { font-size: 11px; line-height: 1; letter-spacing: 0.075em; font-weight: 600; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+  .eyebrow { font-size: 10.5px; line-height: 1; letter-spacing: 0.09em; font-weight: 600; text-transform: uppercase; color: var(--muted); white-space: nowrap; }
+  .mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+
+  /* slim meters (the teleop game's hand cards): label, a 4px bar coloured by state, a mono value */
+  .meter { display: grid; grid-template-columns: 44px minmax(0, 1fr) 58px; gap: 8px; align-items: center; min-height: 18px; font-size: 11.5px; color: var(--muted); }
+  .meter b { text-align: right; color: var(--color-foreground); font: 600 11px/1 var(--font-mono); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .mbar { position: relative; height: 4px; border-radius: 2px; background: rgba(255, 255, 255, 0.08); overflow: hidden; }
+  .mbar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--meter, var(--color-success-700)); transition: width 120ms linear, background-color 200ms var(--ease-hud); }
+  .mbar i.mid { left: 50%; }  /* signed values grow from the centre */
+  .meter.warn .mbar i { background: var(--color-warning); }
+  .meter.warn b { color: var(--color-warning); }
+  .meter.bad .mbar i { background: var(--color-danger); }
+  .meter.bad b { color: var(--color-danger-700); }
 }
 
 /* cursor: pointer on enabled controls, not-allowed on disabled ones (proptonomy-frontend globals.css) */

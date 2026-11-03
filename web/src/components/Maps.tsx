@@ -1,4 +1,4 @@
-// The right column (body figure, map card) and the large map (M). Drawing lives in lib/maps.ts.
+// The right column (telemetry, action points, map card) and the large map (M). Drawing lives in lib/maps.ts.
 import { Expand, Maximize, X } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { errorStore, post, q } from "../lib/api";
@@ -9,6 +9,8 @@ import { pilotStore, seqStore } from "../lib/pilot";
 import { useStore } from "../lib/store";
 import { uiStore } from "../lib/ui";
 import { Button, Card, IconButton, SegmentedControl } from "../ui";
+import { Mission } from "./Mission";
+import { Telemetry } from "./Telemetry";
 
 export function useCanvas(name: Parameters<typeof registerCanvas>[0], wheel = true) {
   const ref = useRef<HTMLCanvasElement>(null);
@@ -136,6 +138,8 @@ export function RightColumn() {
   const memMap = useCanvas("memMap"), map = useCanvas("map");
   return (
     <div className="col" id="colR">
+      <Telemetry />
+      <Mission />
       <Card id="mapPanel" fold="map" title="Map" className="tile" hidden={!(memOk || hasWorld)} head={<ViewSwitch id="mapViews" />} label="Map">
         {!bigMap && <MapActions />}
         <div className="relative">

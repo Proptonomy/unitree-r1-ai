@@ -77,6 +77,8 @@
   --hair: rgba(255, 255, 255, 0.1); /* --color-dark-border */
   --raise: rgba(255, 255, 255, 0.06); /* --color-dark-card: a control on glass */
   --raise-hover: rgba(255, 255, 255, 0.11);
+  /* VIEWER: a pill or tool on the glass top bar, one step lighter than the bar */
+  --chip-on-bar: rgba(44, 43, 42, 0.8);
   /* button edges: a 1px inside border one step darker than the fill (Proptonomy --edge-*, dark) */
   --edge-primary: #a6664d;
   --edge-danger: #cb5450;
@@ -103,6 +105,10 @@
   --r: 8px;
 
   --ease-out: cubic-bezier(0.23, 1, 0.32, 1);
+  /* VIEWER: the HUD's shape, after the teleop game (sim/teleop/app): 14px glass panels, 8px controls, one ease */
+  --radius-hud: 14px;
+  --radius-ctl: 8px;
+  --ease-hud: cubic-bezier(0.2, 0.7, 0.2, 1);
   --z-hud: 1;
   --z-drawer: 2;
   --z-stop: 3;

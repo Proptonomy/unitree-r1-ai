@@ -4,6 +4,8 @@
  * vision-overlay.js and vision-me.js: #cam, #camPanel, #videoOverlay, #popupLayer,
  * #overlayTools, #topbar, #aiPanel, #mapPanel, #drivePanel, #pad, #stopWrap, #stop, body.clean, --hdr, --deck.
  * At 760 px and below it becomes a handheld controller; the overlay scripts switch at the same width.
+ * The HUD follows the teleop game (sim/teleop/app): one glass top bar, a side card on each edge (Robot on the left,
+ * Telemetry, Action points and Map on the right), the chat and STOP at the bottom; docs/viewer-hud.md has the map.
  */
 @layer base {
   * { box-sizing: border-box; }
@@ -44,7 +46,7 @@
 #world3d .w3dCanvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 /* the status line sits at the top centre under the tool row; the depth thumbnail at the bottom, right of STOP (above it
    when the window is too narrow for both beside the chat and the gestures card) */
-.w3dBar { position: absolute; top: 62px; left: 50%; transform: translateX(-50%); display: flex; flex-wrap: nowrap; align-items: center;
+.w3dBar { position: absolute; top: calc(var(--hdr, 48px) + 24px); left: 50%; transform: translateX(-50%); display: flex; flex-wrap: nowrap; align-items: center;
   gap: 4px; width: max-content; max-width: min(620px, calc(100% - 32px)); padding: 2px 3px 2px 9px; border-radius: 8px;
   background: rgba(13, 17, 16, 0.7); box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.08); }
 .w3dIcon { flex: none; color: #9fb0aa; }
@@ -64,7 +66,7 @@
 /* alarm: the whole picture is framed red, so it reads from across the room */
 #alarmFrame { position: fixed; inset: 0; pointer-events: none; z-index: var(--z-alarm);
   box-shadow: inset 0 0 0 3px var(--stop), inset 0 0 120px rgba(224, 38, 31, 0.35); }
-#alarm { position: fixed; top: 64px; left: 50%; transform: translateX(-50%); z-index: var(--z-alarm); pointer-events: none;
+#alarm { position: fixed; top: calc(var(--hdr, 48px) + 24px); left: 50%; transform: translateX(-50%); z-index: var(--z-alarm); pointer-events: none;
   background: var(--stop); color: #fff; font-weight: 700; letter-spacing: 0.075em; text-transform: uppercase; font-size: 13px;
   padding: 8px 16px; border-radius: var(--radius-lg); box-shadow: 0 8px 30px rgba(224, 38, 31, 0.45); white-space: nowrap; }
 @media (prefers-reduced-motion: no-preference) { #alarmFrame { animation: alarmPulse 1.4s ease-in-out infinite; } }
@@ -80,26 +82,44 @@
 #hud > :not(.col):not(#popupLayer):not(#deck):not(#topbar), .col > * { pointer-events: auto; }
 .col { min-height: 0; pointer-events: none; }
 #colR { grid-area: minis; display: flex; flex-direction: column; align-items: flex-end; gap: 12px; overflow: visible; padding: 2px; margin: -2px; }
+/* telemetry, action points and the map share the right edge: the map gives way first, then the column scrolls */
+@media (min-width: 761px) { #colR { overflow-y: auto; scrollbar-width: none; overscroll-behavior: contain; } #colR::-webkit-scrollbar { display: none; } #colR > * { flex: none; } #colR > #mapPanel:not(.folded) { flex: 1 0 220px; } }
 
-/* top bar: telemetry chips left, tools right */
-#topbar { grid-area: top; display: flex; align-items: flex-start; gap: 8px; min-height: 32px; pointer-events: none; }
-#topbar .chips > *, #topbar .tools > * { pointer-events: auto; }
-#topbar .chips { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; flex: 1; min-width: 0; min-height: 32px; }
-#topbar .tools { display: flex; gap: 8px; flex: none; }
-.brand { display: inline-flex; align-items: center; gap: 8px; margin-right: 4px; font-weight: 800; font-size: 14px; letter-spacing: -0.01em; text-shadow: 0 1px 8px rgba(0, 0, 0, 0.5); }
+/* top bar: one glass strip (the teleop game's): brand chip and task left, status pills in the middle, tools right.
+   The pills wrap onto a second row rather than clip when the window is narrow (--hdr follows the bar's height) */
+#topbar { grid-area: top; display: flex; align-items: center; gap: 12px; min-height: 48px; padding: 8px 8px 8px 12px; pointer-events: auto; }
+#topbar .chips { display: flex; align-items: center; justify-content: center; gap: 6px; flex-wrap: wrap; flex: 1; min-width: 0; }
+#topbar .tools { display: flex; align-items: center; gap: 6px; flex: none; }
+/* on the bar the pills and tools sit one step lighter than the glass, so they read as pills (still dark enough for
+   contrast.mjs, which measures each over the raw frame) */
+#topbar :is(.pill, .tool) { -webkit-backdrop-filter: none; backdrop-filter: none; }
+#topbar :is(.pill, .tool):not(.bad):not(#recPill):not(#pilotPill):not([aria-pressed="true"]):not([aria-expanded="true"]) { background: var(--chip-on-bar); }
+#topbar .tool { height: 32px; }
+.brand { display: inline-flex; align-items: center; gap: 10px; flex: 0 1 auto; min-width: 0; max-width: 34%; white-space: nowrap; }
+.brand .logo { display: inline-flex; align-items: center; gap: 5px; flex: none; height: 24px; padding: 0 7px; border-radius: 6px;
+  background: var(--color-primary); color: var(--color-primary-foreground); font: 700 12px/1 var(--font-mono); letter-spacing: 0.02em; }
+.brand .sep { flex: none; width: 1px; height: 18px; background: var(--hair); }
+#task { min-width: 0; overflow: hidden; text-overflow: ellipsis; color: var(--muted); font-weight: 500; }
+#task.live { color: var(--color-foreground); font-weight: 600; }
+#task.bad { color: var(--color-danger-700); font-weight: 600; }
 #topbar .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--faint); flex: none; }
 #topbar .pill.ok::before { background: var(--color-success-700); }
 #topbar .pill.warn::before { background: var(--color-warning); }
 #topbar .pill.bad::before { background: var(--color-danger-foreground); }
 #topbar #backendSwitch::before, #topbar #battery::before { display: none; }
-#backendSwitch { letter-spacing: 0.075em; text-transform: uppercase; font-size: 11px; cursor: pointer; border: 0; }
-@media (hover: hover) and (pointer: fine) { #backendSwitch:not(:disabled):hover { background: rgba(58, 57, 55, 0.92); } }
-/* live numbers in the chips: fixed-width digits and a reserved minimum, so a chip doesn't change width as they tick */
-#topbar .num { display: inline-block; font-variant-numeric: tabular-nums; text-align: right; }
+#backendSwitch { letter-spacing: 0.09em; text-transform: uppercase; font-size: 10.5px; cursor: pointer; border: 0; }
+@media (hover: hover) and (pointer: fine) {
+  #topbar :is(button.pill, select.pill, .tool):not(.bad):not(#recPill):not(#pilotPill):not([aria-pressed="true"]):not([aria-expanded="true"]):not(:disabled):hover { background: rgba(62, 61, 59, 0.92); }
+}
+/* live numbers in the chips: mono, fixed-width digits and a reserved minimum, so a chip doesn't change width as they tick */
+#topbar .num { display: inline-block; font-family: var(--font-mono); font-variant-numeric: tabular-nums; text-align: right; }
+/* the link is live: its dot breathes slowly, like the teleop game's REC */
+@media (prefers-reduced-motion: no-preference) { #topbar #conn.ok::before { animation: breathe 2.4s ease-in-out infinite; } }
+#topbar #conn.ok::before { box-shadow: 0 0 6px var(--color-success-700); }
 /* the gear's menu: settings that are set once and don't need a button on the bar */
 #settingsWrap { position: relative; display: inline-flex; }
 #settingsMenu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 20; min-width: 230px; padding: 6px; display: grid; gap: 2px; }
-#settingsMenu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-lg);
+#settingsMenu button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0 10px; border: 0; border-radius: var(--radius-ctl);
   background: transparent; color: var(--color-foreground); font: 600 12px/1 var(--font-sans); text-align: left; cursor: pointer; }
 #settingsMenu button kbd { margin-left: auto; }
 #settingsMenu .row { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 10px; font: 600 12px/1 var(--font-sans); }
@@ -138,16 +158,87 @@
 .batt.stale { opacity: 0.55; }
 /* simulator: the battery chip is a button that charges it */
 button.batt.charge { border: 0; font: inherit; color: inherit; cursor: pointer; }
+.batt .pct { font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
 @media (hover: hover) and (pointer: fine) { button.batt.charge:not(:disabled):hover { background: rgba(58, 57, 55, 0.92); } }
 button.batt.charge:disabled { cursor: progress; }
 /* CPU/RAM: a bar per core (12 px is 100 %), coloured like the chip's dot; dimmed when the numbers are old */
-#sysload .src { font-size: 10px; letter-spacing: 0.075em; text-transform: uppercase; font-weight: 700; }
 #sysload .cores { display: inline-flex; align-items: flex-end; gap: 1px; height: 12px; }
 #sysload .cores i { width: 3px; border-radius: 1px; background: var(--color-success-700); }
 #sysload .cores i.warn { background: var(--color-warning); }
 #sysload .cores i.bad { background: var(--color-danger-foreground); }
 #sysload.stale { opacity: 0.55; }
 .vbatt { display: none; position: absolute; z-index: 3; top: calc(var(--vr-top, 0px) + 8px); right: calc(var(--vr-right, 0px) + 8px); }
+
+/* --- side cards (Telemetry, Action points): the teleop game's hand and steps cards */
+#telemetry, #mission { position: relative; width: 256px; padding: 12px 14px; display: grid; gap: 10px; --meter: var(--accent); }
+#telemetry.stale { opacity: 0.6; }
+.thead { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 18px; }
+.tname { display: flex; align-items: center; gap: 8px; font-weight: 700; white-space: nowrap; }
+.tsub { font-size: 10.5px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.led { width: 8px; height: 8px; border-radius: 50%; background: var(--faint); flex: none; }
+.led.ok { background: var(--color-success-700); box-shadow: 0 0 8px rgba(210, 213, 207, 0.45); }
+.led.live { background: var(--accent); box-shadow: 0 0 10px var(--accent); }
+.led.bad { background: var(--color-danger); box-shadow: 0 0 10px var(--color-danger); }
+@media (prefers-reduced-motion: no-preference) { .led.live { animation: breathe 1.3s ease-in-out infinite; } }
+.tsec { display: grid; gap: 4px; padding-top: 10px; border-top: 1px solid var(--hair); }
+.tsech { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 14px; }
+.tsec.att { grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 10px; }
+.attm { display: grid; gap: 4px; }
+.tsec.att .meter { grid-template-columns: 34px minmax(0, 1fr) 34px; }
+.mbar.signed::after { content: ""; position: absolute; left: 50%; top: 0; bottom: 0; width: 1px; background: rgba(255, 255, 255, 0.28); }
+.horizon { display: block; flex: none; }
+.horizon .sky { fill: #24323a; }
+.horizon .ground { fill: #3a2f26; }
+.horizon .line { stroke: var(--color-foreground); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.horizon .rim { fill: none; stroke: rgba(255, 255, 255, 0.16); stroke-width: 1; }
+.horizon .mark { fill: none; stroke: var(--color-warning); stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round; }
+.horizon.warn .rim { stroke: var(--color-warning); stroke-width: 1.5; }
+.horizon.bad .rim { stroke: var(--color-danger); stroke-width: 2; }
+.horizon g g { transition: transform 150ms var(--ease-hud); }
+.trow { display: flex; align-items: center; gap: 8px; padding-top: 10px; border-top: 1px solid var(--hair); font-size: 11.5px; font-weight: 600; }
+.trow.ok .led { background: var(--color-success-700); }
+.trow.bad { color: var(--color-danger-700); }
+.trow.bad .led { background: var(--color-danger); }
+/* action points: a checklist that ticks itself (Mission.tsx) */
+.mtitle { font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.mtag { display: inline-block; margin-right: 6px; padding: 2px 7px; border-radius: 999px; box-shadow: inset 0 0 0 1px var(--hair); font: 600 10.5px/1.3 var(--font-sans); color: var(--muted); vertical-align: 1px; }
+.points { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.points li { display: grid; grid-template-columns: 18px minmax(0, 1fr); gap: 8px; align-items: start; color: var(--muted); font-size: 12px; line-height: 18px; transition: color 200ms var(--ease-hud); }
+.points li > span { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
+.points li > b { width: 18px; height: 18px; border-radius: 50%; box-shadow: inset 0 0 0 1px var(--color-default-300); display: grid; place-items: center; font: 600 10px/1 var(--font-mono); }
+.points li.more { display: block; padding-left: 26px; font-size: 11px; }
+.points li.cur { color: var(--color-foreground); font-weight: 600; }
+.points li.cur > b { box-shadow: inset 0 0 0 1px var(--color-primary), 0 0 0 3px rgba(196, 127, 100, 0.15); color: var(--color-primary-500); }
+.points li.cur.slow > b { box-shadow: inset 0 0 0 1px var(--color-warning), 0 0 0 3px rgba(204, 166, 92, 0.15); color: var(--color-warning); }
+@media (prefers-reduced-motion: no-preference) { .points li.cur > b { animation: breathe 1.6s ease-in-out infinite; } }
+.points li.done > b { background: var(--color-success); color: var(--color-success-foreground); box-shadow: none; }
+.points li.fail { color: var(--color-danger-700); }
+.points li.fail > b { background: var(--color-danger); color: var(--color-danger-foreground); box-shadow: none; }
+.points li.end { color: var(--color-foreground); font-weight: 600; }
+.points li.end > b { box-shadow: none; color: var(--color-background); background: var(--color-default-400); }
+.points li.end.r-ok > b { background: var(--color-teal-600); }
+.points li.end.r-warn > b { background: var(--color-warning); }
+.points li.end.r-bad > b { background: var(--color-danger); }
+.points code { font: 500 10.5px/1.5 var(--font-mono); }
+.mhint { padding-top: 8px; border-top: 1px solid var(--hair); font-size: 11.5px; color: var(--color-primary-500); overflow-wrap: anywhere; }
+.mhint:empty { display: none; }
+.mbig { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 10px; align-items: center; }
+.mbig b { font-size: 15px; font-weight: 600; }
+.bar { position: relative; height: 8px; border-radius: 4px; background: rgba(255, 255, 255, 0.08); }
+.bar i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 4px; background: var(--color-primary); transition: width 150ms linear, background-color 300ms var(--ease-hud); }
+.bar i.ok { background: var(--color-success); }
+
+/* the controls legend on the Robot card (Deck.tsx Legend), always on for the active input; L hides it */
+.legend { margin-top: 8px; padding: 8px 4px 0; border-top: 1px solid var(--hair); }
+.lhead { display: flex; align-items: center; justify-content: space-between; min-height: 22px; margin-bottom: 4px; }
+.legend .lx { width: 22px; height: 22px; }
+.legend table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+.legend td { padding: 2px 0; color: var(--muted); vertical-align: middle; }
+.legend td:first-child { width: 1%; padding-right: 10px; white-space: nowrap; }
+.legend td kbd + kbd { margin-left: 3px; }
+.legend kbd { font-size: 10px; }
+.legend tr.stoprow td:last-child { color: var(--color-danger-700); font-weight: 700; letter-spacing: 0.04em; }
+#driveBody:has(~ #legend) .keyhint { display: none; }  /* the legend says it */
 
 /* --- cards */
 .card { position: relative; padding: 12px 16px 16px; min-width: 0; min-height: 0; overflow: auto; overscroll-behavior: contain; }
@@ -175,15 +266,16 @@ button.batt.charge:disabled { cursor: progress; }
 .folded .fold svg { transform: rotate(-90deg); }
 
 /* minimap tiles */
-.tile { width: 230px; padding: 8px 8px 8px; overflow: hidden; flex: 0 1 auto; min-height: 48px; }
+.tile { width: 230px; padding: 10px 10px 10px; overflow: hidden; flex: 0 1 auto; min-height: 48px; }
 .tile .cardhead { min-height: 28px; padding-left: 4px; }
 .tile .cardbody { margin-top: 4px; }
-#mapPanel { width: 280px; }
+#mapPanel { width: 256px; }
 #mapPanel:not(.folded) { display: flex; flex-direction: column; }
 #mapPanel > .cardbody { display: flex; flex: 1; flex-direction: column; min-height: 0; overflow-y: auto; }
 #mapPanel > .cardbody > .relative { display: flex; flex: 1 1 190px; flex-direction: column; min-height: 80px; }
 #mapPanel #memMap, #mapPanel #map { flex: 1; height: 100%; min-height: 80px; }
 #memMap, #map { height: 190px; background: var(--color-background); }
+#mapPanel { flex: 0 1 auto; min-height: 48px; }
 #body { height: 184px; }
 canvas { width: 100%; display: block; border-radius: var(--radius-xl); }
 
@@ -204,6 +296,8 @@ canvas { width: 100%; display: block; border-radius: var(--radius-xl); }
 #driveFold[aria-expanded="true"] .chev { transform: none; }
 #driveBody { padding: 2px 4px 4px; }
 body:has(#drawer:not([hidden])) #driveDock { visibility: hidden; }  /* the drawer opens over it */
+/* the Robot card never runs into the chat and STOP: it scrolls inside the space between the bar and the deck */
+#drivePanel { max-height: calc(100dvh - var(--hdr, 48px) - var(--deck, 180px) - 64px); overflow-y: auto; }
 /* STOP: a wide pill at the bottom centre, outside the deck's grid */
 #stopWrap { position: fixed; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); }
 .controls { display: grid; grid-template-columns: repeat(3, 60px); gap: 8px; }
@@ -223,23 +317,31 @@ body:has(#drawer:not([hidden])) #driveDock { visibility: hidden; }  /* the drawe
 
 #stopWrap { z-index: var(--z-stop); display: grid; justify-items: center; gap: 8px; }
 /* Proptonomy's danger button at deck size: one flat fill, a 1px edge a step darker, small corners, semibold label */
-button.stop { width: 168px; height: 52px; border-radius: var(--radius-xl); border: 1px solid #a8150f; padding: 0; display: inline-flex; align-items: center; justify-content: center; gap: 10px;
-  color: #fff; font: 700 15px/1 var(--font-sans); letter-spacing: 0.06em; background: var(--stop); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.45);
+button.stop { width: 168px; height: 52px; border-radius: var(--radius-hud); border: 1px solid #a8150f; padding: 0; display: inline-flex; align-items: center; justify-content: center; gap: 10px;
+  color: #fff; font: 700 15px/1 var(--font-sans); letter-spacing: 0.06em; background: var(--stop);
+  box-shadow: 0 0 0 4px rgba(224, 38, 31, 0.2), 0 10px 28px rgba(0, 0, 0, 0.45);
   touch-action: manipulation; }
 button.stop * { pointer-events: none; }
 button.stop kbd { background: rgba(0, 0, 0, 0.22); color: rgba(255, 255, 255, 0.9); font-size: 10px; }
 button.stop:not(:disabled):active { transform: translateY(1px); background: #c41f19; }
 @media (hover: hover) and (pointer: fine) { button.stop:hover { background: #c91f19; } }
 button.stop:focus-visible { outline: 2px solid var(--color-focus); outline-offset: 3px; }
-#err { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(100% + 16px); width: min(320px, calc(100vw - 32px)); padding: 8px 12px; border-radius: var(--radius-2xl);
-  background: var(--color-danger-50); box-shadow: 0 0 0 1px var(--color-danger-300), 0 10px 30px rgba(0, 0, 0, 0.4); color: var(--color-danger-700);
+/* errors are a toast over STOP, in the teleop game's toast style */
+#err { position: absolute; left: 50%; transform: translateX(-50%); bottom: calc(100% + 16px); width: min(320px, calc(100vw - 32px)); padding: 8px 14px; border-radius: 10px;
+  background: var(--color-danger-50); box-shadow: inset 0 0 0 1px rgba(224, 133, 133, 0.55), 0 8px 30px rgba(0, 0, 0, 0.35); color: var(--color-danger-700);
+  -webkit-backdrop-filter: blur(14px); backdrop-filter: blur(14px);
   font-size: 12px; font-weight: 600; overflow-wrap: anywhere; }
 #err:empty { display: none; }
 
 /* --- drawer (sequence and state) and the large map: between the status bar and the deck */
 #drawer { position: fixed; z-index: var(--z-drawer); left: max(16px, env(safe-area-inset-left)); top: calc(24px + var(--hdr, 32px)); bottom: calc(var(--deck, 180px) + 28px);
   width: min(420px, calc(100vw - 32px)); display: flex; flex-direction: column; gap: 16px; padding: 12px 16px 16px; overflow: auto; pointer-events: auto; }
-@media (prefers-reduced-motion: no-preference) { #drawer { animation: drawerIn 220ms var(--ease-out); } #mapBig { animation: mapIn 200ms var(--ease-out); } }
+@media (prefers-reduced-motion: no-preference) {
+  #drawer { animation: drawerIn 220ms var(--ease-out); } #mapBig { animation: mapIn 200ms var(--ease-out); }
+  #mission:not([hidden]) { animation: drawerIn 200ms var(--ease-hud); }
+  #err:not(:empty) { animation: toastIn 200ms var(--ease-hud); }
+}
+@keyframes toastIn { from { opacity: 0; transform: translate(-50%, 6px); } }
 @keyframes drawerIn { from { opacity: 0; transform: translateX(-12px); } }
 @keyframes mapIn { from { opacity: 0; transform: scale(0.985); } }
 #mapBig { position: fixed; z-index: var(--z-drawer); top: calc(24px + var(--hdr, 32px)); bottom: calc(var(--deck, 180px) + 28px);
@@ -257,7 +359,7 @@ button.stop:focus-visible { outline: 2px solid var(--color-focus); outline-offse
 .map-actions.compact .hint { font-size: 11px; }
 
 /* --- HUD hidden (H): telemetry, the command readout and STOP stay */
-body.clean .card, body.clean #drawer, body.clean #mapBig, body.clean #aiPanel { display: none !important; }
+body.clean .card, body.clean #drawer, body.clean #mapBig, body.clean #aiPanel, body.clean #mission { display: none !important; }
 
 /* --- short screens (landscape phone, small laptop) */
 @media (min-width: 761px) and (max-height: 620px) {
@@ -269,12 +371,24 @@ body.clean .card, body.clean #drawer, body.clean #mapBig, body.clean #aiPanel { 
   #body { height: 140px; }
   .tile { width: 160px; }
   #alarm { top: 52px; }
-  .brand, #att:not(.warn):not(.bad) { display: none; }
-  #mapPanel { display: none !important; }
+  #task { display: none; }
+  #mapPanel, #mission, #motion { display: none !important; }
+  .legend { display: none; }
   .tool .lbl { display: none; }
   /* the gesture panel scrolls inside the space between the status bar and the deck instead of growing over the bar */
   #actsPanel { max-height: calc(100dvh - var(--hdr, 32px) - var(--deck, 160px) - 40px); overflow: auto; }
-  #colR { display: none; }
+}
+
+/* --- laptop and tablet widths: the tools go to icons (their names are in the tooltips) so the bar stays one row */
+@media (min-width: 761px) and (max-width: 1599px) {
+  #topbar .tool .lbl, #topbar .tool > kbd { display: none; }
+  #topbar .tool { padding: 0 9px; }
+}
+@media (min-width: 761px) and (max-width: 1100px) {
+  #telemetry, #mission, .tile { width: 200px; }
+  .brand .sep, #task, #topbar .objstat { display: none; }
+  #topbar .tools { gap: 4px; }
+  #simScene { max-width: 150px; text-overflow: ellipsis; }
 }
 
 /* --- phone portrait: a handheld controller. Status and video pinned on top, pad and STOP pinned at the thumbs */
@@ -284,10 +398,13 @@ body.clean .card, body.clean #drawer, body.clean #mapBig, body.clean #aiPanel { 
   #hud { display: contents; }
   #topbar, #deck { pointer-events: auto; }
   #topbar { grid-area: top; position: sticky; top: 0; z-index: 3; margin: 0 -16px; padding: max(8px, env(safe-area-inset-top)) 16px 8px; background: var(--color-background);
-    gap: 8px; flex-direction: column-reverse; align-items: stretch; }  /* tools on their own row: 44 px targets don't fit beside the chips */
+    gap: 8px; flex-direction: column-reverse; align-items: stretch; border-radius: 0; box-shadow: 0 1px 0 var(--color-divider); }
+  #topbar .chips { justify-content: flex-start; }
+  #telemetry, #mission { width: auto; }
+  .legend { display: none; }  /* no keyboard: the pad is the controller */  /* tools on their own row: 44 px targets don't fit beside the chips */
   #topbar .tools { justify-content: flex-end; flex-wrap: wrap; }
   #topbar .chips { min-height: 0; }
-  .brand, #att:not(.warn):not(.bad) { display: none; }
+  .brand { display: none; }
   #battery { display: none !important; }  /* the bar is above the video on a phone: the battery goes on the picture */
   .vbatt:not([hidden]) { display: inline-flex; }
   .tool .lbl, .tool kbd { display: none; }
@@ -318,7 +435,7 @@ body.clean .card, body.clean #drawer, body.clean #mapBig, body.clean #aiPanel { 
   .driveSec { margin: 0; border: 0; }
   #drivePanel #driveBody { display: block !important; padding: 0; }
   body.clean #drivePanel { display: block !important; }  /* on a phone the pad is the controller: hiding the HUD hides the info, not the pad */
-  #drivePanel { grid-area: pad; background: transparent; box-shadow: none; padding: 0; }
+  #drivePanel { grid-area: pad; background: transparent; box-shadow: none; padding: 0; max-height: none; overflow: visible; }
   #drivePanel .cardhead, .keyhint { display: none; }
   #drivePanel .cardbody { margin: 0; display: block !important; }
   .controls { grid-template-columns: repeat(3, minmax(0, 64px)); }

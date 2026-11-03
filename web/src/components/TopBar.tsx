@@ -1,11 +1,14 @@
-// The status bar: telemetry chips on the left (link, battery, CPU/RAM, mode, tilt, what is driving the robot right now),
-// tools on the right. vision-overlay.js adds its own tools (Objects, Skeletons, Wave back, Me) into #overlayTools.
+// The top bar: one glass strip, as in the teleop game. The brand chip and what the robot is doing right now on the
+// left, status pills (backend, link, battery, mode, what is driving the robot) in the middle, tools on the right.
+// The robot's own telemetry (tilt, motion, CPU/RAM, arms) is on the Telemetry card (Telemetry.tsx).
+// vision-overlay.js adds its own tools (Objects, Skeletons, Wave back, Me) into #overlayTools.
 // Settings that are set once (floor rings, hide HUD, Wi-Fi) live behind the gear, not on the bar.
 import { ArrowLeftRight, Atom, Box, Code2, Settings, Video } from "lucide-react";
 import { memo, useEffect, useRef, useState } from "react";
 import { getJson, post } from "../lib/api";
 import type { Json } from "../lib/api";
 import { bridgeStore, serverNow } from "../lib/bridge";
+import { driveStore } from "../lib/drive";
 import { mapStore, refreshWorld } from "../lib/maps";
 import { pilotStore, seqStore } from "../lib/pilot";
 import { useStore } from "../lib/store";
@@ -45,15 +48,16 @@ export function Battery({ id, onVideo }: { id: string; onVideo?: boolean }) {
 }
 
 // CPU and RAM of the robot (the bridge reads /proc over one ssh session every 2 s), or of this machine in the simulator,
-// labelled "host" there. The robot's CPU already runs at a load of about 8 on 8 cores (docs/robot.md), so the chip
-// colours by measured use: amber from 75 % CPU or 80 % RAM, red from 90 %. Detail (cores, load, processes) in the tooltip.
+// labelled "host" there. The robot's CPU already runs at a load of about 8 on 8 cores (docs/robot.md), so the meters
+// colour by measured use: amber from 75 % CPU or 80 % RAM, red from 90 %. Detail (cores, load, processes) in the tooltip.
+// Drawn on the Telemetry card: a bar per core, then a CPU and a RAM meter.
 const fin = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? v : null);
 const cpuLevel = (v: number | null) => (v == null ? "" : v >= 90 ? "bad" : v >= 75 ? "warn" : "ok");
 const memLevel = (v: number | null) => (v == null ? "" : v >= 90 ? "bad" : v >= 80 ? "warn" : "ok");
 export function SysLoad() {
   const l = useStore(bridgeStore, (s) => s.state?.sysload);
   const lost = useStore(bridgeStore, (s) => s.lost);
-  if (!l) return <span id="sysload" hidden />;
+  if (!l) return <div id="sysload" hidden />;
   const host = l.source !== "robot";
   const cpu = fin(l.cpu_pct), mem = fin(l.mem_pct);
   const cores: (number | null)[] = Array.isArray(l.per_core) ? l.per_core.map(fin) : [];
@@ -74,16 +78,19 @@ export function SysLoad() {
       : !l.ok ? (l.error ? `No data: ${l.error}. Retrying` : "Waiting for the first reading")
       : fin(l.age_s) != null ? `Updated ${l.age_s} s ago` : "",
   ].filter(Boolean).join("\n");
+  const frac = (v: number | null) => Math.max(0, Math.min(100, v ?? 0)) + "%";
   return (
-    <span id="sysload" role="img" aria-label={title} title={title} className={"pill " + level + (stale ? " stale" : "")}>
-      {host ? <span className="src">host</span> : null}
-      {cores.length ? (
-        <span className="cores" aria-hidden>
-          {cores.map((v, i) => <i key={i} className={cpuLevel(v)} style={{ height: Math.max(1, Math.round(((v ?? 0) / 100) * 12)) + "px" }} />)}
-        </span>
-      ) : null}
-      CPU <span className="num" style={{ minWidth: "4ch" }}>{pct(cpu)}</span> · RAM <span className="num" style={{ minWidth: "4ch" }}>{pct(mem)}</span>
-    </span>
+    <div id="sysload" role="img" aria-label={title} title={title} className={"tsec " + level + (stale ? " stale" : "")}>
+      <div className="tsech"><span className="eyebrow">{host ? "Host load" : "Load"}</span>
+        {cores.length ? (
+          <span className="cores" aria-hidden>
+            {cores.map((v, i) => <i key={i} className={cpuLevel(v)} style={{ height: Math.max(1, Math.round(((v ?? 0) / 100) * 12)) + "px" }} />)}
+          </span>
+        ) : null}
+      </div>
+      <div className={"meter " + cpuLevel(cpu)}><span>CPU</span><div className="mbar"><i style={{ width: frac(cpu) }} /></div><b>{pct(cpu)}</b></div>
+      <div className={"meter " + memLevel(mem)}><span>RAM</span><div className="mbar"><i style={{ width: frac(mem) }} /></div><b>{pct(mem)}</b></div>
+    </div>
   );
 }
 
@@ -285,8 +292,6 @@ const Chips = memo(function Chips() {
   const [switching, setSwitching] = useState(false);
   if (!s && !lost) return <span className="pill">connecting…</span>;
   const r = s?.robot || {};
-  const rpy = r.rpy || [0, 0, 0], tilt = Math.max(Math.abs(rpy[0]), Math.abs(rpy[1])), maxTilt = (s?.limits && s.limits.max_tilt) || 0.6;
-  const arms = s?.arms || {};
   const isSim = r.backend === "sim";
   const toggleBackend = async () => {
     if (switching) return;
@@ -301,7 +306,6 @@ const Chips = memo(function Chips() {
   };
   // the link's round trip rides on the connection chip; numbers keep a fixed width so the chips don't jump
   const connBad = lost || s.fallen || !r.connected || ms == null || ms > 800;
-  const deg = (v: number) => <span className="num" style={{ minWidth: "3ch" }}>{(v * 57.3).toFixed(0)}°</span>;
   return (
     <>
       <button id="backendSwitch" type="button" className="pill" disabled={switching} onClick={toggleBackend}
@@ -314,13 +318,7 @@ const Chips = memo(function Chips() {
           : <>connected · <span className="num" style={{ minWidth: "3ch" }}>{ms}</span> ms</>}
       </span>
       <Battery id="battery" />
-      <SysLoad />
       <Chip id="mode" text={"mode " + (r.mode ?? r.fsm_id ?? "?")} cls={r.mode === "locomotion" ? "ok" : ""} />
-      <Chip id="armsPill" text={lost ? "arms: unknown" : arms.blocked_by ? `arms stopped: ${arms.blocked_by} too close` : arms.active ? `arms: bridge ${(arms.weight * 100) | 0}%` : "arms: robot"}
-        cls={lost || arms.blocked_by ? "bad" : arms.active ? "ok" : ""} />
-      <span id="att" title="Body roll and pitch" className={"pill" + (tilt > maxTilt ? " bad" : tilt > maxTilt * 0.6 ? " warn" : "")}>
-        roll {deg(rpy[0])} pitch {deg(rpy[1])}
-      </span>
       <Chip id="seqPill" hidden={!seq?.running} text={seq?.running ? `sequence step ${seq.step}/${seq.total}` : ""} cls="ok" />
       <Chip id="pilotPill" hidden={!pilot} text={pilot || ""} />
       <span id="recPill" className="pill" hidden={!mem?.recording}>REC · <span className="num" style={{ minWidth: "4ch" }}>{mem?.frames || 0}</span> frames</span>
@@ -372,23 +370,43 @@ function SettingsMenu({ onWifi }: { onWifi: () => void }) {
   );
 }
 
+/** What is moving the robot right now, in words: the alarm, the pilot's goal, a sequence, the keys held, or nothing. */
+function Task() {
+  const s = useStore(bridgeStore, (b) => b.state), lost = useStore(bridgeStore, (b) => b.lost);
+  const pilot = useStore(pilotStore, (p) => p.st), seq = useStore(seqStore, (x) => x.st);
+  const drive = useStore(driveStore, (d) => d.text), pad = useStore(driveStore, (d) => d.gamepad);
+  const r = s?.robot || {};
+  const [text, cls] = lost ? ["Bridge not responding", "bad"] : !s ? ["Connecting…", ""] : s.fallen ? ["Tipped over", "bad"]
+    : !r.connected ? ["No robot state", "bad"]
+    : pilot?.running ? [`${pilot.mode === "find" ? "Find" : pilot.mode === "roam" ? "Explore" : "Walk to"} “${pilot.goal || ""}”`, "live"]
+    : seq?.running ? [`Sequence · step ${seq.step} of ${seq.total}`, "live"]
+    : r.performing ? [`Routine · ${String(r.performing).replace(/_/g, " ")}`, "live"]
+    : drive !== "idle" ? [`Manual · ${drive}`, "live"]
+    : [pad ? "Manual · gamepad ready" : "Manual · standing by", ""];
+  return <span id="task" className={cls} title={text}>{text}</span>;
+}
+
 export function TopBar() {
   const clean = useStore(uiStore, (u) => u.clean);
   const drawer = useStore(uiStore, (u) => u.drawer);
   const view = useStore(uiStore, (u) => u.view);
   const [wifiOpen, setWifiOpen] = useState(false);
   return (
-    <header id="topbar">
-      <div className="chips">
-        <span className="brand">
+    <header id="topbar" className="glass">
+      <span className="brand">
+        <span className="logo">
           {/* the Proptonomy mark (brand-proptonomy, "Icon Inverted"): pillar, roof and the spark */}
-          <svg width="16" height="16" viewBox="0 0 62 62" aria-hidden>
+          <svg width="12" height="12" viewBox="0 0 62 62" aria-hidden>
             <rect width="19.2" height="61.5" rx="1.5" fill="currentColor" />
             <path d="M61.5 26.9C61.5 46 46 61.5 26.9 61.5V34.6C26.9 15.5 42.4 0 61.5 0Z" fill="currentColor" />
-            <circle cx="43.8" cy="16.9" r="6.15" fill="var(--color-background)" />
+            <circle cx="43.8" cy="16.9" r="6.15" fill="var(--color-primary)" />
           </svg>
           R1
         </span>
+        <span className="sep" aria-hidden />
+        <Task />
+      </span>
+      <div className="chips">
         <Chips />
       </div>
       <div className="tools">

@@ -86,7 +86,7 @@ const qmj = (q: number[]) => new THREE.Quaternion(q[1], q[2], q[3], q[0]);   // 
 
 // cloth drawn with its thickness (half of it, in m: the flex's collision radius in linen.py). A duvet drawn as a
 // paper-thin sheet looked like a sheet, not a duvet.
-const THICK: Record<string, number> = { duvet1: 0.02, duvet2: 0.02 };
+const THICK: Record<string, number> = { duvet1: 0.04, duvet2: 0.02 };   // duvet1: linen.NORDIC (8 cm), duvet2: linen.S
 const sheets: Record<string, { tri: Uint32Array; n: number; half: number; normals: Float32Array }> = {};
 let world: THREE.Group | null = null;
 let bodies: THREE.Group[] = [];

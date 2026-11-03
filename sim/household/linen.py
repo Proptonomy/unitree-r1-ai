@@ -71,6 +71,7 @@ class Spec:
     # the mattress (with its sheet) in the side model: 0.9 at priority 2 wins every cloth-on-mattress contact and
     # doubles the drag of a duvet on it (sim/household/gpu_cloth/README.md, duvet_pull); a cotton sheet is ~0.4
     support_friction: float = 0.9
+    case_friction: float | None = None    # the cases' friction (None: CASE_FRICTION, which scenes may set)
     case_started: float = 0.5                     # the cases: half on (their openings 0.35 m from the bare end)
 
 
@@ -119,7 +120,8 @@ def cover_xml(spec: Spec, center, yaw=0.0, name: str = "cover1", rgba=(0.45, 0.6
 
 def case_xml(spec: Spec, name, center, yaw=0.0) -> str:
     return bags.bag_xml(name, center=center, size=spec.case_size, count=spec.case_count, gap=spec.case_gap,
-                        mass=spec.case_mass, yaw=yaw, rgba=(0.45, 0.62, 0.86, 1.0), radius=0.006, friction=CASE_FRICTION)
+                        mass=spec.case_mass, yaw=yaw, rgba=(0.45, 0.62, 0.86, 1.0), radius=0.006,
+                        friction=CASE_FRICTION if spec.case_friction is None else spec.case_friction)
     # (cases keep 0.8: at the covers' 0.35 a case pushed back to half on sprang back over the rigid pillow to 85-92 %
     # by itself, measured; the pillow-in-case method was measured at 0.8)
 

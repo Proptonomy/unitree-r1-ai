@@ -17,6 +17,7 @@ reproduces the episode (replay.py checks it).
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import json
 import sys
@@ -149,8 +150,13 @@ def _angle(a, b) -> float:
     return float(2 * np.arccos(min(1.0, abs(float(np.dot(a, b))))))
 
 
-# The linen the game uses (linen.Spec): one duvet and its cover, centred on the bed.
+# The linen the game uses (linen.Spec): one duvet and its cover, centred on the bed; the pillow tasks' pillow and case.
 SPEC = L.NORDIC
+# the pillow and case: linen.S's (the robots' pillowcase), at friction 0.5 instead of linen.CASE_FRICTION's 0.8 (real
+# cotton on pillow ticking ~0.4-0.6). At 0.8 the case clung to the pillow: a hand on the closed end slid at its 40 N
+# limit and the case came along (inside 1.0 after a 0.4 m pull); at 0.5 one stroke with the hands moving 0.45 m apart
+# takes the pillow out (inside 0.0, on the bed). A roomier case (0.60 m) did worse (sim/teleop/case_bench.py)
+CASE_SPEC = dataclasses.replace(L.S, case_friction=0.5)
 
 
 def _support(lay, spec):
@@ -780,7 +786,7 @@ class CaseScene(Scene):
     ITERATIONS = None         # the side model's 30 (the pillow scene runs faster than real time)
 
     def _model_spec(self):
-        self.spec = L.S
+        self.spec = CASE_SPEC
         cx, cy = self.lay.bed_center
         bw, bl = self.lay.bed_size
         sup = {"half": [bw / 2, bl / 2, (self.lay.mattress_top + L.SHEET_T) / 2], "center": [cx, cy],
@@ -792,14 +798,14 @@ class CaseScene(Scene):
             manip.add_tool_weld(s, "pillow1", side)
 
     def _bag_dims(self):
-        return L.S.case_size, L.S.case_count, L.S.case_gap
+        return self.spec.case_size, self.spec.case_count, self.spec.case_gap
 
     def place(self) -> list:
         cx, cy = self.lay.bed_center
         return [cx, round(cy - 0.45, 4), round(self.lay.mattress_top + L.SHEET_T + 0.075, 4)]
 
     def _key(self, name: str) -> Path:
-        key = hashlib.sha1(json.dumps([VERSION, L.VERSION, L.S.__dict__, self.place(), self.edges, L.CASE_FRICTION,
+        key = hashlib.sha1(json.dumps([VERSION, L.VERSION, CASE_SPEC.__dict__, self.place(), self.edges, L.CASE_FRICTION,
                                        bags.EDGE_SOLREF, CASE_GAP], sort_keys=True,
                                       default=list).encode()).hexdigest()[:16]
         return CACHE / f"{name}-{key}.json"
@@ -831,7 +837,7 @@ class CaseScene(Scene):
         self._constraints()
         self._park()
         px, py, pz = self.place()
-        hy = L.S.pillow_half[1]
+        hy = self.spec.pillow_half[1]
         size, count, _ = self._bag_dims()
         P, _, _, _ = bags.bag_points(size, count, 0.012)          # the case flat, opening (-y) toward the pillow
         P = P + [px, py + hy + CASE_GAP + size[1] / 2, self.lay.mattress_top + L.SHEET_T + 0.02]
@@ -872,7 +878,7 @@ class CaseScene(Scene):
         b = self.m.body("pillow1").id
         R = self.d.xmat[b].reshape(3, 3)
         c = self.d.xpos[b]
-        loc = np.clip(R.T @ (np.asarray(p) - c), -np.asarray(L.S.pillow_half), np.asarray(L.S.pillow_half))
+        loc = np.clip(R.T @ (np.asarray(p) - c), -np.asarray(self.spec.pillow_half), np.asarray(self.spec.pillow_half))
         q = c + R @ loc
         return q, float(np.linalg.norm(np.asarray(p) - q))
 
@@ -883,7 +889,7 @@ class CaseScene(Scene):
         b = self.m.body("pillow1").id
         R = self.d.xmat[b].reshape(3, 3)
         c = self.d.xpos[b]
-        hx, hy, hz = L.S.pillow_half
+        hx, hy, hz = self.spec.pillow_half
         loc = R.T @ (np.asarray(x) - c)
         if abs(loc[0]) <= hx and abs(loc[1]) <= hy and loc[2] > hz:
             top = float((c + R @ np.array([loc[0], loc[1], hz]))[2])
@@ -894,7 +900,7 @@ class CaseScene(Scene):
     def _over_pillow(self, pts) -> bool:
         b = self.m.body("pillow1").id
         R = self.d.xmat[b].reshape(3, 3)
-        hx, hy, _ = L.S.pillow_half
+        hx, hy, _ = self.spec.pillow_half
         loc = (self.cloth("case1")[pts] - self.d.xpos[b]) @ R
         return bool(((np.abs(loc[:, 0]) <= hx + 0.03) & (np.abs(loc[:, 1]) <= hy + 0.03) & (loc[:, 2] > 0)).any())
 
@@ -959,7 +965,7 @@ class CaseScene(Scene):
 
     def score(self) -> dict:
         b = self.m.body("pillow1").id
-        inside = bags.enclosed(self.cloth("case1"), self.d.xpos[b], self.d.xmat[b], L.S.pillow_half)
+        inside = bags.enclosed(self.cloth("case1"), self.d.xpos[b], self.d.xmat[b], self.spec.pillow_half)
         cx, cy = self.lay.bed_center
         bw, bl = self.lay.bed_size
         pp = self.d.xpos[b]
@@ -1012,8 +1018,10 @@ class CaseScene(Scene):
         return {"linen_version": L.VERSION, "edges": self.edges, "iterations": int(self.m.opt.iterations),
                 "edge_solref": {"case": sol.get(fc)},
                 "friction": {"case": self.m.flex_friction[fc].round(4).tolist()},
-                "case_size": list(L.S.case_size), "case_count": list(L.S.case_count), "case_gap": L.S.case_gap,
-                "case_mass": L.S.case_mass, "pillow_half": list(L.S.pillow_half), "pillow_mass": L.S.pillow_mass,
+                "case_size": list(self.spec.case_size), "case_count": list(self.spec.case_count),
+                "case_gap": self.spec.case_gap, "case_mass": self.spec.case_mass,
+                "case_friction": float(self.m.flex_friction[fc][0]), "pillow_half": list(self.spec.pillow_half),
+                "pillow_mass": self.spec.pillow_mass,
                 "case_verts": int(self.m.flex_vertnum[fc])}
 
 

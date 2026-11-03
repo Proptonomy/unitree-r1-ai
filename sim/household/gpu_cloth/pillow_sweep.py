@@ -39,6 +39,11 @@ STROKES = 5
 SPACES = {   # name: (lo, hi) for a number, [choices] for a category; max_pts is drawn as an integer
     "off": {"pull": (0.0, 0.4), "push": (0.0, 0.3), "take_in": (0.0, 0.2), "hold_in": (0.05, 0.35),
             "grip_r": (0.15, 0.32), "max_pts": (4, 16), "lift": (0.0, 0.15), "layers": ["both", "top"]},
+    # put-on from the robot scene's start (export --state apart: the flat case beyond the pillow's end, opening facing
+    # it), the three methods of pillow_scenes.run_on; each world draws a mode, the other modes' numbers are unused
+    "on3": {"mode": ["push", "pull_over", "lift_pull"], "grip_r": (0.15, 0.32), "max_pts": (4, 16),
+            "above": (0.02, 0.15), "hold_dy": (-0.2, 0.3), "lift": (0.0, 0.15), "pull": (0.1, 0.45),
+            "raise": (0.05, 0.25), "mouth": (0.1, 0.4), "lp_pull": (0.3, 0.6)},
     "on": {"grip": ["seam_top", "seam_both", "top_layer", "both_layers"], "grip_r": (0.15, 0.32),
            "max_pts": (4, 16), "lift": (0.0, 0.15), "push": (0.0, 0.4), "case_pull": (0.0, 0.4),
            "hold_dy": (-0.3, 0.0)},
@@ -136,6 +141,58 @@ def stroke_on(b, p, active):
     return got
 
 
+def _masked(b, goals, mask, sec):
+    """Move only the worlds in mask; the others hold still."""
+    b.move(_stay(b, {s: np.asarray(g, float).copy() for s, g in goals.items()}, mask), sec)
+
+
+def stroke_on3(b, p, active):
+    """One put-on stroke as pillow_scenes.run_on, per world in its own mode (push / pull_over / lift_pull)."""
+    half = b.meta["pillow_half"]
+    top = b.meta["mattress_top"] + L.SHEET_T                     # the bench's support: mattress plus sheet
+    mode = p["mode"]
+    lp, po, pu = active & (mode == "lift_pull"), active & (mode == "pull_over"), active & (mode == "push")
+    pp = po | pu
+    z3 = lambda a, b_, c: np.column_stack([a, b_, c])
+    zero = np.zeros(b.n)
+    # lift_pull: hold the pillow and raise its end into the air first
+    pil = b.pillow(1)
+    hold = pil + z3(zero, p["hold_dy"], np.full(b.n, half[2] + 0.01))
+    move_over(b, {"left": hold}, lp, sec=1.0)
+    b.hand("left", np.where(lp, 1.0, 0.0), 0.2)
+    b.grip_tool("pillow1", "left", active=lp)
+    _masked(b, {"left": b.grasp_point("left") + z3(zero, zero, p["raise"])}, lp, 0.8)
+    # the opening's top edge (all modes); push / pull_over also bring the other hand to the pillow
+    C = b.case_xyz(1)
+    g = C[:, OP_TOP].mean(1) + z3(zero, zero, p["above"])
+    pil = b.pillow(1)
+    hold = pil + z3(zero, p["hold_dy"], np.full(b.n, half[2] + 0.01))
+    left = np.where(pp[:, None], hold, b.grasp_point("left"))
+    move_over(b, {"right": g, "left": left}, active, sec=1.2)
+    b.hand("right", np.where(active, 1.0, 0.0))
+    got = b.close("right", "case1", verts=OP_TOP, radius=p["grip_r"], max_pts=p["max_pts"], active=active)
+    # open the mouth: lift (push / pull_over) or up to `mouth` above the bed (lift_pull)
+    gr = b.grasp_point("right")
+    up = np.where(lp, top + p["mouth"], gr[:, 2] + p["lift"])
+    _masked(b, {"right": z3(gr[:, 0], gr[:, 1], up)}, active, 0.6)
+    b.hand("left", np.where(lp | pp, 1.0, 0.0), 0.2)
+    b.grip_tool("pillow1", "left", active=pp)
+    # the stroke: push: the pillow in; pull_over: the mouth over the pillow; lift_pull: one long pull, then set down
+    gl, gr = b.grasp_point("left"), b.grasp_point("right")
+    _masked(b, {"left": gl + z3(zero, np.where(pu, p["pull"], 0.0), zero),
+                "right": gr - z3(zero, np.where(po, p["pull"], 0.0), zero)}, pp, 1.2)
+    gl, gr = b.grasp_point("left"), b.grasp_point("right")
+    _masked(b, {"right": gr - z3(zero, p["lp_pull"], zero), "left": gl}, lp, 0.9)
+    gl, gr = b.grasp_point("left"), b.grasp_point("right")
+    _masked(b, {"left": gl - z3(zero, zero, p["raise"]), "right": gr - z3(zero, zero, p["raise"])}, lp, 0.6)
+    b.grip_tool("pillow1", "left", on=False)
+    b.open("right")
+    b.hand("right", 0.0, 0.0)
+    b.hand("left", 0.0, 0.2)
+    withdraw(b)
+    return got
+
+
 def run(engine, task: str, p: dict, settle=1.0) -> dict:
     b = BB.BatchBench(engine)
     b.step(settle)
@@ -146,7 +203,7 @@ def run(engine, task: str, p: dict, settle=1.0) -> dict:
         active = ~done
         if not active.any():
             break
-        got.append((stroke_off if task == "off" else stroke_on)(b, p, active))
+        got.append({"off": stroke_off, "on": stroke_on, "on3": stroke_on3}[task](b, p, active))
         ins.append(b.inside(1))
         bed.append(b.on_bed(1))
         done |= (ins[-1] <= 0.08) if task == "off" else (ins[-1] >= 0.9)
@@ -226,13 +283,80 @@ def jsonable(box):
     return {k: ([str(c) for c in v] if isinstance(v[0], str) else [round(float(x), 3) for x in v]) for k, v in box.items()}
 
 
+REL = {"push": ["grip_r", "max_pts", "above", "hold_dy", "lift", "pull"],
+       "pull_over": ["grip_r", "max_pts", "above", "hold_dy", "lift", "pull"],
+       "lift_pull": ["grip_r", "max_pts", "above", "hold_dy", "raise", "mouth", "lp_pull"]}
+
+
+def main_on3(a, m, st, meta, engine):
+    """The three put-on methods side by side, scored on the enclosed share at the end (0 if the pillow left the
+    bed); per method: the share, the pass rate (>= 0.9), the widest box whose mean share reaches --target, checked on
+    fresh samples inside it, and its centre plus one more setting confirmed on CPU."""
+    space = SPACES["on3"]
+    rng = np.random.default_rng(a.seed)
+    p = sample(space, a.worlds, rng)
+    t0 = time.perf_counter()
+    eng = engine("gpu", a.worlds)
+    r = run(eng, "on3", p)
+    wall = time.perf_counter() - t0
+    y = r["inside"][-1] * r["on_bed"][-1]
+    out, boxes = {}, {}
+    for mode, rel in REL.items():
+        sel = p["mode"] == mode
+        sp = {k: space[k] for k in rel}
+        pm = {k: p[k][sel] for k in rel}
+        path = prim(sp, pm, y[sel])
+        sup, mean, box = pick(path, a.target)
+        boxes[mode] = box
+        out[mode] = {"worlds": int(sel.sum()), "enclosed_mean": round(float(y[sel].mean()), 3),
+                     "pass_rate": round(float((y[sel] >= 0.9).mean()), 3),
+                     "pillow_on_bed": round(float(r["on_bed"][-1][sel].mean()), 3),
+                     "marginal_enclosed": marginals(sp, pm, y[sel]),
+                     "box": {"support": round(sup, 3), "enclosed_mean": round(mean, 3), "limits": jsonable(box)}}
+    print(json.dumps({"sweep": {"task": "on3", "worlds": a.worlds, "dup": a.dup, "hands": a.hands, "wall_s": round(wall, 1),
+                                "x_realtime": round(a.worlds * r["sim_s"] / wall, 1), "overflow_bits": eng.overflow()},
+                      "methods": out}), flush=True)
+    del eng
+    # fresh samples inside each method's box; per method the centre first, then random ones
+    n3 = a.check_worlds // 3
+    q = {k: [] for k in space}
+    for i, mode in enumerate(REL):
+        qm = sample({k: space[k] for k in space if k != "mode"}, n3, np.random.default_rng(a.seed + 1 + i),
+                    {k: v for k, v in boxes[mode].items()})
+        c = center_of({k: space[k] for k in REL[mode]}, boxes[mode])
+        for k in qm:
+            if k in c:
+                qm[k][0] = c[k]
+        for k in space:
+            q[k].append(np.full(n3, mode, dtype=object) if k == "mode" else qm[k])
+    q = {k: np.concatenate(v) for k, v in q.items()}
+    eng = engine("gpu", 3 * n3)
+    rq = run(eng, "on3", q)
+    yq = rq["inside"][-1] * rq["on_bed"][-1]
+    del eng
+    picks = [i * n3 + j for i in range(3) for j in range(a.cpu)]
+    sel = {k: v[picks] for k, v in q.items()}
+    rc = run(engine("cpu", len(picks)), "on3", sel)
+    yc = rc["inside"][-1] * rc["on_bed"][-1]
+    print(json.dumps({"box_check": {mode: {"enclosed_mean": round(float(yq[i * n3:(i + 1) * n3].mean()), 3),
+                                           "pass_rate": round(float((yq[i * n3:(i + 1) * n3] >= 0.9).mean()), 3)}
+                                    for i, mode in enumerate(REL)},
+                      "cpu_confirm": [{"setting": {k: (str(sel[k][j]) if isinstance(sel[k][j], str) else round(float(sel[k][j]), 3))
+                                                   for k in ["mode"] + REL[str(sel["mode"][j])]},
+                                       "enclosed_gpu_cpu": [round(float(yq[picks[j]]), 3), round(float(yc[j]), 3)],
+                                       "per_stroke_cpu": [round(float(x), 3) for x in rc["inside"][:, j]]}
+                                      for j in range(len(picks))]}), flush=True)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("model")
-    ap.add_argument("--task", choices=["off", "on"], required=True)
+    ap.add_argument("--task", choices=["off", "on", "on3"], required=True)
+    ap.add_argument("--hands", choices=["rigid", "robot"], default="rigid",
+                    help="robot: compliant wrists fitted to the R1, slip checked per policy step (batch_bench.set_robot_hands)")
     ap.add_argument("--worlds", type=int, default=2048)
     ap.add_argument("--check-worlds", type=int, default=1024, help="fresh samples inside the box")
-    ap.add_argument("--cpu", type=int, default=4, help="settings confirmed on CPU (the box centre first)")
+    ap.add_argument("--cpu", type=int, default=4, help="settings confirmed on CPU (the box centre first; on3: per method)")
     ap.add_argument("--target", type=float, default=0.8)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--nconmax", type=int, default=600)
@@ -242,11 +366,18 @@ def main():
     a = ap.parse_args()
     space = SPACES[a.task]
     m, st, meta = BB.load(a.model)
+
+    def engine(kind, n):
+        e = BB.GpuEngine(m, st, meta, n, a.nconmax, dup=a.dup) if kind == "gpu" else BB.CpuEngine(m, st, meta, n)
+        return BB.set_robot_hands(e) if a.hands == "robot" else e
+
+    if a.task == "on3":
+        return main_on3(a, m, st, meta, engine)
     rng = np.random.default_rng(a.seed)
 
     t0 = time.perf_counter()
     p = sample(space, a.worlds, rng)
-    eng = BB.GpuEngine(m, st, meta, a.worlds, a.nconmax, dup=a.dup)
+    eng = engine("gpu", a.worlds)
     r = run(eng, a.task, p)
     y = r["pass"].astype(float)
     wall = time.perf_counter() - t0
@@ -279,7 +410,7 @@ def main():
             c[k] = max(v, key=lambda o: y[inb & (p[k] == o)].mean() if (inb & (p[k] == o)).any() else -1)
     for k in q:
         q[k][0] = c[k]
-    eng = BB.GpuEngine(m, st, meta, a.check_worlds, a.nconmax, dup=a.dup)
+    eng = engine("gpu", a.check_worlds)
     rq = run(eng, a.task, q)
     print(json.dumps({"box_check": {"worlds": a.check_worlds, "pass_rate": round(float(rq["pass"].mean()), 3),
                                     "pillow_on_bed_end": round(float(rq["on_bed"][-1].mean()), 3),
@@ -290,7 +421,7 @@ def main():
     if a.cpu:
         t0 = time.perf_counter()
         sel = {k: v[:a.cpu] for k, v in q.items()}
-        rc = run(BB.CpuEngine(m, st, meta, a.cpu), a.task, sel)
+        rc = run(engine("cpu", a.cpu), a.task, sel)
         print(json.dumps({"cpu_confirm": [
             {"setting": {k: (str(v[i]) if isinstance(v[i], str) else round(float(v[i]), 3)) for k, v in sel.items()},
              "pass_gpu_cpu": [bool(rq["pass"][i]), bool(rc["pass"][i])],

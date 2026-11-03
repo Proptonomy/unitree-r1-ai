@@ -225,7 +225,11 @@ def main():
         for host, n in slots.items():
             if time.time() < paused_until[host]:
                 continue
-            while sum(1 for j in running.values() if j["host"] == host) < n and started_total < a.max_runs:
+            burst = 0
+            # at most 3 new ssh connections per tick: 16 at once tripped sshd's MaxStartups (connection reset)
+            while sum(1 for j in running.values() if j["host"] == host) < n and started_total < a.max_runs \
+                    and (host == "local" or burst < 3):
+                burst += 1
                 if host != "local":
                     sync(hosts_cfg[host], host, synced)
                 arm = rotation[turn % len(rotation)]

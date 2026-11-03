@@ -35,6 +35,13 @@ sys.path.insert(0, str(HERE))
 import analyze  # noqa: E402
 
 START_SERVER = r"""
+# a forced stop skips the server's own shutdown save on Windows: wait until no episode runs and no hand is claimed
+for ($i = 0; $i -lt 24; $i++) {
+  try { $s = Invoke-RestMethod -TimeoutSec 5 http://127.0.0.1:8799/api/state } catch { break }
+  $claimed = $s.claims -and (($s.claims.left -ne $null) -or ($s.claims.right -ne $null))
+  if (-not $s.running -and -not $claimed) { break }
+  Start-Sleep 5
+}
 Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'teleop.server[.]py --port 8799' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Start-Sleep 2
 New-Item -ItemType Directory -Force C:/r1ai/teleop_bot | Out-Null

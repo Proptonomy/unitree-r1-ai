@@ -120,6 +120,12 @@ function showAnalysis(d: Json) {
   if (d.result) aiStore.set({ data: d });
 }
 export function initAi() {
-  getJson("/api/analysis").then((d) => { if (d) { aiStore.set({ available: true }); showAnalysis(d); } }).catch(() => {});
+  // the chat shows once the bridge answers; retried, so a page opened while the bridge was down or restarting gets it too
+  const check = () => {
+    if (aiStore.get().available) return;
+    getJson("/api/analysis").then((d) => { if (d) { aiStore.set({ available: true }); showAnalysis(d); } }).catch(() => {});
+  };
+  check();
+  setInterval(check, 3000);
   setInterval(() => { if (aiStore.get().auto && !document.hidden) analyze("auto"); }, 5000);
 }

@@ -35,8 +35,15 @@ from typing import Optional, Tuple
 
 import numpy as np
 
-CAM_HEIGHT_M = 1.05
+CAM_HEIGHT_M = 1.05  # the simulators' head camera (simworld/render.py renders at these); also the generic default
 CAM_PITCH_DEG = 20.0
+# the real R1 AIR's head camera, measured 2026-11-03 against a flat wall at tape distances 0.96 / 1.50 / 2.00 m
+# (~/.r1ai/robot-checks/depth-gt-20261103: the floor-wall line's row on the centre column, robot standing in 830,
+# body pitch from the IMU added): height 1.10 m (the R1 model puts the head between 1.04 and 1.16 m), pitch 16.9 deg
+# below level; floor distances then match within 1 % (0.96 / 1.48 / 2.02 m). With 20 deg / 1.05 m they came out
+# 15 % short (0.82 / 1.26 / 1.70 m), so the viewer's "2 m" ring was drawn at about 2.4 m.
+R1_CAM_HEIGHT_M = 1.10
+R1_CAM_PITCH_DEG = 16.9
 FISHEYE_HFOV_DEG = 146.0
 SIM_HFOV_DEG = 100.0
 RECT_HFOV_DEG = 110.0
@@ -93,9 +100,12 @@ class CameraModel:
         return {k: (round(v, 3) if isinstance(v, float) else v) for k, v in asdict(self).items()}
 
 
-def r1_fisheye(width: int = 1280, height: int = 720, hfov_deg: float = FISHEYE_HFOV_DEG) -> CameraModel:
+def r1_fisheye(width: int = 1280, height: int = 720, hfov_deg: float = FISHEYE_HFOV_DEG, sim: bool = False) -> CameraModel:
+    """The R1's fisheye head camera: the real robot's measured height and pitch, or (sim=True) the r1air simulator's,
+    which renders the same lens at CAM_PITCH_DEG / CAM_HEIGHT_M."""
     f = (width / 2) / math.radians(hfov_deg / 2)
-    return CameraModel("equidistant", width, height, f, width / 2, height / 2, CAM_PITCH_DEG, CAM_HEIGHT_M)
+    pitch, h = (CAM_PITCH_DEG, CAM_HEIGHT_M) if sim else (R1_CAM_PITCH_DEG, R1_CAM_HEIGHT_M)
+    return CameraModel("equidistant", width, height, f, width / 2, height / 2, pitch, h)
 
 
 def sim_pinhole(width: int = 1280, height: int = 800, hfov_deg: float = SIM_HFOV_DEG) -> CameraModel:
@@ -147,7 +157,10 @@ class Pinhole:
 
 def make_pinhole(width: int, height: int, hfov_deg: float = RECT_HFOV_DEG, src: Optional[CameraModel] = None) -> Pinhole:
     f = (width / 2) / math.tan(math.radians(hfov_deg / 2))
-    return Pinhole(width, height, f, CAM_PITCH_DEG, src.height_m if src else CAM_HEIGHT_M)
+    # a fisheye source carries its real pitch (the R1 measured at 16.9 deg); the pinhole simulator encodes its 20 deg as
+    # a shifted principal point with pitch_deg 0, so the rectified view takes the default pitch there
+    pitch = src.pitch_deg if src is not None and src.kind == "equidistant" else CAM_PITCH_DEG
+    return Pinhole(width, height, f, pitch, src.height_m if src else CAM_HEIGHT_M)
 
 
 # -- rotations ----------------------------------------------------------------------------------------------------

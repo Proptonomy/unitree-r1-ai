@@ -33,7 +33,8 @@ def test_fisheye_model_constants():
 
 def test_rectified_view_samples_the_fisheye_where_a_3d_point_lands():
     src = r1_fisheye(800, 450)
-    pin = make_pinhole(518, 336, 110)
+    pin = make_pinhole(518, 336, 110, src)
+    assert pin.pitch_deg == src.pitch_deg and pin.height_m == src.height_m  # the rectified view keeps the source's pitch
     u, v, ok = rectify_maps(src, pin)
     # same pitch: a point seen by the pinhole at pixel (100, 250) must be at that fisheye pixel too
     d = np.array([(100.5 - pin.cx) / pin.f, (250.5 - pin.cy) / pin.f, 1.0])
@@ -282,7 +283,7 @@ def test_floor_rings_land_where_the_floor_is_1_and_2_m_ahead():
     for r in (1.0, 2.0):
         pts = [p for run in floor_ring(m, r) for p in run]
         ahead = min(pts, key=lambda p: abs(p[0] - 0.5))
-        below_axis = math.atan2(CAM_HEIGHT_M, r) - math.radians(CAM_PITCH_DEG)  # equidistant: r_px = f * angle
+        below_axis = math.atan2(m.height_m, r) - math.radians(m.pitch_deg)  # equidistant: r_px = f * angle
         assert ahead[0] == pytest.approx(0.5, abs=0.005)
         assert ahead[1] == pytest.approx(0.5 + m.f * below_axis / m.height, abs=0.002)
         assert all(0 <= u <= 1 and 0 <= v <= 1 for u, v in pts)
@@ -386,3 +387,16 @@ def test_auto_landmarks_take_their_distance_from_the_depth_map(tmp_path, monkeyp
         assert abs(far["y"] - 2.0) < 0.1  # nothing mapped that way: the viewer's estimate stands
     finally:
         sim.close()
+
+
+def test_real_camera_calibration_matches_the_wall_measurements():
+    """2026-11-03, robot standing, flat wall at tape distances: the floor-wall line's row on the centre column
+    (1280 x 720 frames) and the IMU body pitch. The real camera model must put those rows at those distances."""
+    from r1ai.recon.geometry import R1_CAM_HEIGHT_M, R1_CAM_PITCH_DEG, r1_fisheye
+    m = r1_fisheye(1280, 720)
+    assert (m.height_m, m.pitch_deg) == (R1_CAM_HEIGHT_M, R1_CAM_PITCH_DEG)
+    for row, dist, body_pitch in ((571, 0.96, 0.137), (532, 1.50, 0.002), (473, 2.00, -0.021)):
+        below = math.radians(m.pitch_deg) + body_pitch + (row - m.cy) / m.f
+        assert m.height_m / math.tan(below) == pytest.approx(dist, rel=0.02)
+    sim = r1_fisheye(1280, 720, sim=True)
+    assert (sim.height_m, sim.pitch_deg) == (1.05, 20.0)  # the r1air simulator renders at these (simworld/render.py)

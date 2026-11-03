@@ -27,9 +27,11 @@ def runner(task: str):
 
     def run(opts: dict, summary):
         o = dict(opts, trial=True, start=start(task, opts.get("layout", A.L)), skip_routes=True)
-        if task == "duvet_trial":
-            o.setdefault("params", {})
-            o["params"] = {"max_strokes": 5, **o["params"]}
+        o["params"] = dict(o.get("params") or {})
+        if task == "duvet_trial":        # a trial is short whatever the loop sampled (it ran to 16 strokes, 5 min)
+            o["params"]["max_strokes"] = min(5, int(o["params"].get("max_strokes", 5)))
+        if task == "pillow_trial":
+            o["params"]["strokes"] = min(6, int(o["params"].get("strokes", 6)))
         out = base.run(o, summary)
         out["task"] = task
         return out

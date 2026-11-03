@@ -37,13 +37,14 @@ import numpy as np
 
 CAM_HEIGHT_M = 1.05  # the simulators' head camera (simworld/render.py renders at these); also the generic default
 CAM_PITCH_DEG = 20.0
-# the real R1 AIR's head camera, measured 2026-11-03 against a flat wall at tape distances 0.96 / 1.50 / 2.00 m
-# (~/.r1ai/robot-checks/depth-gt-20261103: the floor-wall line's row on the centre column, robot standing in 830,
-# body pitch from the IMU added): height 1.10 m (the R1 model puts the head between 1.04 and 1.16 m), pitch 16.9 deg
-# below level; floor distances then match within 1 % (0.96 / 1.48 / 2.02 m). With 20 deg / 1.05 m they came out
-# 15 % short (0.82 / 1.26 / 1.70 m), so the viewer's "2 m" ring was drawn at about 2.4 m.
-R1_CAM_HEIGHT_M = 1.10
-R1_CAM_PITCH_DEG = 16.9
+# the real R1 AIR's head camera, measured 2026-11-03 (~/.r1ai/robot-checks/depth-gt-20261103): height 1.115 m from
+# the floor to the lens by tape (robot standing in 830, pelvis z 0.713); pitch 17.16 deg below level at body pitch 0,
+# fitted on a flat wall at tape distances 0.96 / 1.50 / 2.00 / 2.50 / 3.00 m (the floor-wall line's row on the centre
+# column, the IMU body pitch added): 0.97 / 1.49 / 2.02 / 2.51 / 2.97 m, 0.9 % rms. The old 20 deg / 1.05 m gave
+# 0.82 / 1.26 / 1.70 / 2.08 m, so the viewer's "2 m" ring was drawn at about 2.4 m. The body leans 0-8 deg forward
+# while standing: add the IMU pitch (the floor-ring endpoint does).
+R1_CAM_HEIGHT_M = 1.115
+R1_CAM_PITCH_DEG = 17.16
 FISHEYE_HFOV_DEG = 146.0
 SIM_HFOV_DEG = 100.0
 RECT_HFOV_DEG = 110.0

@@ -105,7 +105,7 @@ def export(out: Path, episodes: list[Path]) -> dict:
                         "task_name": meta["task"], "seed": meta["seed"], "success": meta["success"],
                         "first_success_t": meta.get("first_success_t"), "start_score": meta["start_score"],
                         "end_score": meta["end_score"], "sources": meta["sources"], "edges": meta.get("edges", True),
-                        "versions": meta.get("versions"), "tags": meta.get("tags", [])})
+                        "versions": meta.get("versions"), "cloth": meta.get("cloth"), "tags": meta.get("tags", [])})
         ep_stats.append({"episode_index": e, "stats": {
             **{k: stats(v) for k, v in A.items()}, "timestamp": stats(t[:, None]),
             "frame_index": stats(np.arange(m, dtype=np.float64)[:, None]),

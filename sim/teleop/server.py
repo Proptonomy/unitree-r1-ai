@@ -137,8 +137,7 @@ class Game:
                 "versions": {"teleop": S.VERSION, "linen": S.L.VERSION, "mujoco": mujoco.__version__},
                 "limits": {"max_speed": S.MAX_SPEED, "max_turn": S.MAX_TURN, "clear": S.CLEAR, "grip_r": S.GRIP_R,
                            "grip_pts": S.GRIP_PTS, "palm_half": S.PALM_HALF, "palm_pos": S.PALM_POS},
-                "cloth": {"duvet1": int(len(sc.cloth("duvet1"))), "cover1": int(len(sc.cloth("cover1"))),
-                          "duvet_count": S.L.S.duvet_count, "cover_count": S.L.S.cover_count},
+                "cloth": sc.cloth_settings(),
                 "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "tags": tags or []}
         (d / "meta.json").write_text(json.dumps(meta, indent=1))
         msg = f"saved {self.id} ({len(self.rows)} rows, {'success' if meta['success'] else 'no success'})"

@@ -1,0 +1,5 @@
+{"episode_index": 0, "tasks": ["pillowcase_off (human motion from video, not robot data)"], "length": 51, "video_t0": 4.4, "video_t1": 9.4, "label": "off1", "measured_share": {"left": 0.0, "right": 0.0196078431372549}}
+{"episode_index": 1, "tasks": ["pillowcase_off (human motion from video, not robot data)"], "length": 47, "video_t0": 9.4, "video_t1": 14.0, "label": "off2", "measured_share": {"left": 0.0, "right": 0.10638297872340426}}
+{"episode_index": 2, "tasks": ["pillowcases_gather (human motion from video, not robot data)"], "length": 20, "video_t0": 14.0, "video_t1": 15.9, "label": "gather", "measured_share": {"left": 0.55, "right": 0.35}}
+{"episode_index": 3, "tasks": ["pillowcase_on (human motion from video, not robot data)"], "length": 255, "video_t0": 317.4, "video_t1": 342.8, "label": "on1", "measured_share": {"left": 0.17647058823529413, "right": 0.35294117647058826}}
+{"episode_index": 4, "tasks": ["pillowcase_on (human motion from video, not robot data)"], "length": 205, "video_t0": 343.2, "video_t1": 363.6, "label": "on2", "measured_share": {"left": 0.09268292682926829, "right": 0.2780487804878049}}

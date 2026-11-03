@@ -23,6 +23,9 @@ TURN_MIN, TURN_MAX, TURN_CREEP = 0.6, 0.8, 0.1   # measured: see g1.TURN_CMD_MAX
 FALL_TILT = np.radians(50)   # lying across a bed keeps the pelvis above FALL_Z: measured in strip_bed
 
 
+TOOL_SLIP_N = 40.0      # a held tool (pillow, sponge) is let go above this force at the hand
+
+
 class Fell(RuntimeError):
     pass
 
@@ -94,6 +97,7 @@ class Sim:
         self.log: list[dict] = []
         self.events: list[dict] = []
         self.grip_R: dict[str, tuple] = {}
+        self.tool_held: dict[str, str] = {}      # side -> tool held (force-limited, TOOL_SLIP_N)
         self.on_tick: list = []          # callables run after every policy step (task-side measurements)
         self.wall0 = time.time()
         self.min_z = 9.0
@@ -135,6 +139,13 @@ class Sim:
             fn(self)
         for side, f in self.pinch.slip(d):
             self.event("slipped", side=side, force_n=f, still_held=len(self.pinch.held[side]))
+        for side, tool in list(self.tool_held.items()):
+            f = self._eq_force(f"grip_{side}_{tool}")
+            if f > TOOL_SLIP_N:
+                # a hand cannot hold on with unlimited force: welded to a pillow lying on the mattress, the arm
+                # pushed against the bed itself and the G1 fell (measured); let go like a real grip would
+                self.grip(tool, side, on=False)
+                self.event("tool slipped", side=side, tool=tool, force_n=round(f, 1))
         z = float(r.base_pos(d)[2])
         self.min_z = min(self.min_z, z)
         bad = [w for w in (mujoco.mjtWarning.mjWARN_BADQACC, mujoco.mjtWarning.mjWARN_BADCTRL,
@@ -367,8 +378,20 @@ class Sim:
         self.hand(side, 0.0)
         self.event("release", side=side)
 
+    def _eq_force(self, name: str) -> float:
+        e = mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_EQUALITY, name)
+        if e < 0 or not self.d.eq_active[e]:
+            return 0.0
+        n = self.d.nefc
+        rows = (self.d.efc_type[:n] == mujoco.mjtConstraint.mjCNSTR_EQUALITY) & (self.d.efc_id[:n] == e)
+        return float(np.linalg.norm(self.d.efc_force[:n][rows][:3]))
+
     def grip(self, tool: str, side: str, on: bool = True):
         """Close the hand on a rigid tool and hold it (weld at the current relative pose), or let go."""
+        if on:
+            self.tool_held[side] = tool
+        else:
+            self.tool_held.pop(side, None)
         if on:
             self.hand(side, 0.7)
             # the tool's up axis in the hand frame: reach(keep_orient=True) keeps it pointing up (a flat sponge)

@@ -13,7 +13,8 @@ Per row (30 Hz of simulated time):
                        the bed, success (0/1), and the input source (0 keyboard, 1 gamepad, 2 webcam, 3 script)
   observation.cloth    375: every duvet vertex (40) then every cover vertex (85), x y z each, world frame, metres
 World frame: the household apartment's (x across the bed, y toward its head, z up; the mattress top at z 0.55 m).
-Episodes tagged pipeline_test (smoke.py, and the developer's own checks) are left out unless --include-tests.
+Episodes tagged pipeline_test (smoke.py, and the developer's own checks) are left out unless --include-tests, and
+episodes recorded under an older grip rule (meta.json grip_rule, e.g. through_cloth_v1) unless --include-old-grips.
 """
 
 from __future__ import annotations
@@ -105,7 +106,8 @@ def export(out: Path, episodes: list[Path]) -> dict:
                         "task_name": meta["task"], "seed": meta["seed"], "success": meta["success"],
                         "first_success_t": meta.get("first_success_t"), "start_score": meta["start_score"],
                         "end_score": meta["end_score"], "sources": meta["sources"], "edges": meta.get("edges", True),
-                        "versions": meta.get("versions"), "cloth": meta.get("cloth"), "tags": meta.get("tags", [])})
+                        "versions": meta.get("versions"), "cloth": meta.get("cloth"),
+                        "grip_rule": meta.get("grip_rule", "through_cloth_v1"), "tags": meta.get("tags", [])})
         ep_stats.append({"episode_index": e, "stats": {
             **{k: stats(v) for k, v in A.items()}, "timestamp": stats(t[:, None]),
             "frame_index": stats(np.arange(m, dtype=np.float64)[:, None]),
@@ -153,12 +155,16 @@ def main():
     ap.add_argument("--task", choices=list(S.TASKS))
     ap.add_argument("--success-only", action="store_true")
     ap.add_argument("--include-tests", action="store_true", help="also episodes tagged pipeline_test")
+    ap.add_argument("--include-old-grips", action="store_true",
+                    help="also episodes recorded under an old grip rule (through_cloth_v1: the duvet held through a "
+                         "cover that stayed free, not possible with a real hand)")
     a = ap.parse_args()
     eps = []
     for meta in sorted(DATA.glob("*/*/meta.json")):
         m = json.loads(meta.read_text())
         if (a.task and m["task"] != a.task) or (a.success_only and not m["success"]) or \
-                ("pipeline_test" in m.get("tags", []) and not a.include_tests):
+                ("pipeline_test" in m.get("tags", []) and not a.include_tests) or \
+                (m.get("grip_rule", "through_cloth_v1") != S.GRIP_RULE and not a.include_old_grips):
             continue
         eps.append(meta.parent)
     print(json.dumps(export(Path(a.out), eps)))

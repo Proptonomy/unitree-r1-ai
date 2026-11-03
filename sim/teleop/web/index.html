@@ -269,7 +269,8 @@ function onFrame(fr) {
   for (const [s, k] of [["left", "L"], ["right", "R"]]) {
     const n = fr.held[s], kind = fr.grip_kind[s];
     $("d" + k).className = "dot" + (n ? " on" : "");
-    $("g" + k).textContent = tgt[s].grip ? (n ? `holding ${kind === "hem" ? "the cover's opening" : kind} (${n})` : "closed on nothing") : "open" + (tgt[s].mode === "duvet" ? " · duvet mode" : "");
+    const KIND = { hem: "the cover's opening", cover: "the cover", duvet: "the duvet", stack: "cover + duvet under it" };
+    $("g" + k).textContent = tgt[s].grip ? (n ? `holding ${KIND[kind] || kind} (${n})` : "closed on nothing") : "open" + (tgt[s].mode === "duvet" ? " · duvet first" : "");
     $("h" + k).classList.toggle("sel", selected().includes(s));
     // grasp point marker, drop line, target ghost
     const w = fr.wrists[s], gp = rotate(w.quat, GRASP[s]).map((v, i) => v + w.pos[i]);
@@ -297,8 +298,8 @@ const KEYS = [
   ["mouse / trackpad", "move the selected hand(s) over the bed (follows the cursor)"],
   ["scroll, W / S", "hand up / down"], ["arrows", "move the hand (camera-relative)"],
   ["Q / E", "turn the hand (yaw)"], ["Z / C", "tilt the palm (roll)"],
-  ["click, Space", "grip / let go (the cover if it's in reach, else the duvet)"],
-  ["Shift + click / Space", "grip the duvet only, through the cover"],
+  ["click, Space", "grip / let go: what the hand can reach (the cover's opening, the cover, the bare duvet; over a covered spot the cover and the duvet under it together)"],
+  ["Shift + click / Space", "grip the duvet first: where it's bare, or from inside the cover; over a covered spot you get the cover with it"],
   ["1 · 2 · 3, Tab", "select left · right · both hands"],
   ["right-drag, V", "orbit the camera · next view (foot, side, top)"], ["+ / − or pinch", "zoom"],
   ["R · Enter · ⌫", "reset · save episode · discard"], ["T", "switch task"],

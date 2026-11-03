@@ -42,7 +42,7 @@ TASKS = {"cover_on": "put the cover on the duvet", "cover_off": "take the cover 
 SUCCESS = {"cover_on": 0.9, "cover_off": 0.1}     # cover's share of the duvet's length (>= on, <= off)
 ON_BED = 0.8                                       # and at least this share of the duvet still on the bed
 CACHE = L.CACHE.parent / "teleop"
-VERSION = 2           # bump when the scene or the start states change (part of the start-state cache key)
+VERSION = 3           # bump when the scene or the start states change (part of the start-state cache key)
 
 PALM_HALF = (0.05, 0.012, 0.042)    # wrist frame: along the hand, palm normal, across (Dex5 palm ~0.1 x 0.085 m)
 PALM_POS = (0.085, 0.03, 0.0)       # palm box centre in the wrist frame (y sign flips to the palm side per hand)
@@ -51,6 +51,16 @@ MAX_TURN = 6.0        # rad/s
 CLEAR = 0.012         # m the palm's lowest corner stays above the mattress (the cloth lies on it)
 GRIP_R = {"hem": 0.22, "cover": 0.14, "duvet": 0.25}   # duvet: duvet_cover's hold_r (its grid is ~0.25 x 0.2 m)
 GRIP_PTS = {"hem": 6, "cover": 4, "duvet": 4}
+# A grip takes only cloth the hand can reach: a point counts when the straight line from the palm's centre to it
+# crosses no other cloth (the last LOS_MARGIN m before it excepted: its own neighbourhood). The palm is the viewpoint
+# because it stays outside the cloth (it touches it, and PRESS bounds how far it can be pushed in); the grasp point,
+# 8 cm under a palm-down hand, is inside the stack whenever the palm rests on it. Through-cloth grips (the duvet held
+# through a cover that stays free: "through_cloth_v1", the first rule) are not possible with a real hand.
+GRIP_RULE = "line_of_sight_v2"
+LOS_MARGIN = 0.015
+PRESS = 0.005         # m the palm's lowest corner may go below the first cloth surface under the palm's centre
+GRIP_KINDS = {"hem": "the cover's opening", "cover": "the cover", "duvet": "the duvet",
+              "stack": "cover + duvet under it"}
 
 
 def palm_down_quat(side: str, yaw: float = np.pi / 2, roll: float = 0.0) -> np.ndarray:
@@ -135,6 +145,10 @@ class Scene:
         self.hem_top = [v for v in self.hem if v in set(top[:, 0].tolist())]
         self.hem_bot = [v for v in self.hem if v in set(bot[:, 0].tolist())]
         self._flex = {c: mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_FLEX, c) for c in ("duvet1", "cover1")}
+        self.tris = {}       # cloth -> triangles (vertex indices in that cloth)
+        for c, f in self._flex.items():
+            a, n = self.m.flex_elemdataadr[f], self.m.flex_elemnum[f]
+            self.tris[c] = self.m.flex_elem[a:a + 3 * n].reshape(-1, 3).copy()
         self.task, self.seed, self.k = "cover_on", 0, 0
 
     @staticmethod
@@ -233,9 +247,36 @@ class Scene:
         bw, bl = self.lay.bed_size
         over_bed = abs(p[0] - cx) < bw / 2 + 0.1 and abs(p[1] - cy) < bl / 2 + 0.1
         floor = (self.lay.mattress_top if over_bed else 0.0) + CLEAR
+        # nor through the cloth: the first cloth surface under the palm's centre, looking down from where the palm is
+        # now (from the target, a target already deep in the stack would look past the top layer); a held cloth
+        # hangs from the fingers, below the palm, so it doesn't stop the hand
+        here = p0 + R @ np.array([PALM_POS[0], sg * PALM_POS[1], PALM_POS[2]])
+        z_s = self.surface_below(np.array([p[0] + c[0], p[1] + c[1], max(here[2], p[2] + c[2]) + 0.005]))
+        if z_s is not None:
+            floor = max(floor, z_s - PRESS)
         if p[2] + low < floor:
             p[2] = floor - low
         return p, q
+
+    def surface_below(self, x) -> float | None:
+        """Height of the first cloth surface (triangle mid-surface) straight below the point x, or None."""
+        best = None
+        for c, T in self.tris.items():
+            P = self.cloth(c)
+            A, B, C = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+            # barycentric coordinates of x's (x, y) in each triangle's projection
+            v0, v1, v2 = (B - A)[:, :2], (C - A)[:, :2], x[:2] - A[:, :2]
+            den = v0[:, 0] * v1[:, 1] - v1[:, 0] * v0[:, 1]
+            ok = np.abs(den) > 1e-9
+            den = np.where(ok, den, 1.0)
+            b1 = (v2[:, 0] * v1[:, 1] - v1[:, 0] * v2[:, 1]) / den
+            b2 = (v0[:, 0] * v2[:, 1] - v2[:, 0] * v0[:, 1]) / den
+            inside = ok & (b1 >= 0) & (b2 >= 0) & (b1 + b2 <= 1)
+            z = A[:, 2] + b1 * (B - A)[:, 2] + b2 * (C - A)[:, 2]
+            z = z[inside & (z < x[2])]
+            if len(z) and (best is None or z.max() > best):
+                best = float(z.max())
+        return best
 
     def tick(self, action: dict) -> dict:
         """action: side -> {pos [3], quat [4] (w x y z), grip 0|1, mode 'auto'|'duvet'}. Returns what was applied."""
@@ -280,27 +321,92 @@ class Scene:
         self.m.geom_contype[self.palm[side]] = 1 if on else 0
         self.m.geom_conaffinity[self.palm[side]] = 2 if on else 0
 
+    def visible(self, p, cloth: str, ks) -> np.ndarray:
+        """For cloth points ks: does the straight line from p reach each without crossing any cloth on the way
+        (Moller-Trumbore against every triangle of both cloths but the point's own; the last LOS_MARGIN m spared)?"""
+        ks = np.asarray(ks, int)
+        if not len(ks):
+            return np.zeros(0, bool)
+        V = self.cloth(cloth)[ks]
+        dirs = V - p
+        length = np.linalg.norm(dirs, axis=1)
+        ok = np.ones(len(ks), bool)
+        for c, T in self.tris.items():
+            P = self.cloth(c)
+            A, B, C = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+            e1, e2 = B - A, C - A
+            h = np.cross(dirs[:, None, :], e2[None])                     # (k, t, 3)
+            det = np.einsum("tj,ktj->kt", e1, h)
+            inv = np.where(np.abs(det) > 1e-12, 1.0 / np.where(det == 0, 1, det), 0.0)
+            sv = p - A                                                   # (t, 3)
+            u = np.einsum("tj,ktj->kt", sv, h) * inv
+            qv = np.cross(sv, e1)                                        # (t, 3)
+            v = np.einsum("kj,tj->kt", dirs, qv) * inv
+            t = np.einsum("tj,tj->t", e2, qv)[None, :] * inv
+            hit = (np.abs(det) > 1e-12) & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 0) & \
+                  (t < (1 - LOS_MARGIN / np.maximum(length, 1e-9))[:, None])
+            if c == cloth:
+                hit &= ~(T[None, :, :] == ks[:, None, None]).any(axis=2)   # its own triangles don't hide it
+            ok &= ~hit.any(axis=1)
+        return ok
+
+    def _pin(self, side: str, picks: list) -> int:
+        """Attach these (cloth, vertex) points to the hand where they are (manip.Pinch's anchors, a fist's limit)."""
+        d, pin = self.d, self.pinch
+        pin.open(d, side)
+        w = pin.wrist[side]
+        R = d.xmat[w].reshape(3, 3)
+        gp = d.site_xpos[pin.site[side]]
+        got = []
+        for c, k in picks:
+            bodies, eqs = pin.verts[c]
+            e = eqs[side][k]
+            self.m.eq_data[e, 0:3] = R.T @ (gp - d.xpos[w])
+            self.m.eq_data[e, 3:6] = gp - d.xpos[bodies[k]]
+            d.eq_active[e] = 1
+            got.append(e)
+        pin.held[side] = got
+        pin.hand_limit[side] = manip.FIST_N if got else None
+        return len(got)
+
     def grab(self, side: str, mode: str = "auto") -> str:
-        """Close the hand on the cloth near its grasp point. auto: the cover if any of it is within reach (its hem:
-        both layers over a hand's width, as measured in duvet_cover.py: one layer only stretched a patch and sprang
-        back; elsewhere the nearest few points), else the duvet; duvet: the duvet only (held through the cover, as
-        duvet_cover's hold_near does). Returns what it took ('' for nothing)."""
-        d, p = self.d, self.d.site_xpos[self.pinch.site[side]]
-        if mode != "duvet":
-            C = self.cloth("cover1")
-            dist = np.linalg.norm(C - p, axis=1)
-            near = int(np.argmin(dist))
-            if dist[near] <= GRIP_R["cover"]:
-                if near in self.hem:
-                    got = self.pinch.close(d, side, ("cover1",), {"cover1": self.hem}, radius=GRIP_R["hem"],
-                                           max_pts=GRIP_PTS["hem"], groups=[self.hem_top, self.hem_bot])
-                    if got:
-                        return "hem"
-                if self.pinch.close(d, side, ("cover1",), radius=GRIP_R["cover"], max_pts=GRIP_PTS["cover"]):
-                    return "cover"
-        if self.pinch.close(d, side, ("duvet1",), radius=GRIP_R["duvet"], max_pts=GRIP_PTS["duvet"]):
-            return "duvet"
-        return ""
+        """Close the hand on the cloth it can reach (line of sight from the palm, `visible`; reach from the grasp point).
+        Returns the kind of grip ('' for nothing):
+          hem    the cover's opening: the opening's points in reach (0.22 m, up to 6), on whichever layers the fingers
+                 reach (the bottom layer only where no duvet is in the way); an edge can be taken alone
+          cover  cover points in reach (0.14 m, up to 4) with no duvet under them
+          stack  cover points over the duvet, taken from outside: the duvet points right under them come along
+                 (a fist closing on a covered spot holds the cover and the duvet together)
+          duvet  duvet points the fingers reach directly (0.25 m, up to 4): where the duvet is bare (past the cover's
+                 opening, outside it) or from inside the cover, reached in through the opening
+        mode 'duvet' (Shift): the duvet if any of it is in reach, else the stack; 'auto': whatever is nearest."""
+        p = self.d.site_xpos[self.pinch.site[side]].copy()
+        eye = self.d.geom_xpos[self.palm[side]].copy()        # the line of sight starts at the palm (see GRIP_RULE)
+        C, D = self.cloth("cover1"), self.cloth("duvet1")
+        dc, dd = np.linalg.norm(C - p, axis=1), np.linalg.norm(D - p, axis=1)
+        cc = [int(k) for k in np.argsort(dc) if dc[k] <= GRIP_R["hem"]]
+        cd = [int(k) for k in np.argsort(dd) if dd[k] <= GRIP_R["duvet"]]
+        vc = [k for k, ok in zip(cc, self.visible(eye, "cover1", cc)) if ok]
+        vd = [k for k, ok in zip(cd, self.visible(eye, "duvet1", cd)) if ok]
+        cover_near = [k for k in vc if dc[k] <= GRIP_R["cover"]]
+        duvet_first = bool(vd) and (mode == "duvet" or not vc or dd[vd[0]] < dc[vc[0]])
+        if duvet_first:
+            return "duvet" if self._pin(side, [("duvet1", k) for k in vd[:GRIP_PTS["duvet"]]]) else ""
+        # an edge can be taken alone: the opening, if the fingers reach any of it, comes without the duvet
+        if mode != "duvet" and any(k in self.hem for k in cover_near):
+            hem = [k for k in vc if k in self.hem][:GRIP_PTS["hem"]]
+            return "hem" if self._pin(side, [("cover1", k) for k in hem]) else ""
+        pts = cover_near[:GRIP_PTS["cover"]]
+        if not pts:
+            return ""
+        # the duvet right under the gripped cover points (within half a cover grid sideways, below them)
+        under = []
+        for k in np.argsort(np.min(np.linalg.norm(D[:, None, :2] - C[pts][None, :, :2], axis=2), axis=1)):
+            j = int(np.argmin(np.linalg.norm(D[k, :2] - C[pts, :2], axis=1)))
+            if np.linalg.norm(D[k, :2] - C[pts[j], :2]) < 0.12 and D[k, 2] < C[pts[j], 2] and len(under) < GRIP_PTS["duvet"]:
+                under.append(int(k))
+        picks = [("cover1", k) for k in pts] + [("duvet1", k) for k in under]
+        return ("stack" if under else "cover") if self._pin(side, picks) else ""
 
     # ---- measures -------------------------------------------------------------------------------------------------
     def cloth(self, c: str) -> np.ndarray:

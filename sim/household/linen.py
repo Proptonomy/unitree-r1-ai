@@ -103,6 +103,9 @@ def cover_place(layout) -> tuple:
 
 
 CASE_AT = "foot"      # "head": the pillows in their old cases at the head of the bed, as found (strip_bed)
+CASE_ONE = False      # one pillow, in the middle of the bed's width (the single-pillow scenes)
+CASE_APART = None     # (dx, dy): the case lies flat this far from its bare pillow instead of over it (pillow_on)
+PILLOW_XY = None      # (x, y): where the one pillow lies (CASE_ONE), instead of the middle of the foot end
 
 
 def case_places(layout) -> list[tuple]:
@@ -117,6 +120,8 @@ def case_places(layout) -> list[tuple]:
     if CASE_AT == "head":     # on the duvets near the head, cases' closed ends to the headboard, openings toward the foot
         y = cy + layout.bed_size[1] / 2 - 0.47
         z = layout.mattress_top + SHEET_T + 0.15
+    if CASE_ONE:
+        return [(PILLOW_XY[0], PILLOW_XY[1], z) if PILLOW_XY else (cx, y, z)]
     return [(cx - 0.36, y, z), (cx + 0.36, y, z)]
 
 

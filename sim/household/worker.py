@@ -28,6 +28,8 @@ TASKS = {"strip_bed": "Strip the bed", "make_bed": "Make the bed (spread a clean
          "duvet_trial": "Trial: duvet 2 into its cover, 5 strokes (trials.py)",
          "pillow_trial": "Trial: pillow 2 into its case (trials.py)",
          "sheet_trial": "Trial: one side of the sheet (trials.py)",
+         "pillow_off": "Small bed, one pillow: take the dirty pillowcase off (pillow_scenes.py)",
+         "pillow_on": "Small bed, one bare pillow: put the clean pillowcase on (pillow_scenes.py)",
          "uncase_trial": "Trial: pillow 2 out of its old case (trials.py)",
          "uncover_trial": "Trial: duvet 2 out of its old cover (trials.py)",
          "autoclean": "Clean on its own sensors: to the bedroom, strip the bed, to the kitchen, wipe, back (autoclean.py)"}
@@ -55,7 +57,8 @@ ROOM_START = {"bed": lambda lay: (lay.bed_center[0] + lay.bed_size[0] / 2 + 0.7,
               "hall": lambda lay: lay.start}
 TASK_ROOM = {"strip_bed": "bed", "make_bed": "bed", "duvet_cover": "bed", "pillowcase": "bed",
              "wipe_counter": "kitchen", "autonav": "hall", "duvet_trial": "bed", "pillow_trial": "bed",
-             "sheet_trial": "bed", "autoclean": "hall", "uncase_trial": "bed", "uncover_trial": "bed"}
+             "sheet_trial": "bed", "autoclean": "hall", "uncase_trial": "bed", "uncover_trial": "bed",
+             "pillow_off": "bed", "pillow_on": "bed"}
 
 _lock = threading.Lock()
 KNOWN_SCENES: set = set()      # scene hashes the backend already has (settings "known_scenes")

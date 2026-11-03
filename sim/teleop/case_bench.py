@@ -52,6 +52,8 @@ def main():
     ap.add_argument("--hold-d", type=float, default=0.10, help="liftpull: m from the entering end the pillow is held")
     ap.add_argument("--raise", dest="raise_", type=float, default=0.06, help="liftpull: m the entering end is raised")
     ap.add_argument("--lp-pull", dest="pull_lp", type=float, default=0.35, help="liftpull: m the case is drawn per stroke")
+    ap.add_argument("--left-limit", type=float,
+                    help="the opening (left) hand's fist limit, N, for this bench only (the game: manip.FIST_N, 40)")
     ap.add_argument("--level", action="store_true",
                     help="liftpull: raise the whole pillow level by --raise (instead of turning its entering end up)")
     ap.add_argument("--pin", action="store_true",
@@ -87,14 +89,14 @@ def main():
     if a.liftpull:
         out["variant"].update({"mouth": a.mouth, "hold_d": a.hold_d, "raise": a.raise_, "pull": a.pull_lp,
                                "both_after": a.both_after, "pin": a.pin, "pin_draw": a.pin_draw,
-                               "pin_hold": a.pin_hold, "level": a.level})
+                               "pin_hold": a.pin_hold, "level": a.level, "left_limit": a.left_limit})
         out["liftpull"] = liftpull(S, a)
         out["wall_s"] = round(time.time() - t0, 1)
         print(json.dumps(out))
         return
     if a.stuff:
         out["variant"].update({"mouth": a.mouth, "push": a.push, "draw": a.draw, "tilt": a.tilt, "lift": a.lift,
-                               "regrip": a.regrip})
+                               "regrip": a.regrip, "left_limit": a.left_limit})
         out["stuff"] = stuff(S, a)
         out["wall_s"] = round(time.time() - t0, 1)
         print(json.dumps(out))
@@ -212,6 +214,20 @@ def main():
     print(json.dumps(out))
 
 
+def left_limit(sc, a):
+    """--left-limit: the opening hand's fist limit, set after every grip it makes (Scene._pin sets FIST_N)."""
+    if not a.left_limit:
+        return
+    orig = sc._pin
+
+    def pin(side, picks):
+        n = orig(side, picks)
+        if side == "left" and n:
+            sc.pinch.hand_limit["left"] = a.left_limit
+        return n
+    sc._pin = pin
+
+
 def liftpull(S, a) -> dict:
     """case_on as pillow_scenes._lift_pull: each stroke the right hand takes the bare pillow on top --hold-d m from
     its entering (head-ward) end (a pillow grip) and raises that end --raise m, the pillow pivoting about its far
@@ -222,6 +238,7 @@ def liftpull(S, a) -> dict:
     import numpy as np
     sc = S.make_scene("case_on", threads=a.threads)
     sc.reset("case_on")
+    left_limit(sc, a)
     act = sc.home()
     hx, hy, hz = sc.spec.pillow_half
     b = sc.m.body("pillow1").id
@@ -356,8 +373,10 @@ def stuff(S, a) -> dict:
     import numpy as np
     sc = S.make_scene("case_on", threads=a.threads)
     sc.reset("case_on")
+    left_limit(sc, a)
     act = sc.home()
     spec = sc.spec
+    peak = [0.0]
     hx, hy, hz = spec.pillow_half
     b = sc.m.body("pillow1").id
     top_ = sc.lay.mattress_top
@@ -380,6 +399,7 @@ def stuff(S, a) -> dict:
             for s, g in goals.items():
                 act[s]["pos"] = (st[s] + u * (np.asarray(g) - st[s]) - g_off(s)).tolist()
             sc.tick(act)
+            peak[0] = max(peak[0], sc.hand_state()["left"]["grip_force"])
 
     def grip(side, on, mode="auto"):
         act[side]["grip"], act[side]["mode"] = int(on), mode
@@ -405,6 +425,7 @@ def stuff(S, a) -> dict:
     nb = [k for k in sc.hem_bot if k not in sc.hem_top]
     strokes = []
     for k in range(a.strokes):
+        peak[0] = 0.0
         if k and a.regrip:
             # the opening hand lets go and takes the top layer again where the opening is now, back up to the mouth
             grip("left", False)
@@ -431,7 +452,7 @@ def stuff(S, a) -> dict:
         C = sc.cloth("case1")
         sco = sc.score()
         strokes.append({"inside": sco["inside"], "on_bed": sco["on_bed"], "right": rk,
-                        "left": sc.grip_kind["left"] if sc.pinch.held["left"] else "",
+                        "left": sc.grip_kind["left"] if sc.pinch.held["left"] else "", "left_peak_n": round(peak[0], 1),
                         "pillow_dy": round(float(sc.d.xpos[b][1] - p[1]), 3),
                         "pillow_z": round(float(sc.d.xpos[b][2]), 3),
                         "bottom_hem_dy": round(float(np.median(C[nb, 1])) - y_bot0, 3),

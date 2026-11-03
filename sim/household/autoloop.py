@@ -117,6 +117,15 @@ class Arm:
                 "failed_last50": fails}
 
 
+def cpu_busy() -> float:
+    """This machine's CPU use, 0..1: the sum of every process's %CPU over the cores (ps)."""
+    try:
+        out = subprocess.run(["ps", "-A", "-o", "%cpu="], capture_output=True, text=True, timeout=10).stdout
+        return sum(float(x) for x in out.split()) / (100.0 * (os.cpu_count() or 8))
+    except Exception:  # noqa: BLE001
+        return 0.0
+
+
 def code_hash(skip=("autoloop.py", "server.py", "refs.py", "drive.py", "simready.py")) -> str:
     h = hashlib.sha1()
     for p in sorted(HERE.glob("*.py")):
@@ -149,8 +158,8 @@ def main():
     ap.add_argument("--fps", type=float, default=8.0)
     ap.add_argument("--solver-iters", type=int, default=30)
     ap.add_argument("--max-runs", type=int, default=100000)
-    ap.add_argument("--max-load", type=float, default=0.8 * (os.cpu_count() or 8),
-                    help="no new local run while the 1-minute load average is above this")
+    ap.add_argument("--max-cpu", type=float, default=0.8,
+                    help="no new local run while this machine's CPU is busier than this share (0..1)")
     a = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     hosts_cfg = json.loads((HERE / "out" / "hosts.json").read_text()) if (HERE / "out" / "hosts.json").exists() else {}
@@ -250,9 +259,9 @@ def main():
             while sum(1 for j in running.values() if j["host"] == host) < cap and started_total < a.max_runs \
                     and (host == "local" or burst < 3):
                 burst += 1
-                if host == "local" and os.getloadavg()[0] > a.max_load:
-                    # keep this laptop under about 95 % CPU (the user's limit): no new local run while the load
-                    # average is above max_load (default 0.8 x the cores); runs already going finish
+                if host == "local" and cpu_busy() > a.max_cpu:
+                    # keep this laptop under about 95 % CPU (the user's limit): no new local run while the CPU is
+                    # busier than max_cpu (the load average is no use on macOS: 220 on 10 cores with the ssh pipes)
                     break
                 if host != "local":
                     if host_down[host]:

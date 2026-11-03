@@ -155,16 +155,20 @@ def main():
     ap.add_argument("--task", choices=list(S.TASKS))
     ap.add_argument("--success-only", action="store_true")
     ap.add_argument("--include-tests", action="store_true", help="also episodes tagged pipeline_test")
+    ap.add_argument("--include-unsaved", action="store_true",
+                    help="also episodes that ended discarded or abandoned (kept for analysis, not demonstrations)")
+    ap.add_argument("--data", default=str(DATA), help="the episodes' folder (a second server's --data)")
     ap.add_argument("--include-old-grips", action="store_true",
                     help="also episodes recorded under an old grip rule (through_cloth_v1: the duvet held through a "
                          "cover that stayed free, not possible with a real hand)")
     a = ap.parse_args()
     eps = []
-    for meta in sorted(DATA.glob("*/*/meta.json")):
+    for meta in sorted(Path(a.data).glob("*/*/meta.json")):
         m = json.loads(meta.read_text())
         if (a.task and m["task"] != a.task) or (a.success_only and not m["success"]) or \
                 ("pipeline_test" in m.get("tags", []) and not a.include_tests) or \
-                (m.get("grip_rule", "through_cloth_v1") != S.GRIP_RULE and not a.include_old_grips):
+                (m.get("grip_rule", "through_cloth_v1") != S.GRIP_RULE and not a.include_old_grips) or \
+                (m.get("end_reason", "saved") != "saved" and not a.include_unsaved):
             continue
         eps.append(meta.parent)
     print(json.dumps(export(Path(a.out), eps)))

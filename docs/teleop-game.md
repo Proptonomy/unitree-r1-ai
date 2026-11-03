@@ -72,6 +72,20 @@ needs a token, and without `--lan` the server listens on localhost only. Measure
 action to the frame that shows it, median 45 ms, p90 52 ms (the same as one player). A remote player adds their
 network round trip on top; not measured yet.
 
+## Every episode is kept
+
+An episode that has started is written to disk however it ends, so attempts can be analysed. `meta.json`
+`end_reason` says how it ended, and it is also a tag:
+- `saved`: Enter;
+- `discarded`: Backspace, with at least 1 s of play;
+- `abandoned`: a reset, a task switch, or everyone leaving mid-episode, with at least 1 s of play.
+
+Only `saved` episodes count in the session stats. The export leaves the others out unless `--include-unsaved`. A save
+message may carry a `note` (a JSON object up to 4 KB, e.g. a bot's strategy and settings), stored in meta.json.
+
+A second server instance (e.g. a bot on `--port 8799`) can keep its own folder with `--data <dir>`, and tag every
+episode with `--tag bot` (repeatable). `export_lerobot.py --data <dir>` exports that folder.
+
 ## Server protocol (for the page)
 
 One WebSocket on :8797 (the page uses `/ws`). `GET /api/state` returns the current status as JSON. `GET /` serves
@@ -89,8 +103,11 @@ One WebSocket on :8797 (the page uses `/ws`). `GET /api/state` returns the curre
     tasks? (on connect), saved? (after a save)}`.
   - `frame`, 30 Hz:
     - `{t, b, f, score: {inside, on_bed, success}, held, grip_kind, wrists, rtf, ack, acks: {client: seq}, rec}`;
-    - `hands: {side: {holding: ""|"hem"|"cover"|"duvet"|"stack", cover_points, duvet_points, grip, height}}`, where
-      `height` is the grasp point's height above the mattress top in m;
+    - `hands: {side: {holding: ""|"hem"|"cover"|"duvet"|"stack", cover_points, duvet_points, grip, height, grip_force,
+      press_force, grip_limit}}`, where `height` is the grasp point's height above the mattress top in m, `grip_force`
+      what the held cloth pulls on the hand (N), `press_force` the hand's contact force on anything (N), and
+      `grip_limit` where the grip starts to slide (N, null when nothing is held). Rows record
+      `forces: {side: {grip, press}}`;
     - `steps: [{id, label, done}]` and `step`, the index of the first step not done.
   - `session` (in `status`): episodes saved today per task (`saved`, `success`, `minutes`, `success_rate`), a
     `total`, and the count of `pipeline_tests`.

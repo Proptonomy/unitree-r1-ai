@@ -48,18 +48,22 @@ WEB = next((p for p in (HERE / "app" / "dist", HERE / "web") if (p / "index.html
 DATA = S.HOUSEHOLD / "data" / "teleop"
 
 
-def session_stats(day: str | None = None) -> dict:
-    """Episodes saved today (local date of meta.json's created), per task: saved, successes, minutes of play. Pipeline
-    tests are counted apart."""
+MIN_ROWS = 30         # an episode with at least 1 s of play is kept when it ends any way (saved, discarded, abandoned)
+
+
+def session_stats(day: str | None = None, data: Path = DATA) -> dict:
+    """Episodes saved today (local date of meta.json's created), per task: saved, successes, minutes of play. Only
+    explicit saves count (end_reason "saved"); pipeline tests are counted apart."""
     day = day or time.strftime("%Y-%m-%d")
     tasks = {t: {"saved": 0, "success": 0, "minutes": 0.0} for t in S.TASKS}
     tests = 0
-    for mp in DATA.glob("*/*/meta.json"):
+    for mp in data.glob("*/*/meta.json"):
         try:
             m = json.loads(mp.read_text())
         except (OSError, ValueError):
             continue
-        if not str(m.get("created", "")).startswith(day) or m.get("task") not in tasks:
+        if not str(m.get("created", "")).startswith(day) or m.get("task") not in tasks or \
+                m.get("end_reason", "saved") != "saved":
             continue
         if "pipeline_test" in m.get("tags", []):
             tests += 1
@@ -78,12 +82,14 @@ def session_stats(day: str | None = None) -> dict:
 
 
 def episode_row(sc: S.Scene, action: dict, applied: dict, src: str, inp, score: dict, ops: dict | None = None,
-                step: int | None = None) -> dict:
+                step: int | None = None, hands: dict | None = None) -> dict:
     """One recorded tick: the action as commanded, the wrist pose the physics applied (after the speed and height
     limits), and the observation after the tick (pinches, both cloths' vertex positions, the score). ops: per hand,
     which operator and input drove it; step: the checklist's current step."""
     return {"k": sc.k, "t": round(sc.t, 4), "src": src, **({"ops": ops} if ops else {}),
             **({"step": step} if step is not None else {}),
+            **({"forces": {s: {"grip": h["grip_force"], "press": h["press_force"]} for s, h in hands.items()}}
+               if hands else {}),
             "action": {s: {"pos": a["pos"], "quat": a["quat"], "grip": a["grip"], "mode": a["mode"]}
                        for s, a in action.items()},
             "wrist": applied, "held": sc.held(), "grip_kind": dict(sc.grip_kind), "score": score,
@@ -115,8 +121,11 @@ def clean_action(hands: dict, prev: dict) -> dict:
 class Game:
     """The physics thread: owns the Scene, steps it, records, and hands frames to the event loop."""
 
-    def __init__(self, broadcast, task: str = "cover_on", edges: bool = True, threads: int = 0):
+    def __init__(self, broadcast, task: str = "cover_on", edges: bool = True, threads: int = 0,
+                 data: Path = DATA, tags: list | None = None):
         self.broadcast = broadcast
+        self.data = Path(data)
+        self.tags = list(tags or [])         # added to every episode this server records (e.g. "bot")
         self.cmds: queue.Queue = queue.Queue()
         self.lock = threading.Lock()
         # the latest action per hand: side -> {"hand": {...}, "src", "input", "seq", "client", "name"}. A hand
@@ -124,7 +133,7 @@ class Game:
         self.latest = {}
         self.claims = {s: None for s in S.HANDS}        # side -> (client id, name) or None
         self.acks = {}                                   # client id -> last applied seq
-        self.session = session_stats()
+        self.session = session_stats(data=self.data)
         self.sc = S.Scene(edges=edges, threads=threads)
         self.hv = S.HandViz()
         self.seeds = {t: 0 for t in S.TASKS}
@@ -153,39 +162,49 @@ class Game:
         self.status(f"new episode: {S.TASKS[task]} (seed {seed}); move a hand to start")
         self.send_frame(0.0, 0)
 
-    def save(self, tags: list | None = None):
-        if not self.rows:
-            return self.status("nothing to save: the episode has not started")
+    def write_episode(self, reason: str, tags: list | None = None, note: dict | None = None) -> Path | None:
+        """Write the current episode (rows + meta.json) if it has started: end_reason saved (Enter), discarded
+        (Backspace) or abandoned (a reset, a task switch or everyone leaving without saving). Discarded and abandoned
+        episodes need MIN_ROWS rows; they are kept for analysis and left out of the export by default."""
+        if not self.rows or (reason != "saved" and len(self.rows) < MIN_ROWS):
+            return None
         sc = self.sc
-        d = DATA / sc.task / self.id
+        d = self.data / sc.task / self.id
         d.mkdir(parents=True, exist_ok=True)
         with open(d / "episode.jsonl", "w") as f:
             for r in self.rows:
                 f.write(json.dumps(r, separators=(",", ":")) + "\n")
         end = self.rows[-1]["score"]
         meta = {"episode_id": self.id, "task": sc.task, "task_text": S.TASKS[sc.task], "seed": sc.seed,
-                "start_state": ("linen.prepare('cover'): the cover started over the duvet's head end, its opening at "
-                                "the foot side" if sc.task == "cover_on" else "the cover fully on the duvet, settled 10 s")
-                + (f"; the stack moved by seed {sc.seed}" if sc.seed else ""),
-                "grip_rule": S.GRIP_RULE, "edges": sc.edges, "threads": sc.threads, "hz": S.HZ, "timestep": S.DT, "frames": len(self.rows),
-                "duration_s": round(self.rows[-1]["t"], 3),
+                "start_state": sc.start_text() + (f"; moved by seed {sc.seed}" if sc.seed else ""),
+                "end_reason": reason,
+                "grip_rule": S.GRIP_RULE, "edges": sc.edges, "threads": sc.threads, "hz": S.HZ, "timestep": S.DT,
+                "frames": len(self.rows), "duration_s": round(self.rows[-1]["t"], 3),
                 "sources": sorted(self.sources), "operators": {k: sorted(v) for k, v in self.operators.items()},
                 "steps_done": [st["id"] for st in self.checklist["steps"] if st["done"]],
                 "start_score": sc.start_score, "end_score": end,
                 "success": bool(end["success"]), "first_success_t": self.first_success,
-                "success_rule": {"inside": (">= " if sc.task == "cover_on" else "<= ") + str(S.SUCCESS[sc.task]),
-                                 "on_bed": f">= {S.ON_BED}"},
+                "success_rule": sc.success_rule(),
                 "wall_s": round(time.time() - self.wall0, 2) if self.wall0 else None,
                 "versions": {"teleop": S.VERSION, "linen": S.L.VERSION, "mujoco": mujoco.__version__},
                 "limits": {"max_speed": S.MAX_SPEED, "max_turn": S.MAX_TURN, "clear": S.CLEAR, "grip_r": S.GRIP_R,
                            "grip_pts": S.GRIP_PTS, "palm_half": S.PALM_HALF, "palm_pos": S.PALM_POS},
                 "cloth": sc.cloth_settings(),
-                "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "tags": tags or []}
+                "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
+                "tags": sorted(set((tags or []) + self.tags + [reason])),
+                **({"note": note} if note else {})}
         (d / "meta.json").write_text(json.dumps(meta, indent=1))
-        self.session = session_stats()
-        msg = f"saved {self.id} ({len(self.rows)} rows, {'success' if meta['success'] else 'no success'})"
-        task = sc.task
-        self.reset(task, None)
+        if reason == "saved":
+            self.session = session_stats(data=self.data)
+        return d
+
+    def save(self, tags: list | None = None, note: dict | None = None):
+        if not self.rows:
+            return self.status("nothing to save: the episode has not started")
+        d = self.write_episode("saved", tags, note)
+        end = self.rows[-1]["score"]
+        msg = f"saved {self.id} ({len(self.rows)} rows, {'success' if end['success'] else 'no success'})"
+        self.reset(self.sc.task, None)
         self.status(msg + f"; new episode (seed {self.sc.seed})", saved=str(d))
 
     def status_msg(self, text: str, **kw) -> dict:
@@ -223,13 +242,18 @@ class Game:
                 while True:
                     c = self.cmds.get_nowait()
                     if c["type"] == "reset":
+                        kept = self.write_episode("abandoned")
                         self.reset(c.get("task") if c.get("task") in S.TASKS else self.sc.task, c.get("seed"))
+                        if kept:
+                            self.status(f"the last episode was kept as abandoned ({kept.name})", kept=str(kept))
                     elif c["type"] == "save":
-                        self.save(c.get("tags"))
-                    elif c["type"] == "discard":
+                        self.save(c.get("tags"), c.get("note"))
+                    elif c["type"] in ("discard", "abandon"):
                         n = len(self.rows)
+                        kept = self.write_episode("discarded" if c["type"] == "discard" else "abandoned")
                         self.reset(self.sc.task, self.sc.seed)
-                        self.status(f"discarded {n} rows; same start again (seed {self.sc.seed})")
+                        self.status(f"{c['type']}ed {n} rows" + (" (kept for analysis)" if kept else "")
+                                    + f"; same start again (seed {self.sc.seed})", **({"kept": str(kept)} if kept else {}))
             except queue.Empty:
                 pass
             with self.lock:
@@ -269,7 +293,9 @@ class Game:
             for s_, o in (ops or {}).items():
                 self.operators[s_].add(o["op"])
             self.checklist = self.sc.update_steps(score)
-            self.rows.append(episode_row(self.sc, self.action, applied, src, inp, score, ops, self.checklist["step"]))
+            hands = self.sc.hand_state()
+            self.rows.append(episode_row(self.sc, self.action, applied, src, inp, score, ops, self.checklist["step"],
+                                         hands))
             self.hv.update(applied, {s: self.action[s]["grip"] for s in S.HANDS})
             rtf_win = (rtf_win + [(1 / S.HZ) / max(time.time() - t0, 1e-6)])[-30:]
             self.send_frame(float(np.median(rtf_win)), ack)
@@ -290,7 +316,8 @@ def _local(addr) -> bool:
     return bool(addr) and str(addr[0]) in ("127.0.0.1", "::1", "localhost")
 
 
-async def main_async(port: int, open_page: bool, edges: bool, threads: int, lan: bool = False):
+async def main_async(port: int, open_page: bool, edges: bool, threads: int, lan: bool = False,
+                     data: Path = DATA, tags: list | None = None):
     import secrets
     from http.cookies import SimpleCookie
     from urllib.parse import parse_qs, urlparse
@@ -319,7 +346,7 @@ async def main_async(port: int, open_page: bool, edges: bool, threads: int, lan:
         except Exception:  # noqa: BLE001 - a closed page
             clients.pop(ws, None)
 
-    game = Game(broadcast, edges=edges, threads=threads)
+    game = Game(broadcast, edges=edges, threads=threads, data=data, tags=tags)
     threading.Thread(target=game.run, daemon=True).start()
 
     def release(cid: int):
@@ -386,10 +413,15 @@ async def main_async(port: int, open_page: bool, edges: bool, threads: int, lan:
                     seed = m.get("seed")
                     tags = [str(t)[:32] for t in m.get("tags") or [] if isinstance(t, str)][:8] \
                         if isinstance(m.get("tags"), list) else []
-                    game.cmds.put({"type": m["type"], "task": m.get("task"), "tags": tags,
+                    note = m.get("note") if isinstance(m.get("note"), dict) else None
+                    if note is not None and len(json.dumps(note)) > 4096:
+                        note = {"error": "note over 4 KB, dropped"}
+                    game.cmds.put({"type": m["type"], "task": m.get("task"), "tags": tags, "note": note,
                                    "seed": int(seed) if isinstance(seed, int) and seed >= 0 else None})
         finally:
             clients.pop(ws, None)
+            if not clients and game.running:
+                game.cmds.put({"type": "abandon"})          # everyone left mid-episode: keep it, start again
             had = any(c and c[0] == cid for c in game.claims.values())
             release(cid)
             if had:
@@ -436,7 +468,7 @@ async def main_async(port: int, open_page: bool, edges: bool, threads: int, lan:
     host = "0.0.0.0" if lan else "127.0.0.1"
     async with serve(handler, host, port, process_request=http, max_size=4_000_000, compression=None):
         url = f"http://127.0.0.1:{port}/"
-        print("teleop game:", url, f"(page: {WEB.relative_to(HERE)})", flush=True)
+        print("teleop game:", url, f"(page: {WEB.relative_to(HERE)}, episodes: {data})", flush=True)
         if test_remote:
             print(f"  (test) join: http://127.0.0.1:{port}/?token={token}", flush=True)
         if lan:
@@ -456,6 +488,10 @@ def main():
     # MuJoCo's thread pool: 2 threads made the 9-point cover 13 % faster, 4 threads 16 % (measured; R1AI_MJ_THREADS as
     # in sim/household/sim.py)
     ap.add_argument("--threads", type=int, default=int(os.environ.get("R1AI_MJ_THREADS", "2")))
+    ap.add_argument("--data", default=str(DATA),
+                    help="where episodes go (default sim/household/data/teleop); a second instance (e.g. a bot on "
+                         "--port 8799) can keep its own folder")
+    ap.add_argument("--tag", action="append", default=[], help="a tag on every episode this server records (repeatable)")
     ap.add_argument("--lan", action="store_true",
                     help="also listen on this machine's LAN / Tailscale addresses, for a second player; they need "
                          "the join link the server prints (a random token); localhost needs none")
@@ -463,10 +499,10 @@ def main():
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     try:
         os.nice(5)          # other simulations share this Mac
-    except OSError:
+    except (OSError, AttributeError):       # (no os.nice on Windows)
         pass
     try:
-        asyncio.run(main_async(a.port, a.open, a.edges == "on", a.threads, a.lan))
+        asyncio.run(main_async(a.port, a.open, a.edges == "on", a.threads, a.lan, Path(a.data), a.tag))
     except KeyboardInterrupt:
         pass
 

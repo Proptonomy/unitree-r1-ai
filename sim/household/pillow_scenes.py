@@ -45,7 +45,7 @@ PARAMS = {
     "grip_r": (0.26, (0.06, 0.32)),       # the case's grid is ~10 cm: a 0.15 m grip caught 0-3 points (measured)
     "max_pts": (10, (2, 16)),
     "on_dy": (-0.15, (-0.35, 0.1)),
-    "on_mode": ("pull_over", ("push", "pull_over")),  # pillow_on: push the pillow into the held-open case, or hold the
+    "on_mode": ("pull_over", ["push", "pull_over"]),  # pillow_on: push the pillow into the held-open case, or hold the
                                           # pillow still and pull the opened case over it
     "above": (0.07, (0.02, 0.15)),        # pillow_on: m above the flat case's opening the hand closes (the grip's
                                           # radius reaches down): at 2 cm the open five-finger hand's fingertips

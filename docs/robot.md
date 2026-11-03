@@ -273,8 +273,12 @@ controller released.
   `basic.log`. So the AIR's `basic_service` takes only the encrypted stream, at least after a software release.
 - The remote's Debug Mode combo emulated on `rt/wirelesscontroller` (L2+R2 3 s, then L2+A) changed nothing: the controller
   stayed in ZeroTorque, so it doesn't read combos from that topic.
-- Still open: the **physical** remote's combo (it may reach `basic_service` through the MCU and switch it to accept plain
-  commands); then rerun `legtest.py`. Other routes to the legs: the policy-slot hijack (our net run by `r1_controller`,
+- **Physical remote combo (Njål, L2+R2 then L2+A, robot hanging):** this one works through the MCU: `basic.log` shows
+  `L2+A` and `demacatepar now status : :10`, the controller's lowcmd stops (0 Hz), the LED config changes (no calibration
+  or motor file was written), and `basic_service` itself holds the legs near 0 rad (about 2 Nm at hip pitch and ankles).
+  `legtest.py` again: 3,899 valid-CRC frames at 200 Hz, **no joint moved**, and `basic.log` never logged
+  `upperlevel data is ok` (it does when the controller's encrypted stream returns). Conclusion: on the AIR, `basic_service`
+  accepts only the encrypted lowcmd, even in real Debug Mode. Other routes to the legs: the policy-slot hijack (our net run by `r1_controller`,
   docs/community-firmware-and-sim.md) or the encryption in `r1_controller` (`ucontrol::Bridge::init_encrypt`).
 
 ### Hardware & community notes from RoboLegion Discord & Wiki (2026-10-25)

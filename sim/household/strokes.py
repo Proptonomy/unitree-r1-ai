@@ -9,6 +9,16 @@ Two sources (data/):
     tracking losses), mostly horizontal. Four of the 13 pass: T7, G5, V2, V4.
   - unitree_stroke_fit.json ("g1_fit"): the mean shape per kind over all 1,361 pinches in three of Unitree's datasets,
     with the main ways strokes differ and p10/p50/p90 of length, lift, speed, two-hand spacing (fit_strokes.py).
+  - strokes_<name>.json: any new recorded strokes, each file one family the loop can pick (stroke_shape = its
+    "family"). Format, positions in metres in any frame fixed during the stroke with x forward (the way the body
+    faces at the grip), y left, z up; only displacements from the grip are used:
+        {"family": "pillow_video", "arm_m": 0.47,      # reach of the recorded arm (scales sideways / vertical moves)
+         "strokes": [{"name": "...", "kind": "pull_to_robot",   # optional; else classified from the path
+                      "t": [0.0, 0.1, ...],                    # s, grip to release
+                      "hand": [[x, y, z], ...],                # the gripping hand
+                      "other": [[x, y, z], ...]}]}             # optional: the other hand (two-handed strokes)
+    Kinds the tasks ask for: stand_pull, step_pull, bimanual_pull, pull_to_robot; a file may add its own kinds
+    (stroke_rec then offers them too).
 
 A stroke's shape is the grasp point's path from where it gripped, in a frame aligned with the pull: `along` (the
 horizontal direction from grip to release), `lat` (horizontal, perpendicular, pointing the way the robot faces; for a
@@ -35,11 +45,29 @@ KINDS = ("stand_pull", "step_pull", "bimanual_pull", "pull_to_robot")
 ARM = {"g1_rec": 0.53, "g1_fit": 0.53, "human": 0.474}      # reach of the recorded arm (G1 measured as sim.REACH; human arm length)
 MAX_EXCURSION = 0.3                         # m: sideways / vertical excursions are capped at this after scaling
 
+
+def _extra_files() -> list[tuple[Path, dict]]:
+    out = []
+    for f in sorted(DATA.glob("strokes_*.json")):
+        try:
+            out.append((f, json.loads(f.read_text())))
+        except (OSError, ValueError):
+            continue               # a half-written file never breaks a task
+    return out
+
+
+_EXTRA = _extra_files()
+ARM.update({d["family"]: float(d.get("arm_m", 0.47)) for _, d in _EXTRA if "family" in d})
+EXTRA_KINDS = sorted({s["kind"] for _, d in _EXTRA for s in d.get("strokes", []) if s.get("kind")} - set(KINDS))
+
 # the loop's knobs, merged into each task's PARAMS. line = the old straight min-jerk stroke (unchanged default).
 # stroke_rec: which kind of recorded stroke; auto = the kind the task's own stroke is (one hand / two / stepping)
+# stroke_parts: which parts of the recorded shape are used (timing = only its speed along the straight line; + lift:
+# its vertical move too; + side: its sideways bow too), to tell which part helps or hurts
 PARAMS = {
-    "stroke_shape": ("line", ["line", "g1_rec", "g1_fit", "human"]),
-    "stroke_rec": ("auto", ["auto", *KINDS]),
+    "stroke_shape": ("line", ["line", "g1_rec", "g1_fit", "human", *(d["family"] for _, d in _EXTRA if "family" in d)]),
+    "stroke_rec": ("auto", ["auto", *KINDS, *EXTRA_KINDS]),
+    "stroke_parts": ("all", ["all", "timing", "timing+lift", "timing+side"]),
 }
 
 
@@ -140,9 +168,33 @@ def _human() -> list[Shape]:
     return out
 
 
+def _files() -> list[Shape]:
+    """New recorded strokes in data/strokes_*.json (format in the module doc)."""
+    out = []
+    for f, d in _EXTRA:
+        fam = d.get("family")
+        for i, s in enumerate(d.get("strokes", [])):
+            try:
+                W = np.asarray(s["hand"], float)
+                O = np.asarray(s["other"], float) if s.get("other") else None
+                D = W - W[0]
+                kind = s.get("kind")
+                if not kind:
+                    e = D[-1, :2] / (np.linalg.norm(D[-1, :2]) + 1e-9)
+                    kind = "pull_to_robot" if e[0] < -0.7 else "stand_pull"
+                sh = _shape(f"{fam}:{s.get('name', i)}", fam, kind, s["t"], D, None if O is None else O - W[0])
+            except (KeyError, ValueError, IndexError):
+                continue
+            if sh:
+                if sh.two_hand and not s.get("kind"):
+                    sh.kind = "bimanual_pull"
+                out.append(sh)
+    return out
+
+
 @lru_cache(maxsize=1)
 def library() -> tuple[Shape, ...]:
-    return tuple(_g1() + _human())
+    return tuple(_g1() + _human() + _files())
 
 
 @lru_cache(maxsize=16)
@@ -186,7 +238,13 @@ def chosen(sim, kind: str) -> Shape | None:
     if fam == "line":
         return None
     rec = sim.params.get("stroke_rec", PARAMS["stroke_rec"][0])
-    return shape(fam, kind if rec == "auto" else rec)
+    sh = shape(fam, kind if rec == "auto" else rec)
+    parts = sim.params.get("stroke_parts", PARAMS["stroke_parts"][0])
+    if parts != "all":
+        zero = np.zeros_like(sh.a)
+        sh = Shape(f"{sh.name}:{parts}", sh.family, sh.kind, sh.a, sh.lat if "side" in parts else zero,
+                   sh.up if "lift" in parts else zero, sh.length, sh.dur, sh.two_hand, sh.spacing)
+    return sh
 
 
 def pull(sim, hands, delta, sec: float, step: bool = False, waist: bool | None = True, kind: str | None = None) -> bool:

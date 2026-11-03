@@ -66,7 +66,6 @@ GRIP_PTS = {"hem": 6, "cover": 4, "duvet": 4}
 # through a cover that stays free: "through_cloth_v1", the first rule) are not possible with a real hand.
 GRIP_RULE = "line_of_sight_v2"
 LOS_MARGIN = 0.015
-HEM_ABOVE = 0.015     # m: fingertips this far above the opening's top layer take that layer only (auto mode)
 PRESS = 0.005         # m the palm's lowest corner may go below the first cloth surface under the palm's centre
 # N a hand presses at most: past it, the hand gives (rises) until it presses less (a surface that gives, a pillow
 # sinking into the mattress, let the depth limit ratchet down a tick at a time: 1660 N on the pillow in 1.3 s; only
@@ -545,17 +544,14 @@ class Scene:
 
     def hem_points(self, p, vc: list, near: list, mode: str) -> list:
         """The opening's points a hem grip takes. mode 'top': the top layer's only (a person pinching the top edge;
-        the bottom layer stays on the bed). 'auto': the top layer's only when the fingertips are above it (the hand
-        came down onto the opening), both layers when they are level with or below it (at the edge from the side,
-        the fingers between the layers). [] when no opening point is in reach."""
+        the bottom layer stays on the bed). 'auto' (and 'duvet'): every layer the fingers reach, as the cover_on wins
+        were played (a top-only rule for a hand coming down from above was tried and left out: the bot's cover_on
+        relies on both-layer grips). [] when no opening point is in reach."""
         top = [k for k in vc if k in self.hem_top]
         if mode == "top":
             return top[:GRIP_PTS["hem"]] if any(k in self.hem_top for k in near) else []
         if not any(k in self.hem for k in near):
             return []
-        near_top = [k for k in near if k in self.hem_top]
-        if near_top and p[2] > float(np.median(self.cloth(self.bag)[near_top, 2])) + HEM_ABOVE:
-            return top[:GRIP_PTS["hem"]]
         return [k for k in vc if k in self.hem][:GRIP_PTS["hem"]]
 
     def _pin(self, side: str, picks: list) -> int:

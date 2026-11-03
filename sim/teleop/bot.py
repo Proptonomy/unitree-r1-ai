@@ -173,6 +173,17 @@ class Bot:
                 self.tgt[s]["grasp"] = start[s] + u * (np.asarray(g) - start[s])
             await self.tick()
 
+    async def move_for(self, goals: dict, sec: float):
+        """Grasp points to `goals` along min-jerk straight lines in `sec` of simulated time."""
+        start = {s: np.asarray(self.tgt[s]["grasp"], float) for s in goals}
+        n = max(1, int(sec * HZ))
+        for k in range(1, n + 1):
+            u = k / n
+            u = 10 * u ** 3 - 15 * u ** 4 + 6 * u ** 5
+            for s, g in goals.items():
+                self.tgt[s]["grasp"] = start[s] + u * (np.asarray(g) - start[s])
+            await self.tick()
+
     async def grip(self, side: str, on: bool = True, mode: str = "auto") -> dict:
         self.tgt[side]["grip"], self.tgt[side]["mode"] = (1 if on else 0), mode
         await self.wait(0.3)
@@ -345,8 +356,8 @@ async def cover_on(b: Bot) -> bool:
     top = float(np.r_[C[:, 2], D[:, 2]][near].max()) if near.any() else 0.75
     # the wrist so that the palm's bottom is 1 cm into the stack's top, then the grasp point that goes with it
     w = np.array([xl - P_OFF["left"][0], hy - P_OFF["left"][1], top - 0.01 - P_OFF["left"][2]])
-    await b.move({"left": w + G_OFF["left"] + np.array([0, 0, 0.15])}, lift=top + 0.25)
-    await b.move({"left": w + G_OFF["left"]}, speed=0.25)
+    await b.move_for({"left": w + G_OFF["left"] + np.array([0, 0, 0.15])}, 0.5)
+    await b.move_for({"left": w + G_OFF["left"]}, 0.5)
     h = await b.grip("left")
     b.say("left on the head end:", h.get("holding"), h.get("cover_points"), h.get("duvet_points"))
     for k in range(int(C_ON["strokes"])):
@@ -354,16 +365,17 @@ async def cover_on(b: Bot) -> bool:
         E = C[HEM]
         xr = x0 + (x0 - xl) * (1 if k % 2 == 0 else -0.6)            # the opening's two sides take turns
         g = E[np.argmin(np.abs(E[:, 0] - xr) - 0.3 * E[:, 2])]
-        await b.move({"right": g + [0, -0.2, 0.06]}, lift=g[2] + 0.2)
-        await b.move({"right": g + [0, -0.08, 0.01]}, speed=0.3)
-        await b.move({"right": g + [0, 0.02, 0.0]}, speed=0.2)
+        # as cloth_bench.honest: straight in from the foot side in three short moves (0.5 / 0.4 / 0.3 s), a 1.2 s pull
+        await b.move_for({"right": g + [0, -0.2, 0.06]}, 0.5)
+        await b.move_for({"right": g + [0, -0.08, 0.01]}, 0.4)
+        await b.move_for({"right": g + [0, 0.02, 0.0]}, 0.3)
         h = await b.grip("right")
-        await b.move({"right": b.tgt["right"]["grasp"] + [0, -C_ON["pull"], 0.04]}, speed=0.25)
+        await b.move_for({"right": b.tgt["right"]["grasp"] + [0, -C_ON["pull"], 0.04]}, 1.2)
         f = b.hand("right")
         b.say(f"stroke {k + 1}: right held {h.get('holding')} {h.get('cover_points')}+{h.get('duvet_points')},"
               f" grip {f.get('grip_force')} N")
         await b.grip("right", False)
-        await b.move({"right": b.tgt["right"]["grasp"] + [0, 0, 0.15]}, speed=0.4)
+        await b.move_for({"right": b.tgt["right"]["grasp"] + [0, 0, 0.15]}, 0.3)
         if b.score().get("success"):
             break
     await b.grip("left", False)

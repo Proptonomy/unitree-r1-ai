@@ -124,6 +124,10 @@ PARAMS = {   # the feedback loop's knobs (autoloop.py)
     "case_standoff": (0.15, (0.05, 0.35)),   # m from the bed side when pulling a pillow out
     "case_stroke": (0.5, (0.3, 0.8)),        # m the pillow is carried toward the foot per stroke
     "case_strokes": (8, (3, 10)),
+    # two_hand: the foot-side hand holds the case's opening still while the head-side hand pulls the pillow out by arm
+    # (bench: out in 3 strokes; with no hold the case was dragged 0.75 m along with the pillow); step: one hand on the
+    # pillow and the robot side-steps toward the foot
+    "case_mode": ("step", ["two_hand", "step"]),   # (two_hand on the R1: no progress in 8 strokes, measured)
     "cover_stand": (0.25, (0.12, 0.45)),     # m behind the foot edge for the duvet pulls
     "hold_dx": (0.2, (0.05, 0.35)),          # m to the side of the duvet's centre where the cover is held
     # mostly back, a little down: 0.15 back / 0.3 down pressed the duvet into the cover's bottom layer at the foot
@@ -207,10 +211,26 @@ def uncase(sim: Sim, k: int, result: dict):
             break
         p = sim.body_pos(f"pillow{k}")
         g = p + np.array([sign * (L.S.pillow_half[0] - 0.05), 0.0, L.S.pillow_half[2]])
-        sim.reach_over({hand: g}, 1.2, waist=True, clear=0.05)
-        sim.grip(f"pillow{k}", hand)
-        sim.carry_stroke([hand], [0.0, -P(sim, "case_stroke"), 0.03], sec=max(1.5, P(sim, "case_stroke") / 0.3))
-        sim.grip(f"pillow{k}", hand, on=False)
+        if P(sim, "case_mode") == "two_hand":
+            import bags
+            other = "left" if hand == "right" else "right"
+            E = sim.cloth_xyz(f"case{k}")[bags.opening(L.S.case_count)]
+            hc = E[np.argmin(np.linalg.norm(E[:, :2] - np.array([p[0] + sign * 0.1, float(np.median(E[:, 1]))]),
+                                             axis=1))] + np.array([0, 0, 0.02])
+            sim.reach_over({hand: g, other: hc}, 1.4, waist=True, clear=0.05)
+            sim.grab(other, cloths=(f"case{k}",), verts={f"case{k}": bags.opening(L.S.case_count)}, radius=0.25,
+                     max_pts=6)
+            sim.grip(f"pillow{k}", hand)
+            # pull the pillow along the bed toward the foot past the held opening, by arm
+            sim.reach({hand: sim.grasp_point(hand) + np.array([0.0, -min(0.4, P(sim, "case_stroke")), 0.04])}, 1.2,
+                      waist=True)
+            sim.grip(f"pillow{k}", hand, on=False)
+            sim.release(other)
+        else:
+            sim.reach_over({hand: g}, 1.2, waist=True, clear=0.05)
+            sim.grip(f"pillow{k}", hand)
+            sim.carry_stroke([hand], [0.0, -P(sim, "case_stroke"), 0.03], sec=max(1.5, P(sim, "case_stroke") / 0.3))
+            sim.grip(f"pillow{k}", hand, on=False)
         sim.arms_home(0.6)
         result.setdefault(f"case{k}_after_stroke", []).append(linen_inside(sim, "case", k))
     result[f"case{k}_inside"] = linen_inside(sim, "case", k)

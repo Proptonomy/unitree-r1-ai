@@ -20,8 +20,8 @@ from g1 import MOTORS
 GRASP_OFFSET = [0.15, 0.0, 0.0]   # in the wrist_yaw_link frame: between the thumb and the two fingers
 PINCH_R = 0.10      # about half the cloth grid spacing (apartment.Layout.sheet_count)
 PINCH_MAX = 3
-SLIP_N = 20.0     # a pinch between two fingers holds roughly this much before the cloth slips out
-FIST_N = 60.0     # a fist gathering a hand's width of hem, the whole hand (measured pulls needed under 12 N)
+SLIP_N = 15.0     # N per pinched point before it slips out (cloth pulls need under 12 N: bench)
+FIST_N = 30.0     # N for a whole fistful: at 60 the G1 leaned into the pull and fell when the grip let go (measured)
 
 
 def add_grasp_sites(spec: mujoco.MjSpec, prefix: str = ""):

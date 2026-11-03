@@ -92,8 +92,8 @@ addEventListener("keydown", (e) => {
 addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
 // this page drives only once its user has touched a control (see S.active)
 const wake = () => { if (!S.active) { S.active = true; renderChips(); } };
+// (not on hover: a pointer merely passing over the view woke a watching tab into someone else's episode)
 for (const ev of ["keydown", "pointerdown", "wheel"]) addEventListener(ev, wake, { capture: true });
-renderer.domElement.addEventListener("pointermove", wake);
 addEventListener("blur", () => keys.clear());
 renderer.domElement.addEventListener("wheel", (e) => onWheel(e, zoom), { passive: false });
 
@@ -149,4 +149,5 @@ requestAnimationFrame(tick);
 (window as any).teleop = {
   tgt: S.tgt, send, get sel() { return S.sel; }, set sel(v) { S.sel = v; }, get frame() { return S.frame; },
   toggleGrip: (mode: "auto" | "duvet" = "auto") => toggleGrip(kbHands(), mode), cmd, applyHands, S, episode,
+  preview: (fr: Frame) => { showFrame(fr); renderFrame(fr); },     // draw a frame locally (nothing is sent)
 };

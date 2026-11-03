@@ -6,8 +6,8 @@
 :root {
   --glass: rgb(26 26 26 / 0.62);
   --glass-border: rgb(230 228 224 / 0.09);
-  --left: #6fa8dc;          /* the left hand's colour, as its markers in the scene */
-  --right: #d98aa8;
+  --left: #5aa2ff;          /* the left hand's colour (blue), as its markers and outlines in the scene */
+  --right: #ff9440;         /* the right hand's (orange) */
   --ease: cubic-bezier(.2, .7, .2, 1);
 }
 * { box-sizing: border-box; }

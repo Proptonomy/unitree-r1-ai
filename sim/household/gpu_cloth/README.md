@@ -271,3 +271,36 @@ pull (for squeeze: at rest, fully on). Cover start height as in sim/teleop/scene
 - **Keeping today's speed:** the duvet grid at 5 x 9 keeps today's count with the roomy cover's physics.
 - **For speed:** cover 9 x 11 + duvet 5 x 9 cut the count to 1648 (0.41x real time at rest), but the coarse cover
   squeezes again (32 N).
+
+### lift_pull: the bench's winner against the teleop game's rules (2026-11-03, CPU)
+
+`liftpull_vs_game.py`: the CPU-confirmed winner (mouth 0.33, raise 0.095, pull 0.45, grip_r 0.24, case_mu 0.35),
+with one of the game's constraints at a time. Each variant runs 8 worlds, with the case's start drifted ±1 cm. The
+score is enclosed x pillow on the bed. "Bottom under" counts worlds whose bottom layer ended under the pillow; "on
+top" counts worlds where the case ended on top of it.
+
+| variant | mean | pass >= 0.9 | pillow on bed | bottom under / on top |
+|---|---|---|---|---|
+| winner | 0.65 | 4/8 | 8/8 | 6 / 1 |
+| pillow weld slips at 60 N | **0.00** | 0/8 | 6/8 | 6 / 1 |
+| pillow held 10 cm from its entering end | 0.61 | 3/8 | 8/8 | 8 / 0 |
+| raised by turning about the far bottom edge | 0.44 | 0/8 | 7/8 | 5 / 2 |
+| both of the above | 0.46 | 2/8 | 8/8 | 6 / 1 |
+| case friction 0.5 | 0.48 | 2/8 | 7/8 | 7 / 1 |
+| case 0.15 m beyond the pillow | 0.75 | 1/8 | 8/8 | 8 / 0 |
+| both layers taken (not top only) | 0.21 | 1/8 | 8/8 | 5 / 3 |
+| all the game's rules | **0.00** | 0/8 | 0/8 | 1 / 3 |
+| winner, hands not touching the pillow | 0.67 | 1/8 | 8/8 | 6 / 1 |
+| 60 N slip, hands not touching the pillow | 0.65 | 0/8 | 8/8 | 6 / 1 |
+| all the game's rules, hands not touching the pillow | **0.68** | 1/8 | 8/8 | **8 / 0** |
+
+**What breaks the winner: the pillow weld's slip limit, and only because of the hand's own contact with the pillow.**
+- **Where the force comes from:** the welded pillow is held at its top surface, so the hand's geoms sit inside it, and
+  contact and weld fight. During the raise and the set-down the weld force reaches a median of 30-54 N, p90 280-1000
+  N and peaks of 2.8 kN. A 60 N limit lets go of the pillow then.
+- **The pull itself needs less:** p50 34 N, max 51 N.
+- **With the hand's contact with the pillow off,** the 60 N limit does nothing, and with every game rule the method
+  keeps the bottom layer under the pillow in 8/8 worlds (mean 0.68).
+- **Smaller effects:** turning about the far edge, friction 0.5 and both layers each cost some.
+- **Robustness:** the winner itself is not robust. It mostly stops at 0.75 enclosed, and only 4 of 8 drifted starts
+  pass.

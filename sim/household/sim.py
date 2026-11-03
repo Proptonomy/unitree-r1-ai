@@ -7,6 +7,7 @@ the cloth pinch, a video recorder and a log of what happened (falls, reach error
 from __future__ import annotations
 
 import json
+import os
 import time
 from pathlib import Path
 
@@ -96,6 +97,10 @@ class Sim:
         self.params = dict(params or {})     # task knobs from the feedback loop (each task's PARAMS)
         self.skip_routes = skip_routes      # started in the room: the walk from the hall is skipped
         self.d = mujoco.MjData(self.m)
+        # MuJoCo's own thread pool: 21-38 % faster duvet/pillow runs, bit-identical (gpu_bench/perf_bench, 4070 PC);
+        # worth it only where cores are idle, so it is off unless the host sets R1AI_MJ_THREADS
+        if (nth := int(os.environ.get("R1AI_MJ_THREADS", "0"))) > 0:
+            mujoco.mju_threadpool(self.d, nth)
         self.layout = layout
         self.r = Robot(self.m, **hand_kw)
         self.r.place(self.d, *(start or layout.start))

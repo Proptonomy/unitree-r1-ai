@@ -17,7 +17,7 @@ backend) and [gpu-cloth-research.md](gpu-cloth-research.md) (MuJoCo Warp, Newton
   ([run](http://127.0.0.1:8790/?run=20261103-135252-225-pillow_off-h2)). **pillow_on does not** (0 % in after five
   strokes: the hand at the flat case's opening catches 0-3 vertices, as in MuJoCo).
 - **It is slow**: the scene with the robot steps at about 62 physics steps per second on the GPU (16 ms a step), so
-  a run is 0.44x real time at 120 Hz and 0.8x at 60 Hz, against 2.2x for a MuJoCo R1 pillow_off on one Mac core.
+  a run is 0.48x real time at 120 Hz and 0.79x at 60 Hz (the reach-in pillow_off passes at both), against 2.2x for a MuJoCo R1 pillow_off on one Mac core.
 - **Recommendation:** keep Isaac as a second engine for visual checks and cross-checking cloth, not for the loop;
   run the H2 + SharpaWave in MuJoCo too (both have MJCF files). Details at the end.
 
@@ -124,12 +124,16 @@ between; "run" is the whole worker (IK, helpers, frames).
 | empty stage, one box | 1243 | 10.4x | 0.74 GB |
 | case alone (291 vertices) | 232 | 1.6-1.9x (bench) | 2.5 GB |
 | case on pillow, bodiless hands | | 1.2-1.4x (bench) | 2.5 GB |
-| H2 + SharpaWave + pillow + case, 120 Hz | 62-64 | 0.44x run | 2.7 GB |
-| the same at 60 Hz | 45 | 0.82x run | 2.5 GB |
+| H2 + SharpaWave + pillow + case, reach_in pillow_off, 120 Hz (GPU otherwise idle) | 62-68 | 0.48x (14.3 s in 30 s) | 2.7 GB |
+| the same at 60 Hz | 67 | 0.79x (14.2 s in 18 s), still passes | 2.5 GB |
+| the same, only the hands collide (`robot_collide: hands`) | 68 | 0.43x | 2.5 GB |
+| the same, articulation at 8 solver iterations (`robot_iters: 8`) | 114 | broke: the pillow was knocked off the bed before the first stroke | |
 | the same while gpucloth's MuJoCo Warp sweep held the GPU (8.6-9.6 GB, 100 %) | 12-64 | 0.1-0.2x run | up to 11.8 GB |
 
 The cloth's own settings (vertices, iterations, self-collision) barely change the speed: the GPU pipeline costs
-about 4 ms a step with a deformable in the scene and 16 ms with the 75-joint, 105-link robot. Compare
+about 4 ms a step with a deformable in the scene and 15 ms with the 75-joint, 105-link robot, and the robot's
+colliders do not matter (hands only: the same); its solver iterations do (8 instead of the importer's: 1.7x faster,
+but the run broke). Compare
 ([gpu-cloth-research.md](gpu-cloth-research.md)): CPU MuJoCo runs the R1 pillow_off at 2.2x real time on one Mac
 core, the PC's CPU the pillow bench at 3.3x per core and 20-30x for the whole CPU; MuJoCo Warp runs the batched
 pillow bench at about 300x real time at 1024 worlds. Isaac with one world is 5-10x slower than one CPU core of
@@ -162,7 +166,7 @@ live over the relayed ssh link (the 2 MB scene once, then frames):
 - Isaac works here and its cloth is usable for a pillowcase: it drapes, slides and holds a pinch, and the
   reach-in pillow_off passes. As a second opinion on cloth behaviour it is worth keeping, and the plumbing
   (`engine: isaac`) costs nothing when unused.
-- But one Isaac run is 0.4-0.8x real time where CPU MuJoCo is 2-3x per core and the loop runs 16 at once; the GPU is
+- But one Isaac run is 0.5-0.8x real time where CPU MuJoCo is 2-3x per core and the loop runs 16 at once; the GPU is
   shared with the MuJoCo Warp sweeps, and both slow down when they overlap. Isaac only pays off with many
   environments in one stage (Isaac Lab-style RL), which is a different project.
 - The robot itself is not an Isaac reason: both the H2 (`H2_loop.xml`) and the SharpaWave (`*_sharpa_wave*.xml`) ship

@@ -427,10 +427,10 @@ async function startWebcam() {
     const fs = await FilesetResolver.forVisionTasks(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${V}/wasm`);
     const hl = await HandLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task", delegate: "GPU" }, runningMode: "VIDEO", numHands: 2, minHandDetectionConfidence: 0.6, minTrackingConfidence: 0.5 });
     const video = $("video");
+    $("camtxt").textContent = "waiting for camera permission (allow it in the address bar)…";
     video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: "user" }, audio: false });
     await video.play();
-    cam = { hl, video, last: -1, hands: {}, fps: [] };
-    for (const s of HANDS) cam.hands[s] = { f: [0, 1, 2, 3, 4].map(() => new OneEuro()), anchor: null, grip: 0, seen: 0 };
+    cam = { hl, video, last: -1, fps: [] };
     $("camtxt").textContent = "webcam on";
   } catch (err) {
     $("camtxt").textContent = "webcam failed: " + (err && err.message ? err.message : err);
@@ -446,6 +446,18 @@ function webcamTick(now) {
   const t0 = performance.now(), res = cam.hl.detectForVideo(cam.video, now);
   cam.fps.push(performance.now() - t0); if (cam.fps.length > 30) cam.fps.shift();
   const W = cam.video.videoWidth, H = cam.video.videoHeight;
+  const found = applyHands(res, W, H, now);
+  // landmarks over the preview
+  const c = $("camdraw"); c.width = W; c.height = H; const g = c.getContext("2d");
+  const lms = res.landmarks || [];
+  for (const s of HANDS) { const i = found[s]; if (i === undefined) continue; g.fillStyle = s === "left" ? "#4dabf7" : "#f783ac"; for (const p of lms[i]) { g.beginPath(); g.arc(p.x * W, p.y * H, 3, 0, 7); g.fill(); } }
+  const ms = [...cam.fps].sort((a, b) => a - b)[cam.fps.length >> 1];
+  $("camtxt").textContent = `${lms.length} hand(s) · tracking ${ms.toFixed(0)} ms/frame` + ($("clutch").value === "key" && !keys.has("x") ? " · hold X" : "");
+}
+// MediaPipe result -> hand targets (also called by scripted checks with synthetic landmarks)
+const camHands = {};
+for (const s of HANDS) camHands[s] = { f: [0, 1, 2, 3, 4].map(() => new OneEuro()), anchor: null, grip: 0 };
+function applyHands(res, W, H, now) {
   const lms = res.landmarks || [], wl = res.worldLandmarks || [], hd = res.handedness || res.handednesses || [];
   // which detected hand is which: two hands by where they are in the image (the user's left hand is on the raw
   // image's right), one hand by MediaPipe's label (it assumes a mirrored image, so it is swapped here)
@@ -458,12 +470,14 @@ function webcamTick(now) {
   const scale = Number($("camscale").value) || 1.4, keyClutch = $("clutch").value === "key";
   const { fwd, right } = camAxes(), extra = { hands: {} }, tsec = now / 1000;
   for (const s of HANDS) {
-    const h = cam.hands[s], i = found[s];
-    if (i === undefined) { h.anchor = null; continue; }
+    const h = camHands[s], i = found[s];
+    if (i === undefined) { h.anchor = null; h.ang = null; continue; }
     const L = lms[i], Wd = wl[i] || L;
     const px = (p) => ({ x: p.x * W, y: p.y * H, z: 0 });
     const palm = D(px(L[0]), px(L[9])) / W;                  // hand size in the image: a depth proxy
-    const ang = Math.atan2(-(L[9].y - L[0].y) * H, -(L[9].x - L[0].x) * W);   // fingers' direction, mirrored image
+    let ang = Math.atan2(-(L[9].y - L[0].y) * H, -(L[9].x - L[0].x) * W);   // fingers' direction, mirrored image
+    if (h.ang != null) ang = h.ang + Math.atan2(Math.sin(ang - h.ang), Math.cos(ang - h.ang));   // unwrapped at +-pi
+    h.ang = ang;
     const n = (() => { const a = [Wd[5].x - Wd[0].x, Wd[5].y - Wd[0].y, Wd[5].z - Wd[0].z], b = [Wd[17].x - Wd[0].x, Wd[17].y - Wd[0].y, Wd[17].z - Wd[0].z]; return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; })();
     const tilt = Math.atan2(n[0], Math.abs(n[2]) + 1e-6) * (s === "left" ? 1 : -1);
     const u = h.f[0].filter(1 - L[0].x, tsec), v = h.f[1].filter(1 - L[0].y, tsec), sz = h.f[2].filter(palm, tsec);
@@ -487,11 +501,7 @@ function webcamTick(now) {
     dirty = true;
   }
   inputExtra = extra;
-  // landmarks over the preview
-  const c = $("camdraw"); c.width = W; c.height = H; const g = c.getContext("2d");
-  for (const s of HANDS) { const i = found[s]; if (i === undefined) continue; g.fillStyle = s === "left" ? "#4dabf7" : "#f783ac"; for (const p of lms[i]) { g.beginPath(); g.arc(p.x * W, p.y * H, 3, 0, 7); g.fill(); } }
-  const ms = [...cam.fps].sort((a, b) => a - b)[cam.fps.length >> 1];
-  $("camtxt").textContent = `${lms.length} hand(s) · tracking ${ms.toFixed(0)} ms/frame` + (keyClutch && !keys.has("x") ? " · hold X" : "");
+  return found;
 }
 
 $("src").addEventListener("change", async () => {
@@ -517,7 +527,7 @@ function tick(now) {
 }
 requestAnimationFrame(tick);
 // for scripted checks in the page (pipeline tests): the targets, the latest frame, the commands
-window.teleop = { tgt, send, get sel() { return sel; }, set sel(v) { sel = v; }, get frame() { return lastFrame; }, toggleGrip, cmd };
+window.teleop = { tgt, send, get sel() { return sel; }, set sel(v) { sel = v; }, get frame() { return lastFrame; }, toggleGrip, cmd, applyHands };
 </script>
 </body>
 </html>

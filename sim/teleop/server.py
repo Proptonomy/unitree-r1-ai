@@ -10,7 +10,8 @@ browser page (web/index.html) is the screen and the controller: keyboard + mouse
 Messages, browser -> server (JSON):
     {"type": "action", "seq": n, "src": "keyboard"|"gamepad"|"webcam", "hands": {side: {pos, quat, grip, mode}},
      "input": {...}}                                     the latest wins; input = raw landmarks etc., recorded as is
-    {"type": "reset", "task": "cover_on"|"cover_off", "seed": n|null}  {"type": "save"}  {"type": "discard"}
+    {"type": "reset", "task": "cover_on"|"cover_off", "seed": n|null}  {"type": "discard"}
+    {"type": "save", "tags": [...]}                      tags: e.g. "pipeline_test" (export_lerobot.py skips those)
 server -> browser: {"type": "scene", ...} (stream.py's format, hands appended), {"type": "frame", t, b, f, score,
     held, grip_kind, wrists, rtf, ack (the last action's seq), rec}, {"type": "status", ...} after reset/save/discard.
 
@@ -112,7 +113,7 @@ class Game:
         self.status(f"new episode: {S.TASKS[task]} (seed {seed}); move a hand to start")
         self.send_frame(0.0, 0)
 
-    def save(self):
+    def save(self, tags: list | None = None):
         if not self.rows:
             return self.status("nothing to save: the episode has not started")
         sc = self.sc
@@ -124,7 +125,7 @@ class Game:
         end = self.rows[-1]["score"]
         meta = {"episode_id": self.id, "task": sc.task, "task_text": S.TASKS[sc.task], "seed": sc.seed,
                 "start_state": ("linen.prepare('cover'): the cover started over the duvet's head end, its opening at "
-                                "the foot side" if sc.task == "cover_on" else "the cover fully on the duvet, settled 3 s")
+                                "the foot side" if sc.task == "cover_on" else "the cover fully on the duvet, settled 10 s")
                 + (f"; the stack moved by seed {sc.seed}" if sc.seed else ""),
                 "edges": sc.edges, "hz": S.HZ, "timestep": S.DT, "frames": len(self.rows),
                 "duration_s": round(self.rows[-1]["t"], 3),
@@ -138,7 +139,7 @@ class Game:
                            "grip_pts": S.GRIP_PTS, "palm_half": S.PALM_HALF, "palm_pos": S.PALM_POS},
                 "cloth": {"duvet1": int(len(sc.cloth("duvet1"))), "cover1": int(len(sc.cloth("cover1"))),
                           "duvet_count": S.L.S.duvet_count, "cover_count": S.L.S.cover_count},
-                "created": time.strftime("%Y-%m-%dT%H:%M:%S%z")}
+                "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "tags": tags or []}
         (d / "meta.json").write_text(json.dumps(meta, indent=1))
         msg = f"saved {self.id} ({len(self.rows)} rows, {'success' if meta['success'] else 'no success'})"
         task = sc.task
@@ -177,7 +178,7 @@ class Game:
                     if c["type"] == "reset":
                         self.reset(c.get("task") if c.get("task") in S.TASKS else self.sc.task, c.get("seed"))
                     elif c["type"] == "save":
-                        self.save()
+                        self.save(c.get("tags"))
                     elif c["type"] == "discard":
                         n = len(self.rows)
                         self.reset(self.sc.task, self.sc.seed)
@@ -262,7 +263,9 @@ async def main_async(port: int, open_page: bool, edges: bool):
                                        int(m.get("seq", 0)) if isinstance(m.get("seq"), int) else 0)
                 elif m.get("type") in ("reset", "save", "discard"):
                     seed = m.get("seed")
-                    game.cmds.put({"type": m["type"], "task": m.get("task"),
+                    tags = [str(t)[:32] for t in m.get("tags") or [] if isinstance(t, str)][:8] \
+                        if isinstance(m.get("tags"), list) else []
+                    game.cmds.put({"type": m["type"], "task": m.get("task"), "tags": tags,
                                    "seed": int(seed) if isinstance(seed, int) and seed >= 0 else None})
         finally:
             clients.discard(ws)

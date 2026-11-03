@@ -42,7 +42,7 @@ TASKS = {"cover_on": "put the cover on the duvet", "cover_off": "take the cover 
 SUCCESS = {"cover_on": 0.9, "cover_off": 0.1}     # cover's share of the duvet's length (>= on, <= off)
 ON_BED = 0.8                                       # and at least this share of the duvet still on the bed
 CACHE = L.CACHE.parent / "teleop"
-VERSION = 1           # bump when the scene or the start states change (part of the start-state cache key)
+VERSION = 2           # bump when the scene or the start states change (part of the start-state cache key)
 
 PALM_HALF = (0.05, 0.012, 0.042)    # wrist frame: along the hand, palm normal, across (Dex5 palm ~0.1 x 0.085 m)
 PALM_POS = (0.085, 0.03, 0.0)       # palm box centre in the wrist frame (y sign flips to the palm side per hand)
@@ -142,7 +142,9 @@ class Scene:
 
     # ---- start states ---------------------------------------------------------------------------------------------
     def _off_state(self) -> dict:
-        """cover_off: the cover fully on (the side model builds it that way), settled 3 s; cached."""
+        """cover_off: the cover fully on (the side model builds it that way), settled 10 s; cached. (After 3 s the
+        duvet was still rising inside the cover, 0.6 -> 0.9 m over 10 s; at 10 s the cloth moves < 0.03 m/s,
+        measured; the duvet stays humped, see docs/teleop-game.md.)"""
         key = hashlib.sha1(json.dumps([VERSION, L.VERSION, L.S.__dict__, _support(self.lay), self.edges], sort_keys=True,
                                       default=list).encode()).hexdigest()[:16]
         path = CACHE / f"cover_off-{key}.json"
@@ -151,7 +153,7 @@ class Scene:
         mujoco.mj_resetData(self.m, self.d)
         self._constraints()
         self._park()
-        for _ in range(int(3.0 / DT)):
+        for _ in range(int(10.0 / DT)):
             mujoco.mj_step(self.m, self.d)
         out = {c: self.cloth(c).round(5).tolist() for c in ("duvet1", "cover1")}
         CACHE.mkdir(parents=True, exist_ok=True)

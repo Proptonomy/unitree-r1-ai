@@ -122,7 +122,7 @@ async def play(task: str, port: int, strokes: int, save: bool):
                         "rtf": p.frame["rtf"]})
             print(json.dumps(log[-1]), flush=True)
         if save:
-            await ws.send(json.dumps({"type": "save"}))
+            await ws.send(json.dumps({"type": "save", "tags": ["pipeline_test"]}))
             t = time.time()
             while "saved" not in (p.status or {}) and time.time() - t < 20:
                 await asyncio.sleep(0.1)

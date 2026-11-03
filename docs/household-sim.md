@@ -6,6 +6,7 @@ around changing bed sheets, cleaning floor, kitchen.* Robots: Unitree R1 with ha
 others. Where to find robots, models and assets: docs/humanoid-sim-resources.md.
 How professionals strip a bed (pillow out of its case, duvet out of its cover, sheet off, linen to the basket), the success criteria and robot recipes: docs/bed-stripping-research.md.
 What a housekeeper's two hands and ten fingers do to take a pillowcase off and put one on (tracked from video: grips, apertures, hand separation, timings; a LeRobot-style human-motion dataset) and two-hand Dex5 recipes: docs/pillowcase-hands.md.
+Recording people doing it in the simulation (a browser game: two hands over the bed with keyboard/trackpad, gamepad or webcam; duvet cover on and off; every attempt saved, replayed exactly and exported as LeRobot v2.1): [teleop-game.md](teleop-game.md).
 
 ## Status, night of 2026-11-03 (updated by the overnight session)
 

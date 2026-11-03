@@ -487,3 +487,20 @@ each stroke (5 "tool slipped" events), and case 2 still ended 86 % on. With the 
 pinches caught 3 to 6 vertices, but case 2 came off. The task parameters were tuned with the Dex3, so the default stays
 `dex3` until the loop has tuned them for five fingers. Remote workers need the Dex5 files in their cache (run
 `fetch.sh` there) before they run with `hands: five`.
+
+## Single-pillow scenes (pillow_off, pillow_on), 2026-11-03
+
+`sim/household/pillow_scenes.py`, worker tasks `pillow_off` and `pillow_on`: a small 1.0 x 2.0 m bed, one pillow, the
+robot starting square to it at the bed's long side (from the foot the far end of the pillow was out of the R1's reach,
+and walking up stopped 0.19 m short).
+
+- **Measure:** `inside()` is the share of the pillow's length the case encloses (cloth both above and below, in the
+  pillow's own frame). The old along-the-bed measure (`bags.covered`) read 97 % for a pillow on the floor beside the
+  case and 4 % for a case turned 90 degrees still wrapped round the pillow.
+- **pillow_off works with five-finger hands** (R1, `hands: five`): the left hand grips both layers of the case 12 cm in
+  from the closed end and draws it toward the head, the right holds the pillow and draws it toward the foot; the case
+  is off in 3 strokes, the pillow stays on the bed (run 20261103-122620-219, all checks pass). Pulling the opening
+  (the first method) only pushes the case further on. Fragile: 4 of 9 nearby settings pass; the failures drag the
+  pillow off the bed or the case rides along with the pillow. dex3 hands: not yet.
+- **pillow_on does not work yet:** the hand at the opening catches 0-3 points of the top layer, so the case is pushed
+  along instead of opened.

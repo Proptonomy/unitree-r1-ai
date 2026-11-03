@@ -1,22 +1,25 @@
 """Does the duvet cover slide? One cloth variant per run, in the teleop scene (linen's side model with the frame,
-headboard and wall), two measures:
+headboard and wall, one duvet and cover centred on the bed: scene.SPEC), these measures:
 
   settle   the cover fully on (as the side model builds it), nothing held, 10 s: the duvet's top and the cover's
-           peak (a flat duvet in its cover lies at about the mattress top + 0.06 m)
-  squeeze  at the cover_on start: the duvet's contacts with the cover and with the mattress, summed normal force (the
-           duvet rests on the cover's bottom layer, never on the mattress; it weighs 8.8 N)
-  pull     the docs' bench stroke (docs/household-sim.md): from linen.prepare("cover"), the whole opening (both layers)
-           pinned to one hand and pulled 0.3 m toward the foot, 5 strokes; inside per stroke and the duvet's travel.
-           Free, a pull on both layers carries the duvet along (it lies on the bottom layer); so also
-  held     the same with the duvet held where it is (a person holding it): inside per stroke and the peak force on
-           the hand (the fist slides at manip.FIST_N = 40 N)
+           peak against the duvet lying flat (its place height); the duvet's squeeze at rest
+  squeeze  the duvet's contacts with the cover and with the mattress, summed normal force (the duvet rests on the
+           cover's bottom layer, never on the mattress; compare with its weight)
+  pull     the docs' bench stroke (docs/household-sim.md): from the cover_on start, the whole opening (both layers)
+           pinned to one hand and pulled 0.3 m toward the foot; inside per stroke and the duvet's travel. Free, a pull
+           on both layers carries the duvet along (it lies on the bottom layer); so also
+  held     the same with the whole duvet held still (kinematically), and the peak force on the hand
+  honest   a scripted player with the game's own grips (scene.grab: line of sight, fist limit): the left hand goes in
+           through the opening at the duvet's height and holds the duvet (duvet first), the right hand takes the
+           opening's edge from the foot side and pulls it 0.3 m toward the foot; both let go; again. Inside per stroke
+           and what each grip became
 
-Variants change the cover's friction (bags.BAG_FRICTION), the edge constraints' time constant (bags.EDGE_SOLREF), the
-edge constraints on/off, the duvet's width and the cover's grid across (linen.S). Start states are rebuilt per variant
-in a cache of their own (the cache key holds linen.S, not the bags constants).
+Variants: the cover's friction (bags.BAG_FRICTION), the edge constraints' time constant (bags.EDGE_SOLREF), edges
+on/off, and any linen.Spec field (--spec JSON over scene.SPEC, or --nordic for linen.NORDIC). Start states are
+rebuilt per variant in a cache of their own.
 
-    sim/household/.venv/bin/python sim/teleop/cloth_bench.py --mu 0.1 [--edge-tc 0.02] [--edges off]
-        [--duvet-w 0.66] [--cover-nx 7] [--gap 0.05]
+    sim/household/.venv/bin/python sim/teleop/cloth_bench.py [--nordic] [--spec '{"cover_gap": 0.07}'] [--mu 0.1]
+        [--edge-tc 0.02] [--edges off] [--strokes 5] [--skip pull,held]
 """
 
 from __future__ import annotations
@@ -35,17 +38,22 @@ def main():
     ap.add_argument("--mu", type=float, help="cover friction (bags.BAG_FRICTION)")
     ap.add_argument("--edge-tc", type=float, help="edge constraints' time constant (bags.EDGE_SOLREF)")
     ap.add_argument("--edges", choices=["on", "off"], default="on")
-    ap.add_argument("--duvet-w", type=float)
-    ap.add_argument("--cover-nx", type=int, help="cover grid points across")
-    ap.add_argument("--gap", type=float, help="cover layers' half-gap (linen.S.cover_gap)")
+    ap.add_argument("--nordic", action="store_true", help="start from linen.NORDIC instead of scene.SPEC")
+    ap.add_argument("--spec", default="{}", help="linen.Spec fields to override, as JSON")
     ap.add_argument("--strokes", type=int, default=5)
+    ap.add_argument("--skip", default="", help="measures to skip: pull, held, honest, settle")
+    ap.add_argument("--threads", type=int, default=0)
+    ap.add_argument("--hold", choices=["inside", "head"], default="head",
+                    help="honest player's holding hand: in through the opening (the duvet alone), or the cover and the "
+                         "duvet together at the head end (a stack grip: the closed end stays on the duvet's head)")
     a = ap.parse_args()
-    if any(v is not None for v in (a.mu, a.edge_tc, a.duvet_w, a.cover_nx, a.gap)):
-        os.environ["R1AI_HOUSEHOLD_CACHE"] = tempfile.mkdtemp(prefix="clothbench-")
+    over = json.loads(a.spec)
+    os.environ["R1AI_HOUSEHOLD_CACHE"] = tempfile.mkdtemp(prefix="clothbench-")
     import numpy as np
 
     import scene as S
     L, bags = S.L, S.bags
+    S.CACHE = L.CACHE.parent / "teleop"
     if a.mu is not None:
         d = list(bags.bag_xml.__defaults__)
         d[-1] = a.mu                         # friction: the last default (bound when bag_xml was defined)
@@ -53,49 +61,134 @@ def main():
         bags.BAG_FRICTION = a.mu
     if a.edge_tc is not None:
         bags.EDGE_SOLREF = a.edge_tc
-    spec = L.S
-    if a.duvet_w is not None:
-        spec = dataclasses.replace(spec, duvet_size=(a.duvet_w, spec.duvet_size[1]))
-    if a.cover_nx is not None:
-        spec = dataclasses.replace(spec, cover_count=(a.cover_nx, spec.cover_count[1]))
-    if a.gap is not None:
-        spec = dataclasses.replace(spec, cover_gap=a.gap)
-    L.S = spec
-    L.prepare.__defaults__ = (spec,)
-    out = {"variant": {"mu": bags.BAG_FRICTION, "edge_tc": bags.EDGE_SOLREF, "edges": a.edges,
-                       "duvet_size": spec.duvet_size, "cover_size": spec.cover_size, "cover_count": spec.cover_count,
-                       "duvet_count": spec.duvet_count, "cover_gap": spec.cover_gap}}
+    spec = L.NORDIC if a.nordic else S.SPEC
+    spec = dataclasses.replace(spec, **{k: (tuple(v) if isinstance(v, list) else v) for k, v in over.items()})
+    S.SPEC = spec
+    skip = set(filter(None, a.skip.split(",")))
+    out = {"variant": {"mu": bags.BAG_FRICTION, "edge_tc": bags.EDGE_SOLREF, "edges": a.edges, **spec.__dict__}}
     # clearance: per side across, and the headroom over the duvet's long edge (top layer between the seam at
-    # mid-height and the first inner column at +gap) against the duvet's and the cover's radii (0.02 + 0.008)
+    # mid-height and the first inner column at +gap) against the duvet's and the cover's radii
     cw, dw, nx, gap = spec.cover_size[0], spec.duvet_size[0], spec.cover_count[0], spec.cover_gap
     col = cw / (nx - 1)
-    over = (cw - dw) / 2
-    out["clearance"] = {"per_side_m": round(over, 3), "grid_across_m": round(col, 3),
-                        "headroom_at_duvet_edge_m": round(gap * min(1.0, over / col), 4), "needed_m": 0.028}
+    side = (cw - dw) / 2
+    out["clearance"] = {"per_side_m": round(side, 3), "grid_across_m": round(col, 3),
+                        "headroom_at_duvet_edge_m": round(gap * min(1.0, side / col), 4),
+                        "needed_m": round(spec.duvet_radius + spec.cover_radius, 4),
+                        "mouth_room_for_palm_m": round(2 * gap - 2 * spec.cover_radius - 2 * spec.duvet_radius, 4)}
     t0 = time.time()
-    sc = S.Scene(edges=a.edges == "on")
+    sc = S.Scene(edges=a.edges == "on", threads=a.threads)
+    out["verts"] = {"duvet": len(sc.cloth("duvet1")), "cover": len(sc.cloth("cover1"))}
+    out["weight_n"] = round(spec.duvet_mass * 9.81, 1)
     import mujoco
     m, d = sc.m, sc.d
-    # settle: fully on, nothing held, 10 s
-    mujoco.mj_resetData(m, d)
-    sc._constraints()
-    sc._park()
-    top0 = L.cover_places(sc.lay)[0][2]
-    trace = []
-    for k in range(10):
-        for _ in range(250):
-            mujoco.mj_step(m, d)
-        trace.append(round(float(sc.cloth("duvet1")[:, 2].max()), 3))
-    C, D = sc.cloth("cover1"), sc.cloth("duvet1")
-    out["settle"] = {"duvet_top_m": round(float(D[:, 2].max()), 3), "cover_peak_m": round(float(C[:, 2].max()), 3),
-                     "duvet_top_per_s": trace, "flat_duvet_z": round(top0, 3),
-                     "vmax": round(float(np.abs(d.qvel).max()), 3), "inside": sc.score()["inside"],
-                     "squeeze": squeeze(sc)}
+    if "settle" not in skip:
+        mujoco.mj_resetData(m, d)
+        sc._constraints()
+        sc._park()
+        top0 = S._support(sc.lay, spec)["places"][0][2]
+        trace = []
+        for k in range(10):
+            for _ in range(250):
+                mujoco.mj_step(m, d)
+            trace.append(round(float(sc.cloth("duvet1")[:, 2].max()), 3))
+        C, D = sc.cloth("cover1"), sc.cloth("duvet1")
+        out["settle"] = {"duvet_top_m": round(float(D[:, 2].max()), 3), "cover_peak_m": round(float(C[:, 2].max()), 3),
+                         "duvet_top_per_s": trace, "flat_duvet_z": round(top0, 3),
+                         "vmax": round(float(np.abs(d.qvel).max()), 3), "inside": sc.score()["inside"],
+                         "squeeze": squeeze(sc)}
+    fist = S.manip.FIST_N
+    if "honest" not in skip:
+        out["honest"] = honest(sc, max(a.strokes, 8), a.hold)
     S.manip.FIST_N = 1e6
-    out["pull"] = pull(sc, a.strokes, held=False)
-    out["held_pull"] = pull(sc, a.strokes, held=True)
+    if "pull" not in skip:
+        out["pull"] = pull(sc, a.strokes, held=False)
+    if "held" not in skip:
+        out["held_pull"] = pull(sc, a.strokes, held=True)
+    S.manip.FIST_N = fist
     out["wall_s"] = round(time.time() - t0, 1)
     print(json.dumps(out))
+
+
+def honest(sc, n: int, hold: str = "head") -> dict:
+    """The scripted player with the game's grips (see the module docstring). Returns inside per stroke and the grips."""
+    import numpy as np
+    S = sys.modules["scene"]
+    sc.reset("cover_on")
+    act = sc.home()
+    q = {s: np.asarray(act[s]["quat"]) for s in S.HANDS}
+    G = {s: S._quat_mat(q[s]) @ S.dex5.GRASP[s] for s in S.HANDS}
+    # palm centre and palm bottom relative to the wrist, for a palm-down hand
+    P = {s: S._quat_mat(q[s]) @ np.array([S.PALM_POS[0], (-1 if s == "left" else 1) * S.PALM_POS[1], 0]) for s in S.HANDS}
+
+    def gp(s):
+        return np.asarray(act[s]["pos"]) + G[s]
+
+    def move_wrist(goals, sec):
+        st = {s: np.asarray(act[s]["pos"]) for s in goals}
+        k = max(1, int(sec * S.HZ))
+        for i in range(1, k + 1):
+            u = i / k
+            u = 10 * u ** 3 - 15 * u ** 4 + 6 * u ** 5
+            for s, g in goals.items():
+                act[s]["pos"] = (st[s] + u * (np.asarray(g) - st[s])).tolist()
+            sc.tick(act)
+
+    def move(goals, sec):          # grasp points to world points
+        move_wrist({s: np.asarray(g) - G[s] for s, g in goals.items()}, sec)
+
+    def grip(s, on, mode="auto"):
+        act[s]["grip"], act[s]["mode"] = int(on), mode
+        sc.tick(act)
+        return sc.grip_kind[s] if sc.pinch.held[s] else ""
+
+    strokes = []
+    for k in range(n):
+        C, D = sc.cloth("cover1"), sc.cloth("duvet1")
+        x0 = float(D[:, 0].mean())
+        E = C[sc.hem]
+        ey = float(np.median(E[:, 1]))
+        near = np.abs(D[:, 1] - ey) < 0.3
+        dtop = float(np.median(D[near, 2])) + sc.spec.duvet_radius if near.any() else sc.lay.mattress_top + 0.1
+        xl = x0 - 0.3 * sc.spec.duvet_size[0] / 0.74 * 0.5
+        if hold == "inside" or k == 0:
+            if hold == "inside":
+                # left hand: palm just over the duvet's top at the mouth, in front of it, then in through the opening
+                wz = dtop + 0.006 + S.PALM_HALF[1] - P["left"][2]
+                move_wrist({"left": [xl - P["left"][0], ey - 0.3, wz + 0.15]}, 0.5)
+                move_wrist({"left": [xl - P["left"][0], ey - 0.3, wz]}, 0.4)
+                move_wrist({"left": [xl - P["left"][0], ey + 0.12 - P["left"][1], wz]}, 0.7)
+                lk = grip("left", True, "duvet")
+            else:
+                # left hand: on the stack 0.25 m from the duvet's head end, pressed onto it, closed: cover + duvet
+                hy = float(D[:, 1].max()) - 0.25
+                top = sc.surface_below(np.array([xl, hy, 2.0])) or dtop
+                move_wrist({"left": [xl - P["left"][0], hy - P["left"][1], top + 0.15 - P["left"][2]]}, 0.5)
+                move_wrist({"left": [xl - P["left"][0], hy - P["left"][1], top - 0.01 - P["left"][2]]}, 0.5)
+                lk = grip("left", True)
+        else:
+            lk = sc.grip_kind["left"] if sc.pinch.held["left"] else ""
+        # right hand: the opening's edge, from the foot side just above it
+        E = sc.cloth("cover1")[sc.hem]
+        xr = x0 + (x0 - xl) * (1 if k % 2 == 0 else -0.6)      # the opening's two sides take turns
+        g = E[np.argmin(np.abs(E[:, 0] - xr) - 0.3 * E[:, 2])]
+        move({"right": g + [0, -0.2, 0.06]}, 0.5)
+        move({"right": g + [0, -0.08, 0.01]}, 0.4)
+        move({"right": g + [0, 0.02, 0.0]}, 0.3)
+        rk = grip("right", True)
+        move({"right": gp("right") + [0, -0.3, 0.04]}, 1.2)
+        grip("right", False)
+        move({"right": gp("right") + [0, 0, 0.15]}, 0.3)
+        if hold == "inside":
+            grip("left", False)
+            move_wrist({"left": np.asarray(act["left"]["pos"]) + [0, -0.4, 0.0]}, 0.6)
+            move_wrist({"left": np.asarray(act["left"]["pos"]) + [0, 0, 0.15]}, 0.3)
+        sco = sc.score()
+        strokes.append({"inside": sco["inside"], "on_bed": sco["on_bed"], "left": lk, "right": rk,
+                        "duvet_y": round(float(sc.cloth("duvet1")[:, 1].mean()), 3)})
+        if sco["success"]:
+            break
+    return {"hold": hold, "start_inside": sc.start_score["inside"], "strokes": strokes, "success": bool(sc.score()["success"]),
+            "sim_s": round(sc.t, 1)}
 
 
 def squeeze(sc) -> dict:

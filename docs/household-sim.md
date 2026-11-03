@@ -401,6 +401,12 @@ Free (nothing holding the duvet) every variant carries the duvet along. 9 points
 (169 vertices, was 85). The held pull's late drop is the cover's closed end pulled past the held duvet's head end:
 cloth-on-cloth penetration under a kinematic hold, a known limitation.
 
+**Nordic duvet (linen VERSION 24, 2026-11-03).** `linen.NORDIC`: a 1.40 x 2.00 m, 1.1 kg duvet, 8 cm thick and soft
+(priority 2 so its soft contact applies against the cover), in a 1.45 x 2.05 m, 0.65 kg cover with a 7 cm layer
+gap, 13 x 11 grid. It settles flat in its cover, and a scripted player with honest grips puts the cover on (0.41 -> 0.92
+in 10 strokes), but it runs about 3.5x slower than the 0.74 m duvet. Used by the teleop game (docs/teleop-game.md, "The
+cloth"); the robots' scenes keep `linen.S` (its XML is unchanged by VERSION 24; only the cache keys changed).
+
 **On the robot, what went wrong first and what it took** (each measured):
 - Start states. A started cover/case is made by running the job backwards in a small side simulation and cached
   (`sim/household/linen.py`). Dragging a case's opening back while lifting it scrunched the case on top of the pillow;

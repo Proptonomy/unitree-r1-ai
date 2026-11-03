@@ -47,10 +47,18 @@ TASK_ROOM = {"strip_bed": "bed", "make_bed": "bed", "duvet_cover": "bed", "pillo
              "wipe_counter": "kitchen"}
 
 _lock = threading.Lock()
+KNOWN_SCENES: set = set()      # scene hashes the backend already has (settings "known_scenes")
 
 
 def emit(msg: dict):
     line = json.dumps(msg, separators=(",", ":"))
+    if msg.get("type") == "scene":
+        # the scene (meshes of the whole apartment) is ~6 MB and the same run after run: when the backend already
+        # has it, send its hash only (a remote worker's link was throttled to a few runs by it: measured)
+        import hashlib
+        h = hashlib.sha1(line.encode()).hexdigest()[:16]
+        line = (json.dumps({"type": "scene_ref", "hash": h}) if h in KNOWN_SCENES
+                else line[:-1] + f',"hash":"{h}"}}')
     with _lock:
         sys.stdout.write(line + "\n")
         sys.stdout.flush()
@@ -65,6 +73,7 @@ def main():
         import base64
         arg = base64.b64decode(arg[4:]).decode()
     cfg.update(json.loads(arg))
+    KNOWN_SCENES.update(cfg.get("known_scenes") or [])
     if cfg["task"] not in TASKS or cfg["robot"] not in ROBOTS:
         raise SystemExit("unknown task or robot")
     nx, ny = (int(v) for v in str(cfg["cloth"]).lower().split("x"))

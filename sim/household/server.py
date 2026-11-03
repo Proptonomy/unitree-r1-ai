@@ -28,6 +28,7 @@ from urllib.parse import urlparse
 
 HERE = Path(__file__).parent
 RUNS = HERE / "out" / "runs"
+SCENES = HERE / "out" / "scenes"          # scene messages by hash (worker.py sends a reference when known)
 WEB = HERE / "web"
 sys.path.insert(0, str(HERE))
 from worker import ROBOTS, SETTINGS, TASKS  # noqa: E402
@@ -67,6 +68,19 @@ class Run:
                 self.t = float(line.split('"t":', 1)[1].split(",", 1)[0])
             except (IndexError, ValueError):
                 pass
+        elif line.startswith('{"type": "scene_ref"') or line.startswith('{"type":"scene_ref"'):
+            try:
+                p = SCENES / (json.loads(line)["hash"] + ".json")
+                line = p.read_text().strip()
+            except (OSError, ValueError, KeyError):
+                self.error = "scene reference unknown"
+                return
+        elif line.startswith('{"type":"scene"'):
+            h = line[-30:].split('"hash":"')[-1].split('"')[0]
+            if h and all(c in "0123456789abcdef" for c in h):
+                SCENES.mkdir(parents=True, exist_ok=True)
+                if not (SCENES / f"{h}.json").exists():
+                    (SCENES / f"{h}.json").write_text(line)
         elif line.startswith('{"type":"views"'):
             # still frames from a remote worker: written next to the run, kept out of the stream
             try:
@@ -119,6 +133,15 @@ def load_old_runs():
         r.rating = ({"pass": info.get("pass"), "failed": info.get("failed"), "score": info.get("score")}
                     if info.get("pass") is not None else None)
         r.host = info.get("host", "local")
+        if r.rating is None and r.path.exists() and info.get("sim_seconds"):    # rated, but the meta missed it
+            try:
+                with open(r.path, "rb") as f:
+                    f.seek(max(0, f.seek(0, 2) - 20000))
+                    for line in f.read().decode(errors="replace").splitlines():
+                        if line.startswith('{"type":') and '"rating"' in line[:20]:
+                            r.rating = json.loads(line)
+            except (OSError, ValueError):
+                pass
         r.lines = sum(1 for _ in open(r.path)) if r.path.exists() else 0
         RUNS_BY_ID[r.id] = r
 
@@ -145,7 +168,8 @@ def start_run(settings: dict) -> Run:
     if host == "local":
         cmd = [sys.executable, "-u", "worker.py", json.dumps(ws)]
     else:
-        cmd = remote_command(host, dict(ws, inline_views=True))
+        known = [p.stem for p in SCENES.glob("*.json")] if SCENES.exists() else []
+        cmd = remote_command(host, dict(ws, inline_views=True, known_scenes=known))
     run.proc = subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=err, text=True, bufsize=1,
                                 encoding="utf-8", errors="replace", env=dict(os.environ, OMP_NUM_THREADS="1"))
 
@@ -158,11 +182,14 @@ def start_run(settings: dict) -> Run:
             run.error = run.error or (tail[0][-300:] if tail else f"worker exited with {run.proc.returncode}")
         elif s.get("rate", True) and run.rating is None:
             try:
+                import importlib
                 import judge
+                importlib.reload(judge)      # judge changes apply to the next rating without a backend restart
                 views = [RUNS / Path(v).name for v in run.summary.get("final_views", [])]
                 imgs = [v.read_bytes() for v in views if v.exists()]
                 run.add(json.dumps({"type": "rating", **judge.rate(s["task"], run.summary, imgs,
-                                                                   mode=s.get("judge", "pass"))}))
+                                                                   mode=s.get("judge", "pass"))},
+                                   separators=(",", ":")))
             except Exception as e:  # noqa: BLE001 - a rating failure must not lose the run
                 run.error = f"rating failed: {e}"[:300]
         run.finish()
@@ -196,7 +223,7 @@ def remote_command(name: str, settings: dict) -> list[str]:
         env = " ".join(f"{k}='{v}'" for k, v in h.get("env", {}).items())
         rc = f"cd '{h['dir']}' && {env} '{h['python']}' -u worker.py b64:{b64}"
     # a connection of its own per run: one shared (ControlMaster) connection stops at sshd's MaxSessions (10)
-    return ["ssh", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "BatchMode=yes",
+    return ["ssh", "-C", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "BatchMode=yes",
             "-o", "ServerAliveInterval=30", h["ssh"], rc]
 
 

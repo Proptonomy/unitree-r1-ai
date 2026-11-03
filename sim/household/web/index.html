@@ -100,6 +100,8 @@ for (const [k, s] of Object.entries(cfg.settings)) {
     input = `<input type="checkbox" name="${k}" ${s.default ? "checked" : ""} style="justify-self:start">`;
   } else if (typeof s.default === "number") {
     input = `<input type="number" step="any" name="${k}" value="${s.default}">`;
+  } else if (s.default && typeof s.default === "object") {
+    input = `<input type="text" name="${k}" data-json="1" value='${esc(JSON.stringify(s.default))}' placeholder='{"stroke": 0.3}'>`;
   } else {
     input = `<input type="text" name="${k}" value="${esc(s.default)}">`;
   }
@@ -109,6 +111,7 @@ const settings = () => {
   const out = {};
   for (const el of form.elements) {
     if (!el.name) continue;
+    if (el.dataset.json) { try { out[el.name] = JSON.parse(el.value || "{}"); } catch (e) { out[el.name] = {}; } continue; }
     out[el.name] = el.type === "checkbox" ? el.checked : el.type === "number" ? Number(el.value) : el.value;
   }
   return out;

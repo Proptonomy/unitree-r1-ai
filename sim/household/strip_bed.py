@@ -41,6 +41,7 @@ def foot_points(sim: Sim, xs=(-0.25, 0.25)) -> dict:
 
 def run(opts: dict, summary: str | None) -> dict:
     sim = Sim(**{"start": opts.get("layout", A.L).start, **opts})
+    sim.tint("sheet", (0.62, 0.62, 0.64, 1.0))         # the old sheet: grey
     cx, cy = sim.layout.bed_center
     foot = cy - sim.layout.bed_size[1] / 2
     result = {"task": "strip_bed", "robot": sim.robot}

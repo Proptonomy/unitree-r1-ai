@@ -127,7 +127,7 @@ class Game:
                 "start_state": ("linen.prepare('cover'): the cover started over the duvet's head end, its opening at "
                                 "the foot side" if sc.task == "cover_on" else "the cover fully on the duvet, settled 10 s")
                 + (f"; the stack moved by seed {sc.seed}" if sc.seed else ""),
-                "edges": sc.edges, "threads": sc.threads, "hz": S.HZ, "timestep": S.DT, "frames": len(self.rows),
+                "grip_rule": S.GRIP_RULE, "edges": sc.edges, "threads": sc.threads, "hz": S.HZ, "timestep": S.DT, "frames": len(self.rows),
                 "duration_s": round(self.rows[-1]["t"], 3),
                 "sources": sorted(self.sources), "start_score": sc.start_score, "end_score": end,
                 "success": bool(end["success"]), "first_success_t": self.first_success,

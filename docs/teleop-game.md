@@ -28,16 +28,16 @@ and starts the next one (the next seed), ⌫ discards it and restarts from the s
 | scroll, W / S | hand up / down |
 | arrows | move the hand, relative to the camera |
 | Q / E · Z / C | turn the hand (yaw) · tilt the palm (roll) |
-| click, Space | grip / let go: the cover if any of it is within 14 cm of the fingers, otherwise the duvet |
-| Shift + click / Space | grip the duvet only, through the cover (to hold it while the other hand pulls the cover) |
+| click, Space | grip / let go what the hand can reach: the cover's opening (its edge, alone), the cover, the bare duvet; over a covered spot, the cover and the duvet right under it together (a fist on a covered duvet holds both) |
+| Shift + click / Space | grip the duvet first: where it is bare (past the cover's opening, outside it) or from inside the cover; over a covered spot this too takes the cover and the duvet together |
 | 1 · 2 · 3, Tab | select the left · right · both hands |
 | right-drag, V | orbit the camera · next view (foot, side, top); + / − or a trackpad pinch zooms |
 | R · Enter · ⌫ · T | reset · save · discard · switch task |
 | gamepad | left stick moves the left hand, right stick the right hand. LT / RT grip (hold X while pulling = duvet only). Hold LB / RB to make that stick move its hand up/down and turn it. Y resets, Start saves, Back discards, B changes the view |
 | webcam | Choose *webcam* as the source and allow the camera. Move a hand to move it, pinch thumb and index to grip. A fist lifts the hand (clutch): it stops following, and opening the hand picks up again from where it is, like lifting a mouse. Alternatively, choose "hold X to follow" as the clutch. *reach* scales the motion; *swap* exchanges the hands |
 
-On the page: a grip indicator per hand (orange when it holds cloth, saying what it holds: the cover's opening, the
-cover, the duvet), the live score with its goal mark, the episode timer, the speed, and the input latency. In the 3D
+On the page: a grip indicator per hand (orange when it holds cloth, saying which grip it became: the cover's opening,
+the cover, the duvet, or cover + duvet under it), the live score with its goal mark, the episode timer, the speed, and the input latency. In the 3D
 view, a dot marks each hand's grasp point, a dashed line drops it to the bed, and a ghost dot shows where you are
 steering it.
 
@@ -58,6 +58,16 @@ touch the cloth (see the measurement below). The fingers are not simulated: they
 - on the duvet, duvet_cover's hold (0.25 m, up to 4).
 
 A grip that wide is a fist: it slides past 40 N for the hand (`manip.FIST_N`).
+
+**Grips are only what a hand can reach** (`scene.GRIP_RULE = "line_of_sight_v2"`). A cloth point counts when the
+straight line from the palm's centre to it crosses no other cloth. So the duvet can be taken alone only where it is
+bare, or from inside the cover; a closed hand on a covered spot takes the cover points there and the duvet points right
+under them together (`stack`), so they can't slide past each other at that hand. The palm is the viewpoint because it
+stays outside the cloth: an open palm touches the cloth, and it can't be pressed more than 5 mm past the first cloth
+surface under it (the grasp point, 8 cm under a palm-down hand, is inside the stack whenever the palm rests on it). The
+grip kind is recorded per row (`grip_kind`: hem, cover, duvet, stack). The first rule (`through_cloth_v1`, until
+2026-11-03 15:50) let Shift hold the duvet through a cover that stayed free to slide, which no hand can do: those
+episodes are marked in meta.json, kept on disk, and left out of the export unless `--include-old-grips`.
 
 The game runs in ticks of exactly 1/30 s of simulated time (8 or 9 steps of the 4 ms timestep). Each tick takes
 one action: per hand a target wrist pose and a grip. The target is limited (1.5 m/s, 6 rad/s, the palm 1.2 cm above
@@ -95,7 +105,7 @@ Each saved episode is `sim/household/data/teleop/<task>/<episode_id>/` (gitignor
   - `src` (keyboard / gamepad / webcam / script);
   - for the webcam, `input` with the 21 hand landmarks per hand (image coordinates), the pinch ratio, fist and clutch.
     No video is stored or sent anywhere: MediaPipe runs in the page.
-- `meta.json`: task, seed, start state, versions (teleop, linen, MuJoCo), `cloth` (linen VERSION, edges on/off, edge
+- `meta.json`: task, seed, start state, `grip_rule`, versions (teleop, linen, MuJoCo), `cloth` (linen VERSION, edges on/off, edge
   time constant and friction per cloth, grids, sizes, gap), `threads`, the limits and grip radii, start and end score,
   success and its first time, the input sources, `tags`.
 
@@ -115,7 +125,8 @@ flagged (`versions_changed`) and is not expected to match.
 - `observation.state` (20): both applied wrist poses, pinches, inside, on_bed, success, input source.
 - `observation.cloth` (375): duvet then cover vertices.
 
-`--task`, `--success-only` filter; episodes tagged `pipeline_test` are left out unless `--include-tests`. The full
+`--task`, `--success-only` filter; episodes tagged `pipeline_test` are left out unless `--include-tests`, and episodes
+under an old grip rule unless `--include-old-grips`. The full
 wrist poses and timing are there so episodes can later be retargeted to the R1 / G1 / H2 arms (IK as in
 sim/household/sim.py reach) and replayed on the GPU bench for augmentation.
 
@@ -125,7 +136,7 @@ sim/household/sim.py reach) and replayed on the GPU bench for augmentation.
 
 | What | Result |
 |---|---|
-| physics with both hands and palm contacts, linen VERSION 23 (9-point cover) | 0 threads: cover_on 1.11x, cover_off 0.96x real time (496 / 613 contacts); 2 threads (the default): 1.25x / 1.09x; 4 threads: 1.29x / 1.12x. The game plays at 1.0x and falls back to slow motion when the Mac can't keep up; the page shows the speed. (VERSION 22, 5-point cover: 1.5-1.9x) |
+| physics with both hands and palm contacts, linen VERSION 23 (9-point cover) | 0 threads: cover_on 1.11x, cover_off 0.96x real time (496 / 613 contacts); 2 threads (the default): 1.25x / 1.09x; 4 threads: 1.29x / 1.12x. With the line-of-sight grips and the palm's surface limit: 1.31x / 1.03x (2 threads, load 28): no measurable cost. The game plays at 1.0x and falls back to slow motion when the Mac can't keep up; the page shows the speed. (VERSION 22, 5-point cover: 1.5-1.9x) |
 | input latency, keyboard to the frame that shows it | median 44-45 ms (93 ms under heavier load) |
 | replay | every episode so far reproduces: largest deviation 0.05 mm (the rounding of the record), same score, with 2 threads and with 0. Before actions were rounded ahead of the physics, replays diverged after 0.5 s (1e-6 m differences grew to 0.36 m) |
 | palm contact while gripping | with the palm pressing while a hand held cloth, a hand holding the duvet through the cover pinned the cover too, and a pull on the opening slid at 40 N (opening moved 2-7 cm of a 38 cm pull). So a closed hand's palm does not touch the cloth |
@@ -139,10 +150,17 @@ VERSION 22, were deleted: they can't replay on the new cloth.)
 
 ## Known limitations
 
-- **Hold the duvet.** The duvet lies on the cover's bottom layer, not on the mattress, so pulling the cover's opening
-  (both layers) carries a free duvet along. Hold the duvet with the other hand (Shift + grip: through the cover) while
-  you pull, as people do.
-- **A held pull goes ~3 strokes, then the cover can slide back.** Measured with the duvet held still and the whole
+- **cover_on is hard and may not be winnable with honest grips yet.** The duvet lies on the cover's bottom layer, not
+  on the mattress, so pulling the opening carries a free duvet along; it has to be held, and since VERSION 23 the cover
+  still squeezes it with ~53 N (friction ~18 N). Scripted attempts with line-of-sight grips (2026-11-03): holding the
+  bare duvet near its foot (4 points) while the other hand pulls the opening's edge 0.3 m a stroke, the duvet's middle
+  bunched up against the held end (its centre travelled 0.58 m with the cover) and inside went 0.50 -> 0.37 (in 3 of 8
+strokes the script's pulling hand took the stack, not the edge); holding
+  it just past the opening left no room to pull (0.49 -> 0.51 in 12 strokes).
+- **A hand can't reach in through the opening palm-down.** At the opening the cover's top layer is 2-3 cm above the
+  duvet, the palm is 2.4 cm thick and sits ~5 cm above the fingertips: a hand slides over the top layer and takes the
+  stack. (Real covers are looser than the duvet's thickness; the cover's layer gap is linen.S.cover_gap.)
+- **A held pull goes ~3 strokes, then the cover can slide back.** Measured with the whole duvet held still and the whole
   opening pulled 0.3 m a stroke: inside 0.48 -> 0.62 -> 0.72 -> 0.76, then 0.65 and 0.54, because the cover's closed
   end gets pulled past the duvet's head end. That is cloth passing through cloth under a hold that cannot give
   (penetration under a kinematic hold), not something a real duvet allows. Re-grip and shorten strokes as you near the

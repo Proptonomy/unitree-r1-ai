@@ -60,7 +60,7 @@ const S_PILLOW = () => S.task.startsWith("case");
 // the server's step ids -> wording and a hint (its labels are short; the hints say which keys, for the active input)
 const SERVER_STEPS: Record<string, { text: string | (() => string); hint: () => string }> = {
   hold_duvet: { text: "Hold the duvet", hint: () => `One hand on a bare part of the duvet, or reach in through the opening: ${gripKeys(true)}.` },
-  take_opening: { text: "Take the cover's opening", hint: () => `Other hand to the cover's open edge: ${gripKeys(false)}.` },
+  take_opening: { text: () => `Take the ${S_PILLOW() ? "case" : "cover"}'s opening`, hint: () => `${S_PILLOW() ? "One hand" : "Other hand"} to the ${S_PILLOW() ? "case" : "cover"}'s open edge: ${gripKeys(false)}.` },
   open_mouth: { text: "Open the mouth", hint: () => S_PILLOW() ? "Lift the opening hand so the case gapes at the pillow's end." : "Lift the opening hand so the cover gapes over the duvet." },
   pull_along: { text: "Pull the cover along", hint: () => "Draw the opening along the duvet; let go and re-grip closer in." },
   covered: { text: () => S_PILLOW() ? "Case ≥ 90 %, pillow on the bed" : "Cover ≥ 90 %, duvet on the bed", hint: () => "Keep the duvet on the mattress while you finish." },
@@ -132,6 +132,7 @@ export function renderFrame(fr: Frame) {
   const fill = $("scoreFill"); fill.style.width = `${100 * Math.min(1, sc.inside)}%`; fill.classList.toggle("ok", !!sc.success);
   $("scoreGoal").style.left = `${100 * goal}%`;
   const bed = $("bedVal"); bed.textContent = pct(sc.on_bed); bed.classList.toggle("bad", sc.on_bed < 0.8);
+  $("bedLabel").textContent = S.task.startsWith("case") ? "Pillow on bed" : "Duvet on bed";
   for (const s of HANDS) renderHand(fr, s);
   renderSteps(fr);
   // the success moment, once per episode
@@ -199,18 +200,19 @@ export function renderHelp() {
   $("legendMode").textContent = mode;
   $("legendTable").innerHTML = [...own, common[0]].map(row).join("");
 }
+const innerName = () => (S.task.startsWith("case") ? "pillow" : "duvet");
 function helpRows() {
   const common: [string, string][] = [["R · ↵ · ⌫", "reset · save · discard"], ["T · V", "switch task · next camera view"], ["right-drag · pinch · + / −", "orbit · zoom"], ["I · ?", "next input source · this help"]];
   const by: Record<string, [string, string][]> = {
     keyboard: S.kbMode === "two" ? [
       [`W A S D`, `move the ${S.kbHand} hand over the bed`], ["E / Q", `${S.kbHand} hand up / down`], ["Z / C", `turn the ${S.kbHand} hand`],
-      ["Space · Shift+Space", `${S.kbHand} hand: grip / grip the duvet`],
+      ["Space · Shift+Space", `${S.kbHand} hand: grip / grip the ${innerName()}`],
       ["trackpad", `move the ${other(S.kbHand)} hand`], ["scroll", `${other(S.kbHand)} hand up / down`], [", / .", `turn the ${other(S.kbHand)} hand`],
-      ["click · Shift+click", `${other(S.kbHand)} hand: grip / grip the duvet`],
+      ["click · Shift+click", `${other(S.kbHand)} hand: grip / grip the ${innerName()}`],
       ["H", "swap: keyboard drives the other hand"], ["M", "one-hand mode"],
     ] : [
       ["1 · 2 · 3 · Tab", "select left · right · both"], ["trackpad · arrows", "move the selected hand(s)"], ["scroll · W / S", "up / down"],
-      ["Q / E · Z / C", "turn · tilt the palm"], ["Space / click · Shift+", "grip · grip the duvet"], ["M", "two-hands mode"],
+      ["Q / E · Z / C", "turn · tilt the palm"], ["Space / click · Shift+", `grip · grip the ${innerName()}`], ["M", "two-hands mode"],
     ],
     gamepad: (() => {
       const nin = /Pro Controller|057e/i.test(pad()?.id ?? "");      // a Switch Pro: same positions, Nintendo letters

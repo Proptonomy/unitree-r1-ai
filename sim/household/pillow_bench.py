@@ -73,7 +73,7 @@ class Bench:
         self.d = mujoco.MjData(self.m)
         if threads:
             mujoco.mju_threadpool(self.d, threads)
-        self.d.eq_active[:] = 0
+        L.helpers_off(self.m, self.d)      # (not the case's own edge constraints)
         if state == "started":
             L.apply(self.m, self.d, L.prepare("case", self.lay))
         mujoco.mj_forward(self.m, self.d)

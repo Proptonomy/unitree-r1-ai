@@ -128,6 +128,15 @@ message may carry a `note` (a JSON object up to 4 KB, e.g. a bot's strategy and 
 A second server instance (e.g. a bot on `--port 8799`) can keep its own folder with `--data <dir>`, and tag every
 episode with `--tag bot` (repeatable). `export_lerobot.py --data <dir>` exports that folder.
 
+## Watching (remote or a second tab)
+
+- **Compression.** The WebSocket uses permessage-deflate. A duvet-task frame goes from 9.0 KB of JSON to 3.3 KB on
+  the wire (2.7x) for 0.42 ms of server CPU per frame per client (2 clients at 30 Hz: about 2.5 % of a core).
+- **Watcher frame rate.** While someone holds a hand, a page that holds none is a watcher and gets frames at
+  `--watch-hz` (default 30, so all frames; e.g. 10 for a relayed link). Players keep every frame.
+- **Watcher commands.** While someone holds a hand, a watcher's reset, save, discard or task switch is ignored, and it
+  gets the status "ignored: <name> is playing". A viewer's reset once cut a bot's run short.
+
 ## Server protocol (for the page)
 
 One WebSocket on :8797 (the page uses `/ws`). `GET /api/state` returns the current status as JSON. `GET /` serves

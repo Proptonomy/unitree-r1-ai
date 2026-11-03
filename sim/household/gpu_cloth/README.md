@@ -97,3 +97,29 @@ No engine finds a robust put-on region there, so score it on the enclosed share,
 - The case's edge constraint: before ad84a8c, `pillow_bench.Bench` and `linen.prepare` cleared every equality, the
   cloth's flex edge equality included, so their case was limp and stretchy (0.82 -> 1.18 m under a 24 N pull). Exports
   made before that commit need redoing.
+
+## Pillowcase stroke sweeps (2026-11-03)
+
+`pillow_sweep.py`: each world draws its stroke parameters and runs up to five strokes as `pillow_scenes` does. PRIM
+then finds the widest box of settings that passes, checks it on fresh samples, and confirms settings on CPU. All runs
+at `--dup 4`, pillow mid-bed (`export_bench.py --center`).
+
+- **Take-off** (from `on`): 0.1 % pass. CPU confirms one isolated setting; its neighbours fail.
+- **Put-on, three methods** (`--task on3`, from `--state apart --center --in-x 0.25`, which is pillow_on's start).
+  Scored on the enclosed share at the end (0 if the pillow left the bed), 2048 worlds, rigid hands:
+
+  | method | mean enclosed | pass (>= 0.9) | best box (fresh-sample check) | CPU on 2 box settings |
+  |---|---|---|---|---|
+  | push | 0.15 | 0.3 % | lift 0.08-0.15, pull 0.15-0.29: 0.35 (0.25) | 0.25, 0.25 |
+  | pull_over | 0.10 | 0.1 % | above >= 0.07, lift >= 0.09: 0.29 (0.24) | 0.25, 0.08 |
+  | lift_pull | 0.14 | 1.4 % | mouth 0.30-0.40, raise 0.06-0.18, above <= 0.11: 0.47 (0.44) | 0.75, 0.50 |
+
+  No method has a wide passing region. lift_pull is the only one with a clear trend:
+  - mouth: 0.33-0.40 m gives 0.28, under 0.25 m gives 0.06. The best is at the top of the range, so higher is worth
+    trying.
+  - raise: 0.05-0.10 m gives 0.23, 0.20-0.25 m gives 0.04.
+- **Robot-like hands** (`--hands robot`: compliant wrists fitted to the R1, K = 170 N/m, tool slip at 80 N, slip per
+  policy step) are **not validated**. Even replaying the robot's own logged wrist poses and grip timing, the bench does
+  not reproduce the robot's passing pillow_off: the case stays on (0.92 vs the robot's 0.0), although the pinch counts
+  and the pillow's motion match. Under these hands every method scored about 0 and the pillow mostly left the bed. Bench
+  passes with rigid hands are the transferable result. Bench failures are inconclusive.

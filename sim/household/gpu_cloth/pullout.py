@@ -72,7 +72,7 @@ def main():
     ap.add_argument("model")
     ap.add_argument("--engine", choices=["cpu", "gpu"], default="cpu")
     ap.add_argument("--mu", default="0.2,0.35,0.5,0.65,0.8")
-    ap.add_argument("--dup", type=float, default=4.0)
+    ap.add_argument("--dup", type=float, default=2.0)
     a = ap.parse_args()
     m0, st, meta = BB.load(a.model)
     meta = dict(meta, slip_n=1e9, fist_n=1e9)     # nothing slips: the force is the cloth's

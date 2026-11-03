@@ -290,50 +290,64 @@ VERSION 22, were deleted: they can't replay on the new cloth.)
 ## The cloth (linen VERSION 24, 2026-11-03)
 
 The game uses `linen.NORDIC`, a Nordic single duvet and its cover at real sizes and weights, centred on the 1.6 x 2.0 m
-bed (10 cm free each side). The robots' scenes keep `linen.S`, two 0.74 m duvets side by side, until their tasks take
-one centred duvet.
+bed. The robots' scenes keep `linen.S` (two 0.74 m duvets side by side); its XML is unchanged.
 
 | | size | mass | grid | flex | contact |
 |---|---|---|---|---|---|
-| duvet (`duvet1`) | 1.40 x 2.00 m | 1.1 kg | 7 x 11 (~23 x 20 cm) | radius 0.04 m, so 8 cm thick | soft: solref 0.04, solimp (0.2, 0.95, 0.04); priority 2, friction 0.35 |
-| cover (`cover1`) | 1.45 x 2.05 m | 0.65 kg | 13 x 11 (~12 x 20 cm) | radius 0.008 m, layer gap 0.07 m | friction 0.35 (bags) |
+| duvet (`duvet1`) | 1.40 x 2.00 m | 1.1 kg | 5 x 9 | radius 0.04 m, so 8 cm thick | soft: solref 0.04, solimp (0.2, 0.95, 0.04); priority 2, friction 0.35 |
+| cover (`cover1`) | 1.60 x 2.10 m | 0.65 kg | 13 x 11 | radius 0.008 m, layer gap 0.07 m | friction 0.35 (bags) |
+| mattress (`support`) | 1.6 x 2.0 m | | | | friction 0.4 (`Spec.support_friction`; linen.S keeps 0.9) |
 
-Why: MuJoCo takes a contact's parameters from the higher-priority side, so the duvet's own softness never applied
-against the cover (priority 1). The soft duvet gets priority 2 and the cover's friction. Measured with
-`sim/teleop/cloth_bench.py`:
+The duvet scene's solver runs 20 iterations (the side model's default is 30; `--iterations` overrides it, and
+meta.json records it). Why each setting:
+- **Duvet contact priority.** MuJoCo takes a contact's parameters from the higher-priority side, so the duvet's softness
+  never applied against the cover (priority 1) until the duvet got priority 2 and the cover's friction.
+- **Cover size, duvet grid, mattress friction:** gpucloth's measured fit (sim/household/gpu_cloth/README.md,
+  duvet_pull). A real cover is roomy around an 8 cm duvet, and a cotton sheet is ~0.4.
 
-| variant (all 1.40 m duvet, r 0.04) | fully-on cover after 10 s: duvet top / cover peak (flat 0.643) | honest scripted cover_on |
-|---|---|---|
-| stiff duvet contact (as the robots' duvet) | 0.887 / 0.947 (humped) | stuck near 0.5 |
-| soft, but priority 0 (no effect) | 0.887 / 0.947 | |
-| soft 0.03 / 0.5, priority 2 | 0.776 / 0.817 | 0.45 -> 0.44 |
-| **soft 0.04 / 0.2, priority 2 (NORDIC)** | **0.667 / 0.738, still** | **0.41 -> 0.92 in 10 strokes: wins** |
-| NORDIC, cover 1.50 x 2.10 | 0.667 / 0.712 | 0.49 -> 0.60 in 12 |
-| NORDIC, coarser 9 x 9 cover, 5 x 9 duvet | 0.783 / 0.812 | 0.46 -> 0.55 in 12 |
-| NORDIC, 11 x 9 cover, 6 x 9 duvet | 0.666 / 0.712 | 0.41 -> 0.60 in 12 |
+Measured with `sim/teleop/cloth_bench.py`. "Honest" is a scripted player using the game's grips:
 
-The honest player is `cloth_bench.honest`. One hand holds the cover and the duvet together 0.25 m from the head
-end (a stack grip, so the closed end stays on the duvet's head). The other takes the opening's edge from the foot
-side and pulls it 0.3 m toward the foot, the opening's two sides taking turns. All grips go through the game's
-rules. Holding the duvet from inside the opening instead stalled near 0.6.
+| variant | fully-on cover after 10 s: duvet top / cover peak (flat ~0.64) | squeeze at rest | honest cover_on |
+|---|---|---|---|
+| stiff duvet contact (as the robots' duvet) | 0.887 / 0.947 (humped) | | stuck near 0.5 |
+| v24 as first committed (cover 1.45 x 2.05, duvet 7 x 11, mattress 0.9) | 0.667 / 0.738 | 43 N | 0.41 -> 0.92 in 10 strokes |
+| **now: cover 1.60 x 2.10, duvet 5 x 9, mattress 0.4, 20 iterations** | **0.604 / 0.664, still** | **18 N** | **0.40 -> 0.92 in 8 strokes** |
+| same, 30 iterations | 0.604 / 0.664 | 18 N | 0.40 -> 0.91 in 18 strokes |
+| same, 15 iterations | 0.604 / 0.664 | 18 N | stalls at 0.65-0.77 over 22 strokes |
+| same, 10 iterations | 0.602 / 0.665 (vmax 0.5: not still) | 18 N | stalls at ~0.7 |
+| coarser cover 9 x 9 (first fit) | 0.783 / 0.812 | | 0.46 -> 0.55 in 12 |
 
-Other measures on NORDIC:
-- The cover squeezes the duvet with 43 N in total at rest (1400 contacts; the duvet weighs 10.8 N).
-- With the whole duvet held still, a whole-opening pull goes 0.41 -> 0.62 in 4 strokes (peak 10-28 N on the hand).
-- Bending stiffness (flexcomp elasticity, `elastic2d="bend"`) needs `integrator="discrete"`, and every household
-  scene runs `implicitfast`, so the duvet has none.
+The honest player (`cloth_bench.honest`, `--hold head`):
+- **Holding hand (left):** once, at the start, it presses on the covered duvet 0.25 m from its head end, 0.28 m left
+  of centre. The palm goes 1 cm into the first surface under it, approaching from 0.15 m above. It grips: a stack
+  (cover + duvet together, which keeps the closed end on the duvet's head), and holds it all episode.
+- **Pulling hand (right), each stroke:**
+  - Takes the opening's edge at 0.28 m right of centre on even strokes and 0.17 m left of it on odd ones, so the
+    opening's two sides take turns.
+  - Approaches from the foot side: to (0, -0.20, +0.06) m from the edge in 0.5 s, (0, -0.08, +0.01) in 0.4 s,
+    (0, +0.02, 0) in 0.3 s.
+  - Grips: the hem, the edge alone.
+  - Pulls 0.30 m toward the foot, rising 0.04 m, in 1.2 s (min-jerk), lets go, and lifts 0.15 m.
+- Both hands stay palm down, fingers toward the head.
 
-**Speed (needs a decision).** The Nordic cloth has about 4x the contacts (1,500-2,200). Measured back to back at load
-50-70 with 2 threads:
+Lifting the opening's edge in cover_off (one hand, 3 hem points) opens a mouth over the duvet's end: 2.5 cm at a
+0.2 m lift, 12 cm at 0.3 m. The duvet's end rises only 2 cm (on VERSION 23 it came up 26-29 cm with the hem).
 
-| cloth | real-time factor |
-|---|---|
-| VERSION 23 (0.74 m duvet) | 1.25x |
-| NORDIC | 0.36x |
-| NORDIC, 9 x 9 cover | 0.75x, but humped and does not win |
+Bending stiffness (flexcomp elasticity, `elastic2d="bend"`) needs `integrator="discrete"`; every household scene
+runs `implicitfast`, so the duvet has none.
 
-The duvet's radius makes no difference to speed. 4 threads instead of 2 add little (cover_on 0.27x vs 0.28x, cover_off 0.22x vs 0.18x, at load 70). So the game runs NORDIC in slow motion, about
-0.3-0.4x here, and shows the speed on the page.
+**Speed.** Measured back to back with 2 threads, at load 30-100 (other simulations running):
+
+| cloth | cover_on | cover_off | contacts |
+|---|---|---|---|
+| VERSION 23 (0.74 m duvet) | 1.28x | 0.90x | 430-670 |
+| v24 as first committed | 0.27x | 0.24x | 1,640-2,350 |
+| now, 30 iterations | 0.31-0.35x | 0.15-0.26x | 1,690-2,620 |
+| **now, 20 iterations** | **0.36x** | **0.28x** | 1,670-2,610 |
+| now, 15 iterations | 0.55x | 0.36x | (does not win) |
+
+So the duvet tasks run in slow motion on this Mac (the page shows the speed). The pillow tasks run faster than real
+time.
 
 ## Known limitations
 

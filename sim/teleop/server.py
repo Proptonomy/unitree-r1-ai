@@ -121,7 +121,7 @@ class Game:
     """The physics thread: owns the Scene, steps it, records, and hands frames to the event loop."""
 
     def __init__(self, broadcast, task: str = "cover_on", edges: bool = True, threads: int = 0,
-                 data: Path = DATA, tags: list | None = None):
+                 data: Path = DATA, tags: list | None = None, iterations: int | None = None):
         self.broadcast = broadcast
         self.data = Path(data)
         self.tags = list(tags or [])         # added to every episode this server records (e.g. "bot")
@@ -133,8 +133,8 @@ class Game:
         self.claims = {s: None for s in S.HANDS}        # side -> (client id, name) or None
         self.acks = {}                                   # client id -> last applied seq
         self.session = session_stats(data=self.data)
-        self.edges, self.threads = edges, threads
-        self.sc = S.make_scene(task, threads=threads, edges=edges)
+        self.edges, self.threads, self.iterations = edges, threads, iterations
+        self.sc = S.make_scene(task, threads=threads, edges=edges, iterations=iterations)
         self.hv = S.HandViz()
         self.seeds = {t: 0 for t in S.TASKS}
         self.scene_msg = None
@@ -144,7 +144,7 @@ class Game:
     def reset(self, task: str, seed: int | None):
         if S.kind_of(task) != self.sc.kind:
             # the duvet <-> the pillow: another model, so a new scene for the pages
-            self.sc = S.make_scene(task, threads=self.threads, edges=self.edges)
+            self.sc = S.make_scene(task, threads=self.threads, edges=self.edges, iterations=self.iterations)
             self.scene_msg = None
         if seed is None:
             seed = self.seeds[task]
@@ -323,7 +323,7 @@ def _local(addr) -> bool:
 
 
 async def main_async(port: int, open_page: bool, edges: bool, threads: int, lan: bool = False,
-                     data: Path = DATA, tags: list | None = None):
+                     data: Path = DATA, tags: list | None = None, iterations: int | None = None):
     import secrets
     from http.cookies import SimpleCookie
     from urllib.parse import parse_qs, urlparse
@@ -352,7 +352,7 @@ async def main_async(port: int, open_page: bool, edges: bool, threads: int, lan:
         except Exception:  # noqa: BLE001 - a closed page
             clients.pop(ws, None)
 
-    game = Game(broadcast, edges=edges, threads=threads, data=data, tags=tags)
+    game = Game(broadcast, edges=edges, threads=threads, data=data, tags=tags, iterations=iterations)
     threading.Thread(target=game.run, daemon=True).start()
 
     def release(cid: int):
@@ -497,6 +497,8 @@ def main():
     ap.add_argument("--data", default=str(DATA),
                     help="where episodes go (default sim/household/data/teleop); a second instance (e.g. a bot on "
                          "--port 8799) can keep its own folder")
+    ap.add_argument("--iterations", type=int, default=None,
+                    help="the solver's iteration cap (default: the scene's own, 20 for the duvet, 30 for the pillow)")
     ap.add_argument("--tag", action="append", default=[], help="a tag on every episode this server records (repeatable)")
     ap.add_argument("--lan", action="store_true",
                     help="also listen on this machine's LAN / Tailscale addresses, for a second player; they need "
@@ -508,7 +510,7 @@ def main():
     except (OSError, AttributeError):       # (no os.nice on Windows)
         pass
     try:
-        asyncio.run(main_async(a.port, a.open, a.edges == "on", a.threads, a.lan, Path(a.data), a.tag))
+        asyncio.run(main_async(a.port, a.open, a.edges == "on", a.threads, a.lan, Path(a.data), a.tag, a.iterations))
     except KeyboardInterrupt:
         pass
 

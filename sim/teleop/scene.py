@@ -164,7 +164,7 @@ def _support(lay, spec):
 class Scene:
     """One episode's physics. reset(task, seed) puts the start state in; tick(action) advances 1/30 s."""
 
-    def __init__(self, threads: int = 0, edges: bool = True):
+    def __init__(self, threads: int = 0, edges: bool = True, iterations: int | None = None):
         """edges: keep the cloth's own edge constraints on (linen VERSION 21, as the robots' scenes now run). With them
         on, a pulled cover dragged its duvet along 1:1 and never went further on (the docs' bench stroke: 0.56 stays
         0.56 over 5 strokes); off (the cloth before VERSION 21) the same strokes put it on in 4 (measured, teleop)."""
@@ -194,6 +194,9 @@ class Scene:
                         ("headboard", (0.55, 0.40, 0.28, 1)), ("wall", (0.86, 0.85, 0.82, 1))):
             self.m.geom_rgba[self.m.geom(g).id] = rgba
         self.m.geom_rgba[0] = (0.62, 0.56, 0.5, 1)      # the floor plane
+        iterations = iterations if iterations is not None else self.ITERATIONS
+        if iterations:          # the solver's iteration cap (the side model's is 30): fewer is faster, see the docs
+            self.m.opt.iterations = int(iterations)
         self.d = mujoco.MjData(self.m)
         if threads:
             mujoco.mju_threadpool(self.d, threads)
@@ -225,6 +228,9 @@ class Scene:
     bag, inner = "cover1", "duvet1"
     cloths = ("duvet1", "cover1")
     TASKS = ("cover_on", "cover_off")
+    # the solver's iterations: 20 settles flat and the honest player still wins (0.40 -> 0.92 in 8 strokes); at 15 it
+    # stalled at 0.70-0.77 in 22; 20 runs ~15-80 % faster than the side model's 30 (measured, cloth_bench, 2026-11-03)
+    ITERATIONS = 20
 
     def _model_spec(self):
         return L._side_model("cover", self.spec, _support(self.lay, self.spec))
@@ -635,7 +641,8 @@ class Scene:
         fc, fd = self._flex["cover1"], self._flex["duvet1"]
         sol = {self.m.eq_obj1id[e]: self.m.eq_solref[e].tolist() for e in range(self.m.neq)
                if self.m.eq_type[e] == mujoco.mjtEq.mjEQ_FLEX}
-        return {"linen_version": L.VERSION, "edges": self.edges,
+        return {"linen_version": L.VERSION, "edges": self.edges, "iterations": int(self.m.opt.iterations),
+                "support_friction": self.spec.support_friction,
                 "edge_solref": {"cover": sol.get(fc), "duvet": sol.get(fd)},
                 "friction": {"cover": self.m.flex_friction[fc].round(4).tolist(),
                              "duvet": self.m.flex_friction[fd].round(4).tolist()},
@@ -753,6 +760,7 @@ class CaseScene(Scene):
     bag, inner = "case1", "pillow1"
     cloths = ("case1",)
     TASKS = ("case_off", "case_on")
+    ITERATIONS = None         # the side model's 30 (the pillow scene runs faster than real time)
 
     def _model_spec(self):
         self.spec = L.S
@@ -971,7 +979,8 @@ class CaseScene(Scene):
         fc = self._flex["case1"]
         sol = {self.m.eq_obj1id[e]: self.m.eq_solref[e].tolist() for e in range(self.m.neq)
                if self.m.eq_type[e] == mujoco.mjtEq.mjEQ_FLEX}
-        return {"linen_version": L.VERSION, "edges": self.edges, "edge_solref": {"case": sol.get(fc)},
+        return {"linen_version": L.VERSION, "edges": self.edges, "iterations": int(self.m.opt.iterations),
+                "edge_solref": {"case": sol.get(fc)},
                 "friction": {"case": self.m.flex_friction[fc].round(4).tolist()},
                 "case_size": list(L.S.case_size), "case_count": list(L.S.case_count), "case_gap": L.S.case_gap,
                 "case_mass": L.S.case_mass, "pillow_half": list(L.S.pillow_half), "pillow_mass": L.S.pillow_mass,
@@ -982,8 +991,8 @@ def kind_of(task: str) -> str:
     return "case" if task.startswith("case") else "cover"
 
 
-def make_scene(task: str, threads: int = 0, edges: bool = True) -> Scene:
-    return (CaseScene if kind_of(task) == "case" else Scene)(threads=threads, edges=edges)
+def make_scene(task: str, threads: int = 0, edges: bool = True, iterations: int | None = None) -> Scene:
+    return (CaseScene if kind_of(task) == "case" else Scene)(threads=threads, edges=edges, iterations=iterations)
 
 
 class HandViz:

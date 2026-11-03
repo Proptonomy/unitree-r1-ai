@@ -28,6 +28,8 @@ button.ghost{background:transparent;color:var(--accent)} button:disabled{opacity
 #goalbig img{width:100%;max-height:80vh;object-fit:contain}
 #runs li{padding:7px 8px;border:1px solid var(--line);border-radius:7px;margin:0 0 6px;cursor:pointer;font-size:12px}
 #runs li.sel{border-color:var(--accent)} #runs li b{font-size:13px}
+#loop{font-size:12px} #loop table{border-collapse:collapse;width:100%} #loop td{padding:2px 4px;border-top:1px solid var(--line);vertical-align:top}
+#loop svg{width:100%;height:34px;display:block} #loop .spark{stroke:var(--accent);fill:none;stroke-width:1.5}
 .ok{color:var(--ok)} .bad{color:var(--bad)} .muted{color:var(--muted)}
 main{position:relative;display:grid;grid-template-rows:1fr auto;min-width:0}
 #view{position:relative;min-height:0}
@@ -55,6 +57,9 @@ td:first-child{color:var(--muted);white-space:nowrap}
   <h2>New run</h2>
   <form id="form"></form>
   <div style="display:flex;gap:8px;margin-top:8px"><button id="go">Run</button><button id="stop" class="ghost" disabled>Stop</button></div>
+  <h2>Feedback loop</h2>
+  <label style="display:flex;gap:6px;align-items:center"><input id="followNew" type="checkbox"> Follow the newest run (<code>?follow=latest</code>)</label>
+  <div id="loop" class="muted">—</div>
   <h2>Goal at each step</h2>
   <div id="goals"></div>
   <h2>Runs</h2>
@@ -228,25 +233,59 @@ function showFrame(fr) {
 // ---------- runs, streaming, playback ----------
 let src = null, frames = [], idx = 0, playing = true, live = false, current = null, lastTick = performance.now(), playT = 0;
 async function refreshRuns() {
-  const runs = await (await fetch("/api/runs")).json();
+  const all = await (await fetch("/api/runs")).json();
+  const runs = all.slice(0, 80);
+  lastRuns = all;
   $("runs").innerHTML = runs.map((r) => {
     const s = r.settings || {};
     const state = r.running ? `<span class="muted">running · t = ${r.t.toFixed(0)} s</span>` :
       r.error && !r.sim_seconds ? `<span class="bad">${esc(r.error.slice(0, 60))}</span>` :
       r.fell ? `<span class="bad">fell</span> · ${r.sim_seconds} s` : r.fell === false ? `<span class="ok">done</span> · ${r.sim_seconds} s sim in ${r.wall_seconds} s` : "";
     const badge = r.pass === true ? `<span class="badge pass">PASS</span>` : r.pass === false ? `<span class="badge fail" title="${esc((r.failed || []).join("; "))}">FAIL</span>` : "";
-    return `<li data-id="${r.id}" class="${r.id === current ? "sel" : ""}"><b>${esc(cfg.tasks[s.task] || s.task)}</b> · ${esc(cfg.robots[s.robot] || s.robot)}${badge}<br>${state}${r.pass === false && r.failed?.length ? `<br><span class="bad">${esc(r.failed.join("; "))}</span>` : ""}</li>`;
+    const extra = (r.score != null ? ` · score ${r.score}` : "") + (r.host && r.host !== "local" ? ` · ${esc(r.host)}` : "");
+    return `<li data-id="${r.id}" class="${r.id === current ? "sel" : ""}"><b>${esc(cfg.tasks[s.task] || s.task)}</b> · ${esc(cfg.robots[s.robot] || s.robot)}${badge}<br>${state}${extra}${r.pass === false && r.failed?.length ? `<br><span class="bad">${esc(r.failed.join("; "))}</span>` : ""}</li>`;
   }).join("") || `<li class="muted">No runs yet.</li>`;
   const cur = runs.find((r) => r.id === current);
   $("stop").disabled = !(cur && cur.running);
-  if (runs.some((r) => r.running)) setTimeout(refreshRuns, 2000);
+  if (runs.some((r) => r.running)) { clearTimeout(refreshRuns.t); refreshRuns.t = setTimeout(refreshRuns, 4000); }
+}
+let lastRuns = [];
+// follow mode: when the run on screen has ended, switch to the newest running one
+function followTick() {
+  if (!$("followNew").checked) return;
+  const newest = lastRuns.find((r) => r.running);
+  if (newest && (!current || (!live && newest.id !== current))) watch(newest.id);
+}
+$("followNew").onchange = () => { history.replaceState(null, "", $("followNew").checked ? "?follow=latest" : (current ? `?run=${current}` : "?")); followTick(); };
+function spark(points) {
+  if (!points.length) return "";
+  const n = points.length, w = 300, h = 34;
+  const d = points.map(([i, s], k) => `${k ? "L" : "M"}${(k / Math.max(1, n - 1) * w).toFixed(1)},${(h - 2 - s * (h - 4)).toFixed(1)}`).join("");
+  return `<svg viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" aria-label="score per run, 0 to 1"><path class="spark" d="${d}"/></svg>`;
+}
+async function refreshLoop() {
+  try {
+    const L = await (await fetch("/api/loop")).json();
+    if (!L.arms) { $("loop").textContent = "Not running (autoloop.py)."; }
+    else {
+      const hosts = Object.entries(L.by_host || {}).map(([h, n]) => `${esc(h)} ${n}`).join(" · ");
+      const arms = Object.entries(L.arms).map(([k, a]) => {
+        const fails = Object.entries(a.failed_last50 || {}).sort((x, y) => y[1] - x[1]).slice(0, 2).map(([f, n]) => `${esc(f)} (${n})`).join("; ");
+        return `<tr><td><b>${esc(k)}</b><br>${a.runs} runs · ${a.passes} pass · ${a.falls} fell${a.errors ? ` · ${a.errors} errors` : ""}<br>best ${a.best_score ?? "—"}${a.best_run ? ` (<a href="?run=${esc(a.best_run)}">run</a>)` : ""} · last 20 avg ${a.mean_last20}${fails ? `<br><span class="bad">${fails}</span>` : ""}${spark(a.timeline || [])}</td></tr>`;
+      }).join("");
+      $("loop").innerHTML = `<p style="margin:2px 0"><b>${L.total}</b> runs rated (${hosts}); ${L.running.length} running now. Updated ${esc(L.updated)}.</p><table>${arms}</table>`;
+    }
+  } catch (e) { $("loop").textContent = "—"; }
+  followTick();
+  if (!lastRuns.some((r) => r.running)) refreshRuns();
+  setTimeout(refreshLoop, 8000);
 }
 $("runs").onclick = (e) => { const li = e.target.closest("li[data-id]"); if (li && !e.target.closest("a")) watch(li.dataset.id); };
 function watch(id) {
   if (src) src.close();
   current = id; frames = []; idx = 0; playT = 0; live = true; playing = true; $("play").textContent = "Pause";
   $("events").innerHTML = ""; $("summary").textContent = "—"; $("rating").textContent = "—";
-  history.replaceState(null, "", `?run=${encodeURIComponent(id)}`);
+  history.replaceState(null, "", $("followNew").checked ? "?follow=latest" : `?run=${encodeURIComponent(id)}`);
   src = new EventSource(`/api/runs/${id}/stream`);
   src.onmessage = (m) => {
     const msg = JSON.parse(m.data);
@@ -317,8 +356,11 @@ $("goals").onclick = (e) => {
 $("goalbig").querySelector("button").onclick = () => { $("goalbig").style.display = "none"; };
 form.addEventListener("change", showGoals);
 resize(); refreshRuns(); requestAnimationFrame(tick);
-const wanted = new URLSearchParams(location.search).get("run");
+const qs = new URLSearchParams(location.search);
+const wanted = qs.get("run");
+if (qs.get("follow") === "latest") $("followNew").checked = true;
 if (wanted) watch(wanted);
+refreshLoop();
 </script>
 </body>
 </html>

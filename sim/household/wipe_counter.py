@@ -73,7 +73,7 @@ class Coverage:
 
 
 def run(opts: dict, summary: str | None) -> dict:
-    sim = Sim(**opts, start=opts.get("layout", A.L).start, cloths=())
+    sim = Sim(**{"start": opts.get("layout", A.L).start, **opts}, cloths=())
     lay = sim.layout
     kx, ky = lay.counter
     front = ky - lay.counter_size[1] / 2
@@ -83,8 +83,7 @@ def run(opts: dict, summary: str | None) -> dict:
         sim.hold(0.6)
         result["crumbs_start"] = crumbs(sim)
         sim.caption = "walk through the door to the kitchen"
-        for wx, wy in lay.route_kitchen:
-            sim.walk_to(wx, wy, tol=0.15)
+        sim.walk_route(lay.route_kitchen)
         stand_y = front - 0.2
         right_stand = kx - 0.65                 # the sponge and the sink edge are within reach from here
         sim.walk_to(right_stand, stand_y, heading=np.pi / 2)

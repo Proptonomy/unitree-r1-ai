@@ -20,6 +20,22 @@ import linen as L
 from sim import Fell, Sim, cli
 
 GOAL = 0.92
+PARAMS = {   # the feedback loop's knobs (autoloop.py): default, range
+    "stand_back": (0.22, (0.1, 0.4)),     # m behind the bed's foot the robot stands
+    "corner_in": (0.06, (0.0, 0.15)),     # m in from the pillow's side for the hold
+    "corner_up": (0.04, (0.0, 0.12)),     # m up the pillow from its bare end for the hold
+    "pull_dx": (0.12, (0.0, 0.25)),       # m out from the pillow's centre for the pull grip
+    "grip_r": (0.2, (0.08, 0.35)),
+    "max_pts": (6, (2, 12)),
+    "pull_max": (0.25, (0.1, 0.4)),       # m pulled per stroke at most
+    "lift": (0.01, (0.0, 0.08)),
+    "strokes": (8, (4, 14)),
+    "hold": ("yes", ["yes", "no"]),
+}
+
+
+def P(sim: Sim, name: str):
+    return sim.params.get(name, PARAMS[name][0])
 
 
 def case_inside(sim: Sim, k: int) -> float:
@@ -46,30 +62,35 @@ def case_one(sim: Sim, k: int, result: dict):
     p = sim.body_pos(f"pillow{k}")
     half = L.S.pillow_half
     sim.caption = f"pillow {k}: hold its end, pull the case on"
-    sim.walk_to(p[0], foot - 0.22, heading=np.pi / 2, tol=0.05)
+    sim.walk_to(p[0], foot - P(sim, "stand_back"), heading=np.pi / 2, tol=0.05)
     # each hand works its own half: one holds the bare end's corner on its side, the other pulls the opening's
     # other half, then they swap (reaching across the holding arm left the pulling hand 0.26-0.48 m short: measured)
-    for stroke in range(8):
+    for stroke in range(int(P(sim, "strokes"))):
         if case_inside(sim, k) >= GOAL:
             break
         pull_hand = "right" if stroke % 2 == 0 else "left"
         hold_hand = "left" if pull_hand == "right" else "right"
         sgn = 1 if pull_hand == "right" else -1
         p = sim.body_pos(f"pillow{k}")
-        corner = p + np.array([-sgn * (half[0] - 0.06), -half[1] + 0.04, half[2] + 0.005])
-        sim.reach_over({hold_hand: corner}, 1.0, waist=True, clear=0.05)
-        sim.grip(f"pillow{k}", hold_hand)
+        corner = p + np.array([-sgn * (half[0] - P(sim, "corner_in")), -half[1] + P(sim, "corner_up"), half[2] + 0.005])
+        hold = P(sim, "hold") == "yes"
+        if hold:
+            sim.reach_over({hold_hand: corner}, 1.0, waist=True, clear=0.05)
+            sim.grip(f"pillow{k}", hold_hand)
         e = sim.cloth_xyz(name)[op]
         mine = e[(e[:, 0] - p[0]) * sgn > 0]
         em = np.median(mine if len(mine) else e, axis=0)
-        g = np.array([p[0] + sgn * 0.12, em[1], em[2] + 0.01])
+        g = np.array([p[0] + sgn * P(sim, "pull_dx"), em[1], em[2] + 0.01])
         sim.reach_over({pull_hand: g}, 1.2, waist=True, clear=0.04)
-        if sim.grab(pull_hand, cloths=(name,), verts={name: op}, radius=0.2, max_pts=6):
+        if sim.grab(pull_hand, cloths=(name,), verts={name: op}, radius=P(sim, "grip_r"),
+                    max_pts=int(P(sim, "max_pts"))):
             end_y = sim.body_pos(f"pillow{k}")[1] - half[1]
-            pull = float(np.clip(sim.grasp_point(pull_hand)[1] - end_y - 0.04, 0.0, 0.25))
-            sim.reach({pull_hand: sim.grasp_point(pull_hand) + np.array([0.0, -pull, 0.01])}, 1.0, waist=True)
+            pull = float(np.clip(sim.grasp_point(pull_hand)[1] - end_y - 0.04, 0.0, P(sim, "pull_max")))
+            sim.reach({pull_hand: sim.grasp_point(pull_hand) + np.array([0.0, -pull, P(sim, "lift")])}, 1.0,
+                      waist=True)
         sim.release(pull_hand)
-        sim.grip(f"pillow{k}", hold_hand, on=False)
+        if hold:
+            sim.grip(f"pillow{k}", hold_hand, on=False)
         sim.arms_home(0.5)
         result.setdefault(f"case{k}_after_stroke", []).append(case_inside(sim, k))
     result[f"case{k}_inside"] = case_inside(sim, k)
@@ -111,15 +132,15 @@ def to_head(sim: Sim, k: int, side: str, result: dict):
 
 def run(opts: dict, summary: str | None) -> dict:
     lay = opts.get("layout", A.L)
-    sim = Sim(**opts, start=lay.start, linen=("case",), cloths=("sheet",), tools=("pillow1", "pillow2"))
-    result = {"task": "pillowcase", "robot": sim.robot}
+    sim = Sim(**{"start": lay.start, **opts}, linen=("case",), cloths=(), tools=("pillow1", "pillow2"),
+              static_sheet=True)
+    result = {"task": "pillowcase", "robot": sim.robot, "params": {k: P(sim, k) for k in PARAMS}}
     try:
         sim.caption = "two pillows at the foot of the bed, their new cases started"
         sim.hold(1.0)
         result["case1_start"], result["case2_start"] = case_inside(sim, 1), case_inside(sim, 2)
         sim.caption = "walk to the bedroom"
-        for wx, wy in lay.route_bed:
-            sim.walk_to(wx, wy, tol=0.15)
+        sim.walk_route(lay.route_bed)
         cx, cy = lay.bed_center
         foot = cy - lay.bed_size[1] / 2
         for k, side in ((2, "right"), (1, "left")):

@@ -16,6 +16,7 @@ API: GET /api/config  ·  GET /api/runs  ·  POST /api/runs {settings}  ·  POST
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import threading
@@ -46,12 +47,13 @@ class Run:
         self.t = 0.0
         self.error = ""
         self.rating: dict | None = None
+        self.host = settings.get("host", "local")
 
     def info(self) -> dict:
         s = self.summary or {}
         rt = self.rating or {}
         return {"id": self.id, "settings": self.settings, "running": not self.done, "t": self.t,
-                "pass": rt.get("pass"), "failed": rt.get("failed"),
+                "pass": rt.get("pass"), "failed": rt.get("failed"), "score": rt.get("score"), "host": self.host,
                 "started": self.started, "fell": s.get("fell"), "error": self.error or s.get("error", ""),
                 "sim_seconds": s.get("sim_seconds"), "wall_seconds": s.get("wall_seconds"),
                 "video": (f"/out/runs/{self.id}.mp4" if (RUNS / f"{self.id}.mp4").exists() and self.done else None)}
@@ -65,6 +67,17 @@ class Run:
                 self.t = float(line.split('"t":', 1)[1].split(",", 1)[0])
             except (IndexError, ValueError):
                 pass
+        elif line.startswith('{"type":"views"'):
+            # still frames from a remote worker: written next to the run, kept out of the stream
+            try:
+                import base64
+                v = json.loads(line)
+                for name, b in zip(v["names"], v["png"]):
+                    if "/" not in name and ".." not in name:
+                        (RUNS / name).write_bytes(base64.b64decode(b))
+            except (ValueError, KeyError):
+                pass
+            return
         elif line.startswith('{"type":"rating"'):
             try:
                 self.rating = json.loads(line)
@@ -91,6 +104,7 @@ class Run:
 
 
 RUNS_BY_ID: dict[str, Run] = {}
+_SEQ = 0
 
 
 def load_old_runs():
@@ -102,7 +116,9 @@ def load_old_runs():
         r = Run(info["id"], info.get("settings", {}))
         r.done, r.t, r.started = True, info.get("t", 0.0), info.get("started", 0.0)
         r.summary = {k: info.get(k) for k in ("fell", "sim_seconds", "wall_seconds", "error")}
-        r.rating = {"pass": info.get("pass"), "failed": info.get("failed")} if info.get("pass") is not None else None
+        r.rating = ({"pass": info.get("pass"), "failed": info.get("failed"), "score": info.get("score")}
+                    if info.get("pass") is not None else None)
+        r.host = info.get("host", "local")
         r.lines = sum(1 for _ in open(r.path)) if r.path.exists() else 0
         RUNS_BY_ID[r.id] = r
 
@@ -114,7 +130,9 @@ def start_run(settings: dict) -> Run:
             s[k] = v
     if s["task"] not in TASKS or s["robot"] not in ROBOTS:
         raise ValueError("unknown task or robot")
-    rid = time.strftime("%Y%m%d-%H%M%S") + f"-{s['task']}-{s['robot']}"
+    global _SEQ
+    _SEQ += 1                      # the loop starts several runs in the same second
+    rid = time.strftime("%Y%m%d-%H%M%S") + f"-{_SEQ % 1000:03d}-{s['task']}-{s['robot']}"
     s["run_id"] = rid
     run = Run(rid, s)
     RUNS_BY_ID[rid] = run
@@ -122,8 +140,14 @@ def start_run(settings: dict) -> Run:
     if settings.get("remote"):     # a worker elsewhere posts its lines to /api/runs/<id>/ingest
         return run
     err = open(RUNS / f"{rid}.stderr.log", "w")   # warnings and tracebacks; the stream stays clean JSON
-    run.proc = subprocess.Popen([sys.executable, "-u", "worker.py", json.dumps(s)], cwd=HERE,
-                                stdout=subprocess.PIPE, stderr=err, text=True, bufsize=1)
+    ws = dict(s, rate=False)       # the backend rates the run itself (judge.py), wherever the worker ran
+    host = s.get("host", "local")
+    if host == "local":
+        cmd = [sys.executable, "-u", "worker.py", json.dumps(ws)]
+    else:
+        cmd = remote_command(host, dict(ws, inline_views=True))
+    run.proc = subprocess.Popen(cmd, cwd=HERE, stdout=subprocess.PIPE, stderr=err, text=True, bufsize=1,
+                                encoding="utf-8", errors="replace", env=dict(os.environ, OMP_NUM_THREADS="1"))
 
     def pump():
         for line in run.proc.stdout:
@@ -132,10 +156,48 @@ def start_run(settings: dict) -> Run:
         if not run.summary:
             tail = (RUNS / f"{rid}.stderr.log").read_text(errors="replace").strip().splitlines()[-1:]
             run.error = run.error or (tail[0][-300:] if tail else f"worker exited with {run.proc.returncode}")
+        elif s.get("rate", True) and run.rating is None:
+            try:
+                import judge
+                views = [RUNS / Path(v).name for v in run.summary.get("final_views", [])]
+                imgs = [v.read_bytes() for v in views if v.exists()]
+                run.add(json.dumps({"type": "rating", **judge.rate(s["task"], run.summary, imgs,
+                                                                   mode=s.get("judge", "pass"))}))
+            except Exception as e:  # noqa: BLE001 - a rating failure must not lose the run
+                run.error = f"rating failed: {e}"[:300]
         run.finish()
 
     threading.Thread(target=pump, daemon=True).start()
     return run
+
+
+HOSTS_FILE = HERE / "out" / "hosts.json"
+
+
+def hosts() -> dict:
+    """Remote worker hosts (out/hosts.json, not committed): name -> {ssh, dir, python, env, shell}."""
+    try:
+        return json.loads(HOSTS_FILE.read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def remote_command(name: str, settings: dict) -> list[str]:
+    """The worker started on another machine over ssh; its stdout comes back through the ssh pipe."""
+    import base64
+    h = hosts().get(name)
+    if not h:
+        raise ValueError(f"unknown host {name!r} (out/hosts.json)")
+    b64 = base64.b64encode(json.dumps(settings).encode()).decode()
+    if h.get("shell") == "powershell":
+        env = "; ".join(f"$env:{k}='{v}'" for k, v in h.get("env", {}).items())
+        rc = f"{env}; cd '{h['dir']}'; & '{h['python']}' -u worker.py b64:{b64}"
+    else:
+        env = " ".join(f"{k}='{v}'" for k, v in h.get("env", {}).items())
+        rc = f"cd '{h['dir']}' && {env} '{h['python']}' -u worker.py b64:{b64}"
+    # a connection of its own per run: one shared (ControlMaster) connection stops at sshd's MaxSessions (10)
+    return ["ssh", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "BatchMode=yes",
+            "-o", "ServerAliveInterval=30", h["ssh"], rc]
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -187,6 +249,11 @@ class Handler(BaseHTTPRequestHandler):
                                "settings": {k: {"default": v[0], "about": v[1]} for k, v in SETTINGS.items()}})
         if u.path == "/api/runs":
             return self._json(sorted((r.info() for r in RUNS_BY_ID.values()), key=lambda i: -i["started"]))
+        if u.path == "/api/loop":       # the feedback loop's state (autoloop.py)
+            p = HERE / "out" / "loop" / "state.json"
+            return self._send(200, p.read_bytes() if p.exists() else b"{}", "application/json")
+        if len(parts) == 3 and parts[:2] == ["api", "runs"] and parts[2] in RUNS_BY_ID:
+            return self._json(RUNS_BY_ID[parts[2]].info())
         if len(parts) == 4 and parts[:2] == ["api", "runs"] and parts[3] == "stream":
             return self._stream(parts[2])
         if parts[:2] == ["out", "runs"] and len(parts) == 3 and ".." not in parts[2]:

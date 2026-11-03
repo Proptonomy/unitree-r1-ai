@@ -32,7 +32,19 @@ SETTINGS = {   # name -> (default, description): the web app builds its form fro
     "cloth": ("16x18", "sheet grid: vertices along width x length"),
     "fps": (25.0, "frames per simulated second sent to the browser"),
     "rate": (True, "rate the run at the end: checks against the bars + a vision judge on still frames"),
+    "judge": ("pass", "vision judge: always | pass (only when the measured checks pass) | never"),
+    "start": ("hall", "where the robot starts: hall (walks in) | room (next to the bed / counter, saves the walk)"),
+    "solver_iters": (30, "MuJoCo solver iterations per step (fewer = faster, less exact contacts)"),
+    "params": ({}, "task parameters (the feedback loop's knobs, see each task's PARAMS)"),
+    "host": ("local", "where the worker runs: local, or a host from out/hosts.json (ssh)"),
 }
+# in the room, clear of the furniture: east of the bed, level with its foot (a straight line from below the foot to
+# the bed's side crossed the bed's corner and tripped the robot: measured)
+ROOM_START = {"bed": lambda lay: (lay.bed_center[0] + lay.bed_size[0] / 2 + 0.7, lay.bed_center[1] - lay.bed_size[1] / 2
+                                 - 0.3, 1.5708),
+              "kitchen": lambda lay: (lay.route_kitchen[-1][0], lay.route_kitchen[-1][1], 1.5708)}
+TASK_ROOM = {"strip_bed": "bed", "make_bed": "bed", "duvet_cover": "bed", "pillowcase": "bed",
+             "wipe_counter": "kitchen"}
 
 _lock = threading.Lock()
 
@@ -46,7 +58,13 @@ def emit(msg: dict):
 
 def main():
     cfg = {k: v[0] for k, v in SETTINGS.items()}
-    cfg.update(json.loads(sys.argv[1]) if len(sys.argv) > 1 else {})
+    arg = sys.argv[1] if len(sys.argv) > 1 else "{}"
+    if arg.startswith("@"):            # @file.json: settings from a file (shells on remote workers mangle quotes)
+        arg = open(arg[1:], encoding="utf-8").read()
+    elif arg.startswith("b64:"):       # b64:<base64 JSON>, same reason
+        import base64
+        arg = base64.b64decode(arg[4:]).decode()
+    cfg.update(json.loads(arg))
     if cfg["task"] not in TASKS or cfg["robot"] not in ROBOTS:
         raise SystemExit("unknown task or robot")
     nx, ny = (int(v) for v in str(cfg["cloth"]).lower().split("x"))
@@ -58,17 +76,28 @@ def main():
     layout = dataclasses.replace(A.L, sheet_count=(nx, ny))
     # no video: the run is recorded as movements (the JSON lines the backend keeps) and replayed in the browser
     rid = cfg.get("run_id")
+    from pathlib import Path
+    Path("out/runs").mkdir(parents=True, exist_ok=True)
     opts = dict(robot=cfg["robot"], layout=layout, emit=emit, stream_fps=fps,
                 realtime=pace > 0, speed=pace if pace > 0 else 1.0, video=None,
-                final_prefix=f"out/runs/{rid}" if rid else None)
+                final_prefix=f"out/runs/{rid}" if rid else None, solver_iters=int(cfg["solver_iters"]),
+                params=dict(cfg.get("params") or {}))
+    if cfg["start"] == "room":
+        opts.update(start=ROOM_START[TASK_ROOM[cfg["task"]]](layout), skip_routes=True)
     task = importlib.import_module(cfg["task"])
     out = task.run(opts, None)
+    if cfg.get("inline_views") and out:
+        # a remote worker: send the still frames back in the stream (the backend writes them next to the run)
+        import base64
+        from pathlib import Path
+        emit({"type": "views", "names": out.get("final_views", []),
+              "png": [base64.b64encode(Path("out/runs", v).read_bytes()).decode() for v in out.get("final_views", [])]})
     if cfg.get("rate", True) and out:
         # rate the run: the measured checks against the bars, and a vision judge on the still frames (judge.py)
         import judge
         from pathlib import Path
         imgs = [Path("out/runs", v).read_bytes() for v in out.get("final_views", [])]
-        emit({"type": "rating", **judge.rate(cfg["task"], out, imgs)})
+        emit({"type": "rating", **judge.rate(cfg["task"], out, imgs, mode=cfg["judge"])})
 
 
 if __name__ == "__main__":

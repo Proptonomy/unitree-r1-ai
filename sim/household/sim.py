@@ -32,13 +32,20 @@ class Sim:
                  size=(960, 540), fps: int = 25, cloths=("sheet",), tools=("sponge",), live: bool = False,
                  speed: float = 1.0, realtime: bool = False, key_callback=None, robot: str = "g1",
                  emit=None, stream_fps: float = 25.0, linen: tuple = (), arms_through_cloth: bool = True,
-                 prepared: bool = True, final_prefix: str | None = None):
+                 prepared: bool = True, final_prefix: str | None = None, freeze_props: bool = True,
+                 dirt: bool | None = None, static_sheet: bool = False, skip_routes: bool = False,
+                 solver_iters: int | None = None, params: dict | None = None):
         """video: mp4 path. speed: the video plays this many times faster than real time (frames are taken every
         speed/fps simulated seconds). live: a MuJoCo window shows the run as it simulates (needs `mjpython` on
         macOS); realtime: the run is held to `speed` x real time instead of running as fast as it can.
         emit: a function taking one dict per message (stream.py): the scene once, frames at stream_fps of simulated
         time, events and the summary; worker.py prints them as JSON lines for the web app (server.py)."""
-        spec = A.build(layout, sheet="sheet" in cloths, linen=linen)
+        dirt = ("sponge" in tools) if dirt is None else dirt
+        spec = A.build(layout, sheet="sheet" in cloths, linen=linen, dirt=dirt)
+        if freeze_props:
+            _freeze_props(spec, keep=tuple(tools) + ("pillow", "crumb", "dirt"))
+        if static_sheet:
+            _static_sheet(spec, layout)
         self.linen = linen
         cloths = tuple(cloths) + tuple(c for kind in linen for c in L.CLOTHS[kind])
         self.robot = robot
@@ -60,6 +67,10 @@ class Sim:
         if arms_through_cloth:
             _arms_through_cloth(spec, robot)
         self.m = spec.compile()
+        if solver_iters:
+            self.m.opt.iterations = int(solver_iters)
+        self.params = dict(params or {})     # task knobs from the feedback loop (each task's PARAMS)
+        self.skip_routes = skip_routes      # started in the room: the walk from the hall is skipped
         self.d = mujoco.MjData(self.m)
         self.layout = layout
         self.r = Robot(self.m)
@@ -151,6 +162,13 @@ class Sim:
             lag = self.t / self.speed - (time.time() - self.wall0)
             if lag > 0:
                 time.sleep(lag)
+
+    def walk_route(self, route, tol: float = 0.15):
+        """Walk a layout route (hall -> room), unless the run started in the room (skip_routes)."""
+        if self.skip_routes:
+            return
+        for wx, wy in route:
+            self.walk_to(wx, wy, tol=tol)
 
     def tilt(self) -> float:
         """Angle between the pelvis's up axis and the world's up, radians."""
@@ -454,6 +472,30 @@ class Sim:
 
 
 ARM_WORDS = ("shoulder", "elbow", "wrist", "hand", "rubber_hand")
+
+
+def _freeze_props(spec: mujoco.MjSpec, keep: tuple):
+    """Fix the apartment's loose props (plates, mugs, chairs, kettle...) where they stand, except the ones a task
+    handles (`keep`: name prefixes). Resting free props were a quarter of all contacts on every step while doing
+    nothing (measured: 57 free bodies, about 500 of 2230 contacts)."""
+    for j in list(spec.joints):
+        if j.type == mujoco.mjtJoint.mjJNT_FREE and j.parent.name and j.parent.name != "pelvis" \
+                and not j.parent.name.startswith(keep):
+            spec.delete(j)
+
+
+def _static_sheet(spec: mujoco.MjSpec, layout: A.Layout):
+    """A made bed's bottom sheet as a thin visual layer on the mattress, for tasks that only work on top of it (covers,
+    cases): as cloth it was 750 of about 2200 contacts every step and did nothing (measured)."""
+    bw, bl = layout.bed_size
+    top = layout.mattress_top
+    bed = spec.body("bed")
+    kw = dict(type=mujoco.mjtGeom.mjGEOM_BOX, rgba=[0.97, 0.97, 1.0, 1.0], contype=0, conaffinity=0, group=1)
+    bed.add_geom(name="sheet_top", size=[bw / 2 + 0.005, bl / 2 + 0.005, 0.002], pos=[0, 0, top + 0.001], **kw)
+    for sx in (-1, 1):
+        bed.add_geom(name=f"sheet_side{sx:+d}", size=[0.002, bl / 2 + 0.005, 0.1],
+                     pos=[sx * (bw / 2 + 0.006), 0, top - 0.1], **kw)
+    bed.add_geom(name="sheet_foot", size=[bw / 2 + 0.006, 0.002, 0.1], pos=[0, -(bl / 2 + 0.006), top - 0.1], **kw)
 
 
 def _arms_through_cloth(spec: mujoco.MjSpec, robot: str):

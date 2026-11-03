@@ -19,6 +19,23 @@ import apartment as A
 from sim import Fell, Sim, cli
 
 CELL = 0.05
+PARAMS = {   # the feedback loop's knobs (autoloop.py): default, range
+    "standoff": (0.25, (0.12, 0.45)),     # m from the bed edge to the robot's base
+    "outer_inset": (0.06, (0.0, 0.2)),    # m in from the bed edge for the outer hand's grip
+    "inner_inset": (0.30, (0.15, 0.5)),   # m in from the bed edge for the inner hand's grip
+    "grip_dy": (0.08, (0.0, 0.2)),        # m the two grips sit apart along the bed
+    "grip_r": (0.35, (0.15, 0.5)),
+    "max_pts": (6, (2, 12)),
+    "stroke": (0.6, (0.25, 0.8)),         # m the edge is carried toward the head per stroke
+    "lift": (0.06, (0.0, 0.2)),           # real G1 lifts 0.15 (docs/unitree-bed-dataset.md)
+    "stroke_sec": (3.6, (2.0, 6.0)),
+    "strokes": (3, (2, 6)),               # strokes per side
+    "stand_dy": (-0.05, (-0.3, 0.2)),     # m the robot stands head-ward (+) of the free edge
+}
+
+
+def P(sim: Sim, name: str):
+    return sim.params.get(name, PARAMS[name][0])
 
 
 def fold_sheet(sim: Sim) -> dict:
@@ -109,7 +126,7 @@ def pull_up_side(sim: Sim, fold: dict, side_of_bed: str, result: dict):
     result.setdefault("coverage_after", {})[side_of_bed] = coverage(sim)
 
 
-def edge_pass(sim: Sim, fold: dict, side_of_bed: str, result: dict, strokes: int = 3):
+def edge_pass(sim: Sim, fold: dict, side_of_bed: str, result: dict, strokes: int | None = None):
     """Both hands take a fistful of the folded-over layer's free edge on this side of the bed and the robot
     side-steps toward the head holding them, a stroke at a time (the method that works for the duvet cover; one
     corner per side dragged the layer into a V and stalled at 47 %)."""
@@ -118,28 +135,31 @@ def edge_pass(sim: Sim, fold: dict, side_of_bed: str, result: dict, strokes: int
     bw, bl = lay.bed_size
     head = cy + bl / 2
     sign = 1 if side_of_bed == "right" else -1
-    x_side = cx + sign * (bw / 2 + 0.25)
+    x_side = cx + sign * (bw / 2 + P(sim, "standoff"))
     yaw = np.pi if side_of_bed == "right" else 0.0
     nx, ny = fold["nx"], fold["ny"]
+    strokes = int(strokes or P(sim, "strokes"))
     free = [ix * ny + ny - 1 for ix in range(nx)]                 # the head edge, folded over to the foot
     edge_x = cx + sign * bw / 2
     for _ in range(strokes):
-        P = sim.cloth_xyz()[free]
-        near = P[(P[:, 0] - cx) * sign > 0]
-        ey = float(np.median(near[:, 1])) if len(near) else float(np.median(P[:, 1]))
+        E = sim.cloth_xyz()[free]
+        near = E[(E[:, 0] - cx) * sign > 0]
+        ey = float(np.median(near[:, 1])) if len(near) else float(np.median(E[:, 1]))
         if ey > head - 0.2:
             break
         sim.caption = f"{side_of_bed} side: pull the sheet's free edge up ({coverage(sim):.0%} of the mattress)"
-        sim.walk_to(x_side, ey - 0.05, heading=yaw, tol=0.06)
+        sim.walk_to(x_side, ey + P(sim, "stand_dy"), heading=yaw, tol=0.06)
         ez = float(np.median(near[:, 2])) if len(near) else lay.mattress_top + 0.03
-        outer = np.array([edge_x - sign * 0.06, ey - 0.08, ez + 0.02])
-        inner = np.array([edge_x - sign * 0.30, ey + 0.08, ez + 0.02])
+        dy = P(sim, "grip_dy")
+        outer = np.array([edge_x - sign * P(sim, "outer_inset"), ey - dy, ez + 0.02])
+        inner = np.array([edge_x - sign * P(sim, "inner_inset"), ey + dy, ez + 0.02])
         grips = {"left": outer, "right": inner} if side_of_bed == "right" else {"right": outer, "left": inner}
         sim.reach_over(grips, 1.6, waist=True, clear=0.04)
-        got = {h: sim.grab(h, cloths=("sheet",), verts={"sheet": free}, radius=0.35, max_pts=6) for h in grips}
+        got = {h: sim.grab(h, cloths=("sheet",), verts={"sheet": free}, radius=P(sim, "grip_r"),
+                           max_pts=int(P(sim, "max_pts"))) for h in grips}
         if any(got.values()):
-            sim.carry_stroke(list(grips), [0.0, min(0.6, head - 0.25 - sim.grasp_point(list(grips)[0])[1]), 0.06],
-                             sec=3.6)
+            sim.carry_stroke(list(grips), [0.0, min(P(sim, "stroke"), head - 0.25 - sim.grasp_point(list(grips)[0])[1]),
+                                           P(sim, "lift")], sec=P(sim, "stroke_sec"))
         for h in grips:
             sim.release(h)
         sim.arms_home(0.6)
@@ -148,8 +168,8 @@ def edge_pass(sim: Sim, fold: dict, side_of_bed: str, result: dict, strokes: int
 
 def run(opts: dict, summary: str | None) -> dict:
     lay = opts.get("layout", A.L)
-    sim = Sim(**opts, start=lay.start)
-    result = {"task": "make_bed", "robot": sim.robot}
+    sim = Sim(**{"start": lay.start, **opts}, tools=())
+    result = {"task": "make_bed", "robot": sim.robot, "params": {k: P(sim, k) for k in PARAMS}}
     try:
         # the pillow waits on the chest of drawers while the sheet goes on
         pj = sim.m.body_jntadr[mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow")]
@@ -159,8 +179,7 @@ def run(opts: dict, summary: str | None) -> dict:
         sim.hold(1.5)
         result["coverage_start"] = coverage(sim)
         sim.caption = "walk to the bedroom"
-        for wx, wy in lay.route_bed:
-            sim.walk_to(wx, wy, tol=0.15)
+        sim.walk_route(lay.route_bed)
         cx, cy = lay.bed_center
         foot = cy - lay.bed_size[1] / 2
         for rnd, side in enumerate(("right", "left", "right", "left")):

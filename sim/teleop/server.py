@@ -323,7 +323,8 @@ def _local(addr) -> bool:
 
 
 async def main_async(port: int, open_page: bool, edges: bool, threads: int, lan: bool = False,
-                     data: Path = DATA, tags: list | None = None, iterations: int | None = None):
+                     data: Path = DATA, tags: list | None = None, iterations: int | None = None,
+                     watch_hz: float = 30.0):
     import secrets
     from http.cookies import SimpleCookie
     from urllib.parse import parse_qs, urlparse
@@ -339,10 +340,19 @@ async def main_async(port: int, open_page: bool, edges: bool, threads: int, lan:
         data = json.dumps(msg, separators=(",", ":"))
 
         def go():
+            now = time.monotonic()
+            players = {c[0] for c in game.claims.values() if c}
             for ws in list(clients.keys()):
-                # drop frames for a client that is behind rather than queue them (latest frame wins)
-                if ws.transport and ws.transport.get_write_buffer_size() > 2_000_000 and msg["type"] == "frame":
-                    continue
+                me = clients.get(ws) or {}
+                if msg["type"] == "frame":
+                    # drop frames for a client that is behind rather than queue them (latest frame wins)
+                    if ws.transport and ws.transport.get_write_buffer_size() > 2_000_000:
+                        continue
+                    # while someone is playing, a page that holds no hand only watches: frames at watch_hz
+                    if players and me.get("client") not in players and watch_hz < S.HZ:
+                        if now - me.get("last_frame", 0.0) < 1.0 / watch_hz - 0.005:
+                            continue
+                        me["last_frame"] = now
                 asyncio.ensure_future(_send(ws, data))
         loop.call_soon_threadsafe(go)
 
@@ -416,6 +426,13 @@ async def main_async(port: int, open_page: bool, edges: bool, threads: int, lan:
                     claims_msg(f"{me['name']} has {' + '.join(mine) or 'no hand'}"
                                + (f"; taken: {', '.join(taken)}" if taken else ""))
                 elif m.get("type") in ("reset", "save", "discard"):
+                    # while someone holds a hand, a page that holds none only watches: its commands would cut the
+                    # player's episode short (a viewer's reset abandoned a bot's run at 66 s)
+                    held = [c for c in game.claims.values() if c]
+                    if held and not any(c[0] == cid for c in held):
+                        await ws.send(json.dumps(game.status_msg(
+                            f"ignored: {', '.join(sorted({c[1] for c in held}))} is playing")))
+                        continue
                     seed = m.get("seed")
                     tags = [str(t)[:32] for t in m.get("tags") or [] if isinstance(t, str)][:8] \
                         if isinstance(m.get("tags"), list) else []
@@ -472,7 +489,8 @@ async def main_async(port: int, open_page: bool, edges: bool, threads: int, lan:
         return Response(200, "OK", Headers(hdr), body)
 
     host = "0.0.0.0" if lan else "127.0.0.1"
-    async with serve(handler, host, port, process_request=http, max_size=4_000_000, compression=None):
+    # permessage-deflate: the frames are JSON floats, about 3-4x smaller compressed (a relayed Tailscale link lagged)
+    async with serve(handler, host, port, process_request=http, max_size=4_000_000, compression="deflate"):
         url = f"http://127.0.0.1:{port}/"
         print("teleop game:", url, f"(page: {WEB.relative_to(HERE)}, episodes: {data})", flush=True)
         if test_remote:
@@ -499,6 +517,8 @@ def main():
                          "--port 8799) can keep its own folder")
     ap.add_argument("--iterations", type=int, default=None,
                     help="the solver's iteration cap (default: the scene's own, 20 for the duvet, 30 for the pillow)")
+    ap.add_argument("--watch-hz", type=float, default=30.0,
+                    help="frames per second for pages that hold no hand while someone plays (default 30: all)")
     ap.add_argument("--tag", action="append", default=[], help="a tag on every episode this server records (repeatable)")
     ap.add_argument("--lan", action="store_true",
                     help="also listen on this machine's LAN / Tailscale addresses, for a second player; they need "
@@ -510,7 +530,8 @@ def main():
     except (OSError, AttributeError):       # (no os.nice on Windows)
         pass
     try:
-        asyncio.run(main_async(a.port, a.open, a.edges == "on", a.threads, a.lan, Path(a.data), a.tag, a.iterations))
+        asyncio.run(main_async(a.port, a.open, a.edges == "on", a.threads, a.lan, Path(a.data), a.tag, a.iterations,
+                               a.watch_hz))
     except KeyboardInterrupt:
         pass
 

@@ -29,7 +29,11 @@ import linen as L
 from sim import Fell, Sim, cli
 
 PARAMS = {
-    "strategy": ("hold_near", ["hold_near", "sweep", "step_sweep"]),   # step_sweep: no hold, side-step while pulling
+    # two_hand_step: both hands grip the opening (near and far part) and the robot side-steps toward the foot holding
+    # them (bench: two hand-wide grips of both layers, 42 -> 100 % in 7 strokes with no pin); step_sweep: one hand,
+    # side-stepping; hold_near: the head-side hand holds the duvet, the other sweeps with the arm; sweep: arm only
+    "strategy": ("two_hand_step", ["two_hand_step", "step_sweep", "hold_near", "sweep"]),
+    "far_inset": (0.45, (0.25, 0.65)),    # m in from the bed edge for the far hand's grip (two_hand_step)
     "stroke": (0.4, (0.2, 0.6)),          # m the opening is swept toward the foot per stroke
     "grip_r": (0.4, (0.15, 0.5)),         # m around the hand whose opening points it grips
     "max_pts": (10, (4, 20)),             # opening points gripped at most
@@ -73,8 +77,9 @@ def slide(sim: Sim, k: int, sign: int, x_side: float, yaw: float, dist: float, r
         got = {h: sim.grab(h, cloths=names, radius=P(sim, "shift_grip_r"), max_pts=8) for h in goals}
         c0 = sim.cloth_xyz(f"duvet{k}").mean(axis=0)
         if any(got.values()):
-            sim.reach({h: sim.grasp_point(h) + np.array([sign * dist, 0.0, 0.03]) for h in goals if got[h]}, 1.5,
-                      waist=True)
+            # step back (or in) holding it: pulling toward the body with the arms alone ran out of reach, the duvet
+            # did not move (measured)
+            sim.carry_stroke([h for h in goals if got[h]], [sign * dist, 0.0, 0.03], sec=max(1.5, abs(dist) / 0.15))
         for h in goals:
             sim.release(h)
         sim.arms_home(0.8)
@@ -132,15 +137,26 @@ def run(opts: dict, summary: str | None) -> dict:
                     held = sim.grab(hold_hand, cloths=(f"duvet{k}",), radius=P(sim, "hold_r"), max_pts=4)
                 want = np.array([edge_x - sign * P(sim, "grip_inset"), ey])
                 g = E[np.argmin(np.linalg.norm(E[:, :2] - want, axis=1))] + np.array([0, 0, 0.02])
-                sim.reach_over({pull_hand: g}, 1.4, waist=True, clear=0.04)
-                got = sim.grab(pull_hand, cloths=(f"cover{k}",), verts={f"cover{k}": op}, radius=P(sim, "grip_r"),
-                               max_pts=int(P(sim, "max_pts")))
+                if P(sim, "strategy") == "two_hand_step":
+                    far = np.array([edge_x - sign * P(sim, "far_inset"), ey])
+                    gf = E[np.argmin(np.linalg.norm(E[:, :2] - far, axis=1))] + np.array([0, 0, 0.02])
+                    # the far grip with the head-side hand (it reaches across less), the near one with the other
+                    sim.reach_over({pull_hand: g, hold_hand: gf}, 1.6, waist=True, clear=0.04)
+                    r = P(sim, "grip_r")
+                    got = sum(sim.grab(h, cloths=(f"cover{k}",), verts={f"cover{k}": op}, radius=r,
+                                       max_pts=int(P(sim, "max_pts"))) for h in (pull_hand, hold_hand))
+                else:
+                    sim.reach_over({pull_hand: g}, 1.4, waist=True, clear=0.04)
+                    got = sim.grab(pull_hand, cloths=(f"cover{k}",), verts={f"cover{k}": op}, radius=P(sim, "grip_r"),
+                                   max_pts=int(P(sim, "max_pts")))
                 g0 = sim.grasp_point(pull_hand).copy()
                 o0 = float(np.median(opening(k)[:, 1]))
                 c0 = sim.cloth_xyz(f"duvet{k}").mean(axis=0)
                 if got:
                     delta = np.array([0.0, -P(sim, "stroke"), P(sim, "lift")])
-                    if P(sim, "strategy") == "step_sweep":
+                    if P(sim, "strategy") == "two_hand_step":
+                        sim.carry_stroke([pull_hand, hold_hand], delta, sec=max(1.5, P(sim, "stroke") / 0.25))
+                    elif P(sim, "strategy") == "step_sweep":
                         sim.carry_stroke([pull_hand], delta, sec=max(1.5, P(sim, "stroke") / 0.25))
                     else:
                         sim.reach({pull_hand: g0 + delta}, 1.5, waist=True)
@@ -150,7 +166,7 @@ def run(opts: dict, summary: str | None) -> dict:
                      round(float(np.median(opening(k)[:, 1])) - o0, 3),
                      round(float(sim.cloth_xyz(f"duvet{k}").mean(axis=0)[1] - c0[1]), 3)])
                 sim.release(pull_hand)
-                if held:
+                if held or P(sim, "strategy") == "two_hand_step":
                     sim.release(hold_hand)
                 sim.arms_home(1.0)
                 now = inside(k)

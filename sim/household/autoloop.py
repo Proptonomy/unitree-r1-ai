@@ -147,8 +147,13 @@ def main():
     for h in a.host:
         name, _, n = h.partition("=")
         slots[name] = int(n or 1)
-    arms = [Arm(*x.split(":")) for x in a.arms.split(",")]
-    by_key = {arm.key: arm for arm in arms}
+    by_key: dict[str, Arm] = {}
+    rotation = []                     # an arm listed twice gets twice the runs
+    for x in a.arms.split(","):
+        if x not in by_key:
+            by_key[x] = Arm(*x.split(":"))
+        rotation.append(by_key[x])
+    arms = list(by_key.values())
     # resume: results of earlier loops count for the same arms
     res_path = OUT / "results.jsonl"
     if res_path.exists():
@@ -218,7 +223,7 @@ def main():
             while sum(1 for j in running.values() if j["host"] == host) < n and started_total < a.max_runs:
                 if host != "local":
                     sync(hosts_cfg[host], host, synced)
-                arm = arms[turn % len(arms)]
+                arm = rotation[turn % len(rotation)]
                 turn += 1
                 params = arm.next_params()
                 settings = {"task": arm.task, "robot": arm.robot, "host": host, "fps": a.fps, "start": "room",

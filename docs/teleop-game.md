@@ -132,8 +132,15 @@ touch the cloth (see the measurement below). The fingers are not simulated: they
 
 A grip that wide is a fist: it slides past 40 N for the hand (`manip.FIST_N`).
 
+**Hand collision.** An open hand is a palm box plus a box for the straight fingers ahead of it (9 cm), and both touch
+the duvet and the cover. Neither can be pressed more than 5 mm past the first cloth surface under it, open or
+closed. A closed hand holds through the pinch, and its palm and fingers stop colliding: pressing while it held
+pinned the cover. The finger box cost about 15-20 % speed (VERSION 23 cloth: cover_on 1.31 -> 1.11x).
+
 **Grips are only what a hand can reach** (`scene.GRIP_RULE = "line_of_sight_v2"`). A cloth point counts when the
-straight line from the palm's centre to it crosses no other cloth. So the duvet can be taken alone only where it is
+straight line from the palm's centre to it crosses no other cloth. The line may also start at the fingertips, when
+nothing lies between the palm and them. The opening's edge always counts from the fingertips, since fingers curl
+round an edge. So the duvet can be taken alone only where it is
 bare, or from inside the cover; a closed hand on a covered spot takes the cover points there and the duvet points right
 under them together (`stack`), so they can't slide past each other at that hand. The palm is the viewpoint because it
 stays outside the cloth: an open palm touches the cloth, and it can't be pressed more than 5 mm past the first cloth
@@ -221,24 +228,71 @@ The test episodes on VERSION 23 (one per task, from `smoke.py`, tagged `pipeline
 demonstrations**; both replay exactly. (The first two, recorded by Claude through the page with keyboard events on
 VERSION 22, were deleted: they can't replay on the new cloth.)
 
+## The cloth (linen VERSION 24, 2026-11-03)
+
+The game uses `linen.NORDIC`, a Nordic single duvet and its cover at real sizes and weights, centred on the 1.6 x 2.0 m
+bed (10 cm free each side). The robots' scenes keep `linen.S`, two 0.74 m duvets side by side, until their tasks take
+one centred duvet.
+
+| | size | mass | grid | flex | contact |
+|---|---|---|---|---|---|
+| duvet (`duvet1`) | 1.40 x 2.00 m | 1.1 kg | 7 x 11 (~23 x 20 cm) | radius 0.04 m, so 8 cm thick | soft: solref 0.04, solimp (0.2, 0.95, 0.04); priority 2, friction 0.35 |
+| cover (`cover1`) | 1.45 x 2.05 m | 0.65 kg | 13 x 11 (~12 x 20 cm) | radius 0.008 m, layer gap 0.07 m | friction 0.35 (bags) |
+
+Why: MuJoCo takes a contact's parameters from the higher-priority side, so the duvet's own softness never applied
+against the cover (priority 1). The soft duvet gets priority 2 and the cover's friction. Measured with
+`sim/teleop/cloth_bench.py`:
+
+| variant (all 1.40 m duvet, r 0.04) | fully-on cover after 10 s: duvet top / cover peak (flat 0.643) | honest scripted cover_on |
+|---|---|---|
+| stiff duvet contact (as the robots' duvet) | 0.887 / 0.947 (humped) | stuck near 0.5 |
+| soft, but priority 0 (no effect) | 0.887 / 0.947 | |
+| soft 0.03 / 0.5, priority 2 | 0.776 / 0.817 | 0.45 -> 0.44 |
+| **soft 0.04 / 0.2, priority 2 (NORDIC)** | **0.667 / 0.738, still** | **0.41 -> 0.92 in 10 strokes: wins** |
+| NORDIC, cover 1.50 x 2.10 | 0.667 / 0.712 | 0.49 -> 0.60 in 12 |
+| NORDIC, coarser 9 x 9 cover, 5 x 9 duvet | 0.783 / 0.812 | 0.46 -> 0.55 in 12 |
+| NORDIC, 11 x 9 cover, 6 x 9 duvet | 0.666 / 0.712 | 0.41 -> 0.60 in 12 |
+
+The honest player is `cloth_bench.honest`. One hand holds the cover and the duvet together 0.25 m from the head
+end (a stack grip, so the closed end stays on the duvet's head). The other takes the opening's edge from the foot
+side and pulls it 0.3 m toward the foot, the opening's two sides taking turns. All grips go through the game's
+rules. Holding the duvet from inside the opening instead stalled near 0.6.
+
+Other measures on NORDIC:
+- The cover squeezes the duvet with 43 N in total at rest (1400 contacts; the duvet weighs 10.8 N).
+- With the whole duvet held still, a whole-opening pull goes 0.41 -> 0.62 in 4 strokes (peak 10-28 N on the hand).
+- Bending stiffness (flexcomp elasticity, `elastic2d="bend"`) needs `integrator="discrete"`, and every household
+  scene runs `implicitfast`, so the duvet has none.
+
+**Speed (needs a decision).** The Nordic cloth has about 4x the contacts (1,500-2,200). Measured back to back at load
+50-70 with 2 threads:
+
+| cloth | real-time factor |
+|---|---|
+| VERSION 23 (0.74 m duvet) | 1.25x |
+| NORDIC | 0.36x |
+| NORDIC, 9 x 9 cover | 0.75x, but humped and does not win |
+
+The duvet's radius makes no difference to speed. 4 threads instead of 2 add little (cover_on 0.27x vs 0.28x, cover_off 0.22x vs 0.18x, at load 70). So the game runs NORDIC in slow motion, about
+0.3-0.4x here, and shows the speed on the page.
+
 ## Known limitations
 
-- **cover_on is hard and may not be winnable with honest grips yet.** The duvet lies on the cover's bottom layer, not
-  on the mattress, so pulling the opening carries a free duvet along; it has to be held, and since VERSION 23 the cover
-  still squeezes it with ~53 N (friction ~18 N). Scripted attempts with line-of-sight grips (2026-11-03): holding the
-  bare duvet near its foot (4 points) while the other hand pulls the opening's edge 0.3 m a stroke, the duvet's middle
-  bunched up against the held end (its centre travelled 0.58 m with the cover) and inside went 0.50 -> 0.37 (in 3 of 8
-strokes the script's pulling hand took the stack, not the edge); holding
-  it just past the opening left no room to pull (0.49 -> 0.51 in 12 strokes).
-- **A hand can't reach in through the opening palm-down.** At the opening the cover's top layer is 2-3 cm above the
-  duvet, the palm is 2.4 cm thick and sits ~5 cm above the fingertips: a hand slides over the top layer and takes the
-  stack. (Real covers are looser than the duvet's thickness; the cover's layer gap is linen.S.cover_gap.)
+- **How cover_on is won (scripted, VERSION 24).** The duvet lies on the cover's bottom layer, not on the mattress, so
+  pulling the opening carries a free duvet along; it has to be held. What worked: one hand presses on the covered
+  head end and grips (a stack grip: cover and duvet together), and keeps holding; the other takes the opening's edge
+  from the foot side (it pinches the edge alone) and pulls it 0.3 m toward the foot, the two sides of the opening
+  taking turns. 0.41 -> 0.92 in 10 strokes. Holding the duvet from inside the opening (now possible: the mouth has
+  room for a palm) stalled near 0.6.
+- **On VERSION 23 (0.74 m duvet, 4 cm thick) a palm could not get in through the opening, and honest grips did not
+  win** (scripted: 0.49 -> 0.53). The VERSION 24 cover leaves 4.4 cm over the duvet at the mouth.
 - **A held pull goes ~3 strokes, then the cover can slide back.** Measured with the whole duvet held still and the whole
   opening pulled 0.3 m a stroke: inside 0.48 -> 0.62 -> 0.72 -> 0.76, then 0.65 and 0.54, because the cover's closed
   end gets pulled past the duvet's head end. That is cloth passing through cloth under a hold that cannot give
   (penetration under a kinematic hold), not something a real duvet allows. Re-grip and shorten strokes as you near the
   end; don't haul the cover past the duvet's head.
 - **The grip is a fist with a 40 N limit** (`manip.FIST_N`): pulling harder slides the cloth through the hand.
+- **Slow motion.** The Nordic cloth runs at about 0.3-0.4x real time on this Mac (see "The cloth").
 - **History.** On linen VERSION 21-22 (5 points across) the cover clamped the duvet's edges: it tented to 1.05 m and a
-  held pull slid at 40 N. VERSION 23's 9-point cover grid fixed that (docs/household-sim.md, "Cover grid"). Episodes
-  record their linen VERSION; replay flags a mismatch.
+  held pull slid at 40 N. VERSION 23's 9-point cover grid fixed that (docs/household-sim.md, "Cover grid"); VERSION 24
+  moved the game to the Nordic duvet. Episodes record their linen VERSION; replay flags a mismatch.

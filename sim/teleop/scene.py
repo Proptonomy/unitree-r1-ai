@@ -42,17 +42,21 @@ TASKS = {"cover_on": "put the cover on the duvet", "cover_off": "take the cover 
 SUCCESS = {"cover_on": 0.9, "cover_off": 0.1}     # cover's share of the duvet's length (>= on, <= off)
 ON_BED = 0.8                                       # and at least this share of the duvet still on the bed
 CACHE = L.CACHE.parent / "teleop"
-VERSION = 3           # bump when the scene or the start states change (part of the start-state cache key)
+VERSION = 6           # bump when the scene or the start states change (part of the start-state cache key)
 
 PALM_HALF = (0.05, 0.012, 0.042)    # wrist frame: along the hand, palm normal, across (Dex5 palm ~0.1 x 0.085 m)
 PALM_POS = (0.085, 0.03, 0.0)       # palm box centre in the wrist frame (y sign flips to the palm side per hand)
+# the open hand's fingers, straight ahead of the palm (Dex5 fingers ~9 cm); they touch the cloth while the hand is
+# open (closed, they curl to the grasp point and hold through the pinch)
+FINGERS_HALF = (0.045, 0.008, 0.04)
+FINGERS_POS = (0.18, 0.026, 0.0)
 MAX_SPEED = 1.5       # m/s a wrist target may move (a jump of the mouse or the webcam is spread over ticks)
 MAX_TURN = 6.0        # rad/s
 CLEAR = 0.012         # m the palm's lowest corner stays above the mattress (the cloth lies on it)
 GRIP_R = {"hem": 0.22, "cover": 0.14, "duvet": 0.25}   # duvet: duvet_cover's hold_r (its grid is ~0.25 x 0.2 m)
 GRIP_PTS = {"hem": 6, "cover": 4, "duvet": 4}
-# A grip takes only cloth the hand can reach: a point counts when the straight line from the palm's centre to it
-# crosses no other cloth (the last LOS_MARGIN m before it excepted: its own neighbourhood). The palm is the viewpoint
+# A grip takes only cloth the hand can reach: a point counts when the straight line from the palm's centre (or from
+# the fingertips, if no cloth lies between them and the palm) to it crosses no other cloth (the last LOS_MARGIN m before it excepted: its own neighbourhood). The palm is the viewpoint
 # because it stays outside the cloth (it touches it, and PRESS bounds how far it can be pushed in); the grasp point,
 # 8 cm under a palm-down hand, is inside the stack whenever the palm rests on it. Through-cloth grips (the duvet held
 # through a cover that stays free: "through_cloth_v1", the first rule) are not possible with a real hand.
@@ -115,12 +119,18 @@ def _angle(a, b) -> float:
     return float(2 * np.arccos(min(1.0, abs(float(np.dot(a, b))))))
 
 
-def _support(lay):
+# The linen the game uses (linen.Spec): one duvet and its cover, centred on the bed.
+SPEC = L.NORDIC
+
+
+def _support(lay, spec):
+    """The side model's support (linen._side_model): the mattress with the frame, headboard and wall, and one duvet
+    + cover centred on the bed, high enough that the cover's bottom layer starts clear of the mattress."""
     cx, cy = lay.bed_center
     bw, bl = lay.bed_size
-    # wall_y: the frame, headboard and wall, as in linen.prepare's side simulation (the start states were made there)
+    z = lay.mattress_top + L.SHEET_T + max(0.06, spec.cover_gap + spec.cover_radius + 0.015, spec.duvet_radius + 0.02)
     return {"half": [bw / 2, bl / 2, (lay.mattress_top + L.SHEET_T) / 2], "center": [cx, cy], "wall_y": lay.room[1],
-            "places": [list(L.cover_places(lay)[0])], "ids": [1]}
+            "places": [[cx, cy - 0.03, round(z, 4)]], "ids": [1]}
 
 
 class Scene:
@@ -133,7 +143,8 @@ class Scene:
         self.edges = edges
         self.threads = threads
         self.lay = A.L
-        s = L._side_model("cover", L.S, _support(self.lay))
+        self.spec = SPEC
+        s = L._side_model("cover", self.spec, _support(self.lay, self.spec))
         sgn = {"left": -1.0, "right": 1.0}
         for side in HANDS:
             w = s.worldbody.add_body(name=f"{side}_wrist_yaw_link", mocap=True, pos=[0, 0, 2.0])
@@ -142,6 +153,9 @@ class Scene:
             # soft, so a hand pressed onto the cloth on the mattress squeezes it rather than flinging it
             w.add_geom(name=f"{side}_palm", type=mujoco.mjtGeom.mjGEOM_BOX, size=list(PALM_HALF),
                        pos=[PALM_POS[0], sgn[side] * PALM_POS[1], PALM_POS[2]], contype=1, conaffinity=2,
+                       solref=[0.02, 1], friction=[0.9, 0.01, 0.001], rgba=[0.8, 0.6, 0.5, 0.0])
+            w.add_geom(name=f"{side}_fingers", type=mujoco.mjtGeom.mjGEOM_BOX, size=list(FINGERS_HALF),
+                       pos=[FINGERS_POS[0], sgn[side] * FINGERS_POS[1], FINGERS_POS[2]], contype=1, conaffinity=2,
                        solref=[0.02, 1], friction=[0.9, 0.01, 0.001], rgba=[0.8, 0.6, 0.5, 0.0])
         for c in ("duvet1", "cover1"):
             manip.add_pinch_constraints(s, c, self._nvert(s, c))
@@ -157,10 +171,11 @@ class Scene:
         self.pinch = manip.Pinch(self.m, ["duvet1", "cover1"])
         self.mocap = {side: int(self.m.body(f"{side}_wrist_yaw_link").mocapid[0]) for side in HANDS}
         self.palm = {side: self.m.geom(f"{side}_palm").id for side in HANDS}
-        _, _, top, bot = bags.bag_points(L.S.cover_size, L.S.cover_count, L.S.cover_gap)
+        self.fingers = {side: self.m.geom(f"{side}_fingers").id for side in HANDS}
+        _, _, top, bot = bags.bag_points(self.spec.cover_size, self.spec.cover_count, self.spec.cover_gap)
         self.cover_top = sorted(set(top.ravel().tolist()))
         self.cover_bot = sorted(set(bot.ravel().tolist()))
-        self.hem = bags.opening(L.S.cover_count)
+        self.hem = bags.opening(self.spec.cover_count)
         self.hem_top = [v for v in self.hem if v in set(top[:, 0].tolist())]
         self.hem_bot = [v for v in self.hem if v in set(bot[:, 0].tolist())]
         self.cover_row = np.zeros(int(max(top.max(), bot.max())) + 1, int)    # vertex -> row (0 opening .. closed end)
@@ -184,7 +199,8 @@ class Scene:
         """cover_off: the cover fully on (the side model builds it that way), settled 10 s; cached. (After 3 s the
         duvet was still rising inside the cover, 0.6 -> 0.9 m over 10 s; at 10 s the cloth moves < 0.03 m/s,
         measured; the duvet stays humped, see docs/teleop-game.md.)"""
-        key = hashlib.sha1(json.dumps([VERSION, L.VERSION, L.S.__dict__, _support(self.lay), self.edges], sort_keys=True,
+        key = hashlib.sha1(json.dumps([VERSION, L.VERSION, self.spec.__dict__, _support(self.lay, self.spec), self.edges,
+                                       bags.BAG_FRICTION, bags.EDGE_SOLREF], sort_keys=True,
                                       default=list).encode()).hexdigest()[:16]
         path = CACHE / f"cover_off-{key}.json"
         if path.exists():
@@ -199,9 +215,23 @@ class Scene:
         path.write_text(json.dumps(out))
         return out
 
+    def _on_state(self) -> dict:
+        """cover_on: linen's started cover (its side simulation, _prepare_side: the cover fully on, the duvet held
+        flat, the opening dragged back until `started` of it is covered), for the centred duvet; cached."""
+        sup = _support(self.lay, self.spec)
+        key = hashlib.sha1(json.dumps([VERSION, L.VERSION, self.spec.__dict__, sup, bags.BAG_FRICTION,
+                                       bags.EDGE_SOLREF], sort_keys=True, default=list).encode()).hexdigest()[:16]
+        path = CACHE / f"cover_on-{key}.json"
+        if path.exists():
+            return json.loads(path.read_text())
+        out = L._prepare_side("cover", self.lay, self.spec, sup)
+        out = {k: v for k, v in out.items() if k in ("duvet1", "cover1")}
+        CACHE.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(out))
+        return out
+
     def start_state(self, task: str, seed: int) -> dict:
-        st = (self._off_state() if task == "cover_off" else
-              {k: v for k, v in L.prepare("cover", self.lay).items() if k in ("duvet1", "cover1")})
+        st = self._off_state() if task == "cover_off" else self._on_state()
         if seed:
             # the whole stack moved a little on the bed: up to 6 cm and 4 degrees (seed 0: as prepared)
             r = np.random.default_rng(seed)
@@ -220,7 +250,7 @@ class Scene:
 
     def _park(self):
         cx, cy = self.lay.bed_center
-        x0 = L.cover_places(self.lay)[0][0]
+        x0 = _support(self.lay, self.spec)["places"][0][0]
         for side, dx in (("left", -0.25), ("right", 0.25)):
             self.d.mocap_pos[self.mocap[side]] = [x0 + dx, cy - 1.25, self.lay.mattress_top + 0.35]
             self.d.mocap_quat[self.mocap[side]] = palm_down_quat(side)
@@ -265,23 +295,28 @@ class Scene:
         if n > MAX_SPEED / HZ:
             p = p0 + step * (MAX_SPEED / HZ / n)
         R = _quat_mat(q)
+        R0 = _quat_mat(q0)
         sg = -1.0 if side == "left" else 1.0
-        c = R @ np.array([PALM_POS[0], sg * PALM_POS[1], PALM_POS[2]])
-        corners = np.array([[a, b, e] for a in (-1, 1) for b in (-1, 1) for e in (-1, 1)]) * PALM_HALF
-        low = float((c + corners @ R.T)[:, 2].min())
         cx, cy = self.lay.bed_center
         bw, bl = self.lay.bed_size
         over_bed = abs(p[0] - cx) < bw / 2 + 0.1 and abs(p[1] - cy) < bl / 2 + 0.1
-        floor = (self.lay.mattress_top if over_bed else 0.0) + CLEAR
-        # nor through the cloth: the first cloth surface under the palm's centre, looking down from where the palm is
-        # now (from the target, a target already deep in the stack would look past the top layer); a held cloth
-        # hangs from the fingers, below the palm, so it doesn't stop the hand
-        here = p0 + R @ np.array([PALM_POS[0], sg * PALM_POS[1], PALM_POS[2]])
-        z_s = self.surface_below(np.array([p[0] + c[0], p[1] + c[1], max(here[2], p[2] + c[2]) + 0.005]))
-        if z_s is not None:
-            floor = max(floor, z_s - PRESS)
-        if p[2] + low < floor:
-            p[2] = floor - low
+        corners = np.array([[a, b, e] for a in (-1, 1) for b in (-1, 1) for e in (-1, 1)])
+        boxes = [(PALM_POS, PALM_HALF)] + ([(FINGERS_POS, FINGERS_HALF)] if not self.grip[side] else [])
+        lift = 0.0
+        for pos_b, half_b in boxes:
+            off = np.array([pos_b[0], sg * pos_b[1], pos_b[2]])
+            c = R @ off
+            low = float((c + (corners * half_b) @ R.T)[:, 2].min())
+            floor = (self.lay.mattress_top if over_bed else 0.0) + CLEAR
+            # nor through the cloth: the first cloth surface under the box's centre, looking down from where the box
+            # is now (from the target, a target already deep in the stack would look past the top layer); a held
+            # cloth hangs from the fingers, below the palm, so it doesn't stop the hand
+            here = p0 + R0 @ off
+            z_s = self.surface_below(np.array([p[0] + c[0], p[1] + c[1], max(here[2], p[2] + c[2]) + 0.005]))
+            if z_s is not None:
+                floor = max(floor, z_s - PRESS)
+            lift = max(lift, floor - (p[2] + low))
+        p[2] += lift
         return p, q
 
     def surface_below(self, x) -> float | None:
@@ -344,8 +379,9 @@ class Scene:
         while it held, a hand holding the duvet through the cover pinned the cover too, and a hand pulling the
         cover's opening pressed it into the duvet: the grip slid at its 40 N limit and the opening moved 2-7 cm
         of a 38 cm pull (measured; 9-21 cm with the palm off)."""
-        self.m.geom_contype[self.palm[side]] = 1 if on else 0
-        self.m.geom_conaffinity[self.palm[side]] = 2 if on else 0
+        for g in (self.palm[side], self.fingers[side]):
+            self.m.geom_contype[g] = 1 if on else 0
+            self.m.geom_conaffinity[g] = 2 if on else 0
 
     def visible(self, p, cloth: str, ks) -> np.ndarray:
         """For cloth points ks: does the straight line from p reach each without crossing any cloth on the way
@@ -375,6 +411,25 @@ class Scene:
                 hit &= ~(T[None, :, :] == ks[:, None, None]).any(axis=2)   # its own triangles don't hide it
             ok &= ~hit.any(axis=1)
         return ok
+
+    def clear_between(self, a, b) -> bool:
+        """No cloth triangle crosses the segment a -> b."""
+        dirs = (np.asarray(b) - np.asarray(a))[None]
+        for c, T in self.tris.items():
+            P = self.cloth(c)
+            A, B, C = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+            e1, e2 = B - A, C - A
+            h = np.cross(dirs[:, None, :], e2[None])
+            det = np.einsum("tj,ktj->kt", e1, h)
+            inv = np.where(np.abs(det) > 1e-12, 1.0 / np.where(det == 0, 1, det), 0.0)
+            sv = np.asarray(a) - A
+            u = np.einsum("tj,ktj->kt", sv, h) * inv
+            qv = np.cross(sv, e1)
+            v = np.einsum("kj,tj->kt", dirs, qv) * inv
+            t = np.einsum("tj,tj->t", e2, qv)[None, :] * inv
+            if ((np.abs(det) > 1e-12) & (u >= 0) & (v >= 0) & (u + v <= 1) & (t > 0) & (t < 1)).any():
+                return False
+        return True
 
     def _pin(self, side: str, picks: list) -> int:
         """Attach these (cloth, vertex) points to the hand where they are (manip.Pinch's anchors, a fist's limit)."""
@@ -408,12 +463,22 @@ class Scene:
         mode 'duvet' (Shift): the duvet if any of it is in reach, else the stack; 'auto': whatever is nearest."""
         p = self.d.site_xpos[self.pinch.site[side]].copy()
         eye = self.d.geom_xpos[self.palm[side]].copy()        # the line of sight starts at the palm (see GRIP_RULE)
+        # ... and at the fingertips too, when nothing lies between the palm and them (they have not been pushed
+        # through a layer): fingers reach round an edge the palm can't see, e.g. the opening's hem right under them
+        eyes = [eye] + ([p] if self.clear_between(eye, p) else [])
         C, D = self.cloth("cover1"), self.cloth("duvet1")
         dc, dd = np.linalg.norm(C - p, axis=1), np.linalg.norm(D - p, axis=1)
         cc = [int(k) for k in np.argsort(dc) if dc[k] <= GRIP_R["hem"]]
         cd = [int(k) for k in np.argsort(dd) if dd[k] <= GRIP_R["duvet"]]
-        vc = [k for k, ok in zip(cc, self.visible(eye, "cover1", cc)) if ok]
-        vd = [k for k, ok in zip(cd, self.visible(eye, "duvet1", cd)) if ok]
+        vis_c = np.any([self.visible(e, "cover1", cc) for e in eyes], axis=0) if cc else []
+        # an edge can be pinched with the fingers curled round it: the opening's points count from the fingertips
+        # even when the palm rests on the cover (its top layer then lies between palm and fingertips)
+        if cc and len(eyes) == 1:
+            hem = np.array([k in self.hem for k in cc])
+            vis_c = vis_c | (hem & self.visible(p, "cover1", cc))
+        vis_d = np.any([self.visible(e, "duvet1", cd) for e in eyes], axis=0) if cd else []
+        vc = [k for k, ok in zip(cc, vis_c) if ok]
+        vd = [k for k, ok in zip(cd, vis_d) if ok]
         cover_near = [k for k in vc if dc[k] <= GRIP_R["cover"]]
         duvet_first = bool(vd) and (mode == "duvet" or not vc or dd[vd[0]] < dc[vc[0]])
         if duvet_first:
@@ -444,7 +509,8 @@ class Scene:
         """inside: the cover's share of the duvet's length (linen.inside = bags.covered, the measure behind
         judge.py's duvet*_inside bars); on_bed: the share of the duvet's points on the mattress (strip_bed.on_bed)."""
         D = self.cloth("duvet1")
-        inside = L.inside(self.m, self.d, "cover1", L.S.cover_count, D.mean(axis=0), 0.0, L.S.duvet_size[1] / 2)
+        inside = L.inside(self.m, self.d, "cover1", self.spec.cover_count, D.mean(axis=0), 0.0,
+                          self.spec.duvet_size[1] / 2)
         cx, cy = self.lay.bed_center
         bw, bl = self.lay.bed_size
         on = (np.abs(D[:, 0] - cx) < bw / 2 + 0.05) & (np.abs(D[:, 1] - cy) < bl / 2 + 0.05) & \
@@ -462,8 +528,13 @@ class Scene:
                 "edge_solref": {"cover": sol.get(fc), "duvet": sol.get(fd)},
                 "friction": {"cover": self.m.flex_friction[fc].round(4).tolist(),
                              "duvet": self.m.flex_friction[fd].round(4).tolist()},
-                "cover_count": list(L.S.cover_count), "cover_size": list(L.S.cover_size), "cover_gap": L.S.cover_gap,
-                "duvet_count": list(L.S.duvet_count), "duvet_size": list(L.S.duvet_size),
+                "cover_count": list(self.spec.cover_count), "cover_size": list(self.spec.cover_size),
+                "cover_gap": self.spec.cover_gap, "cover_mass": self.spec.cover_mass,
+                "cover_radius": self.spec.cover_radius, "duvet_count": list(self.spec.duvet_count),
+                "duvet_size": list(self.spec.duvet_size), "duvet_mass": self.spec.duvet_mass,
+                "duvet_radius": self.spec.duvet_radius, "duvet_solref": list(self.spec.duvet_solref),
+                "duvet_solimp": list(self.spec.duvet_solimp) if self.spec.duvet_solimp else None,
+                "duvet_bend": self.spec.duvet_bend, "duvet_bend_t": self.spec.duvet_bend_t,
                 "cover_verts": int(self.m.flex_vertnum[fc]), "duvet_verts": int(self.m.flex_vertnum[fd])}
 
     def wrists(self) -> dict:

@@ -28,7 +28,7 @@ import numpy as np
 import bags
 
 CACHE = Path(os.environ.get("R1AI_HOUSEHOLD_CACHE", Path.home() / ".cache/r1ai/household")) / "linen"
-VERSION = 23          # bump when prepare() changes how a start state is made (it is part of the cache key)
+VERSION = 24          # bump when prepare() changes how a start state is made (it is part of the cache key)
 
 
 @dataclass(frozen=True)
@@ -54,10 +54,38 @@ class Spec:
     case_gap: float = 0.075
     case_mass: float = 0.12
     started: float = 0.42                         # how far the cover is on at the start (share of its length)
+    # the duvet's body: its flex radius is half its thickness; its contact (solref, solimp) sets how it gives under a
+    # hand or a cover; bend (Young's modulus, Pa, over bend_t m of shell) makes it billow instead of folding like
+    # paper (None: no bending stiffness). The defaults are the robots' duvet since VERSION 21.
+    duvet_radius: float = 0.02
+    duvet_solref: tuple = (0.01, 1.0)
+    duvet_solimp: tuple | None = None
+    duvet_bend: float | None = None       # (needs integrator="discrete": not usable in the implicitfast scenes)
+    duvet_bend_t: float = 0.01
+    # MuJoCo takes a contact's parameters from the higher-priority side: the cover (priority 1, friction 0.35) wins
+    # against a priority-0 duvet, so the duvet's softness never applied to cover contacts. A soft duvet gets priority
+    # 2 and the cover's friction, so its contact (and the cover's easy slide) applies between them
+    duvet_priority: int = 0
+    duvet_friction: float = 0.8
+    cover_radius: float = 0.008
     case_started: float = 0.5                     # the cases: half on (their openings 0.35 m from the bare end)
 
 
 S = Spec()
+# A Nordic single duvet (140 x 200 cm, the standard in Norway, one per sleeper even on a double bed) and its cover, at
+# real sizes and weights: an all-season synthetic fill with its shell ~1.1 kg; a cotton percale cover (~115 g/m2,
+# 2 x 2.9 m2) ~0.65 kg, a few cm bigger than the duvet all round. Grids at about the robots' spacing (~11 x 20 cm on
+# the cover, ~23 x 20 cm on the duvet). The duvet is thick and soft (radius = half its loft, a soft contact that gives
+# under a hand or a cover), and the cover's layers leave a palm's room over it at the mouth. Used by the teleop game
+# (sim/teleop); the robots' scenes keep S (two 0.74 m duvets side by side) until their tasks take one centred duvet.
+NORDIC = Spec(duvet_size=(1.40, 2.00), duvet_count=(7, 11), duvet_mass=1.1,
+              cover_size=(1.45, 2.05), cover_count=(13, 11), cover_mass=0.65, cover_gap=0.07,
+              duvet_radius=0.04, duvet_solref=(0.04, 1.0), duvet_solimp=(0.2, 0.95, 0.04),
+              duvet_priority=2, duvet_friction=0.35)
+# (measured with sim/teleop/cloth_bench.py, 2026-11-03: the fully-on cover settles flat, duvet top 0.667 m against
+# 0.643 lying flat, still; a scripted player with honest grips (cover + duvet held together at the head end, the
+# opening's edge pulled 0.3 m a stroke, its two sides taking turns) puts it on, 0.41 -> 0.92 in 10 strokes. Stiffer
+# duvet contact (solref 0.03, solimp 0.5): humped 0.78 m and stuck near 0.5)
 # Contact groups: the sheet (contype 4) touches the mattress, the robot and rigid things but not the duvet, the cover
 # or the cases (contype 2, conaffinity 3), which touch each other, the mattress and the robot. With sheet-on-duvet
 # cloth contact the stack curled up and crept off the bed by itself (measured); the sheet is thin, so the duvet
@@ -69,16 +97,21 @@ DUVETS = (1, 2)   # the cloths each kind of start state adds
 
 def duvet_xml(spec: Spec, center, name: str = "duvet1") -> str:
     (sx, sy), (nx, ny) = spec.duvet_size, spec.duvet_count
-    return f"""<flexcomp name="{name}" type="grid" dim="2" count="{nx} {ny} 1" spacing="{sx / (nx - 1):.4f} {sy / (ny - 1):.4f} 0.05"
-  pos="{center[0]} {center[1]} {center[2]}" radius="0.02" mass="{spec.duvet_mass}" rgba="0.98 0.97 0.92 1">
- <contact condim="3" solref="0.01 1" selfcollide="none" friction="0.8 0.01 0.001" contype="2" conaffinity="3"/>
- <edge equality="true" damping="0.05"/>
+    r = spec.duvet_radius
+    imp = f' solimp="{" ".join(str(v) for v in spec.duvet_solimp)}"' if spec.duvet_solimp else ""
+    bend = (f'\n <elasticity young="{spec.duvet_bend}" poisson="0" thickness="{spec.duvet_bend_t}" elastic2d="bend"/>'
+            if spec.duvet_bend else "")
+    # (the grid's z spacing only has to exceed the flex's thickness: MuJoCo refuses a radius over half of it)
+    return f"""<flexcomp name="{name}" type="grid" dim="2" count="{nx} {ny} 1" spacing="{sx / (nx - 1):.4f} {sy / (ny - 1):.4f} {max(0.05, 2.5 * r):.3f}"
+  pos="{center[0]} {center[1]} {center[2]}" radius="{r}" mass="{spec.duvet_mass}" rgba="0.98 0.97 0.92 1">
+ <contact condim="3" solref="{spec.duvet_solref[0]} {spec.duvet_solref[1]}"{imp} selfcollide="none" friction="{spec.duvet_friction} 0.01 0.001" contype="2" conaffinity="3"{f' priority="{spec.duvet_priority}"' if spec.duvet_priority else ""}/>
+ <edge equality="true" damping="0.05"/>{bend}
 </flexcomp>"""
 
 
 def cover_xml(spec: Spec, center, yaw=0.0, name: str = "cover1", rgba=(0.45, 0.62, 0.86, 1.0)) -> str:
     return bags.bag_xml(name, center=center, size=spec.cover_size, count=spec.cover_count, gap=spec.cover_gap,
-                        mass=spec.cover_mass, yaw=yaw, rgba=rgba, radius=0.008)
+                        mass=spec.cover_mass, yaw=yaw, rgba=rgba, radius=spec.cover_radius)
 
 
 def case_xml(spec: Spec, name, center, yaw=0.0) -> str:

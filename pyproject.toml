@@ -15,6 +15,7 @@ dependencies = [
     "fastapi>=0.95",
     "uvicorn>=0.24",
     "httpx>=0.24",
+    "cryptography>=42",
 ]
 
 [project.optional-dependencies]
@@ -22,6 +23,7 @@ camera = ["opencv-python-headless>=4.5"]
 mcp = ["mcp>=1.10"]
 mimic = ["mediapipe>=0.10.14", "opencv-python>=4.8"]
 webrtc = ["unitree_webrtc_connect>=2.2"]
+ble = ["bleak>=1.0"]  # Wi-Fi-over-BLE provisioning (r1ai wifi)
 ai = ["google-genai>=1.0"]
 # live 3D from keyframes on the laptop (MPS/CUDA/CPU): YOLO26n-depth by default, Depth Anything V2 Small as the fallback
 depth = ["torch>=2.2", "transformers>=4.45", "ultralytics>=8.4.104", "onnx>=1.16", "onnxruntime>=1.20"]  # ultralytics: YOLO26n-depth, the live model (AGPL); onnx + onnxruntime: run it through Core ML on the Mac

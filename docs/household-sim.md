@@ -162,8 +162,98 @@ cd sim/household
 
 The physics itself (MuJoCo's C solver, about 90 % of the time) is not something a Rust rewrite would speed up; what
 helped is giving it less to do. The GPU versions (MJX, MuJoCo Warp) batch thousands of copies of one model, which
-suits training a policy rather than these scripted runs; whether they handle this cloth (flex with equality
-constraints, cloth-cloth contact) is not tested yet. For now the 4070 PC adds CPU cores, not GPU speed.
+suits training a policy rather than these scripted runs. Both are now measured: see the next section.
+
+## GPU and CPU benchmark (2026-11-03)
+
+All on the 4070 PC (i5-13600KF, 6 P + 8 E cores, 20 threads; RTX 4070 12 GB) while the feedback loop's workers ran.
+`sim/household/perf_bench.py` runs a task's own code with the arguments worker.py gives it (bedroom only, start in
+the room), with MuJoCo's stage timers (`set_mjcb_time`) and the Python side timed, and saves every cloth vertex at
+5 s so an option can be compared with the baseline. `sim/household/gpu_bench.py` loads the same compiled model
+(`perf_bench.py <task> --export`) in MuJoCo Warp. Physics agreement is judged against a **chaos floor**: the same
+run with 1e-4 m/s noise on the start velocities. An option whose cloth moves further from the baseline than that
+floor has changed the physics, not just the rounding.
+
+**Where the time goes** (G1, 30 iterations, 4 ms step; shares of `mj_step`):
+
+| scene | ms per step (PC idle / busy) | solver | narrowphase collision | building constraints | rest | Python outside `mj_step` |
+|---|---|---|---|---|---|---|
+| duvet_trial (4 cloths, nv 799, ~600 contacts) | 5.1 / 6.4-7.3 | 53 % | 29 % | 13 % | 5 % | 3 % |
+| pillow_trial (2 cases, nv 517, ~470 contacts) | 2.0 / 2.9 | 68 % | 13 % | 13 % | 6 % | 4-5 % |
+| strip_bed (sheet, nv 1117, ~1370 contacts) | 5.2 / 5.7-12 | 73 % | 10 % | 13 % | 4 % | 3 % |
+| duvet_trial, R1 (busy PC only) | 3.1-4.0 | 45 % | 35 % | - | - | 4 % |
+
+- In duvet_trial and pillow_trial the CG solver **uses all 30 iterations** on every island at nearly every step
+  (88.6 of 90 and 75.6 of 75.6 per step), so it never stops early on tolerance. strip_bed's 35 islands average 4
+  iterations: most are small and settled.
+- Python outside `mj_step`: policy (observation + ONNX) 1-2 %, PD law about 1 %, arm IK under 1 %, the browser stream
+  (frame + JSON) about 1 %. Broadphase, kinematics and inertia are under 3 % together.
+- With the loop busy, the same run is up to 2.3x slower (shared hyperthreads, E cores). The stage shares above hold
+  either way.
+- The PC's load was sampled 192 times during the benchmark: **mean 51 %**, under 20 % a quarter of the time, 80 %
+  or more a quarter of the time. The "16 workers" leave about half the machine idle on average.
+
+**Cheap CPU options** (ms per step against the baseline in the same round; cloth distance from the baseline at 5 s
+against the chaos floor):
+
+| option | speed | physics |
+|---|---|---|
+| `mju_threadpool(d, 4)` (MuJoCo's own threads; islands solved in parallel) | duvet -38 %, pillow -34 to -38 %, R1 duvet -21 to -28 %, strip_bed -2 % (one big island) | **bit-identical** (0.0 cm everywhere) |
+| 2 or 8 threads | 2: -20 to -33 %; 8: no better than 4 | identical |
+| solver iterations 15 | -20 to -50 % | changed: duvet 8-21 cm (floor 1-8), pillow case 45 cm (floor 5.5), sheet 3.5 cm (floor 0.2) |
+| solver iterations 10 | -45 to -75 % | broken: cloth 0.6-2.4 m off, pelvis 45 cm |
+| timestep 5 ms (4 physics steps per policy step) | 20 % fewer steps (pillow_trial: +15 % simulated time per second) | changed: duvet 8-18 cm, pillow case 36 cm |
+| 15 iterations + 5 ms | pillow_trial 2.1x faster | changed: pillow case 1.4 m off |
+| pyramidal cone | none | duvet_trial ended at 0.08 s (the task's fall/instability stop); others changed |
+| noslip 3 iterations | up to 2x slower (pillow_trial) | changed |
+| islands off | about 5 % (pillow_trial) | changed |
+| sleeping (`mjENBL_SLEEP`) | -17 to +8 %, within the load noise (strip_bed: 35 islands -> 5, same time) | identical |
+| Newton solver | 3-12x slower (converges in 12-25 iterations, but each is far dearer) | changed |
+| libccd narrowphase (`mjDSBL_NATIVECCD`) | inconsistent | changed (duvet 9-21 cm) |
+
+The one free speed-up is MuJoCo's thread pool. The exact change (sim.py, after `self.d = mujoco.MjData(self.m)`):
+
+```python
+if (n := int(os.environ.get("R1AI_MJ_THREADS", "0"))) > 0:
+    mujoco.mju_threadpool(self.d, n)   # islands solved in parallel; results bit-identical (perf_bench.py)
+```
+
+It speeds up one run, not a full machine. Use 2 threads per worker where cores are idle (the PC is idle about half
+the time, see above), and check the loop's runs per hour before and after. Fewer iterations or a 5 ms step change the
+cloth more than the chaos floor does. They would have to be tested on task outcomes (the loop's own scores, about ten
+runs each), not on speed.
+
+**GPU (MuJoCo Warp 3.17 + NVIDIA Warp 1.19, native Windows, own venv in C:/r1ai/gpu).** pip wheels, CUDA 13.
+`put_model` accepts every scene: flex cloth, flex equality constraints, cloth-cloth contact, contact priority, mesh
+collision and implicitfast all load. Kernels compile once (a few minutes for the cloth scenes), then come from a cache. MJX would need JAX with CUDA,
+which has no native Windows wheels (WSL2 only), so it was not tried.
+
+| scene | 1 world | best batch (12 GB) | the PC's CPU, all cores | agreement with CPU after 0.2 s (cloth, mean) |
+|---|---|---|---|---|
+| duvet_trial | 220 steps/s (0.9x real time) | 256 worlds: 32-43x real time (512 out of memory) | about 10-16x (16 workers at 0.6-1x) | 6-9 cm vs floor 0.7-0.9; 2-3.5 cm with the contact cap raised |
+| pillow_trial | 250 steps/s | 256-512 worlds: 50-54x | about 20-30x | case 7 cm vs floor 1.9 |
+| strip_bed | 86-131 steps/s | 64+ worlds: 4x (flex contact buffer overflows, contacts dropped) | about 11x | sheet 2.4 cm vs floor 0.3 |
+| robot alone in the bedroom (no cloth) | 280-370 steps/s | 2048 worlds: **710x real time** (177 000 steps/s) | about 170x (3000 steps/s per core) | **identical** (0.0 cm) |
+
+Why the cloth differs: MuJoCo Warp keeps at most 50 contacts per (cloth, geom) pair. A farthest-point filter picks
+which ones. CPU MuJoCo keeps them all: cover-duvet 360 contacts on CPU, 50 on GPU; cover-bed 251 vs 45; sheet-pillow
+116 vs 22. Raising the cap in a patched copy (`MJ_MAXCONPAIR` in the flex path only) brings cover-duvet to 181. Agreement
+improves to 3-4x the floor, but the cloth-bed contacts stay at 45 and speed does not change.
+
+So for the household tasks the GPU would be at most 2-3x the PC's CPU, and the cloth would behave differently. Even
+that needs every run of a batch to share one model and step in lockstep, with the walking policy, IK, pinch and task
+script batched on the GPU too. Today each run is a Python script with its own branches. The GPU pays off for the
+robot without cloth, where results match exactly and it is 4x the whole CPU at 2048 worlds: training or evaluating
+walking and arm policies, and the walk-in parts.
+
+**Rust:** not worth it. 93-97 % of a run's wall time is inside MuJoCo's C (`mj_step`). Everything Python does adds
+3-7 %: the policy, PD, IK, pinch checks and stream encoding. The largest single item, the ONNX policy, is already
+native code. If stream encoding ever matters, orjson would cover it.
+
+**Recommendation:** keep the cloth tasks on CPU MuJoCo. Turn on the thread pool with 2 threads per worker, and fill
+the PC's idle half (more workers, or the thread pool). Use the GPU for robot-only work (policy training and
+evaluation) and not for cloth. The solver iteration count is the one big knob left (the solver is 53-73 % of the time
+and always at its cap). Try `solver_iters` 20 as a loop arm against 30, judged on task scores.
 
 ## Results (2026-11-02, furnished apartment)
 

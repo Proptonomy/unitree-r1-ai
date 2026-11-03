@@ -53,6 +53,16 @@ PARAMS = {
                                           # radius reaches down): at 2 cm the open five-finger hand's fingertips
                                           # jammed into the mattress and shoved the robot 0.6 m back (measured)       # pillow_on: the robot's spot from the junction (toward the pillow: < 0)
     "strokes": (5, (2, 10)),
+    # pillow_off, off_mode reach_in (passed first in Isaac on the H2, sim/isaac): the left hand holds both layers near
+    # the closed end, the right takes the pillow deep inside the case (the hands pass through cloth here) and draws it
+    # all the way out toward the foot in one long stroke
+    "off_mode": ("apart", ["apart", "reach_in"]),
+    "case_mu": (0.8, (0.2, 0.8)),         # the case's friction (linen.CASE_FRICTION)
+    "pillow_dy": (0.3, (0.0, 0.5)),       # reach_in: m the pillow (and robot) sit further toward the head, so the
+                                          # pillow is still on the bed after coming out
+    "deep": (0.2, (0.0, 0.3)),            # reach_in: m from the pillow's centre toward the closed end where it is taken
+    "pull_out": (0.65, (0.3, 0.8)),       # reach_in: m the pillow is drawn toward the foot
+    "hold_case": (0.1, (0.0, 0.3)),       # reach_in: m the left hand draws the case toward the head meanwhile
 }
 _, _, _TOP, _BOT = bags.bag_points((1.0, 1.0), L.S.case_count, 0.01)
 LAYERS = [sorted(set(_TOP.ravel().tolist())), sorted(set(_BOT.ravel().tolist()) - set(_TOP.ravel().tolist()))]
@@ -76,6 +86,8 @@ def _layout(params: dict, apart: bool):
         robot_y = y0 + g("on_dy")       # at the junction the pillow's middle was 0.57 m to the side: out of reach
         off = (0.0, 2 * hy + GAP)
     else:
+        if g("off_mode") == "reach_in":
+            y0 += g("pillow_dy")
         pillow = (west + g("in_x"), y0)
         robot_y = y0
         off = None
@@ -87,6 +99,7 @@ def _scene(opts, apart):
     L.CASE_ONE = True
     L.CASE_APART = off
     L.PILLOW_XY = pillow
+    L.CASE_FRICTION = (opts.get("params") or {}).get("case_mu", PARAMS["case_mu"][0])
     o = {k: v for k, v in opts.items() if k not in ("layout", "start", "skip_routes")}
     sim = Sim(**o, layout=lay, start=start, skip_routes=True, linen=("case",), cloths=(), tools=("pillow1",),
               static_sheet=True, prepared=False)
@@ -148,6 +161,30 @@ def _finish(sim, result, summary):
     return sim.close(summary, **result)
 
 
+def _stroke_reach_in(sim, result: dict):
+    """pillow_off, reach_in: the left hand takes both layers near the closed end and holds the case; the right takes
+    the pillow deep inside it and draws it out toward the foot in one long stroke, the left drawing the case a
+    little toward the head meanwhile."""
+    half = L.S.pillow_half
+    by = sim.r.base_pos(sim.d)[1]
+    p = sim.body_pos("pillow1")
+    C = sim.cloth_xyz("case1")
+    closed = C[bags.closed_end(L.S.case_count)].mean(axis=0)
+    take = np.array([closed[0], min(closed[1] - P(sim, "take_in"), by + P(sim, "reach_dy") + 0.1), C[:, 2].max() + 0.01])
+    deep = np.array([p[0], min(p[1] + P(sim, "deep"), by + P(sim, "reach_dy")), p[2] + half[2] + 0.01])
+    sim.reach_over({"left": take, "right": deep}, 1.2, waist=True, clear=0.05)
+    n = sim.grab("left", cloths=("case1",), radius=P(sim, "grip_r"), max_pts=int(P(sim, "max_pts")), groups=LAYERS)
+    result.setdefault("pinched", []).append(n)
+    sim.grip("pillow1", "right")
+    sim.caption = f"pull the pillow out ({inside(sim):.0%} still in)"
+    out = deep + np.array([0.0, -P(sim, "pull_out"), 0.03])
+    sim.reach({"right": out, "left": sim.grasp_point("left") + np.array([0.0, P(sim, "hold_case"), 0.0])}, 2.0,
+              waist=True)
+    sim.grip("pillow1", "right", on=False)
+    sim.release("left")
+    _withdraw(sim)
+
+
 def run_off(opts: dict, summary) -> dict:
     sim = _scene(opts, apart=False)
     sim.tint("case1", DIRTY)
@@ -160,7 +197,10 @@ def run_off(opts: dict, summary) -> dict:
             if inside(sim) <= 0.08:
                 break
             sim.caption = f"hold the pillow, draw the case off ({inside(sim):.0%} still on)"
-            _stroke_apart(sim, result)
+            if P(sim, "off_mode") == "reach_in":
+                _stroke_reach_in(sim, result)
+            else:
+                _stroke_apart(sim, result)
             result.setdefault("case_after_stroke", []).append(inside(sim))
         result["fell"] = False
     except Fell as e:

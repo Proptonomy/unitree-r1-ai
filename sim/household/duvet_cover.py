@@ -32,7 +32,9 @@ PARAMS = {
     # two_hand_step: both hands grip the opening (near and far part) and the robot side-steps toward the foot holding
     # them (bench: two hand-wide grips of both layers, 42 -> 100 % in 7 strokes with no pin); step_sweep: one hand,
     # side-stepping; hold_near: the head-side hand holds the duvet, the other sweeps with the arm; sweep: arm only
-    "strategy": ("step_sweep", ["two_hand_step", "step_sweep", "hold_near", "sweep"]),
+    # the loop's verdict over the night (scored runs since 04:40): hold_near, two hands (one holds the duvet, the
+    # other pulls the cover), R1 mean +0.19 with 52 of 92 runs gaining, G1 +0.05; every one-hand variant lost ground
+    "strategy": ("hold_near", ["two_hand_step", "step_sweep", "hold_near", "sweep"]),
     "far_inset": (0.35, (0.2, 0.6)),    # m in from the bed edge for the far hand's grip (two_hand_step)
     "stroke": (0.4, (0.2, 0.6)),          # m the opening is swept toward the foot per stroke
     "grip_r": (0.4, (0.15, 0.5)),         # m around the hand whose opening points it grips

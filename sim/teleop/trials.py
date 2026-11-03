@@ -99,14 +99,17 @@ def main():
     ap.add_argument("--restart", action="store_true")
     ap.add_argument("--note", default="", help="what this batch tries (goes into the report)")
     ap.add_argument("--timeout", type=int, default=3600)
+    ap.add_argument("--report-only", default="", metavar="SINCE",
+                    help="don't start a batch: wait for the running one, then report episodes created since SINCE (ISO)")
     a = ap.parse_args()
     head = sync() if a.sync else subprocess.run(["git", "log", "--oneline", "-1"], cwd=REPO, capture_output=True, text=True).stdout.strip()
-    if a.restart:
+    if a.restart and not a.report_only:
         print(ps(START_SERVER, 200).strip())
-    t_start = time.strftime("%Y-%m-%dT%H:%M:%S")
-    sets = ("--set " + " ".join(a.set)) if a.set else ""
-    print(ps(START_BOT.replace("TASK", a.task).replace("EPS", str(a.episodes)).replace("SET", sets)).strip())
-    t0, log = time.time(), ""
+    t_start = a.report_only or time.strftime("%Y-%m-%dT%H:%M:%S")
+    if not a.report_only:
+        sets = ("--set " + " ".join(a.set)) if a.set else ""
+        print(ps(START_BOT.replace("TASK", a.task).replace("EPS", str(a.episodes)).replace("SET", sets)).strip())
+    t0, log, last = time.time(), "", None
     while time.time() - t0 < a.timeout:
         time.sleep(20)
         try:
@@ -115,6 +118,10 @@ def main():
             continue                       # a slow link: try again (a failed check must not end the wait)
         if "BATCH DONE" in log or "Traceback" in log:
             break
+        if a.report_only:                  # an older bot without the marker: done when its log stops growing
+            if log == last:
+                break
+            last = log
     fetch()
     eps = sorted(p.parent for p in (DATA / "teleop_bot" / a.task).rglob("meta.json"))
     reps = [analyze.analyze(e) for e in eps if json.loads((e / "meta.json").read_text()).get("created", "") >= t_start]

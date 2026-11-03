@@ -143,8 +143,10 @@ def run(opts: dict, summary: str | None) -> dict:
         sim.walk_route(lay.route_bed)
         cx, cy = lay.bed_center
         foot = cy - lay.bed_size[1] / 2
-        for k, side in ((2, "right"), (1, "left")):
+        for k, side in (((2, "right"),) if opts.get("trial") else ((2, "right"), (1, "left"))):
             case_one(sim, k, result)
+            if opts.get("trial"):
+                break
             to_head(sim, k, side, result)
             if k == 2:   # back round the foot of the bed
                 here = sim.r.base_pos(sim.d)

@@ -50,6 +50,18 @@ PARAMS = {
     "on_dy": (-0.15, (-0.35, 0.1)),
     "above": (0.07, (0.02, 0.15)),
     "strokes": (5, (2, 10)),
+    # pillow_off, off_mode reach_in (the user's method, 2026-11-03): the right hand goes in through the opening
+    # along the top of the pillow, takes the pillow deep inside and draws it all the way out toward the foot while
+    # the left holds the case near its closed end (and draws it a little toward the head). apart: pillow_scenes'
+    # strokes (left draws the case, right holds the pillow near the opening)
+    "off_mode": ("reach_in", ["reach_in", "apart"]),
+    "pillow_dy": (0.4, (0.0, 0.6)),       # reach_in: m the pillow lies further toward the head than pillow_scenes'
+                                          # spot, so it can come 0.8 m out toward the foot and stay on the bed
+    "reach_in": (0.55, (0.2, 0.7)),       # m in from the opening where the hand takes the pillow
+    "pull_out": (0.7, (0.3, 0.8)),        # m the hand draws the pillow toward the foot per stroke
+    "hold_case": (0.1, (0.0, 0.3)),       # m the left hand draws the case toward the head meanwhile
+    "arm_in_cloth": (True, [True, False]),  # reach_in: the right hand and forearm collide with the case (they open
+                                          # it from inside); every other link passes through
     "case_res": (2, (1, 4)),              # the case's grid: CASE_COUNT refined this many times per edge
     # Isaac's own knobs (isaac_worker.py; docs/isaac-sim.md has what each did)
     "hz": (120, (60, 240)),               # physics steps per second
@@ -77,6 +89,8 @@ def layout(params: dict, apart: bool) -> dict:
         robot_y = y0 + P(params, "on_dy")
         off = (0.0, 2 * hy + GAP)
     else:
+        if P(params, "off_mode") == "reach_in":
+            y0 += P(params, "pillow_dy")
         pillow, robot_y, off = (west + P(params, "in_x"), y0), y0, (0.0, 0.0)
     return {"pillow": np.array([pillow[0], pillow[1], MATTRESS_TOP + PILLOW_HALF[2] + 0.005]),
             "robot": (west - P(params, "stand_back"), robot_y), "case_off": off}

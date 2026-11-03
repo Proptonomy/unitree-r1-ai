@@ -63,6 +63,7 @@ class Bot:
         self.status = None
         self.client = None
         self.seq = 0
+        self.events: list = []
         self.tgt = {s: {"grasp": None, "yaw": np.pi / 2, "roll": 0.0, "grip": 0, "mode": "auto"} for s in HANDS}
 
     # ---- connection ----------------------------------------------------------------------------------------------
@@ -85,6 +86,8 @@ class Bot:
             m = json.loads(raw)
             if m["type"] == "welcome":
                 self.client = m["client"]
+            elif m["type"] == "scene":
+                self.bodies = [b if isinstance(b, str) else b.get("name") for b in m.get("bodies", [])]
             elif m["type"] == "frame":
                 self.frame = m
             elif m["type"] == "status":
@@ -100,6 +103,13 @@ class Bot:
     def grasp_of_wrist(self, side: str) -> np.ndarray:
         w = self.frame["wrists"][side]
         return np.asarray(w["pos"]) + rotate(w["quat"], dex5.GRASP[side])
+
+    def body_pos(self, name: str) -> np.ndarray | None:
+        names = getattr(self, "bodies", [])
+        if name not in names:
+            return None
+        k = 7 * names.index(name)
+        return np.asarray(self.frame["b"][k:k + 3])
 
     def hand(self, side: str) -> dict:
         return (self.frame.get("hands") or {}).get(side, {})
@@ -152,11 +162,13 @@ class Bot:
         return self.hand(side)
 
     async def reset(self, task: str):
+        old = (self.status or {}).get("id")
         await self.send({"type": "reset", "task": task})
         t0 = time.time()
-        while time.time() - t0 < 30:
+        while time.time() - t0 < 30:          # wait for the new episode (the old status also says "not running")
             await asyncio.sleep(0.2)
-            if self.status and self.status.get("task") == task and not self.status.get("running"):
+            s = self.status or {}
+            if s.get("id") != old and s.get("task") == task and not s.get("running"):
                 break
         await asyncio.sleep(0.5)
         self.sync()
@@ -165,6 +177,8 @@ class Bot:
 
     def say(self, *a):
         sc = self.score() if self.frame else {}
+        self.events.append({"t": round(self.frame["t"], 2) if self.frame else 0, "inside": sc.get("inside"),
+                            "on_bed": sc.get("on_bed"), "msg": " ".join(str(x) for x in a)})
         print(f"[{self.frame['t'] if self.frame else 0:6.1f}s inside {sc.get('inside', 0):.2f} on_bed {sc.get('on_bed', 0):.2f}]", *a,
               flush=True)
 
@@ -192,6 +206,17 @@ async def cover_off(b: Bot) -> bool:
     await b.move({"left": end + P["hold_in"] * np.r_[axis, 0] + np.array([0, 0, 0.01])})
     h = await b.grip("left", mode="duvet")
     b.say("left on the duvet:", h.get("holding"), h.get("cover_points"), h.get("duvet_points"))
+    # a grip that caught the cover too (stack) pins them together: let go and try a little further out / in
+    # (in the first batch the bare-duvet grip worked in 2 of 4 tries and the episode was lost without it)
+    for k, shift in enumerate((-0.03, 0.03, -0.06, 0.06)):
+        if h.get("holding") == "duvet":
+            break
+        await b.grip("left", False)
+        spot = end + (P["hold_in"] + shift) * np.r_[axis, 0]
+        await b.move({"left": spot + np.array([0, 0, 0.08])})
+        await b.move({"left": spot + np.array([0, 0, 0.01])})
+        h = await b.grip("left", mode="duvet")
+        b.say(f"left retry {k + 1} at {shift:+.2f} m:", h.get("holding"), h.get("cover_points"), h.get("duvet_points"))
     if h.get("holding") != "duvet":
         b.say("could not get the duvet alone; holding", h.get("holding"))
     # 3. the right lets go of the opening and draws the cover off toward the head, a stroke at a time
@@ -214,18 +239,101 @@ async def cover_off(b: Bot) -> bool:
     return bool(b.score().get("success"))
 
 
-STRATEGIES = {"cover_off": cover_off}
+# ---- pillows: the case is a bag like the cover (bags.bag_points with linen.S.case_count) -------------------------
+_, _, CTOP, CBOT = bags.bag_points((1.0, 1.0), L.S.case_count, 0.01)
+CASE_OPEN_TOP = [int(CTOP[i, 0]) for i in range(L.S.case_count[0])]
+CASE_CLOSED = bags.closed_end(L.S.case_count)
+PILLOW_HALF = np.asarray(L.S.pillow_half)
+Q = {"mouth": 0.12, "push": 0.2, "regrip": 0.12, "strokes": 8, "reach": 0.25, "pull_out": 0.75}
+
+
+def _case(b: Bot):
+    name = next((c for c in ("case1", "case") if c in b.frame["f"]), None)
+    C = b.cloth(name)
+    op, cl = C[CASE_OPEN_TOP].mean(axis=0), C[CASE_CLOSED].mean(axis=0)
+    ax = (cl - op)[:2] / np.linalg.norm((cl - op)[:2])
+    return C, op, cl, np.r_[ax, 0.0]
+
+
+async def case_on(b: Bot) -> bool:
+    """Stuffing, as a person does: the left hand holds the case open (its opening's top layer, lifted into a mouth);
+    the right takes the bare pillow by its far end and pushes it into the mouth a stroke at a time, letting go and
+    taking a new hold further back each time, until the case is on."""
+    C, op, cl, ax = _case(b)
+    p = b.body_pos("pillow1")
+    b.say(f"case opening {np.round(op, 2)}, pillow {np.round(p, 2) if p is not None else '?'}")
+    await b.move({"left": op + np.array([0, 0, 0.02])}, lift=op[2] + 0.12)
+    h = await b.grip("left")
+    b.say("left on the opening:", h.get("holding"), h.get("cover_points"))
+    await b.move({"left": b.tgt["left"]["grasp"] + np.array([0, 0, Q["mouth"]])})
+    for k in range(int(Q["strokes"])):
+        p = b.body_pos("pillow1")
+        if p is None:
+            b.say("no pillow body in the scene"); return False
+        # the pillow's end away from the case: its centre minus half its length along the case's axis
+        back = p - ax * (PILLOW_HALF[1] - Q["regrip"]) + np.array([0, 0, PILLOW_HALF[2]])
+        await b.move({"right": back + np.array([0, 0, 0.02])}, lift=back[2] + 0.15)
+        h = await b.grip("right")
+        await b.move({"right": b.tgt["right"]["grasp"] + Q["push"] * ax}, speed=0.25)
+        b.say(f"push {k + 1}: right held {h.get('holding')}, inside {b.score().get('inside'):.2f}")
+        await b.grip("right", False)
+        await b.move({"right": b.tgt["right"]["grasp"] + np.array([0, 0, 0.1])})
+        if b.score().get("success"):
+            break
+    await b.grip("left", False)
+    await b.wait(1.0)
+    b.say("done:", "SUCCESS" if b.score().get("success") else "not yet")
+    return bool(b.score().get("success"))
+
+
+async def case_off(b: Bot) -> bool:
+    """The left hand holds the case near its closed end; the right reaches in through the opening along the pillow's
+    top, takes the pillow and draws it out (the move that passed on the H2 in Isaac), then lays it on the bed."""
+    C, op, cl, ax = _case(b)
+    take = cl - 0.04 * ax
+    await b.move({"left": take + np.array([0, 0, 0.02])}, lift=C[:, 2].max() + 0.12)
+    h = await b.grip("left")
+    b.say("left on the closed end:", h.get("holding"), h.get("cover_points"))
+    p = b.body_pos("pillow1")
+    entry = op - 0.1 * ax + np.array([0, 0, PILLOW_HALF[2] + 0.04])
+    deep = op + Q["reach"] * ax + np.array([0, 0, 0.0])
+    if p is not None:
+        deep[2] = p[2] + PILLOW_HALF[2] - 0.01
+    await b.move({"right": entry}, lift=entry[2] + 0.1)
+    await b.move({"right": deep}, speed=0.2)
+    h = await b.grip("right", mode="duvet")          # "duvet first" = the inner object (here the pillow)
+    b.say("right inside:", h.get("holding"), h.get("cover_points"), h.get("duvet_points"))
+    await b.move({"right": b.tgt["right"]["grasp"] - Q["pull_out"] * ax + np.array([0, 0, 0.05])}, speed=0.25)
+    await b.grip("right", False)
+    await b.grip("left", False)
+    await b.wait(1.0)
+    b.say("done:", "SUCCESS" if b.score().get("success") else "not yet")
+    return bool(b.score().get("success"))
+
+
+STRATEGIES = {"cover_off": cover_off, "case_on": case_on, "case_off": case_off}
+
+
+LOGS = HERE.parent / "household" / "data" / "teleop" / "bot_logs"
 
 
 async def main_async(a):
     async with Bot(a.url) as b:
         for ep in range(a.episodes):
             await b.reset(a.task)
+            b.events = []
+            eid = b.status.get("id")
             b.say(f"episode {ep + 1}: {a.task}")
             ok = await STRATEGIES[a.task](b)
-            if a.save and ok:
-                await b.send({"type": "save", "tags": ["bot"]})
-                b.say("saved")
+            settings = dict(Q if a.task.startswith("case") else P)
+            note = {"bot": "bot.py", "strategy": a.task, "settings": settings, "success": ok, "events": b.events[-40:]}
+            # every episode, not only the successes: the failures are what the analysis learns from (analyze.py)
+            LOGS.mkdir(parents=True, exist_ok=True)
+            (LOGS / f"{eid}.json").write_text(json.dumps(note, indent=1))
+            if a.save:
+                await b.send({"type": "save", "tags": ["bot", "ok" if ok else "fail", a.task], "note": note})
+                await asyncio.sleep(1.0)
+                b.say("saved", eid)
             await asyncio.sleep(1.0)
 
 
@@ -234,12 +342,12 @@ def main():
     ap.add_argument("--url", default="ws://127.0.0.1:8799/ws")
     ap.add_argument("--task", default="cover_off", choices=sorted(STRATEGIES))
     ap.add_argument("--episodes", type=int, default=1)
-    ap.add_argument("--save", action="store_true", help="save successful episodes, tagged bot")
+    ap.add_argument("--save", action="store_true", help="save every episode (tags bot + ok/fail), with the bot's notes")
     ap.add_argument("--set", nargs="*", default=[], help="strategy settings, e.g. mouth=0.35 hold_in=0.0")
     a = ap.parse_args()
     for kv in a.set:
         k, v = kv.split("=")
-        P[k] = float(v)
+        (Q if k in Q and a.task.startswith("case") else P)[k] = float(v)
     if ":8797" in a.url:
         sys.exit("not on :8797: that's the game people play on; use the demo server")
     asyncio.run(main_async(a))

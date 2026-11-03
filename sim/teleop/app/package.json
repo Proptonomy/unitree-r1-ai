@@ -1,0 +1,22 @@
+{
+  "name": "r1ai-teleop",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "The teleop game's browser client (Vite + TypeScript + three.js). npm run dev serves it with hot reload on :5197 against sim/teleop/server.py on :8797; npm run build writes app/dist, which server.py serves at / when present.",
+  "scripts": {
+    "dev": "vite --port 5197 --strictPort --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@fontsource-variable/manrope": "5.3.0",
+    "@fontsource/jetbrains-mono": "5.3.0",
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "@types/three": "0.170.0",
+    "typescript": "6.0.3",
+    "vite": "8.3.5"
+  }
+}

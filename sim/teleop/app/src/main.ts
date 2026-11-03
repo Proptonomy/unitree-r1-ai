@@ -1,0 +1,129 @@
+import "./style.css";
+import { HANDS, S, persistTargets, resetTargets, restoreTargets, store, type Frame, type Source, type Status } from "./state";
+import { cmd, connect, send, sendAction, sinceSend } from "./net";
+import { buildScene, nextView, render, showFrame, zoom } from "./view";
+import { applyHands, gamepadTick, keyboardTick, keys, onWheel, startWebcam, stopWebcam, toggleGrip, webcamTick, kbHands } from "./inputs";
+import { episode, noteSaved, renderChips, renderFrame, renderHelp, renderSession, resetEpisode, toast } from "./hud";
+import { renderer } from "./view";
+
+const $ = (id: string) => document.getElementById(id) as HTMLElement;
+let lastFrameT = 0;
+
+// ---------- server messages ----------
+function onStatus(m: Status) {
+  const prevId = S.status?.id;
+  S.status = m;
+  if (m.tasks) S.tasks = m.tasks;
+  S.task = m.task;
+  if (m.id !== prevId) { resetEpisode(); $("done").classList.add("hidden"); }
+  if (!m.running && m.home) { resetTargets(m.home); S.ready = true; }
+  else if (m.running && !S.ready) S.ready = restoreTargets(m.id);        // a reload mid-episode: carry on in place
+  if (m.saved) {
+    const ok = / success/.test(m.text) && !/no success/.test(m.text);
+    noteSaved(m.task, ok, lastFrameT);
+    toast(`Saved · ${ok ? "success" : "no success"}`, ok ? "ok" : "");
+  } else if (/^discarded/.test(m.text)) toast("Discarded · same start again", "warn");
+  else if (/^SUCCESS/.test(m.text)) { /* the done card says it */ }
+  renderChips();
+}
+function onFrame(fr: Frame) {
+  S.frame = fr; lastFrameT = fr.t;
+  if (!S.ready && fr.wrists) {      // running, nothing stored for this episode: take the hands where they are
+    for (const s of HANDS) S.tgt[s].pos = fr.wrists[s].pos.slice(0, 3) as [number, number, number];
+    S.ready = true;
+  }
+  showFrame(fr);
+  // a target pushed into the mattress stays just under where the hand stopped (no wind-up below the bed)
+  for (const s of HANDS) { const w = fr.wrists?.[s]; if (w && S.tgt[s].pos[2] < w.pos[2] - 0.02) S.tgt[s].pos[2] = w.pos[2] - 0.02; }
+  renderFrame(fr);
+}
+connect({
+  scene: buildScene, frame: onFrame, status: onStatus,
+  closed: () => { $("rec").textContent = "OFFLINE · start sim/teleop/server.py"; $("rec").classList.remove("on"); S.ready = false; },
+});
+
+// ---------- actions ----------
+const act = {
+  reset: () => { cmd("reset"); $("done").classList.add("hidden"); },
+  save: () => { cmd("save"); $("done").classList.add("hidden"); },
+  discard: () => { cmd("discard"); $("done").classList.add("hidden"); },
+  view: () => toast(`View: ${nextView()}`),
+  task: () => { S.task = S.task === "cover_on" ? "cover_off" : "cover_on"; cmd("reset"); renderChips(); },
+};
+async function setSource(src: Source) {
+  if (src === S.src && (src !== "webcam" || $("cam").style.display === "block")) return;
+  S.src = src; store("teleop.src", src);
+  if (src === "webcam") { if (!(await startWebcam())) toast("Webcam failed: check the camera permission", "warn"); } else stopWebcam();
+  renderChips(); renderHelp();
+}
+const SOURCES: Source[] = ["keyboard", "webcam", "gamepad"];
+
+// ---------- keys ----------
+const modal = (id: string, on?: boolean) => $(id).classList.toggle("hidden", on === undefined ? undefined : !on);
+addEventListener("keydown", (e) => {
+  const tag = (e.target as HTMLElement).tagName;
+  if (tag === "INPUT" || tag === "SELECT") { if (e.key === "Escape") (e.target as HTMLElement).blur(); else return; }
+  const k = e.key, lk = k.toLowerCase();
+  if (["Tab", " ", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter"].includes(k)) e.preventDefault();
+  if (k === "Escape") { for (const id of ["help", "done", "onboard"]) modal(id, false); return; }
+  if (k === "?") { renderHelp(); modal("help"); return; }
+  if (e.repeat && [" ", "enter", "backspace", "r", "t", "tab", "v", "m", "h", "i"].includes(lk)) return;
+  keys.add(lk);
+  if (e.metaKey || e.ctrlKey) return;
+  if (k === "Enter") act.save();
+  else if (k === "Backspace") act.discard();
+  else if (lk === "r") act.reset();
+  else if (lk === "t") act.task();
+  else if (lk === "v") act.view();
+  else if (lk === "i") setSource(SOURCES[(SOURCES.indexOf(S.src) + 1) % SOURCES.length]);
+  else if (lk === "m") { S.kbMode = S.kbMode === "two" ? "one" : "two"; store("teleop.kbMode", S.kbMode); renderChips(); renderHelp(); toast(S.kbMode === "two" ? "Two hands: keyboard + trackpad" : "One hand at a time"); }
+  else if (lk === "h" && S.src === "keyboard" && S.kbMode === "two") { S.kbHand = S.kbHand === "left" ? "right" : "left"; renderChips(); renderHelp(); toast(`Keyboard → ${S.kbHand} hand`); }
+  else if (k === " ") toggleGrip(kbHands(), e.shiftKey ? "duvet" : "auto");
+  else if (k === "+" || k === "=") zoom(0.85); else if (k === "-") zoom(1 / 0.85);
+  else if (S.kbMode === "one") {
+    if (k === "1") S.sel = "left"; else if (k === "2") S.sel = "right"; else if (k === "3") S.sel = "both";
+    else if (k === "Tab") S.sel = ({ left: "right", right: "both", both: "left" } as const)[S.sel];
+    renderChips();
+  }
+});
+addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+// this page drives only once its user has touched a control (see S.active)
+const wake = () => { if (!S.active) { S.active = true; renderChips(); } };
+for (const ev of ["keydown", "pointerdown", "wheel"]) addEventListener(ev, wake, { capture: true });
+renderer.domElement.addEventListener("pointermove", wake);
+addEventListener("blur", () => keys.clear());
+renderer.domElement.addEventListener("wheel", (e) => onWheel(e, zoom), { passive: false });
+
+// ---------- buttons ----------
+$("bReset").onclick = act.reset; $("bSave").onclick = act.save; $("bDiscard").onclick = act.discard;
+$("dSave").onclick = act.save; $("dRetry").onclick = act.reset; $("dDiscard").onclick = act.discard; $("dKeep").onclick = () => modal("done", false);
+$("bTask").onclick = act.task; $("bView").onclick = act.view;
+$("bHelp").onclick = () => { renderHelp(); modal("help"); };
+$("srcChip").onclick = () => setSource(SOURCES[(SOURCES.indexOf(S.src) + 1) % SOURCES.length]);
+$("modeChip").onclick = () => dispatchEvent(new KeyboardEvent("keydown", { key: "m" }));
+for (const b of document.querySelectorAll<HTMLButtonElement>(".choice")) {
+  b.onclick = () => { store("teleop.onboarded", "1"); modal("onboard", false); setSource(b.dataset.src as Source); renderHelp(); modal("help", true); };
+}
+try { if (!localStorage.getItem("teleop.onboarded")) modal("onboard", true); } catch { /* private mode: skip */ }
+if (S.src === "webcam") setSource("webcam").catch(() => {}); else stopWebcam();
+renderChips(); renderSession(); renderHelp();
+
+// ---------- loop ----------
+let lastT = performance.now(), lastPersist = 0;
+function tick(now: number) {
+  const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+  keyboardTick(dt);
+  if (S.src === "gamepad") gamepadTick(dt, act);
+  if (S.src === "webcam") webcamTick(now);
+  if (S.ready && S.active && (S.dirty || sinceSend(now) > 100)) sendAction(now);
+  if (now - lastPersist > 250) { persistTargets(); lastPersist = now; }
+  render();
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+
+// for scripted checks in the page (pipeline tests): the same surface as the old page
+(window as any).teleop = {
+  tgt: S.tgt, send, get sel() { return S.sel; }, set sel(v) { S.sel = v; }, get frame() { return S.frame; },
+  toggleGrip: (mode: "auto" | "duvet" = "auto") => toggleGrip(kbHands(), mode), cmd, applyHands, S, episode,
+};

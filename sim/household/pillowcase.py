@@ -24,9 +24,12 @@ PARAMS = {   # the feedback loop's knobs (autoloop.py): default, range
     "stand_back": (0.22, (0.1, 0.4)),     # m behind the bed's foot the robot stands
     "corner_in": (0.06, (0.0, 0.15)),     # m in from the pillow's side for the hold
     "corner_up": (0.04, (0.0, 0.12)),     # m up the pillow from its bare end for the hold
-    "pull_dx": (0.12, (0.0, 0.25)),       # m out from the pillow's centre for the pull grip
-    "grip_r": (0.2, (0.08, 0.35)),
-    "max_pts": (6, (2, 12)),
+    # bench (bodiless hands, pillow held): the whole opening in one fist 48 -> 94 % in 5 strokes, only when pulled past
+    # the bare end (stopping 4 cm short stalled at 80 %); half the opening per stroke stalled at 72 %
+    "pull_dx": (0.0, (0.0, 0.25)),        # m out from the pillow's centre for the pull grip (0: the whole opening)
+    "grip_r": (0.3, (0.08, 0.4)),
+    "max_pts": (10, (2, 14)),
+    "over": (0.06, (-0.04, 0.15)),        # m the opening is pulled past the pillow's bare end
     "pull_max": (0.25, (0.1, 0.4)),       # m pulled per stroke at most
     "lift": (0.01, (0.0, 0.08)),
     "strokes": (8, (4, 14)),
@@ -78,14 +81,14 @@ def case_one(sim: Sim, k: int, result: dict):
             sim.reach_over({hold_hand: corner}, 1.0, waist=True, clear=0.05)
             sim.grip(f"pillow{k}", hold_hand)
         e = sim.cloth_xyz(name)[op]
-        mine = e[(e[:, 0] - p[0]) * sgn > 0]
+        mine = e[(e[:, 0] - p[0]) * sgn > 0] if P(sim, "pull_dx") > 0.02 else e
         em = np.median(mine if len(mine) else e, axis=0)
         g = np.array([p[0] + sgn * P(sim, "pull_dx"), em[1], em[2] + 0.01])
         sim.reach_over({pull_hand: g}, 1.2, waist=True, clear=0.04)
         if sim.grab(pull_hand, cloths=(name,), verts={name: op}, radius=P(sim, "grip_r"),
                     max_pts=int(P(sim, "max_pts"))):
             end_y = sim.body_pos(f"pillow{k}")[1] - half[1]
-            pull = float(np.clip(sim.grasp_point(pull_hand)[1] - end_y - 0.04, 0.0, P(sim, "pull_max")))
+            pull = float(np.clip(sim.grasp_point(pull_hand)[1] - end_y + P(sim, "over"), 0.0, P(sim, "pull_max")))
             sim.reach({pull_hand: sim.grasp_point(pull_hand) + np.array([0.0, -pull, P(sim, "lift")])}, 1.0,
                       waist=True)
         sim.release(pull_hand)

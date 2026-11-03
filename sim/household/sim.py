@@ -242,11 +242,15 @@ class Sim:
         self.event("walked", to=[round(x, 2), round(y, 2)], at=[round(float(p[0]), 2), round(float(p[1]), 2)],
                    yaw=round(r.yaw(d), 2))
 
-    def carry_stroke(self, hands, delta, sec: float = 3.0, speed: float = 0.2):
+    def carry_stroke(self, hands, delta, sec: float = 3.0, speed: float | None = None):
         """Move the hands holding cloth along a straight world path `delta` while side-stepping the same way: the IK
         follows the path every step, so the held cloth travels the whole way (with the arms fixed and only the legs
         stepping, the held points travelled 10-16 cm of a 0.4-0.5 m step: measured)."""
         delta = np.asarray(delta, dtype=float)
+        if speed is None:
+            # step as fast as the hands travel, but never slower than 0.25: at the old fixed 0.2 the G1 did not
+            # step at all (the walking net's dead zone) and the hand ended 0.3 m short of a 0.35 m stroke (measured)
+            speed = float(np.clip(1.15 * np.linalg.norm(delta[:2]) / max(sec, 0.1), 0.25, 0.4))
         yaw = self.r.yaw(self.d)
         fwd = np.array([np.cos(yaw), np.sin(yaw)])
         left = np.array([-np.sin(yaw), np.cos(yaw)])

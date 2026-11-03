@@ -6,7 +6,8 @@ export const BED = { cx: 1.7, cy: 5.88, w: 1.6, l: 2.0, top: 0.55 };
 // dex5.GRASP: the grasp point in the wrist frame
 export const GRASP: Record<Side, [number, number, number]> = { left: [0.157, -0.082, 0.022], right: [0.157, 0.082, 0.022] };
 
-export interface Target { pos: [number, number, number]; yaw: number; roll: number; grip: 0 | 1; mode: "auto" | "duvet"; }
+export type GripMode = "auto" | "duvet" | "top";       // top: the opening's top layer only (pinch one layer)
+export interface Target { pos: [number, number, number]; yaw: number; roll: number; grip: 0 | 1; mode: GripMode; }
 export type Source = "keyboard" | "gamepad" | "webcam";
 export type KbMode = "two" | "one";
 

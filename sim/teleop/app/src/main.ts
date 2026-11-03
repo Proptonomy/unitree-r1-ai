@@ -2,7 +2,7 @@ import "./style.css";
 import { HANDS, S, persistTargets, resetTargets, restoreTargets, store, type Frame, type Source, type Status } from "./state";
 import { claim, cmd, connect, hello, me, send, sendAction, sinceSend } from "./net";
 import { buildScene, nextView, render, showFrame, zoom } from "./view";
-import { applyHands, gamepadTick, keyboardTick, keys, onWheel, startWebcam, stopWebcam, toggleGrip, webcamTick, kbHands } from "./inputs";
+import { applyHands, gamepadTick, gripMode, keyboardTick, keys, onWheel, startWebcam, stopWebcam, toggleGrip, webcamTick, kbHands } from "./inputs";
 import { episode, noteSaved, renderChips, renderFrame, renderHelp, renderSession, resetEpisode, toast } from "./hud";
 import { renderer } from "./view";
 
@@ -66,7 +66,7 @@ addEventListener("keydown", (e) => {
   const tag = (e.target as HTMLElement).tagName;
   if (tag === "INPUT" || tag === "SELECT") { if (e.key === "Escape") (e.target as HTMLElement).blur(); else return; }
   const k = e.key, lk = k.toLowerCase();
-  if (["Tab", " ", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter"].includes(k)) e.preventDefault();
+  if (["Tab", " ", "\u00a0", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter"].includes(k)) e.preventDefault();
   if (k === "Escape") { for (const id of ["help", "done", "onboard"]) modal(id, false); return; }
   if (k === "?") { renderHelp(); modal("help"); return; }
   if (lk === "l" && !e.repeat) { $("legend").classList.toggle("hidden"); store("teleop.legend", $("legend").classList.contains("hidden") ? "0" : "1"); return; }
@@ -81,7 +81,7 @@ addEventListener("keydown", (e) => {
   else if (lk === "i") setSource(SOURCES[(SOURCES.indexOf(S.src) + 1) % SOURCES.length]);
   else if (lk === "m") { S.kbMode = S.kbMode === "two" ? "one" : "two"; store("teleop.kbMode", S.kbMode); renderChips(); renderHelp(); toast(S.kbMode === "two" ? "Two hands: keyboard + trackpad" : "One hand at a time"); }
   else if (lk === "h" && S.src === "keyboard" && S.kbMode === "two") { S.kbHand = S.kbHand === "left" ? "right" : "left"; renderChips(); renderHelp(); toast(`Keyboard → ${S.kbHand} hand`); }
-  else if (k === " ") toggleGrip(kbHands(), e.shiftKey ? "duvet" : "auto");
+  else if (k === " " || k === "\u00a0") toggleGrip(kbHands(), gripMode(e));     // (Option+Space types U+00A0 on a Mac)
   else if (k === "+" || k === "=") zoom(0.85); else if (k === "-") zoom(1 / 0.85);
   else if (S.kbMode === "one") {
     if (k === "1") S.sel = "left"; else if (k === "2") S.sel = "right"; else if (k === "3") S.sel = "both";
@@ -148,6 +148,6 @@ requestAnimationFrame(tick);
 // for scripted checks in the page (pipeline tests): the same surface as the old page
 (window as any).teleop = {
   tgt: S.tgt, send, get sel() { return S.sel; }, set sel(v) { S.sel = v; }, get frame() { return S.frame; },
-  toggleGrip: (mode: "auto" | "duvet" = "auto") => toggleGrip(kbHands(), mode), cmd, applyHands, S, episode,
+  toggleGrip: (mode: "auto" | "duvet" | "top" = "auto") => toggleGrip(kbHands(), mode), cmd, applyHands, S, episode,
   preview: (fr: Frame) => { showFrame(fr); renderFrame(fr); },     // draw a frame locally (nothing is sent)
 };

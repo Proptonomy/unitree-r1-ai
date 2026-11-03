@@ -141,7 +141,15 @@ class Bot:
             hands[s] = {"pos": [float(v) for v in wrist], "quat": [float(v) for v in q], "grip": t["grip"], "mode": t["mode"]}
         self.seq += 1
         await self.send({"type": "action", "seq": self.seq, "src": "script", "hands": hands})
-        await asyncio.sleep(1 / HZ)
+        # paced by the simulation, not the wall clock: wait for the frame that applied this action (when the server
+        # runs slower than real time, wall-clock pacing made every motion 2-3x faster in sim time, measured on the PC)
+        t0 = time.time()
+        while time.time() - t0 < 2.0:
+            await asyncio.sleep(0.005)
+            f = self.frame or {}
+            acks = f.get("acks") or {}
+            if (acks.get(str(self.client)) or acks.get(self.client) or f.get("ack") or 0) >= self.seq:
+                break
 
     async def wait(self, sec: float):
         for _ in range(max(1, int(sec * HZ))):

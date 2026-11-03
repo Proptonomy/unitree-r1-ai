@@ -68,8 +68,15 @@ Robot data with bed tasks, useful only as timing baselines:
 - **RoboCOIN `R1_Lite_make_the_bed`**: Apache-2.0, gated, 6.4 GB.
 - **Unitree `G1_WBT_*_Make_Bed`**: see [household-datasets.md](household-datasets.md) and [unitree-bed-dataset.md](unitree-bed-dataset.md).
 
-Hugging Face searches for "duvet", "bedsheet", "bed sheet" and "duvet_cover" return no datasets. "pillowcase" returns only the
-AgiBot robot set.
+Hugging Face dataset searches on 2026-11-03:
+- "duvet", "bedsheet", "bed sheet" and "duvet_cover": no datasets.
+- "pillowcase": only the AgiBot robot set.
+- "linen": 2 hits, both unrelated.
+- "housekeeping": 2 hits. One is [HousekeepingOps-3D](https://huggingface.co/datasets/madokalif/housekeepingops-3d-bench),
+  an AI2-THOR multi-agent planning benchmark with no motion data.
+- "blanket": 31 hits, all small-arm robot sets (`lt-s/AMD_hackathon_*_blanket`, `yaoxianze/dual_fold_blanket*`, SO-100/101),
+  or unrelated.
+- "bed": BEDLAM body-shape data, bedroom images and genomics `.bed` files; no bed-making.
 
 **Licence:** every human dataset above is non-commercial. Only the Unitree, RoboCOIN and Humanoid Everyday robot sets are
 Apache-2.0.
@@ -85,9 +92,9 @@ Tracked: the 9 below (all ≤ 480p, in `~/projects/bedmaking-videos/hotel/videos
 | Video | Who, bed | Pace, camera | Checklist steps | Pose found |
 |---|---|---|---|---|
 | [How to Remove Used Bed Linen in a Hotel Room](https://www.youtube.com/watch?v=PvKRTILUHt8) (RP E-Learning, 7:52) | room-attendant trainer, double bed, 1 duvet, 4 pillows, gloves | teaching, narrated; fixed wide camera with some cutaways | **1, 2, 3** (the only clean exo view of covers and cases coming off) | 73 % |
-| [Professional housekeeping in 6.15 minutes](https://www.youtube.com/watch?v=dqhsllkLM0I) (UFO Daily, 6:15) | hotel room attendant, double bed, triple-sheeted duvet insert, 2 pillows | **real speed, one take**; camera at the foot, head often out of frame | 2, 3, 4, 6 (+ duvet between sheets) | 43 % (timings only) |
+| [Professional housekeeping in 6.15 minutes](https://www.youtube.com/watch?v=dqhsllkLM0I) (UFO Daily, 6:15) | hotel room; the channel calls it "professional housekeeping" (worker not named); double bed, triple-sheeted duvet insert, 2 pillows | **real speed, one take**; camera at the foot, head often out of frame | 2, 3, 4, 6 (+ duvet between sheets) | 43 % (timings only) |
 | [Duvet Bed Setup with Bed Stripping, TESDA NC II](https://www.youtube.com/watch?v=0JLIbVC78jk) (Janine & Beyond, 10:30) | housekeeping trainee at a college, double bed, 1 duvet, 2 pillows | real time, one continuous take, fixed | all 6, slowly | 76 % |
-| [Johannesbad-Hotels: Bettenmachen wie ein Profi](https://www.youtube.com/watch?v=UXVqAaslJs0) (3:21) | head housekeeper, German hotel double bed: **2 mattresses, 2 single duvets**, 2 pillows | teaching, edited with close-ups | 4 (×2), 5 (×2), 6 (×2) | 82 % |
+| [Johannesbad-Hotels: Bettenmachen wie ein Profi](https://www.youtube.com/watch?v=UXVqAaslJs0) (3:21) | Hausdame (head housekeeper) Margit Roßmeier, Johannesbad Thermalhotel Ludwig Thoma, Bad Füssing; German hotel double bed: **2 mattresses, 2 single duvets**, 2 pillows | teaching, edited with close-ups | 4 (×2), 5 (×2), 6 (×2) | 82 % |
 | Prevent (Swedish work-environment body): [Underlakan](https://www.youtube.com/watch?v=S2Pel2KIKdM), [Lägg i påslakan](https://www.youtube.com/watch?v=KINtLwv--lE), [Lägg ut kuddar](https://www.youtube.com/watch?v=eJL5VSCsEns) | hotel room attendant, single bed | ergonomics instruction, edited, mostly wide | 4, 5, 6 | 58-70 % |
 | Premier Inn Life Skills Academy: [shimmy](https://www.youtube.com/watch?v=qDIXWUyoTJE), [corner to corner](https://www.youtube.com/watch?v=Mciu08bfWb8) | Premier Inn housekeeper, double bed | captioned instruction, fixed wide | 5 (two methods) | 63-73 % |
 

@@ -379,7 +379,7 @@ class Sim:
             s = self.d.xpos[b]
             v = g - s
             dist = float(np.linalg.norm(v))
-            lim = REACH[self.robot] * 0.95 + (0.06 if waist else 0.0)
+            lim = REACH[self.robot] + 0.08 + (0.06 if waist else 0.0)   # (at 0.95x the R1 stopped 3 cm short of the sheet)
             # never pull in closer than the hand already is (a sudden pull-in is its own jolt)
             lim = max(lim, float(np.linalg.norm(self.grasp_point(side) - s)))
             if dist > lim:

@@ -107,7 +107,7 @@ def case_places(layout) -> list[tuple]:
     at the foot holds that end with one hand and pulls the case with the other), case openings toward the foot."""
     cx, cy = layout.bed_center
     foot = cy - layout.bed_size[1] / 2
-    y = foot + 0.37
+    y = foot + 0.29     # (at +0.37 the started case's opening was 0.5 m out of the robots' reach from the foot)
     z = layout.mattress_top + SHEET_T + 0.075
     return [(cx - 0.36, y, z), (cx + 0.36, y, z)]
 

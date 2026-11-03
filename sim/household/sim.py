@@ -24,7 +24,7 @@ FALL_TILT = np.radians(50)   # lying across a bed keeps the pelvis above FALL_Z:
 
 
 REACH = {"g1": 0.53, "r1": 0.60}   # m, shoulder to grasp point with the arm straight (measured)
-TOOL_SLIP_N = 40.0
+TOOL_SLIP_N = 80.0
 ARMS_HOME_RAD_S = 0.8   # mean joint speed at most when the arms go back to the walking pose      # a held tool (pillow, sponge) is let go above this force at the hand
 
 

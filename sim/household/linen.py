@@ -28,7 +28,7 @@ import numpy as np
 import bags
 
 CACHE = Path(os.environ.get("R1AI_HOUSEHOLD_CACHE", Path.home() / ".cache/r1ai/household")) / "linen"
-VERSION = 22          # bump when prepare() changes how a start state is made (it is part of the cache key)
+VERSION = 23          # bump when prepare() changes how a start state is made (it is part of the cache key)
 
 
 @dataclass(frozen=True)
@@ -38,7 +38,13 @@ class Spec:
     duvet_count: tuple = (4, 10)
     duvet_mass: float = 0.9
     cover_size: tuple = (0.86, 2.02)
-    cover_count: tuple = (5, 11)
+    # 9 points across (was 5): bags.bag_points puts the side seams at mid-height and the first inner column at +-gap, so
+    # on a 21.5 cm grid the cover's top layer was ~1 cm above the duvet's long edges where the two cloths' radii need
+    # 2.8 cm. With inextensible edges (VERSION 21+) the cover clamped the duvet: 150 N on an 8.8 N duvet, the fully-on
+    # cover tented to 1.05 m, and a pull slid at the fist limit with the duvet held. At 9 points: flat (duvet top
+    # 0.634 m), 53 N, a held pull gains 0.48 -> 0.76 in 3 strokes at ~25 N (sim/teleop/cloth_bench.py; 7 points: still
+    # humped, 0.69-0.72 m). Costs ~2x the cover's contacts (169 vertices, was 85).
+    cover_count: tuple = (9, 11)
     cover_gap: float = 0.035
     cover_mass: float = 0.5
     pillow_half: tuple = (0.22, 0.35, 0.06)       # x, y (length), z

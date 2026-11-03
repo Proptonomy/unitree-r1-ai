@@ -198,7 +198,7 @@ against the chaos floor):
 
 | option | speed | physics |
 |---|---|---|
-| `mju_threadpool(d, 4)` (MuJoCo's own threads; islands solved in parallel) | duvet -38 %, pillow -34 to -38 %, R1 duvet -21 to -28 %, strip_bed -2 % (one big island) | **bit-identical** (0.0 cm everywhere) |
+| `mju_threadpool(d, 4)` (MuJoCo's own threads; islands solved in parallel) | duvet -38 %, pillow -34 to -38 %, R1 duvet -21 to -28 %, strip_bed -2 % (one big island) | **bit-identical** (0.0 cm everywhere). The pool sleeps rather than spins: pillow_trial used 1.15 / 1.57 / 1.75 CPU-seconds per wall-second with 0 / 2 / 4 threads, i.e. 10-16 % more CPU in total for a 20-37 % shorter run |
 | 2 or 8 threads | 2: -20 to -33 %; 8: no better than 4 | identical |
 | solver iterations 15 | -20 to -50 % | changed: duvet 8-21 cm (floor 1-8), pillow case 45 cm (floor 5.5), sheet 3.5 cm (floor 0.2) |
 | solver iterations 10 | -45 to -75 % | broken: cloth 0.6-2.4 m off, pelvis 45 cm |
@@ -214,11 +214,14 @@ against the chaos floor):
 The one free speed-up is MuJoCo's thread pool. The exact change (sim.py, after `self.d = mujoco.MjData(self.m)`):
 
 ```python
+import os   # at the top of sim.py
+
 if (n := int(os.environ.get("R1AI_MJ_THREADS", "0"))) > 0:
     mujoco.mju_threadpool(self.d, n)   # islands solved in parallel; results bit-identical (perf_bench.py)
 ```
 
-It speeds up one run, not a full machine. Use 2 threads per worker where cores are idle (the PC is idle about half
+It speeds up one run, not a full machine: on a saturated machine the extra 10-16 % CPU lowers runs per hour. Use 2
+threads per worker where cores are idle (the PC is idle about half
 the time, see above), and check the loop's runs per hour before and after. Fewer iterations or a 5 ms step change the
 cloth more than the chaos floor does. They would have to be tested on task outcomes (the loop's own scores, about ten
 runs each), not on speed.
@@ -230,10 +233,10 @@ which has no native Windows wheels (WSL2 only), so it was not tried.
 
 | scene | 1 world | best batch (12 GB) | the PC's CPU, all cores | agreement with CPU after 0.2 s (cloth, mean) |
 |---|---|---|---|---|
-| duvet_trial | 220 steps/s (0.9x real time) | 256 worlds: 32-43x real time (512 out of memory) | about 10-16x (16 workers at 0.6-1x) | 6-9 cm vs floor 0.7-0.9; 2-3.5 cm with the contact cap raised |
+| duvet_trial | 220 steps/s (0.9x real time) | 256 worlds: 32-43x real time (512 out of memory with `njmax` at 1.5x the start's 4468 rows; the most used was 1240, so a tighter `njmax` fits more, but world-steps/s was already flat from 64 to 256) | about 10-16x (16 workers at 0.6-1x) | 6-9 cm vs floor 0.7-0.9; 2-3.5 cm with the contact cap raised |
 | pillow_trial | 250 steps/s | 256-512 worlds: 50-54x | about 20-30x | case 7 cm vs floor 1.9 |
-| strip_bed | 86-131 steps/s | 64+ worlds: 4x (flex contact buffer overflows, contacts dropped) | about 11x | sheet 2.4 cm vs floor 0.3 |
-| robot alone in the bedroom (no cloth) | 280-370 steps/s | 2048 worlds: **710x real time** (177 000 steps/s) | about 170x (3000 steps/s per core) | **identical** (0.0 cm) |
+| strip_bed | 86-131 steps/s | 64+ worlds: 4x (flex contact buffer overflows, contacts dropped) | about 11x | sheet 2.4 cm vs floor 0.3, with contacts dropped (the overflow already at 1 world; `naconmax` in `put_data` not raised) |
+| robot alone in the bedroom (no cloth) | 280-370 steps/s | 2048 worlds: **710x real time** (177 000 steps/s) | about 170x (3000 steps/s per core) | **identical** (0.0 cm; a static-pose test, the pelvis moved 2 cm under constant controls) |
 
 Why the cloth differs: MuJoCo Warp keeps at most 50 contacts per (cloth, geom) pair. A farthest-point filter picks
 which ones. CPU MuJoCo keeps them all: cover-duvet 360 contacts on CPU, 50 on GPU; cover-bed 251 vs 45; sheet-pillow

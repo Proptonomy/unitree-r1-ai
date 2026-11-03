@@ -8,6 +8,7 @@ export default defineConfig({
   server: {
     proxy: {
       "/ws": { target: `ws://${SIM}`, ws: true },
+      "/api": { target: `http://${SIM}` },
     },
   },
   build: { outDir: "dist", emptyOutDir: true },

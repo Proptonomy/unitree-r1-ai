@@ -313,7 +313,7 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
         g.stroke();
         for (const p of run) if (!best || Math.abs(p[0] - 0.5) < Math.abs(best[0] - 0.5)) best = p;
       }
-      if (best && best[1] < 0.95) {
+      if (best && best[1] < 0.95 && !half) {  // whole metres only: the half-metre rings go unlabelled
         const t = r.radius_m + " m", x = best[0] * w, y = best[1] * h - 9, tw = g.measureText(t).width + 8;
         g.fillStyle = "rgba(0,0,0,0.6)"; g.fillRect(x - tw / 2, y - 11, tw, 15);
         g.fillStyle = col; g.fillText(t, x, y);

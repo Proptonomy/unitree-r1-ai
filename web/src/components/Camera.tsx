@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { errorStore, getJson, post, q } from "../lib/api";
 import { bridgeStore } from "../lib/bridge";
+import { mapStore } from "../lib/maps";
 import { useStore } from "../lib/store";
 import { Box, Crosshair, Map as MapIcon, Palette, Play, Square, Video } from "lucide-react";
 import { setView, setW3d, uiStore } from "../lib/ui";
@@ -66,9 +67,40 @@ function FloorRings() {
       </svg>
       {rings.map((r) => {
         const p = label(r);
-        return p && p[1] < 0.97 ? <span key={r.radius_m} className={"ringLbl " + ringClass(r.radius_m)} style={{ left: p[0] * 100 + "%", top: p[1] * 100 + "%" }}>{r.radius_m} m</span> : null;
+        return p && p[1] < 0.97 && Number.isInteger(r.radius_m) ? <span key={r.radius_m} className={"ringLbl " + ringClass(r.radius_m)} style={{ left: p[0] * 100 + "%", top: p[1] * 100 + "%" }}>{r.radius_m} m</span> : null;
       })}
     </div>
+  );
+}
+
+// POV: the newest keyframe's depth map next to STOP, as the 3rd-person dock shows it (the live worker builds the map in
+// either view). The session comes from the memory poll (mapStore), its newest depth keyframe from /api/recon/session.
+function DepthTile() {
+  const view = useStore(uiStore, (u) => u.view);
+  const noCamera = useStore(bridgeStore, (b) => b.noCamera);
+  const session = useStore(mapStore, (m) => (m.mem?.session ? String(m.mem.session).split("/").pop() || null : null));
+  const [last, setLast] = useState<number | null>(null);
+  const on = view === "pov" && !noCamera && !!session;
+  useEffect(() => {
+    if (!on) { setLast(null); return; }
+    let alive = true;
+    const tick = async () => {
+      if (document.hidden) return;
+      const r = await getJson("/api/recon/session?name=" + encodeURIComponent(session!)).catch(() => null);
+      if (!alive || !r) return;
+      const withDepth = (r.keyframes || []).filter((k: { depth?: boolean }) => k.depth);
+      setLast(withDepth.length ? withDepth[withDepth.length - 1].i : null);
+    };
+    tick();
+    const t = setInterval(tick, 2000);
+    return () => { alive = false; clearInterval(t); };
+  }, [on, session]);
+  if (!on || last == null) return null;
+  return (
+    <figure className="w3dDock">
+      <img id="povDepth" alt={`Depth map of keyframe ${last}`} src={q(`/api/recon/live/depth?name=${encodeURIComponent(session!)}&i=${last}`)} />
+      <figcaption title="Depth, 0.4 m red to 8 m blue">Depth #{last}</figcaption>
+    </figure>
   );
 }
 
@@ -220,6 +252,7 @@ export function Camera() {
         <img id="cam" ref={img} alt="Live head camera" onLoad={() => { setMsg(null); placeVideoOverlay(); }} onError={onError} />
         <div id="videoOverlay" />
         <FloorRings />
+        <DepthTile />
         <World3D />
         <Battery id="vBattery" onVideo />
       </div>

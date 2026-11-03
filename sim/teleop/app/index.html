@@ -1,0 +1,91 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>R1 Teleop</title>
+<link rel="icon" href="data:,">
+</head>
+<body>
+<div id="view"></div>
+
+<header id="top" class="glass">
+  <div class="brand"><span class="logo">R1</span><span class="title">Teleop</span><span class="sep"></span><span id="taskName">–</span></div>
+  <div class="pills">
+    <span id="rec" class="pill">STANDBY</span>
+    <span id="clock" class="pill mono">0.0 s</span>
+    <span id="speed" class="pill mono" title="simulation speed">–</span>
+    <span id="lat" class="pill mono" title="input → frame latency">–</span>
+    <button id="srcChip" class="pill chip" title="input source (I)">keyboard</button>
+    <button id="modeChip" class="pill chip" title="keyboard mode (M)">two hands</button>
+  </div>
+  <div class="actions">
+    <button id="bTask" class="btn ghost" title="switch task (T)">Switch task</button>
+    <button id="bView" class="btn ghost" title="next camera view (V)">View</button>
+    <button id="bHelp" class="btn ghost" title="controls (?)">?</button>
+  </div>
+</header>
+
+<aside id="handL" class="hand glass"></aside>
+<aside id="handR" class="hand glass"></aside>
+
+<section id="steps" class="glass">
+  <div class="k">Action points</div>
+  <ol id="stepList"></ol>
+  <div id="hint" class="hint"></div>
+</section>
+
+<section id="session" class="glass">
+  <div class="k">Session</div>
+  <div id="sessionBody" class="mono"></div>
+</section>
+
+<footer id="score" class="glass">
+  <div class="scoreRow">
+    <div><div class="k" id="scoreLabel">Cover on duvet</div><div class="big mono" id="scoreVal">–</div></div>
+    <div class="bar"><i id="scoreFill"></i><s id="scoreGoal"></s></div>
+    <div class="right"><div class="k">Duvet on bed</div><div class="mono" id="bedVal">–</div></div>
+  </div>
+  <div class="controls">
+    <button id="bReset" class="btn ghost">Reset <kbd>R</kbd></button>
+    <button id="bDiscard" class="btn ghost">Discard <kbd>⌫</kbd></button>
+    <button id="bSave" class="btn primary">Save <kbd>↵</kbd></button>
+  </div>
+</footer>
+
+<div id="cam" class="glass"><video id="video" playsinline muted></video><canvas id="camdraw"></canvas><div id="camtxt" class="mono"></div>
+  <div id="camopts">
+    <label>Clutch <select id="clutch"><option value="open">fist lifts</option><option value="key">hold X</option></select></label>
+    <label>Reach <input id="camscale" type="number" step="0.1" value="1.4"></label>
+    <label><input id="camswap" type="checkbox"> swap hands</label>
+  </div>
+</div>
+
+<div id="done" class="modal hidden"><div class="card glass">
+  <div class="k">Episode complete</div>
+  <div class="big mono" id="doneScore">–</div>
+  <div class="muted" id="doneMeta"></div>
+  <div class="row"><button id="dSave" class="btn primary">Save <kbd>↵</kbd></button><button id="dRetry" class="btn ghost">Retry <kbd>R</kbd></button><button id="dDiscard" class="btn ghost">Discard <kbd>⌫</kbd></button><button id="dKeep" class="btn ghost">Keep going</button></div>
+</div></div>
+
+<div id="help" class="modal hidden"><div class="card glass wide">
+  <div class="k">Controls · <span id="helpMode"></span></div>
+  <table id="helpTable"></table>
+  <div class="muted">Press <kbd>?</kbd> to close.</div>
+</div></div>
+
+<div id="onboard" class="modal hidden"><div class="card glass wide">
+  <div class="k">Welcome</div>
+  <h2>Two hands. One duvet cover.</h2>
+  <p class="muted">Every attempt is recorded as a demonstration for the robots. Pick how you want to steer.</p>
+  <div class="choices">
+    <button class="choice" data-src="keyboard"><b>Keyboard + trackpad</b><span>Keyboard drives the left hand, trackpad the right. Both at once.</span></button>
+    <button class="choice" data-src="webcam"><b>Webcam</b><span>Your own hands. Pinch to grip, fist to lift.</span></button>
+    <button class="choice" data-src="gamepad"><b>Gamepad</b><span>One stick per hand, triggers grip.</span></button>
+  </div>
+</div></div>
+
+<div id="toasts"></div>
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>

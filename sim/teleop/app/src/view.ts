@@ -1,0 +1,181 @@
+// The three.js view: the scene the server describes (bodies, meshes, cloth), per-frame poses, and the hand markers.
+import * as THREE from "three";
+import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { BED, HANDS, S, graspPoint, palmDown, type Frame, type Side } from "./state";
+
+export const COLORS: Record<Side, number> = { left: 0x6fa8dc, right: 0xd98aa8 };
+const view = document.getElementById("view")!;
+export const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+renderer.toneMapping = THREE.ACESFilmicToneMapping;
+renderer.toneMappingExposure = 1.05;
+view.prepend(renderer.domElement);
+
+export const scene3 = new THREE.Scene();
+scene3.background = new THREE.Color(0x8c8884);   // the walls' tone: the gap between the back wall and the floor showed as a black band
+export const camera = new THREE.PerspectiveCamera(48, 1, 0.02, 100);
+camera.up.set(0, 0, 1);
+export const controls = new OrbitControls(camera, renderer.domElement);
+// the left button and the scroll wheel belong to the hands: orbit with the right button, zoom with pinch or +/-
+controls.mouseButtons = { LEFT: null as unknown as THREE.MOUSE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+controls.enableZoom = false;
+controls.enableDamping = true;
+controls.dampingFactor = 0.12;
+
+const VIEWS = [
+  { name: "foot", pos: [1.3, 3.2, 2.1], tgt: [1.3, 5.6, 0.55] },
+  { name: "side", pos: [-0.8, 5.2, 1.9], tgt: [1.3, 5.75, 0.55] },
+  { name: "top", pos: [1.3, 5.0, 3.6], tgt: [1.3, 5.75, 0.55] },
+];
+let viewIdx = 0;
+export function setView(i: number) {
+  viewIdx = ((i % VIEWS.length) + VIEWS.length) % VIEWS.length;
+  const v = VIEWS[viewIdx];
+  camera.position.set(v.pos[0], v.pos[1], v.pos[2]); controls.target.set(v.tgt[0], v.tgt[1], v.tgt[2]); controls.update();
+  return v.name;
+}
+export const nextView = () => setView(viewIdx + 1);
+setView(0);
+
+scene3.add(new THREE.HemisphereLight(0xfff4e8, 0x2a2622, 1.5));
+const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+sun.position.set(2, 3, 6); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+sun.shadow.radius = 4;
+Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 0.5, far: 20 });
+sun.target.position.set(1.5, 5.8, 0.5);
+scene3.add(sun, sun.target);
+const rim = new THREE.DirectionalLight(0xc47f64, 0.35);
+rim.position.set(-3, 9, 3);
+scene3.add(rim);
+
+function resize() {
+  const w = innerWidth, h = innerHeight;
+  renderer.setSize(w, h, false);
+  camera.aspect = w / Math.max(1, h); camera.updateProjectionMatrix();
+}
+addEventListener("resize", resize); resize();
+
+const b64 = <T>(s: string, T: new (b: ArrayBuffer) => T) => { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new T(u.buffer); };
+const qmj = (q: number[]) => new THREE.Quaternion(q[1], q[2], q[3], q[0]);   // MuJoCo (w,x,y,z) -> three (x,y,z,w)
+
+let world: THREE.Group | null = null;
+let bodies: THREE.Group[] = [];
+const cloths: Record<string, THREE.Mesh> = {};
+export function buildScene(sc: any) {
+  if (world) scene3.remove(world);
+  world = new THREE.Group(); bodies = [];
+  for (const k of Object.keys(cloths)) delete cloths[k];
+  for (let i = 0; i < sc.bodies.length; i++) { const g = new THREE.Group(); bodies.push(g); world.add(g); }
+  const meshGeo: Record<string, THREE.BufferGeometry> = {};
+  for (const [id, m] of Object.entries<any>(sc.meshes)) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(b64(m.v, Float32Array), 3));
+    g.setIndex(new THREE.BufferAttribute(b64(m.f, Uint32Array), 1));
+    g.computeVertexNormals(); meshGeo[id] = g;
+  }
+  for (const e of sc.geoms) {
+    const [a, b, c] = e.size; let geo: THREE.BufferGeometry | undefined, axisZ = false;
+    switch (e.type) {
+      case "plane": geo = new THREE.PlaneGeometry(a ? 2 * a : 40, b ? 2 * b : 40); break;
+      case "box": geo = new THREE.BoxGeometry(2 * a, 2 * b, 2 * c); break;
+      case "sphere": geo = new THREE.SphereGeometry(a, 20, 14); break;
+      case "ellipsoid": geo = new THREE.SphereGeometry(1, 20, 14); geo.scale(a, b, c); break;
+      case "capsule": geo = new THREE.CapsuleGeometry(a, 2 * b, 6, 14); axisZ = true; break;
+      case "cylinder": geo = new THREE.CylinderGeometry(a, a, 2 * b, 20); axisZ = true; break;
+      case "mesh": geo = meshGeo[e.mesh]; break;
+    }
+    if (!geo) continue;
+    if (axisZ) { geo = geo.clone(); geo.rotateX(Math.PI / 2); }
+    const [r, g, bb, al] = e.rgba;
+    const robotPart = e.type === "mesh" && e.body >= 0;
+    const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(r, g, bb), roughness: robotPart ? 0.35 : 0.8, metalness: robotPart ? 0.45 : 0.0, transparent: al < 1, opacity: al });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(e.pos[0], e.pos[1], e.pos[2]); mesh.quaternion.copy(qmj(e.quat));
+    mesh.castShadow = e.type !== "plane"; mesh.receiveShadow = true;
+    (e.body >= 0 ? bodies[e.body] : world).add(mesh);
+  }
+  for (const f of sc.flex) {
+    const tri = b64(f.tri, Uint32Array);
+    let n = 0; for (const v of tri) if (v > n) n = v;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3 * (n + 1)), 3));
+    g.setIndex(new THREE.BufferAttribute(tri, 1));
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: new THREE.Color(f.rgba[0], f.rgba[1], f.rgba[2]), side: THREE.DoubleSide, roughness: 0.92, sheen: 1 } as THREE.MeshStandardMaterialParameters));
+    m.castShadow = m.receiveShadow = true;
+    world.add(m); cloths[f.name] = m;
+  }
+  scene3.add(world);
+}
+
+export function showFrame(fr: Frame) {
+  const b = fr.b;
+  for (let i = 0; i < bodies.length; i++) {
+    const k = 7 * i;
+    bodies[i].position.set(b[k], b[k + 1], b[k + 2]);
+    bodies[i].quaternion.set(b[k + 4], b[k + 5], b[k + 6], b[k + 3]);
+  }
+  for (const [name, pts] of Object.entries(fr.f || {})) {
+    const m = cloths[name]; if (!m) continue;
+    const attr = m.geometry.attributes.position as THREE.BufferAttribute;
+    (attr.array as Float32Array).set(pts); attr.needsUpdate = true;
+    m.geometry.computeVertexNormals(); m.geometry.computeBoundingSphere();
+  }
+  updateMarks(fr);
+}
+
+// hand markers: the grasp point (glows when holding), a thin drop line and a ring where it would touch, the target
+const marks = {} as Record<Side, { dot: THREE.Mesh; halo: THREE.Mesh; ghost: THREE.Mesh; line: THREE.Line; ring: THREE.Mesh }>;
+for (const s of HANDS) {
+  const c = COLORS[s];
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.014, 16, 12), new THREE.MeshBasicMaterial({ color: c }));
+  const halo = new THREE.Mesh(new THREE.SphereGeometry(0.034, 16, 12), new THREE.MeshBasicMaterial({ color: 0xc47f64, transparent: true, opacity: 0, depthWrite: false }));
+  const ghost = new THREE.Mesh(new THREE.SphereGeometry(0.018, 12, 8), new THREE.MeshBasicMaterial({ color: c, transparent: true, opacity: 0.35, depthWrite: false }));
+  const lg = new THREE.BufferGeometry(); lg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6), 3));
+  const line = new THREE.Line(lg, new THREE.LineBasicMaterial({ color: c, transparent: true, opacity: 0.45 }));
+  const ring = new THREE.Mesh(new THREE.RingGeometry(0.022, 0.028, 32), new THREE.MeshBasicMaterial({ color: c, side: THREE.DoubleSide, transparent: true, opacity: 0.8, depthWrite: false }));
+  scene3.add(dot, halo, ghost, line, ring);
+  marks[s] = { dot, halo, ghost, line, ring };
+}
+function updateMarks(fr: Frame) {
+  for (const s of HANDS) {
+    const w = fr.wrists?.[s]; if (!w) continue;
+    const n = fr.held?.[s] || 0, mk = marks[s], t = S.tgt[s];
+    const gp = graspPoint(s, w.pos, w.quat);
+    mk.dot.position.set(gp[0], gp[1], gp[2]);
+    mk.halo.position.copy(mk.dot.position);
+    (mk.halo.material as THREE.MeshBasicMaterial).opacity = n ? 0.38 : t.grip ? 0.15 : 0;
+    (mk.dot.material as THREE.MeshBasicMaterial).color.set(n ? 0xe8a487 : COLORS[s]);
+    const onBed = Math.abs(gp[0] - BED.cx) < BED.w / 2 && Math.abs(gp[1] - BED.cy) < BED.l / 2;
+    const zf = onBed ? BED.top + 0.003 : 0.003;
+    const la = mk.line.geometry.attributes.position as THREE.BufferAttribute;
+    (la.array as Float32Array).set([gp[0], gp[1], gp[2], gp[0], gp[1], zf]); la.needsUpdate = true;
+    mk.ring.position.set(gp[0], gp[1], zf + 0.06);
+    const tg = graspPoint(s, t.pos, palmDown(s, t.yaw, t.roll));
+    mk.ghost.position.set(tg[0], tg[1], tg[2]);
+  }
+}
+
+export function zoom(f: number) {
+  const d = new THREE.Vector3().subVectors(camera.position, controls.target).multiplyScalar(f);
+  if (d.length() > 0.4 && d.length() < 8) camera.position.copy(controls.target).add(d);
+}
+// camera-relative directions in the bed plane
+export function camAxes() {
+  const f = new THREE.Vector3(); camera.getWorldDirection(f); f.z = 0;
+  if (f.lengthSq() < 1e-6) f.set(0, 1, 0);
+  f.normalize();
+  return { fwd: [f.x, f.y], right: [f.y, -f.x] };
+}
+const ray = new THREE.Raycaster();
+export function planeHit(cx: number, cy: number, z: number): [number, number] | null {
+  const r = renderer.domElement.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), camera);
+  const o = ray.ray.origin, d = ray.ray.direction;
+  if (Math.abs(d.z) < 1e-4) return null;
+  const s = (z - o.z) / d.z; if (s <= 0) return null;
+  return [o.x + s * d.x, o.y + s * d.y];
+}
+export function render() { controls.update(); renderer.render(scene3, camera); }

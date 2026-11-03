@@ -2,13 +2,13 @@
 // under it the drive pad (folded until opened) with the live command readout on its header. On a phone the pad goes
 // back to the left thumb beside STOP. STOP is never hidden: not by H, not by a drawer, not on a phone. Space is STOP
 // everywhere except while typing (lib/drive.ts).
-import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, RotateCcw, RotateCw, type LucideIcon } from "lucide-react";
+import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, ChevronDown, RotateCcw, RotateCw, X, type LucideIcon } from "lucide-react";
 import { useEffect } from "react";
 import { errorStore } from "../lib/api";
 import { driveStore, press, releaseKey, stopAll } from "../lib/drive";
 import { attachBodyOrbit, redrawBody } from "../lib/maps";
 import { useStore } from "../lib/store";
-import { setBodyMode, setFolded, uiStore } from "../lib/ui";
+import { setBodyMode, setFolded, setLegend, uiStore } from "../lib/ui";
 import { Card, SegmentedControl } from "../ui";
 import { AiPanel } from "./AiPanel";
 import { useCanvas } from "./Maps";
@@ -43,6 +43,33 @@ function Cmd() {
   );
 }
 
+// The controls legend, always on screen for the active input (keyboard, or a gamepad once one is connected), as in
+// the teleop game. Only says what lib/drive.ts, App.tsx and the overlay scripts already do; L or × hides it.
+const KEY_ROWS: [string, string][] = [
+  ["W S", "forward · back"], ["A D", "step left · right"], ["Q E", "turn left · right"], ["SPACE", "STOP"],
+  ["H · L", "hide HUD · this legend"], ["M · V", "large map · POV / 3D"], ["O · K", "objects · skeletons"],
+];
+const PAD_ROWS: [string, string][] = [
+  ["left stick", "walk · step sideways"], ["right stick", "turn"], ["B / ○", "STOP"], ["SPACE", "STOP"],
+];
+function Legend() {
+  const on = useStore(uiStore, (u) => u.legend);
+  const pad = useStore(driveStore, (d) => d.gamepad);
+  if (!on) return null;
+  return (
+    <div id="legend" className="legend" aria-label="Controls">
+      <div className="lhead"><span className="eyebrow">Controls · {pad ? "gamepad" : "keyboard"}</span>
+        <button type="button" className="icon lx" aria-label="Hide the controls legend (L)" title="Hide (L)" onClick={() => setLegend(false)}><X size={13} strokeWidth={2} aria-hidden /></button>
+      </div>
+      <table><tbody>
+        {(pad ? PAD_ROWS : KEY_ROWS).map(([k, v]) => (
+          <tr key={k} className={v === "STOP" ? "stoprow" : undefined}><td>{(pad ? [k] : k.split(" ").filter((x) => x !== "·")).map((x, i) => <kbd key={i}>{x}</kbd>)}</td><td>{v}</td></tr>
+        ))}
+      </tbody></table>
+    </div>
+  );
+}
+
 /** Top left: the body figure, and the drive pad under it (folded until opened; the readout shows either way). */
 function RobotCard() {
   const bodyMode = useStore(uiStore, (u) => u.bodyMode);
@@ -68,6 +95,7 @@ function RobotCard() {
           <Pad />
           <div className="keyhint"><span>Hold to move</span><span><kbd>SPACE</kbd> stop</span></div>
         </div>
+        <Legend />
       </div>
     </Card>
   );

@@ -48,7 +48,7 @@ for (let i = 0; i < +turns; i++) {
       const inks = new Set();
       for (const t of [e, ...e.querySelectorAll("*")]) {
         if (![...t.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
-        if (t !== e && t.closest(".btn.primary, .btn.danger, .pill.bad, .tool[aria-pressed=true], #pilotStatus[data-result], .confirm, #cmd.live, [class*='bg-']") && t.closest(".btn.primary, .btn.danger, .pill.bad, .tool[aria-pressed=true], #pilotStatus[data-result], .confirm, #cmd.live, [class*='bg-']") !== e) continue;  // on its own opaque fill
+        if (t !== e && t.closest(".btn.primary, .btn.danger, .pill.bad, .tool[aria-pressed=true], #pilotStatus[data-result], .confirm, #cmd.live, .brand .logo, [class*='bg-']") && t.closest(".btn.primary, .btn.danger, .pill.bad, .tool[aria-pressed=true], #pilotStatus[data-result], .confirm, #cmd.live, .brand .logo, [class*='bg-']") !== e) continue;  // on its own opaque fill
         if (t.offsetParent === null) continue;
         inks.add(getComputedStyle(t).color);
       }

@@ -1,4 +1,4 @@
-// HUD layout state: hidden HUD (H), folded cards, the drawer, the large map, pilot engine and mode, map framing,
+// HUD layout state: hidden HUD (H), the controls legend (L), folded cards, the drawer, the large map, pilot engine and mode, map framing,
 // the 1 m / 2 m floor rings on the camera feed, and POV vs 3rd-person view (V; 3rd person until someone picks).
 // Remembered per browser under the key and schema the earlier plain-HTML viewer used, so saved layouts carry over.
 import { createStore } from "./store";
@@ -20,6 +20,7 @@ export interface Ui {
   w3dColor: "distance" | "height" | "photo";
   w3dCam: "chase" | "top";
   w3dSize: number;  // 3rd-person point diameter, cm
+  legend: boolean;  // the controls legend on the Robot card (L)
 }
 let saved: Partial<Ui> = {};
 try { saved = JSON.parse(localStorage.getItem(UI_KEY) || "null") || {}; } catch { /* private window */ }
@@ -38,6 +39,7 @@ export const uiStore = createStore<Ui & { bigMap: boolean }>({
   w3dColor: saved.w3dColor === "height" || saved.w3dColor === "photo" ? saved.w3dColor : "distance",
   w3dCam: saved.w3dCam === "top" ? "top" : "chase",
   w3dSize: typeof saved.w3dSize === "number" && saved.w3dSize >= 1 && saved.w3dSize <= 8 ? saved.w3dSize : 3,
+  legend: saved.legend !== false,
   bigMap: false,
 });
 uiStore.subscribe(() => {
@@ -61,5 +63,6 @@ export function setCardSize(id: string, size: CardSize | null) {
 export function setBodyMode(bodyMode: "3d" | "stick") { uiStore.set({ bodyMode }); }
 export function setRootedUi(rooted: boolean) { uiStore.set({ rooted }); }
 export function setRings(rings: boolean) { uiStore.set({ rings }); }
+export function setLegend(legend: boolean) { uiStore.set({ legend }); }
 export function setView(view: "pov" | "third") { uiStore.set({ view, viewChosen: true }); }
 export function setW3d(p: { w3dColor?: Ui["w3dColor"]; w3dCam?: Ui["w3dCam"]; w3dSize?: number }) { uiStore.set(p); }

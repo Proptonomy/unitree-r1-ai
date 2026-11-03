@@ -47,8 +47,9 @@ function FloorRings() {
     const o = document.getElementById("videoOverlay");
     if (o?.dataset.rect) setRect(JSON.parse(o.dataset.rect));
     load();
+    const t = setInterval(() => { if (!document.hidden) load(); }, 1000);  // the rings follow the body's lean (IMU pitch)
     addEventListener("r1:videorect", onRect);
-    return () => { alive = false; removeEventListener("r1:videorect", onRect); };
+    return () => { alive = false; clearInterval(t); removeEventListener("r1:videorect", onRect); };
   }, [on, noCamera]);
   if (!on || !rect || !rings.length) return null;
   const label = (r: Ring) => {  // at the ring's point nearest the picture's centre column, the "straight ahead" spot
@@ -108,7 +109,7 @@ function World3D() {
       if (alive && r?.rings) { ringData.current = r.rings; world.current?.setRings(r.rings); }
     }).catch(() => {});
     load();
-    const t = setInterval(load, 30000);  // a bridge restart or a recalibration is picked up without a reload
+    const t = setInterval(() => { if (!document.hidden) load(); }, 1000);  // follows the body's lean (IMU pitch)
     return () => { alive = false; clearInterval(t); };
   }, [on, ringsOn]);
   // the live depth worker's state, for the status line

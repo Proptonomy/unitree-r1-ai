@@ -1088,7 +1088,20 @@ done
         is_sim = getattr(backend, "name", "") == "sim"
         pinhole = is_sim and getattr(backend, "profile_name", "ideal") != "r1air"
         model = sim_pinhole(w, h) if pinhole else r1_fisheye(w, h, sim=is_sim)
-        return {"kind": model.kind, "height_m": model.height_m, "pitch_deg": model.pitch_deg,
+        # the body's lean moves the camera with it: R1_CAM_PITCH_DEG is the camera at body pitch 0, and the AIR stands
+        # leaning 0-8 deg forward (IMU), which put the 3 m ring at the true 3.4 m (2026-11-03). Pinhole sim: no tilt.
+        body_pitch = 0.0
+        if not pinhole:
+            try:
+                rpy = backend.state().get("rpy") or [0.0, 0.0, 0.0]
+                bp = float(rpy[1])
+                if math.isfinite(bp) and abs(bp) < 0.5:
+                    body_pitch = bp
+            except Exception:
+                pass
+            model.pitch_deg += math.degrees(body_pitch)
+        return {"kind": model.kind, "height_m": model.height_m, "pitch_deg": round(model.pitch_deg, 2),
+                "body_pitch_deg": round(math.degrees(body_pitch), 2),
                 "rings": [{"radius_m": r, "runs": floor_ring(model, r)} for r in rs]}
 
     @app.get("/api/obstacle", dependencies=[Depends(auth)])

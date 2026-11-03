@@ -43,8 +43,19 @@ def center_on_bed(b) -> list:
     return shift.tolist()
 
 
-def export(state: str, out: str, settle: float = 0.0, center: bool = False) -> dict:
+def edges_on(m, d) -> list:
+    """Turn the cloth's edge equalities (mjEQ_FLEX) back on. Bench.__init__ (and linen.prepare) clear every
+    equality to drop the helpers, which also leaves the case without its edge constraints: limp and stretchy (a pull
+    stretched it 0.82 -> 1.18 m long at under 24 N, measured). The robot scenes keep them on."""
+    ids = [e for e in range(m.neq) if m.eq_type[e] == mujoco.mjtEq.mjEQ_FLEX]
+    d.eq_active[ids] = 1
+    mujoco.mj_forward(m, d)
+    return ids
+
+
+def export(state: str, out: str, settle: float = 0.0, center: bool = False, edges: bool = True) -> dict:
     b = PB.Bench(state)
+    flex_eq = edges_on(b.m, b.d) if edges else []
     shift = center_on_bed(b) if center else [0.0, 0.0, 0.0]
     if settle:
         b.step(settle)
@@ -55,7 +66,7 @@ def export(state: str, out: str, settle: float = 0.0, center: bool = False) -> d
              mocap_quat=d.mocap_quat, eq_active=d.eq_active, eq_data=m.eq_data)
     lay = b.lay
     meta = {
-        "state": state, "settle_s": settle, "shift": shift, "timestep": m.opt.timestep, "ks": list(b.ks),
+        "state": state, "settle_s": settle, "shift": shift, "flex_edges_on": flex_eq, "timestep": m.opt.timestep, "ks": list(b.ks),
         "hands": list(PB.HANDS),
         "mocap": {s: int(b.mocap[s]) for s in PB.HANDS},
         "wrist_body": {s: int(b.pinch.wrist[s]) for s in PB.HANDS},
@@ -90,7 +101,8 @@ if __name__ == "__main__":
     ap.add_argument("--state", default="on", choices=["on", "started"])
     ap.add_argument("--settle", type=float, default=0.0, help="seconds stepped on CPU before export")
     ap.add_argument("--center", action="store_true", help="pillow and case moved to the middle of the bed")
+    ap.add_argument("--no-edges", action="store_true", help="keep Bench's state: the case's edge equalities off")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
     name = f"pillow_{a.state}" + ("_mid" if a.center else "")
-    print(json.dumps(export(a.state, a.out or os.path.join(HH, "out", "gpu", name), a.settle, a.center)))
+    print(json.dumps(export(a.state, a.out or os.path.join(HH, "out", "gpu", name), a.settle, a.center, not a.no_edges)))

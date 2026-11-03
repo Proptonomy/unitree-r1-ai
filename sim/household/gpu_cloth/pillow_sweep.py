@@ -236,6 +236,8 @@ def main():
     ap.add_argument("--target", type=float, default=0.8)
     ap.add_argument("--seed", type=int, default=0)
     ap.add_argument("--nconmax", type=int, default=600)
+    ap.add_argument("--dup", type=float, default=4.0, help="GPU cloth contacts as stiff as CPU's duplicates "
+                    "(batch_bench.stiffen_cloth_contacts); 1 = stock MuJoCo Warp, which passed strokes CPU fails")
     ap.add_argument("--save", default="", help="npz with every world's parameters and outcome")
     a = ap.parse_args()
     space = SPACES[a.task]
@@ -244,13 +246,13 @@ def main():
 
     t0 = time.perf_counter()
     p = sample(space, a.worlds, rng)
-    eng = BB.GpuEngine(m, st, meta, a.worlds, a.nconmax)
+    eng = BB.GpuEngine(m, st, meta, a.worlds, a.nconmax, dup=a.dup)
     r = run(eng, a.task, p)
     y = r["pass"].astype(float)
     wall = time.perf_counter() - t0
     path = prim(space, p, y)
     sup, rate, box = pick(path, a.target)
-    print(json.dumps({"sweep": {"task": a.task, "worlds": a.worlds, "pass_rate": round(float(y.mean()), 3),
+    print(json.dumps({"sweep": {"task": a.task, "worlds": a.worlds, "dup": a.dup, "pass_rate": round(float(y.mean()), 3),
                                 "pillow_on_bed_end": round(float(r["on_bed"][-1].mean()), 3),
                                 "case_on_bed_end": round(float(r["case_on_bed"].mean()), 3),
                                 "pinched_median_stroke1": float(np.median(r["pinched"][0])),
@@ -277,7 +279,7 @@ def main():
             c[k] = max(v, key=lambda o: y[inb & (p[k] == o)].mean() if (inb & (p[k] == o)).any() else -1)
     for k in q:
         q[k][0] = c[k]
-    eng = BB.GpuEngine(m, st, meta, a.check_worlds, a.nconmax)
+    eng = BB.GpuEngine(m, st, meta, a.check_worlds, a.nconmax, dup=a.dup)
     rq = run(eng, a.task, q)
     print(json.dumps({"box_check": {"worlds": a.check_worlds, "pass_rate": round(float(rq["pass"].mean()), 3),
                                     "pillow_on_bed_end": round(float(rq["on_bed"][-1].mean()), 3),

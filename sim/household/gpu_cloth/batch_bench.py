@@ -596,6 +596,8 @@ def main():
     if a.vs_bench:
         import pillow_bench as PB
         ref = PB.Bench(meta["state"])
+        ref.d.eq_active[meta.get("flex_edges_on", [])] = 1     # as exported (export_bench.edges_on)
+        mujoco.mj_forward(ref.m, ref.d)
         ref.step(a.settle)
         rlog = PB.demo_off(ref, pull=float(pulls[0]))
         dC = np.linalg.norm(ref.case_xyz(1) - b.case_xyz(1)[0], axis=1).mean()

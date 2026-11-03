@@ -686,3 +686,41 @@ Next on the robot, in order: `robot_bench.py` (grab + NPU: YOLO26n 512, MoGe-2 3
 --depth rknn:yolo26n_512_fp16.rknn` with a copy of `src/r1ai`, both under `/root/r1exp`; check YOLO's NPU output
 against ONNX before trusting its time (its tail is a full-size resize and an exp, the step that broke MoGe's first build).
 
+
+## Against tape-measured truth on the real robot, calibrated camera (2026-11-03)
+
+`tools/depth_bench/gt_wall_eval.py`: a flat wall square in front of the standing robot at tape distances 0.50 / 0.96 /
+1.50 / 2.00 / 2.50 / 3.00 m (`~/.r1ai/robot-checks/depth-gt-20261103`), the camera from docs/robot.md (1.115 m, 17.16 deg
+at body pitch 0, plus each frame's IMU pitch and odometry height). Truth per pixel of the live 518 x 336 rectified view =
+the nearer of the floor and the wall plane, scored in a central band (-15..+10 deg) that holds only wall and floor (its
+floor-wall line checked against the real baseboard in every capture). Wall error = median |d - truth| / truth after the
+live layer's own floor scaling (YOLO with its power law, as live). Shape = one scale on wall + floor. Mac M-series, MPS.
+
+| model | wall error, mean 0.96-3 m | at 0.96 m | at 3.00 m | shape | ms |
+|---|---|---|---|---|---|
+| DepthPro | 5.4 % | +9 % | +5 % | 2.7 % | 4370 |
+| **DA3 Small 504** | **7.1 %** | +9 % | +7 % | **2.7 %** | 64 |
+| UniK3D ViT-S, rectified | 7.6 % | +10 % | +5 % | 3.1 % | 76 |
+| DA2 metric indoor S (live option) | 7.6 % | +9 % | -11 % | 6.1 % | 36 |
+| DA2 relative S | 8.0 % | -14 % | -1 % | 4.8 % | 35 |
+| DA3 Metric Large 504 | 9.3 % | +13 % | +4 % | 4.3 % | 212 |
+| MoGe-2 ViT-B 300 | 9.7 % | 0 % | +16 % | 3.1 % | 56 |
+| MoGe-2 ViT-S 300 (live option) | 10.6 % | +6 % | +17 % | 2.9 % | 30 |
+| YOLO26n-depth 768 | 10.6 % | +20 % | -13 % | 4.9 % | 18 |
+| MoGe-2 ViT-L 300 | 10.7 % | +5 % | +20 % | 3.5 % | 99 |
+| DA3 Base / Large 504 | 10.1 / 10.9 % | +14 / +13 % | +9 / +11 % | 3.9 / 4.4 % | 120 / 300 |
+| YOLO26s-depth 768 | 16.8 % | +30 % | -25 % | 6.5 % | 25 |
+| **YOLO26n-depth 512 (live default)** | **17.3 %** | **+43 %** | -2 % | 9.0 % | 13 |
+| DA3 Mono Large | 17.7 % | +13 % | +16 % | 4.6 % | 222 |
+
+- **The live default is the worst usable model up close**: YOLO26n-512 put the wall at 0.96 m at 1.37 m. Near walls is
+  where the robot hit things. DA3 Small and DA2 metric are about 2.4x better near and far; MoGe-2 S drifts long with range.
+- **No floor in view breaks the floor scaling for every model.** At 0.50 m the wall fills the picture, the fit takes the
+  wall for the floor, and every scaled model put the wall 80-130 % too far (about 1 m). Only DA2 relative's fit refused.
+  The floor inlier share separates it cleanly: 0.25-0.45 at 0.50 m, 0.60-0.85 wherever real floor is seen. Gate the
+  scale at about 0.5 and keep the last good keyframe's scale instead.
+- Raw metres (no scaling) are not usable alone: best DA3 Metric Large (12.5 % mean, -14 % at 0.50 m), MoGe-2 B 18 %,
+  MoGe-2 S 41 %, YOLO and DA2 metric 2-4x too far.
+- Most models read the wall 5-9 % long after scaling; the shape scores (one scale on wall + floor) don't, so the floor
+  fit itself (whole lower picture, desks and side walls included) is the likely source. One room, one wall, six
+  distances: a first truth set, not a final ranking.

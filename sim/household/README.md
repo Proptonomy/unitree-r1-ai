@@ -27,5 +27,6 @@ start, not the web app. The task scripts also run on their own (`.venv/bin/pytho
 | `stream.py`, `worker.py`, `server.py`, `web/index.html` | the web app: worker protocol, worker, backend, 3D frontend |
 | `drive.py` | drive the G1 with the keyboard in a MuJoCo window |
 | `strip_bed.py`, `wipe_counter.py` | the tasks; each prints events and a JSON summary with measured outcomes |
+| `sensors.py`, `autonav.py` | the robot's own head camera (RGB + depth) and 360-degree lidar from its pose; `autonav` walks every room on them (lidar occupancy grid, A*) |
 
 Nothing from Unitree or DeepMind is committed: `fetch.sh` downloads it. `out/` and `.venv/` are gitignored.

@@ -10,9 +10,11 @@ others. Where to find robots, models and assets: docs/humanoid-sim-resources.md.
 **Runs.** The feedback loop (`sim/household/autoloop.py`, below) ran all night: <!--runs-->411 simulations rated by the loop as of 03:56 (318 on this Mac, 93 on the 4070 PC), plus the runs before the loop and the manual tests<!--/runs-->. Live view:
 http://127.0.0.1:8790/?follow=latest on this Mac (the loop panel shows runs, passes, falls and the best run per task).
 
-**The 4070 PC** (Njål's, `ssh gpu4070` over Tailscale) ran workers from 01:20 to about 02:40 (93 runs) and then went
-offline on Tailscale (cause unknown from here: sleep, restart or network; RustDesk was also closed). The loop probes it
-with one run every 5 minutes and fills its 16 slots again as soon as it answers. Its link is relayed (DERP, London), so
+**The 4070 PC** (Njål's, `ssh gpu4070` over Tailscale) ran workers from 01:20 to about 02:40 (93 runs). Then it
+restarted (at 04:00 it showed the Windows lock screen through RustDesk) and came back on Tailscale, but **sshd did not
+start again**, so no workers since. To fix, on the PC in an administrator PowerShell:
+`Set-Service sshd -StartupType Automatic; Start-Service sshd` (and log in once if Windows wants it). The loop probes it
+with one run every 5 minutes and fills its 16 slots again as soon as ssh answers. Its link is relayed (DERP, London), so
 workers stream thinned frames and scenes by hash.
 
 **What works** (passes both the measured checks and the vision judge):

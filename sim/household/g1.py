@@ -104,7 +104,9 @@ class G1:
         # it turns from about 0.5 up: 0.8 with a slow forward creep gives 0.24 rad/s and 0.1 m of drift in 3 s
         self.cmd_lo[2], self.cmd_hi[2] = -TURN_CMD_MAX, TURN_CMD_MAX
         self.obs_cfg = cfg["observations"]
-        self.sess = ort.InferenceSession(str(POLICY_DIR / "exported/policy.onnx"))
+        so = ort.SessionOptions()
+        so.intra_op_num_threads = so.inter_op_num_threads = 1   # a tiny net: threads only fight the other workers
+        self.sess = ort.InferenceSession(str(POLICY_DIR / "exported/policy.onnx"), so)
         self.step_dt = float(cfg["step_dt"])
 
         jid = lambda n: mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, prefix + n)  # noqa: E731

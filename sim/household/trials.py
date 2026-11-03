@@ -11,7 +11,8 @@ import importlib
 
 import apartment as A
 
-BASE = {"duvet_trial": "duvet_cover", "pillow_trial": "pillowcase", "sheet_trial": "make_bed"}
+BASE = {"duvet_trial": "duvet_cover", "pillow_trial": "pillowcase", "sheet_trial": "make_bed",
+        "uncase_trial": "strip_bed", "uncover_trial": "strip_bed"}
 
 
 def start(task: str, lay=A.L):
@@ -26,7 +27,7 @@ def runner(task: str):
     base = importlib.import_module(BASE[task])
 
     def run(opts: dict, summary):
-        o = dict(opts, trial=True, start=start(task, opts.get("layout", A.L)), skip_routes=True)
+        o = dict(opts, trial=task, start=start(task, opts.get("layout", A.L)), skip_routes=True)
         o["params"] = dict(o.get("params") or {})
         if task == "duvet_trial":        # a trial is short whatever the loop sampled (it ran to 16 strokes, 5 min)
             o["params"]["max_strokes"] = min(5, int(o["params"].get("max_strokes", 5)))

@@ -767,3 +767,27 @@ corridor's nearest-obstacle distance (what the walking reflex reads) changes bet
 walls), the best shape (2.7 %), straight maps, low flicker; 62 ms a frame, 83 ms a keyframe end to end. Whatever the
 model, gate the floor scale on its inlier share (>= 0.5): close walls otherwise read up to twice as far. DA3 Small is
 Apache-2.0 (its model card, checked 2026-11-03). Not built for the robot's NPU yet (the robot has DA2 metric and MoGe builds).
+
+### Fair timing: the network alone, interleaved (2026-11-03)
+
+The "ms" above timed each model through its own wrapper. `tools/depth_bench/fair_timing.py` times only the forward pass,
+on the same rectified frame, all models loaded together and timed in 40 interleaved rounds (MPS, M-series Mac):
+
+| model | network only | input |
+|---|---|---|
+| YOLO26n 512, live path (ONNX on Core ML, whole call) | 9.4 ms | 512 x 512 |
+| YOLO26n 512, PyTorch MPS | 20 ms | 512 x 512 |
+| MoGe-2 S 300 (heads stripped, as live) | 27 ms | 300 tokens |
+| DA2 metric S | 39 ms | 336 x 518 |
+| DA3 Small 336 | 43 ms | 224 x 336 |
+| DA3 Small 504 | 63 ms | 322 x 504 |
+
+- The wrapper numbers were close for the networks; DA3's `inference()` adds ~13 ms of CPU resizing on top (avoidable).
+- fp16 (autocast) changes nothing on MPS: PyTorch keeps most of these ops in fp32 there.
+- The speed-up that works is the runtime: YOLO 20 -> 9.4 ms on Core ML. DA3 Small does not get it that way: its ONNX
+  export matches PyTorch (max diff 1e-5) but ONNX Runtime's Core ML provider runs only 788 of 857 nodes (the rotary
+  position embedding's Gather/Slice/Neg are unsupported), so the graph splits into 22 pieces with CPU hops between them:
+  100-138 ms (onnxsim folding: still 22 pieces, 126 ms), slower than PyTorch. Next step would be coremltools straight
+  from the traced model, or rewriting the rotary embedding as precomputed constants for the fixed input.
+- Rust can't speed up the networks (GPU math); it already took the map update from 20 to 4.8 ms (native/r1map). The
+  live pipeline around the network costs ~20 ms a keyframe (rectify ~10 ms, points, fuse).

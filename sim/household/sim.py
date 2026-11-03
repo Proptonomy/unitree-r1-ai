@@ -34,14 +34,14 @@ class Sim:
                  emit=None, stream_fps: float = 25.0, linen: tuple = (), arms_through_cloth: bool = True,
                  prepared: bool = True, final_prefix: str | None = None, freeze_props: bool = True,
                  dirt: bool | None = None, static_sheet: bool = False, skip_routes: bool = False,
-                 solver_iters: int | None = None, params: dict | None = None):
+                 solver_iters: int | None = None, params: dict | None = None, rooms: tuple | None = None):
         """video: mp4 path. speed: the video plays this many times faster than real time (frames are taken every
         speed/fps simulated seconds). live: a MuJoCo window shows the run as it simulates (needs `mjpython` on
         macOS); realtime: the run is held to `speed` x real time instead of running as fast as it can.
         emit: a function taking one dict per message (stream.py): the scene once, frames at stream_fps of simulated
         time, events and the summary; worker.py prints them as JSON lines for the web app (server.py)."""
         dirt = ("sponge" in tools) if dirt is None else dirt
-        spec = A.build(layout, sheet="sheet" in cloths, linen=linen, dirt=dirt)
+        spec = A.build(layout, sheet="sheet" in cloths, linen=linen, dirt=dirt, rooms=rooms)
         if freeze_props:
             _freeze_props(spec, keep=tuple(tools) + ("pillow", "crumb", "dirt"))
         if static_sheet:

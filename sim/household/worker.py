@@ -37,6 +37,7 @@ SETTINGS = {   # name -> (default, description): the web app builds its form fro
     "solver_iters": (30, "MuJoCo solver iterations per step (fewer = faster, less exact contacts)"),
     "params": ({}, "task parameters (the feedback loop's knobs, see each task's PARAMS)"),
     "host": ("local", "where the worker runs: local, or a host from out/hosts.json (ssh)"),
+    "rooms": ("task", "furnished rooms: task (only the room the task needs) | all"),
 }
 # in the room, clear of the furniture: east of the bed, level with its foot (a straight line from below the foot to
 # the bed's side crossed the bed's corner and tripped the robot: measured)
@@ -91,6 +92,8 @@ def main():
                 realtime=pace > 0, speed=pace if pace > 0 else 1.0, video=None,
                 final_prefix=f"out/runs/{rid}" if rid else None, solver_iters=int(cfg["solver_iters"]),
                 params=dict(cfg.get("params") or {}))
+    if cfg.get("rooms", "task") == "task" and TASK_ROOM.get(cfg["task"]) == "bed":
+        opts["rooms"] = ("bedroom",)   # only the bedroom furnished: faster to build, step and send (apartment.build)
     if cfg["start"] == "room":
         opts.update(start=ROOM_START[TASK_ROOM[cfg["task"]]](layout), skip_routes=True)
     task = importlib.import_module(cfg["task"])

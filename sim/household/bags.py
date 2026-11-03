@@ -99,6 +99,22 @@ def covered_axis(P: np.ndarray, count, center, axis, half_len: float) -> float:
     return float(np.clip((min(hi, half_len) - max(lo, -half_len)) / (2 * half_len), 0.0, 1.0))
 
 
+def enclosed(P: np.ndarray, center, R, half, slices: int = 12) -> float:
+    """Share of an inner object's length the bag encloses: the object (a box, `half` its half sizes, length along its
+    own y) cut into slices along that axis; a slice counts when the bag has points both above and below the object
+    there, within its width. Measured in the object's frame (R: its 3x3 rotation), so a bag that turns is still seen.
+    (covered(), which compares the opening and closed end along a fixed axis, read 97 % for a pillow on the floor
+    beside its case and 4 % for a case turned 90 degrees still wrapped round the pillow: both measured.)"""
+    hx, hy, hz = half
+    Q = (np.asarray(P) - np.asarray(center)) @ np.asarray(R).reshape(3, 3)
+    Q = Q[np.abs(Q[:, 0]) < hx + 0.04]
+    s = np.linspace(-hy + 0.04, hy - 0.04, slices)
+    near = np.abs(Q[:, 1][None, :] - s[:, None]) < 0.07     # (slice, point): a case's grid is ~0.1 m along it
+    up = (near & (Q[:, 2] > hz - 0.04)[None, :]).any(axis=1)
+    down = (near & (Q[:, 2] < -hz + 0.04)[None, :]).any(axis=1)
+    return round(float((up & down).mean()), 3)
+
+
 def inside_share(P: np.ndarray, center, size_xy, yaw: float, half_len: float) -> float:
     """Share of an inner object's length covered by the bag: how far the bag's open edge has come along the object.
     P: the bag's vertices on its open edge; the object is centred at `center`, `half_len` long along the bag's y."""

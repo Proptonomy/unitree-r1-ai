@@ -33,6 +33,7 @@ ROBOTS = {"g1": "Unitree G1 + hands", "r1": "Unitree R1 EDU + hands"}
 SETTINGS = {   # name -> (default, description): the web app builds its form from this
     "task": ("strip_bed", "what the robot does"),
     "robot": ("g1", "which robot"),
+    "hands": ("dex3", "hands: dex3 (Unitree Dex3-1, three fingers) | five (Unitree Dex5-1, five fingers)"),
     "pace": (0.0, "0 = as fast as possible; N = N x real time"),
     "cloth": ("16x18", "sheet grid: vertices along width x length"),
     "fps": (25.0, "frames per simulated second sent to the browser"),
@@ -139,6 +140,8 @@ def main():
     KNOWN_SCENES.update(cfg.get("known_scenes") or [])
     if cfg["task"] not in TASKS or cfg["robot"] not in ROBOTS:
         raise SystemExit("unknown task or robot")
+    if cfg["hands"] not in ("dex3", "five"):
+        raise SystemExit("hands: dex3 or five")
     nx, ny = (int(v) for v in str(cfg["cloth"]).lower().split("x"))
     if not (4 <= nx <= 40 and 4 <= ny <= 40):
         raise SystemExit("cloth grid between 4x4 and 40x40")
@@ -150,7 +153,7 @@ def main():
     rid = cfg.get("run_id")
     from pathlib import Path
     Path("out/runs").mkdir(parents=True, exist_ok=True)
-    opts = dict(robot=cfg["robot"], layout=layout, emit=emit, stream_fps=fps,
+    opts = dict(robot=cfg["robot"], hands=cfg["hands"], layout=layout, emit=emit, stream_fps=fps,
                 realtime=pace > 0, speed=pace if pace > 0 else 1.0, video=None,
                 final_prefix=f"out/runs/{rid}" if rid else None, solver_iters=int(cfg["solver_iters"]),
                 params=dict(cfg.get("params") or {}))

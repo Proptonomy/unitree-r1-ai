@@ -83,7 +83,9 @@ def g1_spec() -> mujoco.MjSpec:
 class G1:
     """Joint addresses, the PD law, and Unitree's velocity policy for one G1 in a compiled model."""
 
-    def __init__(self, model: mujoco.MjModel, prefix: str = ""):
+    def __init__(self, model: mujoco.MjModel, prefix: str = "", hand_joints: list[str] = HAND_JOINTS):
+        """hand_joints: the hands' joints (`<side>_hand_<name>_joint`), hand_target's order: the Dex3's, or
+        dex5.JOINTS for the five-finger hands."""
         self.m = model
         self.prefix = prefix
         cfg = yaml.safe_load((POLICY_DIR / "params/deploy.yaml").read_text())
@@ -116,7 +118,7 @@ class G1:
         self.act = np.array([aid(n) for n in MOTORS])
         self.hand = {}
         for side in ("left", "right"):
-            names = [f"{side}_hand_{j}" for j in HAND_JOINTS]
+            names = [f"{side}_hand_{j}" for j in hand_joints]
             self.hand[side] = (np.array([model.jnt_qposadr[jid(n + "_joint")] for n in names]),
                                np.array([model.jnt_dofadr[jid(n + "_joint")] for n in names]),
                                np.array([aid(n) for n in names]))
@@ -124,7 +126,7 @@ class G1:
         self.root_q = model.jnt_qposadr[root]
         self.root_v = model.jnt_dofadr[root]
         self.pelvis = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, prefix + "pelvis")
-        self.hand_target = {"left": HAND_OPEN.copy(), "right": HAND_OPEN.copy()}
+        self.hand_target = {"left": np.zeros(len(hand_joints)), "right": np.zeros(len(hand_joints))}
         self.target = self.default.copy()
         self.arm_override: dict[int, float] = {}   # motor index -> target, applied over the policy (arm-SDK style)
         self.cmd = np.zeros(3)

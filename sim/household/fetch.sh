@@ -13,6 +13,10 @@ if [ ! -d unitree_rl_lab ]; then
   git clone -q --depth 1 --filter=blob:none --sparse https://github.com/unitreerobotics/unitree_rl_lab
   git -C unitree_rl_lab sparse-checkout set deploy/robots/g1_29dof deploy/include
 fi
+if [ ! -d unitree_ros ]; then      # Dex5-1 five-finger hands (dex5.py), BSD-3
+  git clone -q --depth 1 --filter=blob:none --sparse https://github.com/unitreerobotics/unitree_ros
+  git -C unitree_ros sparse-checkout set robots/dexterous_hand_description/dex5_1
+fi
 if [ ! -d unitree_mujoco ]; then
   git clone -q --depth 1 https://github.com/unitreerobotics/unitree_mujoco
 fi

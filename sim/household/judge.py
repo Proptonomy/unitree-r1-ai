@@ -173,18 +173,23 @@ def rate(task: str, summary: dict, images: list[bytes] | None, mode: str = "alwa
 
 def score(task: str, summary: dict) -> float:
     """One number 0..1 per run for the feedback loop (higher is better): the mean of each measured check's progress
-    toward its bar (capped at 1), times 0.5 if the robot fell."""
+    from where the run started toward its bar (a cover left as it was scores 0, not its 55 %), times 0.5 if the
+    robot fell. Checks without a start value count their value against the bar."""
     parts = []
     for _, key, bar, how in CHECKS.get(task, []):
         v = summary.get(key)
         if key == "fell" or v is None:
             continue
-        if how == ">=":
-            parts.append(min(1.0, float(v) / bar) if bar else float(bool(v)))
+        start = summary.get(key.replace("_inside", "_start").replace("_end", "_start"))
+        if how in (">=", "<=") and isinstance(start, (int, float)) and start != bar:
+            p = (float(v) - start) / (bar - start)
+        elif how == ">=":
+            p = float(v) / bar if bar else float(bool(v))
         elif how == "<=":
-            parts.append(1.0 if float(v) <= bar else max(0.0, 1.0 - (float(v) - bar)))
+            p = 1.0 if float(v) <= bar else max(0.0, 1.0 - (float(v) - bar))
         else:
-            parts.append(1.0 if v == bar else 0.0)
+            p = 1.0 if v == bar else 0.0
+        parts.append(min(1.0, max(0.0, p)))
     s = sum(parts) / len(parts) if parts else 0.0
     return round(s * (0.5 if summary.get("fell") else 1.0), 4)
 

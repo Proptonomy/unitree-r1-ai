@@ -33,11 +33,11 @@ PARAMS = {
     # them (bench: two hand-wide grips of both layers, 42 -> 100 % in 7 strokes with no pin); step_sweep: one hand,
     # side-stepping; hold_near: the head-side hand holds the duvet, the other sweeps with the arm; sweep: arm only
     "strategy": ("two_hand_step", ["two_hand_step", "step_sweep", "hold_near", "sweep"]),
-    "far_inset": (0.45, (0.25, 0.65)),    # m in from the bed edge for the far hand's grip (two_hand_step)
+    "far_inset": (0.35, (0.2, 0.6)),    # m in from the bed edge for the far hand's grip (two_hand_step)
     "stroke": (0.4, (0.2, 0.6)),          # m the opening is swept toward the foot per stroke
     "grip_r": (0.4, (0.15, 0.5)),         # m around the hand whose opening points it grips
     "max_pts": (10, (4, 20)),             # opening points gripped at most
-    "standoff": (0.3, (0.15, 0.45)),      # m from the bed edge to the robot's base
+    "standoff": (0.15, (0.08, 0.4)),      # m from the bed edge to the robot's base
     "grip_inset": (0.15, (0.05, 0.5)),    # m in from the bed edge where the pull hand grips the opening
     "hold_inset": (0.12, (0.05, 0.3)),    # m in from the duvet's near edge where the other hand holds it
     "hold_ahead": (0.15, (0.05, 0.35)),   # m head-ward of the opening for the hold

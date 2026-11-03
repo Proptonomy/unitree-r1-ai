@@ -82,10 +82,13 @@ class Arm:
                 p[k] = int(round(v)) if isinstance(d, int) else round(v, 3)
         return p
 
-    def next_params(self) -> dict:
+    def next_params(self, code: str = "") -> dict:
         if not self.space:
             return {}
         done = [r for r in self.results if r.get("score") is not None]
+        same = [r for r in done if r.get("code") == code]
+        if len(same) >= 3:          # parents from runs on the current code (physics and scoring change between)
+            done = same
         if not self.results:
             return self.defaults()
         if len(done) < 6 or random.random() < 0.25:
@@ -109,11 +112,12 @@ class Arm:
                 "failed_last50": fails}
 
 
-def code_hash() -> str:
+def code_hash(skip=("autoloop.py", "server.py", "refs.py", "drive.py", "simready.py")) -> str:
     h = hashlib.sha1()
     for p in sorted(HERE.glob("*.py")):
-        h.update(p.read_bytes())
-    return h.hexdigest()
+        if p.name not in skip:
+            h.update(p.read_bytes())
+    return h.hexdigest()[:12]
 
 
 def sync(host: dict, name: str, state: dict):
@@ -198,7 +202,8 @@ def main():
                         pass
                 continue
             arm = by_key[job["arm"]]
-            r = {"id": rid, "arm": arm.key, "host": job["host"], "params": job["params"], "score": info.get("score"),
+            r = {"id": rid, "arm": arm.key, "host": job["host"], "params": job["params"], "code": job.get("code", ""),
+                 "score": info.get("score"),
                  "pass": info.get("pass"), "failed": info.get("failed"), "fell": info.get("fell"),
                  "error": info.get("error") if info.get("score") is None else "",
                  "wall": round(time.time() - job["started"], 1), "sim_seconds": info.get("sim_seconds"),
@@ -225,7 +230,8 @@ def main():
                     sync(hosts_cfg[host], host, synced)
                 arm = rotation[turn % len(rotation)]
                 turn += 1
-                params = arm.next_params()
+                code = code_hash()
+                params = arm.next_params(code)
                 settings = {"task": arm.task, "robot": arm.robot, "host": host, "fps": a.fps, "start": "room",
                             "judge": "pass", "solver_iters": a.solver_iters, "params": params}
                 try:
@@ -234,7 +240,8 @@ def main():
                     print(f"could not start a run on {host}: {e}", flush=True)
                     paused_until[host] = time.time() + 30
                     break
-                running[info["id"]] = {"host": host, "arm": arm.key, "params": params, "started": time.time()}
+                running[info["id"]] = {"host": host, "arm": arm.key, "params": params, "started": time.time(),
+                                       "code": code}
                 started_total += 1
         # state for the web app
         state = {"updated": time.strftime("%Y-%m-%d %H:%M:%S"), "started": time.strftime("%Y-%m-%d %H:%M:%S",

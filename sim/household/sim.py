@@ -356,6 +356,8 @@ class Sim:
             v = g - s
             dist = float(np.linalg.norm(v))
             lim = REACH[self.robot] * 0.95 + (0.06 if waist else 0.0)
+            # never pull in closer than the hand already is (a sudden pull-in is its own jolt)
+            lim = max(lim, float(np.linalg.norm(self.grasp_point(side) - s)))
             if dist > lim:
                 out[side] = s + v * (lim / dist)
                 self.event("reach limited", side=side, short_m=round(dist - lim, 3))

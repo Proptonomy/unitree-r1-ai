@@ -63,7 +63,8 @@ def slide(sim: Sim, k: int, sign: int, x_side: float, yaw: float, dist: float, r
     fistful of duvet and cover at two places along it, pull (or push) across the bed, let go; twice along the duvet."""
     if abs(dist) < 0.02:
         return
-    names = (f"duvet{k}", f"cover{k}")
+    names = (f"duvet{k}",)     # the duvet only, through the cover: gripping both took mostly cover points and stepping
+    # back pulled the cover off the duvet (63 % -> 0, measured); the cover comes along on the duvet
     D = sim.cloth_xyz(f"duvet{k}")
     y0, y1 = float(D[:, 1].min()), float(D[:, 1].max())
     near_x = (D[:, 0].max() if sign > 0 else D[:, 0].min()) - sign * 0.15

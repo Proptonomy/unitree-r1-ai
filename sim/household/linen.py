@@ -28,7 +28,7 @@ import numpy as np
 import bags
 
 CACHE = Path(os.environ.get("R1AI_HOUSEHOLD_CACHE", Path.home() / ".cache/r1ai/household")) / "linen"
-VERSION = 17          # bump when prepare() changes how a start state is made (it is part of the cache key)
+VERSION = 19          # bump when prepare() changes how a start state is made (it is part of the cache key)
 
 
 @dataclass(frozen=True)
@@ -77,7 +77,9 @@ def cover_xml(spec: Spec, center, yaw=0.0, name: str = "cover1", rgba=(0.45, 0.6
 
 def case_xml(spec: Spec, name, center, yaw=0.0) -> str:
     return bags.bag_xml(name, center=center, size=spec.case_size, count=spec.case_count, gap=spec.case_gap,
-                        mass=spec.case_mass, yaw=yaw, rgba=(0.45, 0.62, 0.86, 1.0), radius=0.006)
+                        mass=spec.case_mass, yaw=yaw, rgba=(0.45, 0.62, 0.86, 1.0), radius=0.006, friction=0.8)
+    # (cases keep 0.8: at the covers' 0.35 a case pushed back to half on sprang back over the rigid pillow to 85-92 %
+    # by itself, measured; the pillow-in-case method was measured at 0.8)
 
 
 def add_pillow(s: mujoco.MjSpec, spec: Spec, name, pos, yaw=0.0):
@@ -249,8 +251,9 @@ def _prepare_side(kind: str, layout, spec: Spec, support: dict) -> dict:
             # about 10 s after 0.3 s of this (0.18 m, coverage -0.07: measured), so let it come to rest first
             steps(8.0)
     else:
-        # the case fully on, the pillow held still: push the opening back toward the closed end along the bed (kept
-        # level: lifting it let the bottom layer ride up over the pillow), until `case_started` is still covered
+        # the case fully on, the pillow held still: slide the whole case, flat, toward its closed end until
+        # `case_started` of the pillow is still covered (pushing only the opening back bunched the case, and the
+        # bunch sprang back over the pillow by itself, from 50 % to 85-92 % on: measured)
         for k, c in enumerate(case_places(layout)):
             nm = f"case{k + 1}"
             e = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_EQUALITY, f"pin_pillow{k + 1}")
@@ -260,13 +263,12 @@ def _prepare_side(kind: str, layout, spec: Spec, support: dict) -> dict:
             m.eq_data[e, 10] = 1.0
             d.eq_active[e] = 1
             P, _ = _verts(m, d, nm)
-            ops = bags.opening(spec.case_count)
-            d.mocap_pos[m.body("pull").mocapid[0]] = P[ops].mean(axis=0)
+            d.mocap_pos[m.body("pull").mocapid[0]] = P.mean(axis=0)
             mujoco.mj_forward(m, d)
-            attach("pull", nm, ops)
-            drag("pull", [0, 2 * spec.pillow_half[1] * (1 - spec.case_started) + 0.05, 0.0], 2.0)
+            attach("pull", nm, range(len(P)))
+            drag("pull", [0, 2 * spec.pillow_half[1] * (1 - spec.case_started), 0.0], 2.0)
             d.eq_active[:] = 0
-            steps(0.3)
+            steps(2.0)
     d.eq_active[:] = 0
     steps(1.0)
     out = {}

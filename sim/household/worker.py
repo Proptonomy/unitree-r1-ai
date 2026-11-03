@@ -27,7 +27,8 @@ TASKS = {"strip_bed": "Strip the bed", "make_bed": "Make the bed (spread a clean
          "autonav": "Walk every room on its own camera + lidar (autonav.py)",
          "duvet_trial": "Trial: duvet 2 into its cover, 5 strokes (trials.py)",
          "pillow_trial": "Trial: pillow 2 into its case (trials.py)",
-         "sheet_trial": "Trial: one side of the sheet (trials.py)"}
+         "sheet_trial": "Trial: one side of the sheet (trials.py)",
+         "autoclean": "Clean on its own sensors: to the bedroom, strip the bed, to the kitchen, wipe, back (autoclean.py)"}
 ROBOTS = {"g1": "Unitree G1 + hands", "r1": "Unitree R1 EDU + hands"}
 SETTINGS = {   # name -> (default, description): the web app builds its form from this
     "task": ("strip_bed", "what the robot does"),
@@ -51,7 +52,7 @@ ROOM_START = {"bed": lambda lay: (lay.bed_center[0] + lay.bed_size[0] / 2 + 0.7,
               "hall": lambda lay: lay.start}
 TASK_ROOM = {"strip_bed": "bed", "make_bed": "bed", "duvet_cover": "bed", "pillowcase": "bed",
              "wipe_counter": "kitchen", "autonav": "hall", "duvet_trial": "bed", "pillow_trial": "bed",
-             "sheet_trial": "bed"}
+             "sheet_trial": "bed", "autoclean": "hall"}
 
 _lock = threading.Lock()
 KNOWN_SCENES: set = set()      # scene hashes the backend already has (settings "known_scenes")

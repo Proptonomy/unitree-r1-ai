@@ -27,6 +27,7 @@ REACH = {"g1": 0.53, "r1": 0.60}   # m, shoulder to grasp point with the arm str
 TOOL_SLIP_N = 80.0
 ARMS_HOME_RAD_S = 0.8
 CARRY_TILT_DEG = 7.0
+TILT_REFLEX_DEG = 12.0  # body tilt at which a reach is given up and the arms come back
 REACH_SPEED = 0.5       # m/s, mean hand speed of a reach at most (min-jerk peak about 0.94)    # body tilt under which a carried stroke may start stepping
 # Smallest walking commands that move the robot at all (measured, 2 s each from standing): G1 forward 0.15 -> 0.004 m/s,
 # 0.2 -> 0.155; sideways 0.15 -> 0.002, 0.2 -> 0.18. R1 forward 0.2 -> 0.004, 0.3 -> 0.27; sideways 0.3 -> 0.003,
@@ -107,6 +108,7 @@ class Sim:
         self.events: list[dict] = []
         self.grip_R: dict[str, tuple] = {}
         self.tool_held: dict[str, str] = {}      # side -> tool held (force-limited, TOOL_SLIP_N)
+        self._in_reflex = False
         self._shoulder = {side: mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, f"{side}_shoulder_pitch_link")
                           for side in ("left", "right")}
         self._shoulder = {k: v for k, v in self._shoulder.items() if v >= 0}
@@ -376,6 +378,20 @@ class Sim:
             if walk is not None:
                 self.r.cmd = np.asarray(walk, dtype=float)
             self.tick()
+            if np.degrees(self.tilt()) > TILT_REFLEX_DEG and not self._in_reflex:
+                # balance reflex: tipping with the arms out (pressing on the bed, a long reach), give the reach up and
+                # bring the arms back; standing still at 10 deg with a hand on the mattress, the G1 went on over
+                self.event("balance reflex", tilt_deg=round(float(np.degrees(self.tilt())), 1))
+                self.r.cmd = np.zeros(3)
+                self._in_reflex = True
+                try:
+                    for s in list(self.pinch.held):
+                        if self.pinch.held[s]:
+                            self.release(s)
+                    self.arms_home(0.8)
+                finally:
+                    self._in_reflex = False
+                break
         err = {side: float(np.linalg.norm(self.grasp_point(side) - goals[side])) for side in goals}
         self.event("reached", err_m={k: round(v, 3) for k, v in err.items()})
         return err

@@ -150,6 +150,7 @@ def edge_pass(sim: Sim, fold: dict, side_of_bed: str, result: dict, strokes: int
         sim.caption = f"{side_of_bed} side: pull the sheet's free edge up ({coverage(sim):.0%} of the mattress)"
         sim.walk_to(x_side, ey + P(sim, "stand_dy"), heading=yaw, tol=0.06)
         ez = float(np.median(near[:, 2])) if len(near) else lay.mattress_top + 0.03
+        ez = max(ez, lay.mattress_top + 0.03)     # never into the mattress (a hand pressing on it tipped the G1)
         dy = P(sim, "grip_dy")
         outer = np.array([edge_x - sign * P(sim, "outer_inset"), ey - dy, ez + 0.02])
         inner = np.array([edge_x - sign * P(sim, "inner_inset"), ey + dy, ez + 0.02])

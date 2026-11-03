@@ -12,7 +12,7 @@ and finger joints:
 | Step | What | Where |
 |---|---|---|
 | download | yt-dlp, at most `--res` lines (480 default; 720 when hands are small in the frame) | `~/projects/bedmaking-videos/<id>/video/` |
-| track | `track_hands.py` on the RTX 4070 PC over ssh: YOLOv8m-pose body + WiLoR hands (YOLO hand detector at 1280 px plus boxes around pose wrists), 21 3D keypoints, MANO wrist rotation and finger joints per hand, background-difference score per hand | `<id>/out/<id>.<res>.hands.npz` |
+| track | `track_hands.py` on the RTX 4070 PC over ssh (`--remote ""` runs it here instead, which needs the same torch + WiLoR-mini + ultralytics environment): YOLOv8m-pose body + WiLoR hands (YOLO hand detector at 1280 px plus boxes around pose wrists), 21 3D keypoints, MANO wrist rotation and finger joints per hand, background-difference score per hand | `<id>/out/<id>.<res>.hands.npz` |
 | features | wrist position in metres (depth from the hand's size and the focal), keypoint wrist frame, 15 finger flexions, thumb-index aperture, grip label (pinch / fist / open / curled); drops false hands on static cloth, oversized pose-box hands, duplicates, and hands out of reach of the bed | in memory |
 | segments | hand activity (a hand moving > 0.15 m/s or both within 0.35 m), or `--segments t0-t1:label` | `<id>/segments.json` |
 | sheets | per segment, frames with skeletons, cropped to the person | `<id>/sheets/` |

@@ -23,6 +23,8 @@ Data:
 ![put-on](img/pillowcase-on-hands.jpg)
 *Both put-ons: the right hand folds the pillow and holds the fold, the left pinches the flat case's opening off the bed
 and pulls it over. L/R are the person's (blue = left, red = right, white dots = fingertips).*
+Sides: WiLoR's hand detector and the body pose agree at 323.4 and 345.6 s, and the same wrist (a red string bracelet)
+is the tracker's right hand both when flattening the case (319.5 s) and when holding the folded pillow (345.6 s).
 
 ![off](img/pillowcase-off-hands.jpg)
 *Both removals: the pillow is swung upright and the case comes off downward; the hands are mostly above the frame.*

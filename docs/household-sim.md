@@ -265,6 +265,8 @@ the PC's idle half (more workers, or the thread pool). Use the GPU for robot-onl
 evaluation) and not for cloth. The solver iteration count is the one big knob left (the solver is 53-73 % of the time
 and always at its cap). Try `solver_iters` 20 as a loop arm against 30, judged on task scores.
 
+GPU cloth simulators surveyed (MuJoCo Warp contact cap, Newton VBD, Isaac, Genesis, IPC) and tested on the 4070: [gpu-cloth-research.md](gpu-cloth-research.md).
+
 ## Results (2026-11-02, furnished apartment)
 
 | task | robot | outcome | simulated / wall time |

@@ -32,7 +32,7 @@ workers stream thinned frames and scenes by hash.
 **Passes since the last physics fixes (04:40-07:22), per task and robot:** strip_bed G1 19/22, R1 15/21;
 autoclean R1 14/20 (G1 0/4, best 0.87); autonav R1 23/35, G1 8/37 (the loop is trying navigation settings, some
 too wide for the bathroom door); duvet trial R1 2/47 (best G1 0.71); pillow trial R1 1/46; sheet trial 0/86.
-G1 falls in that window: 40 of 200 G1 runs; R1: 8 of 219.
+G1 falls in that window: 37 of 200 G1 runs; R1: 8 of 245.
 
 **Not yet passing as whole tasks:** duvet covers, pillowcases, the fresh bottom sheet. Skill trials (one item, about a
 minute each) pass now and then: a G1 put pillow 2 fully into its case in one stroke (51 -> 94 %), the R1 reaches 96 %

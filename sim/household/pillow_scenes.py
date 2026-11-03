@@ -47,6 +47,10 @@ PARAMS = {
     "on_dy": (-0.15, (-0.35, 0.1)),
     "on_mode": ("pull_over", ["push", "pull_over", "lift_pull"]),  # pillow_on: push the pillow into the held-open case, or hold the
                                           # pillow still and pull the opened case over it
+    "on_shift": (0.3, (0.0, 0.5)),        # pillow_on: m the pillow, case and robot sit further toward the head (the pull
+                                          # draws the pillow toward the foot: 0.33 m from the edge it went off, measured)
+    "clear": (0.12, (0.05, 0.2)),         # pillow_on lift_pull: m the empty hands pass over the pillow (at 0.05 an open
+                                          # hand swept it 0.25 m aside, measured)
     "raise": (0.1, (0.0, 0.25)),          # lift_pull: m the held pillow is raised off the bed (its end in the air)
     "mouth": (0.25, (0.1, 0.4)),          # lift_pull: m the opening's top layer is lifted above the bed
     "above": (0.07, (0.02, 0.15)),        # pillow_on: m above the flat case's opening the hand closes (the grip's
@@ -83,6 +87,7 @@ def _layout(params: dict, apart: bool):
     g = lambda k: params.get(k, PARAMS[k][0])
     y0 = cy - 0.3                                             # clear of the bedside table at the head
     if apart:                                                 # pillow then case, the robot square to the junction
+        y0 += g("on_shift")
         pillow = (west + g("in_x"), y0 - GAP / 2 - hy)
         robot_y = y0 + g("on_dy")       # at the junction the pillow's middle was 0.57 m to the side: out of reach
         off = (0.0, 2 * hy + GAP)
@@ -219,19 +224,20 @@ def _lift_pull(sim, result: dict, top_edge):
     half = L.S.pillow_half
     p = sim.body_pos("pillow1")
     hold = p + np.array([0.0, P(sim, "hold_dy"), half[2] + 0.01])
-    sim.reach_over({"left": hold}, 1.0, waist=True, clear=0.05)
-    sim.grip("pillow1", "left")
-    sim.reach({"left": sim.grasp_point("left") + np.array([0.0, 0.0, P(sim, "raise")])}, 0.8, waist=True)
     E = sim.cloth_xyz("case1")[top_edge]
     g = E.mean(axis=0) + np.array([0, 0, P(sim, "above")])
-    sim.reach_over({"right": g, "left": sim.grasp_point("left")}, 1.0, waist=True, clear=0.05)
+    # both hands to their holds together while still empty (reaching over with a loaded hand in the goals carried
+    # it up by the clearance: the pillow rose to 0.89 m and fell off the bed, measured)
+    sim.reach_over({"left": hold, "right": g}, 1.4, waist=True, clear=P(sim, "clear"))
+    sim.grip("pillow1", "left")
     n = sim.grab("right", cloths=("case1",), verts={"case1": top_edge}, radius=P(sim, "grip_r"),
                  max_pts=int(P(sim, "max_pts")))
     result.setdefault("pinched", []).append(n)
     top = sim.layout.mattress_top
-    gp = sim.grasp_point("right")
-    sim.reach({"right": np.array([gp[0], gp[1], top + P(sim, "mouth")]), "left": sim.grasp_point("left")}, 0.6,
-              waist=True)
+    gp, lp = sim.grasp_point("right"), sim.grasp_point("left")
+    # the pillow's end up a little, the case's mouth up high, together
+    sim.reach({"right": np.array([gp[0], gp[1], top + P(sim, "mouth")]),
+               "left": lp + np.array([0.0, 0.0, P(sim, "raise")])}, 0.8, waist=True)
     sim.reach({"right": sim.grasp_point("right") + np.array([0.0, -P(sim, "pull"), 0.0]),
                "left": sim.grasp_point("left")}, 0.9, waist=True)
     # set the pillow down with the case's mouth still held over it, then let go of both

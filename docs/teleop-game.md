@@ -121,11 +121,9 @@ else the stack), or `top`.
 - **`top`** pinches the opening's top layer only (`hem_top`; for the case the same, from bags.bag_points' top grid),
   still under line of sight, so the bottom layer stays on the bed. Nothing else is taken: no opening in reach means
   no grip.
-- **`auto` at the opening** takes the top layer only when the fingertips are more than 1.5 cm above it (the hand came
-  down onto the opening). Level with it or below (at the edge from the side, fingers between the layers), it takes
-  both layers. The honest cover_on player approaches level, so it is unchanged.
+- **`auto` at the opening** takes every layer the fingers reach, as the cover_on wins were played: it is unchanged.
 - **Measured, case_on:** a top-only lift of the case's opening by 0.12 m opens a 12 cm gap at the hem, with the bottom
-  layer under it still on the bed. `auto` from the side takes 3 + 3 points of both layers, and both come up (no gap).
+  layer under it still on the bed. `auto` takes points of both layers (3 + 3 from the side), and both come up (no gap).
 
 **Pitched hands.** The page has no wrist pitch, but the protocol takes any quaternion. A hand pitched fingers-down
 works with the press limit and the palm/finger boxes (every box corner is checked).

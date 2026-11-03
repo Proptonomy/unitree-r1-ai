@@ -193,3 +193,24 @@ the end (the robot: 0.58 and 0.0). Before the stiffer edges it was 1.0 and 0.92.
 With stiff edges the default grip is no longer fragile, and the box grip does not beat it. `box=(hx, hy, hz)` stays
 available as an option; it takes every vertex in a world-axis box around the grasp point, with an even share per
 layer.
+
+**Put-on, three methods, stiff edges and K = 2** (`--task on3 --dup 2 --case-mu MU`): pillow_on's start, rigid hands,
+2048 worlds per friction. Scored on enclosed share x pillow on the bed. "Box" is the widest high-scoring region,
+checked on 256 fresh samples. The CPU columns are the box's centre and one more setting.
+
+| method | case_mu | mean | pass (>= 0.9) | box on fresh samples (mean, pass) | CPU: centre, 2nd (GPU in brackets) |
+|---|---|---|---|---|---|
+| push | 0.35 | 0.05 | 0.2 % | 0.07, 0 % | 0.0 (0.42), 0.0 (0.25) |
+| push | 0.8 | 0.03 | 0 % | 0.05, 0 % | 0.0 (0.0), 0.25 (0.0) |
+| pull_over | 0.35 | 0.05 | 0 % | 0.06, 0 % | 0.0 (0.0), 0.0 (0.0) |
+| pull_over | 0.8 | 0.04 | 0 % | 0.04, 0 % | 0.0 (0.0), 0.25 (0.0) |
+| **lift_pull** | 0.35 | 0.19 | 10 % | **0.63, 44 %** | **1.0** (0.92), 0.58 (0.0) |
+| **lift_pull** | 0.8 | 0.19 | 8 % | **0.54, 28 %** | 0.83 (0.92), 0.75 (0.75) |
+
+lift_pull's box at both frictions:
+- mouth 0.22-0.26 m up to 0.40 m (the top of the range), raise 0.05-0.12 m (0.14 at friction 0.35);
+- grip_r 0.18-0.30 m, above 0.02-0.14 m;
+- hold_dy and lp_pull unconstrained (-0.2-0.3 m and 0.3-0.6 m).
+
+The CPU centre (mouth 0.31-0.33, raise 0.09, lp_pull 0.45, grip_r 0.24, 10 points, above 0.07-0.09, hold_dy 0.05)
+reached 1.0 at friction 0.35 and 0.83 at 0.8. push and pull_over put the case on at no setting and no friction.

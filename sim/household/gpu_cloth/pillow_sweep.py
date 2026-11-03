@@ -318,7 +318,7 @@ def main_on3(a, m, st, meta, engine):
                      "pillow_on_bed": round(float(r["on_bed"][-1][sel].mean()), 3),
                      "marginal_enclosed": marginals(sp, pm, y[sel]),
                      "box": {"support": round(sup, 3), "enclosed_mean": round(mean, 3), "limits": jsonable(box)}}
-    print(json.dumps({"sweep": {"task": "on3", "worlds": a.worlds, "dup": a.dup, "hands": a.hands, "wall_s": round(wall, 1),
+    print(json.dumps({"sweep": {"task": "on3", "worlds": a.worlds, "dup": a.dup, "case_mu": a.case_mu, "hands": a.hands, "wall_s": round(wall, 1),
                                 "x_realtime": round(a.worlds * r["sim_s"] / wall, 1), "overflow_bits": eng.overflow()},
                       "methods": out}), flush=True)
     del eng
@@ -357,6 +357,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("model")
     ap.add_argument("--task", choices=["off", "on", "on3"], required=True)
+    ap.add_argument("--case-mu", type=float, default=None, help="the case's friction (linen.CASE_FRICTION / case_mu)")
     ap.add_argument("--modes", default="", help="on3: only these methods (comma list)")
     ap.add_argument("--range", action="append", default=[], metavar="NAME=LO,HI",
                     help="override a parameter's range, e.g. --range mouth=0.3,0.6")
@@ -379,6 +380,8 @@ def main():
         SPACES[a.task]["mode"] = a.modes.split(",")
     space = SPACES[a.task]
     m, st, meta = BB.load(a.model)
+    if a.case_mu is not None:
+        m.flex_friction[int(meta["cloth"]["case1"]["flex"]), 0] = a.case_mu
 
     def engine(kind, n):
         e = BB.GpuEngine(m, st, meta, n, a.nconmax, dup=a.dup) if kind == "gpu" else BB.CpuEngine(m, st, meta, n)

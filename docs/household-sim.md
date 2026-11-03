@@ -7,8 +7,8 @@ others. Where to find robots, models and assets: docs/humanoid-sim-resources.md.
 
 ## Status, night of 2026-11-03 (updated by the overnight session)
 
-**Runs.** 1,011 simulations through the backend by 07:22 (918 on this Mac, 93 on the 4070 PC; 30 hours of simulated
-time), plus 27 local test runs. The feedback loop (`sim/household/autoloop.py`, below) ran all night: <!--runs-->959 simulations rated by the loop as of 07:24 (866 on this Mac, 93 on the 4070 PC), plus the runs before the loop and the manual tests<!--/runs-->. Live view:
+**Runs.** 1,000 simulations through the backend between 01:00 and 07:34 (907 on this Mac, 93 on the 4070 PC), plus
+27 local test runs; the loop keeps adding about 3.5 a minute. The feedback loop (`sim/household/autoloop.py`, below) ran all night: <!--runs-->959 simulations rated by the loop as of 07:24 (866 on this Mac, 93 on the 4070 PC), plus the runs before the loop and the manual tests<!--/runs-->. Live view:
 http://127.0.0.1:8790/?follow=latest on this Mac (the loop panel shows runs, passes, falls and the best run per task).
 
 **The 4070 PC** (Njål's, `ssh gpu4070` over Tailscale) ran workers from 01:20 to about 02:40 (93 runs). Then it

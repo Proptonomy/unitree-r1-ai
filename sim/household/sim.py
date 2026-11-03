@@ -254,7 +254,7 @@ class Sim:
         self.event("walked", to=[round(x, 2), round(y, 2)], at=[round(float(p[0]), 2), round(float(p[1]), 2)],
                    yaw=round(r.yaw(d), 2))
 
-    def carry_stroke(self, hands, delta, sec: float = 3.0, speed: float | None = None):
+    def carry_stroke(self, hands, delta, sec: float = 3.0, speed: float | None = None, waist: bool | None = None):
         """Move the hands holding cloth along a straight world path `delta` while side-stepping the same way: the IK
         follows the path every step, so the held cloth travels the whole way (with the arms fixed and only the legs
         stepping, the held points travelled 10-16 cm of a 0.4-0.5 m step: measured)."""
@@ -274,7 +274,11 @@ class Sim:
         if 0.02 < abs(walk[1]) < smin:
             walk[1] = smin * np.sign(walk[1])
         goals = {h: self.grasp_point(h) + delta for h in hands}
-        self.reach(goals, sec, waist=True, walk=walk)
+        # the G1 steps with its waist eased back to the walking pose: stepping with it bent tipped the G1 over
+        # (strip_bed; and most G1 falls in the loop's sheet and duvet trials came during these strokes)
+        if waist is None:
+            waist = self.robot != "g1"
+        self.reach(goals, sec, waist=waist, walk=walk)
         self.r.cmd = np.zeros(3)
 
     def release_waist(self, sec: float = 0.8):

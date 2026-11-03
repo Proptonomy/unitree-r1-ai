@@ -256,6 +256,27 @@ works if you wait about 2.5 s for discovery before writing, and resend on a time
   = `locomotion_armsdk_gait`, `arm_sdk_locomotion/2026-04-07_13-26-00/policy_37k` = `816_arm_sdk`. Which of them 831
   loads is in the encrypted config; the stick test in the frame decides.
 
+### Low-level leg control on the AIR (tested 2026-11-03, robot hanging on the stand, zero torque)
+
+Tools: `tools/onrobot_lowlevel/`. Short version: **plain `rt/lowcmd` does not move the AIR's motors**, even with the
+controller released.
+
+- The controller's own `rt/lowcmd` (about 550 Hz, also in zero torque) is encrypted: the payload doesn't decode as
+  `unitree_hg LowCmd_` (NaN, 1e29 values) and its CRC never matches (0/20), while our CRC matches Unitree's `crc32` on
+  test vectors. `r1_controller` logs `Bridge::init_encrypt: Encryption initialized`, `basic_service` logs `encryption init`.
+  `basic_service.json` has every `developerMode` block set to `false`.
+- `rt/api/motion_switcher` works from the robot: 1001 check → `{"name":"ai"}`, **1003 release** → `{"name":""}`, the
+  controller's lowcmd stops (0 Hz) and `basic_service` logs `timeout upper level data`; nothing moved. **1002 select
+  `{"name":"ai"}`** brings it back (returned 7002 but check reads `ai`; lowcmd 558 Hz, `upperlevel data is ok`, ZeroTorque).
+- Released, `legtest.py` sent 3,892 plain LowCmd_ frames at 200 Hz (valid CRC, `mode_machine` 2 copied from lowstate,
+  motor mode 1, hip/knee kp 30-40): **no joint moved** (q constant to 4 decimals, torque under 0.25 Nm), nothing in
+  `basic.log`. So the AIR's `basic_service` takes only the encrypted stream, at least after a software release.
+- The remote's Debug Mode combo emulated on `rt/wirelesscontroller` (L2+R2 3 s, then L2+A) changed nothing: the controller
+  stayed in ZeroTorque, so it doesn't read combos from that topic.
+- Still open: the **physical** remote's combo (it may reach `basic_service` through the MCU and switch it to accept plain
+  commands); then rerun `legtest.py`. Other routes to the legs: the policy-slot hijack (our net run by `r1_controller`,
+  docs/community-firmware-and-sim.md) or the encryption in `r1_controller` (`ucontrol::Bridge::init_encrypt`).
+
 ### Hardware & community notes from RoboLegion Discord & Wiki (2026-10-25)
 - **Mainboard & MCUs:**
   - Main compute: Rockchip **RK3588** (`Linux 5.10.176-rt86+`). Has an onboard gigabit Ethernet switch IC and 4 unused internal USB 2.0 headers.

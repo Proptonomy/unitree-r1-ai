@@ -5,6 +5,39 @@ simulator and the manufacturer's SDK, to establish how a humanoid robot will fun
 around changing bed sheets, cleaning floor, kitchen.* Robots: Unitree R1 with hands, Unitree G1 with hands, maybe
 others. Where to find robots, models and assets: docs/humanoid-sim-resources.md.
 
+## Status, night of 2026-11-03 (updated by the overnight session)
+
+**Runs.** The feedback loop (`sim/household/autoloop.py`, below) ran all night: <!--runs-->193 simulations rated by the loop as of 02:59 (100 on this Mac, 93 on the 4070 PC), plus the runs before the loop and the manual tests<!--/runs-->. Live view:
+http://127.0.0.1:8790/?follow=latest on this Mac (the loop panel shows runs, passes, falls and the best run per task).
+
+**The 4070 PC** (Njål's, `ssh gpu4070` over Tailscale) ran workers from 01:20 to about 02:40 (93 runs) and then went
+offline on Tailscale (cause unknown from here: sleep, restart or network; RustDesk was also closed). The loop probes it
+with one run every 5 minutes and fills its 16 slots again as soon as it answers. Its link is relayed (DERP, London), so
+workers stream thinned frames and scenes by hash.
+
+**What works** (passes both the measured checks and the vision judge):
+- strip the bed (old sheet off, into the basket): R1 every run, G1 about half (it still falls in the other half);
+- walk the apartment on its own head camera + lidar map, every room and back (`autonav`): both robots;
+- (earlier: wipe the kitchen counter, G1 53 %, R1 38 % of the worktop.)
+
+**Not yet passing:** duvet covers, pillowcases, the fresh bottom sheet. Best measured so far: <!--best-->duvet_cover:g1 score 0.5378 ([run](http://127.0.0.1:8790/?run=20261103-013352-002-duvet_cover-g1)); duvet_cover:r1 score 0.7022 ([run](http://127.0.0.1:8790/?run=20261103-014439-009-duvet_cover-r1)); duvet_trial:g1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-022548-061-duvet_trial-g1)); duvet_trial:r1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-022742-069-duvet_trial-r1)); pillowcase:g1 score 0.75 ([run](http://127.0.0.1:8790/?run=20261103-021722-039-pillowcase-g1)); pillowcase:r1 score 0.5 ([run](http://127.0.0.1:8790/?run=20261103-021415-004-pillowcase-r1)); pillow_trial:g1 score 0.0549 ([run](http://127.0.0.1:8790/?run=20261103-022806-070-pillow_trial-g1)); pillow_trial:r1 score 0.6062 ([run](http://127.0.0.1:8790/?run=20261103-025411-152-pillow_trial-r1)); make_bed:g1 score 0.2344 ([run](http://127.0.0.1:8790/?run=20261103-014031-005-make_bed-g1)); make_bed:r1 score 0.4325 ([run](http://127.0.0.1:8790/?run=20261103-020215-044-make_bed-r1)); sheet_trial:g1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-022636-065-sheet_trial-g1)); sheet_trial:r1 score 0.0844 ([run](http://127.0.0.1:8790/?run=20261103-024057-117-sheet_trial-r1)) (score: progress from the start toward the bar, 0..1, halved for a fall)<!--/best-->.
+
+**What the night found** (each measured; details in the sections below):
+- Start states were built in a side simulation without the bed frame, headboard and wall; in the real scene the draped
+  covers started inside them and the contact forces flung both duvets 0.3-0.5 m and off the bed with no robot near.
+  Fixed (VERSION 20): still after 5 s.
+- Friction: a cover slides over its duvet more easily than the duvet slides on the bed. With one friction (0.8) every
+  pull dragged the duvet along; covers now 0.35 with contact priority, the mattress's 0.9 wins for anything on it.
+- Walking dead zones: the G1 does not move below 0.2 (forward and sideways), the R1 below 0.3 forward / 0.35 sideways.
+  Short moves never arrived and sat out a 40 s timeout (50 s per stroke position); now about 4 s.
+- With bodiless hands the cover goes from 49 % to 100 % in 4 strokes of 0.22-0.35 m. On the robot the fistful was
+  mostly the hem hanging down the bed's side, which sprang back on release; gripping only cover lying on the mattress
+  gave the first gains on the robot (G1 duvet 48 -> 65 % in 6 strokes).
+- Pillowcase: pulling the whole opening past the pillow's bare end, pillow held: 48 -> 94 % (bench); stopping 4 cm short
+  stalled at 80 %.
+- Most G1 falls came right after letting go of the cloth, while the arms swung back; that swing is now min-jerk and
+  no faster than 0.8 rad/s per joint. Reach targets beyond the arm are pulled in to its reach.
+
 ## What is realistic
 
 | Job | Physics needed | Reachable in simulation now? |

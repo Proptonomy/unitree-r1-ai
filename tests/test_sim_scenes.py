@@ -22,3 +22,13 @@ def test_scene_list_and_switch():
     assert c.get("/api/sim/world").status_code == 200
     assert c.post("/api/sim/scene", json={"name": "nowhere"}).status_code == 404
     assert c.post("/api/sim/scene", json={"name": "../scenes/lobby"}).status_code == 404
+
+
+def test_make_sim_takes_a_loaded_scene():
+    """The bridge keeps the loaded Scene and passes it back when it swaps webrtc -> sim (that was a TypeError: a 500)."""
+    from r1ai.backends.sim import make_sim
+    from r1ai.simworld.scene import load
+
+    sc = load(None)
+    be = make_sim("r1air", scene=sc)
+    assert be.scene is sc

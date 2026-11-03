@@ -314,15 +314,18 @@ def _render(ox: float, oy: float, yaw: float, pitch_down: float, width: int, hei
 PROFILES = ("r1air", "ideal")
 
 
-def make_sim(profile: str = "r1air", seed: Optional[int] = None, battery_pct: Optional[float] = None, scene: Optional[str] = None,
+def make_sim(profile: str = "r1air", seed: Optional[int] = None, battery_pct: Optional[float] = None, scene=None,
              camera_clean: bool = False) -> Backend:
     """The simulator for `--sim-profile`: "r1air" (as measured on our robot) or "ideal" (the old perfect one).
+    scene: a map's name or path, or an already loaded Scene (the bridge keeps the loaded one when it swaps backends:
+    passing it on as a path raised a TypeError, so switching back from webrtc to the sim was a 500).
     camera_clean: the r1air camera without the real camera's artifacts (simworld/camera_fx.py)."""
     if profile == "ideal":
         return SimRobot()
     if profile == "r1air":
-        from ..simworld.scene import load
+        from ..simworld.scene import Scene, load
         from .sim_r1air import R1AirSim
 
-        return R1AirSim(scene=load(scene), seed=seed, battery_pct=battery_pct, camera_clean=camera_clean)
+        return R1AirSim(scene=scene if isinstance(scene, Scene) else load(scene), seed=seed, battery_pct=battery_pct,
+                        camera_clean=camera_clean)
     raise ValueError("unknown simulator profile %r (one of %s)" % (profile, ", ".join(PROFILES)))

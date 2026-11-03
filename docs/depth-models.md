@@ -724,3 +724,43 @@ live layer's own floor scaling (YOLO with its power law, as live). Shape = one s
 - Most models read the wall 5-9 % long after scaling; the shape scores (one scale on wall + floor) don't, so the floor
   fit itself (whole lower picture, desks and side walls included) is the likely source. One room, one wall, six
   distances: a first truth set, not a final ranking.
+
+### The same models on today's maps and camera recordings (2026-11-03)
+
+**3D maps** (`tools/depth_bench/map_bench.py`): the live worker's own code rebuilt the five sessions that moved
+(135042, 140555, 140943 on dead reckoning; 141402, 145545 with ssh odometry; 111-243 keyframes each) per model with the
+calibrated camera, in copies (`out/maps/`). Gravity = how far a frame's floor tilts from the down its pose says, wall-for-
+floor fits (> 30 deg) left out; floor = fused points below 0.12 m (median height, 10-90 % spread; 5 cm voxels).
+
+| model | gravity median, per session (135042 / 140555 / 140943 / 141402 / 145545) | floor spread | ms per keyframe (whole pipeline) |
+|---|---|---|---|
+| YOLO26n 512 (live) | 4.9 / 4.8 / 3.4 / 3.5 / 26.3 deg | 25-35 cm | 34 |
+| MoGe-2 S 300 | 4.9 / 6.9 / 4.8 / 6.4 / 8.6 | 20-45 cm | 52 |
+| DA2 metric | 15.3 / 16.1 / 15.3 / 18.1 / 13.7 | 25-40 cm | 56 |
+| DA3 Small 504 | 4.4 / 5.9 / 2.9 / 6.0 / 7.3 | 20-40 cm | 83 |
+
+DA2 metric bends the floor in every map (13-18 deg) despite its good wall distances: out. DA3 Small and YOLO trade the
+best gravity (3 and 2 sessions); YOLO's 26 deg on 145545 is the arms-and-desk session. The floor sits 2.5-12.5 cm under
+zero in every run (a small vertical offset left in the map). No doubled walls were found. With the floor-inlier gate
+(>= 0.5, else the last good scale) 20-28 % of keyframes reused the last scale in every session that went near walls
+(1-2 % on the open walk 140943); the map scores barely move, since they don't measure distance to near walls (the wall
+truth above does).
+
+**Camera recordings** (`tools/depth_bench/video_bench.py`): the 11 `feed-*.mp4` files (56 min) at 2 fps, at most 120
+frames each (1218 frames), poses matched by time, the live floor scaling with the gate. Flicker = median |log(d_t /
+d_t-1)| between consecutive frames while the robot stood still (pure depth noise); near change = how much the forward
+corridor's nearest-obstacle distance (what the walking reflex reads) changes between those frames.
+
+| model | floor fit passes | flicker while still | near-distance change | ms |
+|---|---|---|---|---|
+| YOLO26n 512 (live) | 89 % | 2.5 % | 0.9 % | 15 |
+| MoGe-2 S 300 | 85 % | 1.6 % | 1.0 % | 30 |
+| DA2 metric | 87 % | 1.2 % | 0.5 % | 35 |
+| DA3 Small 504 | 88 % | 1.4 % | 0.6 % | 62 |
+| UniK3D ViT-S | 91 % | 1.2 % | 0.8 % | 74 |
+
+**Choice:** DA3 Small 504 for the live map on the laptop: the best wall distances (7.1 %, 2.4x the live YOLO near
+walls), the best shape (2.7 %), straight maps, low flicker; 62 ms a frame, 83 ms a keyframe end to end. Whatever the
+model, gate the floor scale on its inlier share (>= 0.5): close walls otherwise read up to twice as far. Check DA3
+Small's licence before shipping it (the bench treats it as Apache-2.0 like DA3 Base; DA3 Large and Giant are
+non-commercial). Not built for the robot's NPU yet (the robot has DA2 metric and MoGe builds).

@@ -129,7 +129,9 @@ PARAMS = {   # the feedback loop's knobs (autoloop.py)
     # mostly back, a little down: 0.15 back / 0.3 down pressed the duvet into the cover's bottom layer at the foot
     # edge and it did not move at 165 N; 0.4 back / 0.12 down: 100 -> 84 %% in 8 pulls on the R1 (measured)
     "pull_dy": (0.4, (0.15, 0.6)),           # m back (toward the robot) per duvet pull
-    "pull_dz": (0.12, (0.0, 0.35)),          # m down per duvet pull (over the foot edge)
+    # negative = up: hotel staff pull the duvet out back and UP, lifting its end 0.25-0.35 m (docs/bed-stripping-research)
+    "pull_dz": (-0.25, (-0.35, 0.35)),       # m down (+) or up (-) per duvet pull
+    "pull_mode": ("arm", ["arm", "walk"]),   # walk: both hands keep their hold while the robot steps back
     "pull_r": (0.45, (0.2, 0.6)),            # m: the duvet points a pull hand takes
     "pulls": (20, (8, 30)),
 }
@@ -230,8 +232,11 @@ def uncover(sim: Sim, k: int, result: dict):
         sim.grab(hold, cloths=(f"cover{k}",), verts={f"cover{k}": op}, radius=0.35, max_pts=6)
         got = sim.grab(pull, cloths=(f"duvet{k}",), radius=P(sim, "pull_r"), max_pts=10)
         if got:
-            sim.reach({pull: sim.grasp_point(pull) + np.array([0, -P(sim, "pull_dy"), -P(sim, "pull_dz")])}, 1.2,
-                      waist=True)
+            delta = np.array([0, -P(sim, "pull_dy"), -P(sim, "pull_dz")])
+            if P(sim, "pull_mode") == "walk":
+                sim.carry_stroke([pull, hold], delta, sec=max(1.2, P(sim, "pull_dy") / 0.3))
+            else:
+                sim.reach({pull: sim.grasp_point(pull) + delta}, 1.2, waist=True)
         sim.release(pull)
         sim.release(hold)
         sim.arms_home(0.6)

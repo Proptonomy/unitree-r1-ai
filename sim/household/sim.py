@@ -25,7 +25,11 @@ FALL_TILT = np.radians(50)   # lying across a bed keeps the pelvis above FALL_Z:
 
 REACH = {"g1": 0.53, "r1": 0.60}   # m, shoulder to grasp point with the arm straight (measured)
 TOOL_SLIP_N = 80.0
-ARMS_HOME_RAD_S = 0.8   # mean joint speed at most when the arms go back to the walking pose      # a held tool (pillow, sponge) is let go above this force at the hand
+ARMS_HOME_RAD_S = 0.8
+# Smallest walking commands that move the robot at all (measured, 2 s each from standing): G1 forward 0.15 -> 0.004 m/s,
+# 0.2 -> 0.155; sideways 0.15 -> 0.002, 0.2 -> 0.18. R1 forward 0.2 -> 0.004, 0.3 -> 0.27; sideways 0.3 -> 0.003,
+# 0.35 -> 0.25, 0.4 -> 0.33. Below these a short move never arrived and sat out walk_to's 40 s timeout.
+MIN_CMD = {"g1": (0.2, 0.22), "r1": (0.3, 0.38)}     # (forward, sideways)   # mean joint speed at most when the arms go back to the walking pose      # a held tool (pillow, sponge) is let go above this force at the hand
 
 
 class Fell(RuntimeError):
@@ -213,6 +217,7 @@ class Sim:
         r, d = self.r, self.d
         self.release_waist()     # a waist bent by a reach and held while walking tips the G1 over (strip_bed)
         t0 = self.t
+        best, best_t = 9.0, self.t
         while self.t - t0 < timeout:
             p = r.base_pos(d)[:2]
             yaw = r.yaw(d)
@@ -220,15 +225,22 @@ class Sim:
             dist = float(np.hypot(dx, dy))
             if dist < tol:
                 break
+            if dist < best - 0.01:
+                best, best_t = dist, self.t
+            elif dist < 0.2 and self.t - best_t > 3.0:
+                break        # close and no longer getting closer: good enough (it used to sit out the 40 s timeout)
             # goal in the body frame
             c, s = np.cos(-yaw), np.sin(-yaw)
             bx, by = c * dx - s * dy, s * dx + c * dy
             want = np.arctan2(dy, dx) + (np.pi if backwards else 0.0)
             err = _wrap(want - yaw) if dist > 0.4 else 0.0
             vx = np.clip(bx * 1.5, -0.4, vmax)
-            if dist > tol and abs(vx) < 0.15 and abs(bx) > tol / 2:
-                vx = 0.15 * np.sign(bx)
+            if dist > tol and abs(vx) < MIN_CMD.get(self.robot, (0.15, 0.25))[0] and abs(bx) > tol / 2:
+                vx = MIN_CMD.get(self.robot, (0.15, 0.25))[0] * np.sign(bx)
             vy = np.clip(by * 1.2, -0.3, 0.3)
+            fmin, smin = MIN_CMD.get(self.robot, (0.15, 0.25))
+            if abs(by) > tol / 2 and abs(vy) < smin:
+                vy = smin * np.sign(by)   # (a short sideways move never arrived: 50 s per duvet stroke position)
             if abs(err) > 0.6:
                 vx = TURN_CREEP
             r.cmd = np.array([vx, vy, _turn_cmd(err)])
@@ -250,12 +262,17 @@ class Sim:
         if speed is None:
             # step as fast as the hands travel, but never slower than 0.25: at the old fixed 0.2 the G1 did not
             # step at all (the walking net's dead zone) and the hand ended 0.3 m short of a 0.35 m stroke (measured)
-            speed = float(np.clip(1.15 * np.linalg.norm(delta[:2]) / max(sec, 0.1), 0.25, 0.4))
+            speed = float(np.clip(1.15 * np.linalg.norm(delta[:2]) / max(sec, 0.1), 0.2, 0.45))
         yaw = self.r.yaw(self.d)
         fwd = np.array([np.cos(yaw), np.sin(yaw)])
         left = np.array([-np.sin(yaw), np.cos(yaw)])
         u = delta[:2] / (np.linalg.norm(delta[:2]) + 1e-9)
         walk = [float(speed * u @ fwd), float(speed * u @ left), 0.0]
+        fmin, smin = MIN_CMD.get(self.robot, (0.15, 0.25))
+        if 0.02 < abs(walk[0]) < fmin:
+            walk[0] = fmin * np.sign(walk[0])
+        if 0.02 < abs(walk[1]) < smin:
+            walk[1] = smin * np.sign(walk[1])
         goals = {h: self.grasp_point(h) + delta for h in hands}
         self.reach(goals, sec, waist=True, walk=walk)
         self.r.cmd = np.zeros(3)
@@ -292,10 +309,11 @@ class Sim:
             yaw = r.yaw(d)
             c, s = np.cos(-yaw), np.sin(-yaw)
             bx, by = c * dx - s * dy, s * dx + c * dy
-            vx = float(np.clip(2.0 * bx, -0.3, 0.3))
-            vy = float(np.clip(2.0 * by, -0.3, 0.3))
-            vx = vx if abs(vx) >= 0.12 or abs(bx) < tol / 2 else 0.12 * np.sign(bx)
-            vy = vy if abs(vy) >= 0.15 or abs(by) < tol / 2 else 0.15 * np.sign(by)
+            fmin, smin = MIN_CMD.get(self.robot, (0.15, 0.25))
+            vx = float(np.clip(2.0 * bx, -max(0.3, fmin), max(0.3, fmin)))
+            vy = float(np.clip(2.0 * by, -max(0.3, smin), max(0.3, smin)))
+            vx = vx if abs(vx) >= fmin or abs(bx) < tol / 2 else fmin * np.sign(bx)
+            vy = vy if abs(vy) >= smin or abs(by) < tol / 2 else smin * np.sign(by)
             r.cmd = np.array([vx, vy, 0.0])
             self.tick()
         r.cmd = np.zeros(3)

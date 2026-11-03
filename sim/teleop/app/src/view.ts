@@ -90,12 +90,20 @@ const THICK: Record<string, number> = { duvet1: 0.04, duvet2: 0.02 };   // duvet
 const sheets: Record<string, { tri: Uint32Array; n: number; half: number; normals: Float32Array }> = {};
 let world: THREE.Group | null = null;
 let bodies: THREE.Group[] = [];
+let bodyIndex: Record<string, number> = {};     // body name -> index, for the rigid things a hand can hold (the pillow)
+export let sceneKind: "cover" | "case" = "cover";
 const cloths: Record<string, THREE.Mesh> = {};
 export function buildScene(sc: any) {
   if (world) scene3.remove(world);
   world = new THREE.Group(); bodies = [];
   for (const k of Object.keys(cloths)) delete cloths[k];
-  for (let i = 0; i < sc.bodies.length; i++) { const g = new THREE.Group(); bodies.push(g); world.add(g); }
+  bodyIndex = {};
+  sceneKind = sc.kind === "case" || (sc.flex || []).some((f: any) => f.name === "case1") ? "case" : "cover";
+  for (let i = 0; i < sc.bodies.length; i++) {
+    const g = new THREE.Group(); bodies.push(g); world.add(g);
+    const nm = typeof sc.bodies[i] === "string" ? sc.bodies[i] : sc.bodies[i]?.name;
+    if (nm) bodyIndex[nm] = i;
+  }
   const meshGeo: Record<string, THREE.BufferGeometry> = {};
   for (const [id, m] of Object.entries<any>(sc.meshes)) {
     const g = new THREE.BufferGeometry();
@@ -206,9 +214,13 @@ function updateMarks(fr: Frame) {
   for (const s of HANDS) {
     // what this hand holds: the server's point counts per cloth, else its grip kind
     const hh = fr.hands?.[s], kind = hh?.holding ?? fr.grip_kind?.[s] ?? "";
-    const cover = hh ? hh.cover_points > 0 : !!fr.held?.[s] && /hem|cover|stack/.test(kind);
-    const duvet = hh ? hh.duvet_points > 0 : !!fr.held?.[s] && /duvet|stack/.test(kind);
-    held[s] = [...(cover && cloths.cover1 ? [cloths.cover1] : []), ...(duvet && cloths.duvet1 ? [cloths.duvet1] : [])];
+    // the outer piece (cover / case) and the inner one (duvet / pillow); the server counts them as cover_points and
+    // duvet_points in both scenes (for the pillow, duvet_points is 1 while it's held)
+    const outerOn = hh ? hh.cover_points > 0 : !!fr.held?.[s] && /hem|cover|case|stack/.test(kind);
+    const innerOn = hh ? hh.duvet_points > 0 : !!fr.held?.[s] && /duvet|pillow|stack/.test(kind);
+    const outerObj = cloths.cover1 ?? cloths.case1, pillow = bodyIndex.pillow1 ?? bodyIndex.pillow;
+    const innerObj = cloths.duvet1 ?? (pillow != null ? bodies[pillow] : undefined);
+    held[s] = [...(outerOn && outerObj ? [outerObj] : []), ...(innerOn && innerObj ? [innerObj] : [])];
   }
   const both = held.left.filter((o) => held.right.includes(o));
   for (const s of HANDS) outline[s].selectedObjects = held[s].filter((o) => !both.includes(o));

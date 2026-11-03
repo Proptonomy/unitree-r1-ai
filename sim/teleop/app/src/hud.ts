@@ -17,7 +17,10 @@ export function toast(text: string, kind: "ok" | "warn" | "" = "") {
 export function holdLabel(kind: string | null | undefined, n: number, grip: number, mode: string) {
   if (!grip) return mode === "duvet" ? "Open · duvet grip armed" : "Open";
   if (!n) return "Closed on nothing";
-  const names: Record<string, string> = { hem: "Cover opening", cover: "Cover", duvet: "Duvet", stack: "Cover + duvet together" };
+  const pillowTask = S.task.startsWith("case");
+  const names: Record<string, string> = pillowTask
+    ? { hem: "Case opening", case: "Case", cover: "Case", pillow: "Pillow", stack: "Case + pillow together" }
+    : { hem: "Cover opening", cover: "Cover", duvet: "Duvet", stack: "Cover + duvet together" };
   const k = kind ?? "";
   return names[k] ?? k.replace(/[_+]/g, " + ").replace(/\b\w/g, (c) => c.toUpperCase());     // e.g. cover+duvet
 }
@@ -53,24 +56,31 @@ const STEPS: Record<string, Step[]> = {
   ],
 };
 export function resetEpisode() { episode.start = null; episode.latched.clear(); }
+const S_PILLOW = () => S.task.startsWith("case");
 // the server's step ids -> wording and a hint (its labels are short; the hints say which keys, for the active input)
-const SERVER_STEPS: Record<string, { text: string; hint: () => string }> = {
+const SERVER_STEPS: Record<string, { text: string | (() => string); hint: () => string }> = {
   hold_duvet: { text: "Hold the duvet", hint: () => `One hand on a bare part of the duvet, or reach in through the opening: ${gripKeys(true)}.` },
   take_opening: { text: "Take the cover's opening", hint: () => `Other hand to the cover's open edge: ${gripKeys(false)}.` },
-  open_mouth: { text: "Open the mouth", hint: () => "Lift the opening hand so the cover gapes over the duvet." },
+  open_mouth: { text: "Open the mouth", hint: () => S_PILLOW() ? "Lift the opening hand so the case gapes at the pillow's end." : "Lift the opening hand so the cover gapes over the duvet." },
   pull_along: { text: "Pull the cover along", hint: () => "Draw the opening along the duvet; let go and re-grip closer in." },
-  covered: { text: "Cover ≥ 90 %, duvet on the bed", hint: () => "Keep the duvet on the mattress while you finish." },
+  covered: { text: () => S_PILLOW() ? "Case ≥ 90 %, pillow on the bed" : "Cover ≥ 90 %, duvet on the bed", hint: () => "Keep the duvet on the mattress while you finish." },
   take_closed_end: { text: "Take the cover's closed end", hint: () => `Other hand on the far end of the cover: ${gripKeys(false)}.` },
   pull_off: { text: "Pull the cover off", hint: () => "Draw the cover away from the duvet; re-grip as you go." },
-  uncovered: { text: "Cover ≤ 10 %, duvet on the bed", hint: () => "Keep the duvet on the mattress." },
+  uncovered: { text: () => S_PILLOW() ? "Case ≤ 10 %, pillow on the bed" : "Cover ≤ 10 %, duvet on the bed", hint: () => "Keep it on the mattress." },
   save: { text: "Save the episode", hint: () => "Press Enter to save it as a demonstration." },
+  hold_case_end: { text: "Hold the case's closed end", hint: () => `One hand on the case's far end, beyond the pillow: ${gripKeys(false)}.` },
+  reach_in: { text: "Reach in through the opening", hint: () => "Other hand to the opening, then in between the case's layers, over the pillow." },
+  take_pillow: { text: "Take the pillow", hint: () => `Inside the case, grip the pillow: ${gripKeys(true)}.` },
+  pull_out: { text: "Pull the pillow out", hint: () => "Draw the pillow out toward the opening while the other hand holds the case." },
+  pull_over: { text: "Stuff the pillow in", hint: () => "Push the pillow into the mouth with the other hand; let go, take a new hold, push again." },
 };
 function renderSteps(fr: Frame) {
   if (Array.isArray(fr.steps)) {
     const list = fr.steps, cur = fr.step ?? list.findIndex((x) => !x.done);
     $("stepList").innerHTML = list.map((st, i) => {
       const w = SERVER_STEPS[st.id];
-      return `<li class="${st.done ? "done" : i === cur ? "cur" : ""}"><b>${st.done ? "✓" : i + 1}</b><span>${w?.text ?? st.label ?? st.id}</span></li>`;
+      const text = typeof w?.text === "function" ? w.text() : w?.text;
+      return `<li class="${st.done ? "done" : i === cur ? "cur" : ""}"><b>${st.done ? "✓" : i + 1}</b><span>${text ?? st.label ?? st.id}</span></li>`;
     }).join("");
     const c = list[cur];
     $("hint").textContent = c ? (SERVER_STEPS[c.id]?.hint() ?? c.label ?? "") : "";
@@ -148,10 +158,11 @@ function renderHand(fr: Frame, s: Side) {
   const active = S.src === "keyboard" && (S.kbMode === "two" || selected().includes(s));
   el.classList.toggle("sel", active || (S.src === "webcam" && camQuality[s] > 0.5));
   // what the grip holds, worked out from the points it holds: the cover alone, or the cover with the duvet under it
-  const cp = sh?.cover_points ?? 0, dp = sh?.duvet_points ?? 0;
-  const layers = !n ? "" : sh ? (cp && dp ? `<span class="tag both">cover + duvet</span> <span class="mono">${cp} + ${dp} pts</span>`
-    : cp ? `<span class="tag cover">${kind === "hem" ? "cover opening only" : "cover only"}</span> <span class="mono">${cp} pts</span>`
-    : dp ? `<span class="tag duvet">duvet only</span> <span class="mono">${dp} pts</span>` : "") : `<span class="mono">${n} pts</span>`;
+  const cp = sh?.cover_points ?? 0, dp = sh?.duvet_points ?? 0, pt = S.task.startsWith("case");
+  const outer = pt ? "case" : "cover", inner = pt ? "pillow" : "duvet", innerPts = pt ? "" : ` ${dp} pts`;
+  const layers = !n ? "" : sh ? (cp && dp ? `<span class="tag both">${outer} + ${inner}</span> <span class="mono">${cp}${pt ? " pts" : ` + ${dp} pts`}</span>`
+    : cp ? `<span class="tag cover">${kind === "hem" ? `${outer} opening only` : `${outer} only`}</span> <span class="mono">${cp} pts</span>`
+    : dp ? `<span class="tag duvet">${inner} only</span> <span class="mono">${innerPts}</span>` : "") : `<span class="mono">${n} pts</span>`;
   // pressure: how hard the held cloth pulls (against where the grip slips) and how hard the hand presses down
   const gf = sh?.grip_force, gl = sh?.grip_limit || 40, pf = sh?.press_force;
   const gq = gf == null ? 0 : Math.min(1, gf / gl);
@@ -176,7 +187,7 @@ export function renderChips() {
   $("srcChip").classList.toggle("watch", !S.active);
   if (!S.active) $("srcChip").textContent = "watching · touch a control to drive";
   $("taskName").textContent = S.tasks[S.task] ?? S.task.replace("_", " ");
-  $("scoreLabel").textContent = S.task === "cover_off" ? "Cover still on" : "Cover on duvet";
+  $("scoreLabel").textContent = ({ cover_on: "Cover on duvet", cover_off: "Cover still on", case_on: "Case on pillow", case_off: "Case still on" } as Record<string, string>)[S.task] ?? "Score";
 }
 
 // ---------- help: the controls for the active input ----------

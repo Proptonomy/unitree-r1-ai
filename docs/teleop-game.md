@@ -181,6 +181,29 @@ No variant won in 8-10 strokes:
 | 0.20 | 0.25 | | 3 | | yes | up to 0.42 |
 | 0.20 | 0.20 | 0.10 | 8 | 0.04 | yes | up to 0.25 |
 
+**Longer, and the lift-pull method.**
+- **The best stuffing variant over 20 strokes:** it plateaus at 0.58-0.67, stroke by stroke 0.17, 0.42, 0.42, 0.33,
+  0.33, 0.33, 0.5, 0.5, 0.5, 0.58, 0.58, 0.58, 0.5, 0.67, 0.67, 0.67, 0.67, 0.58, 0.58, 0.58.
+- **Lift-pull (`case_bench.py --liftpull`, pillow_scenes._lift_pull's method).** Each stroke the right hand takes the
+  bare pillow 10 cm from its entering end and turns it about its far bottom edge, so the entering end rises
+  `--raise` while the far end stays on the bed. The left pinches the opening's top layer (or, from `--both-after`,
+  both layers at the opening's corner beside the pillow), lifts it to `--mouth`, carries it over the raised end and
+  draws the case `--lp-pull` back along the pillow. Both let go and the pillow is set down.
+
+| mouth | raise | draw | both layers from | best inside (8 strokes) |
+|---|---|---|---|---|
+| 0.35 | 0.06 | 0.35 | | 0.08 |
+| 0.35 | 0.08 | 0.40 | | 0.25 |
+| 0.35 | 0.06 | 0.35 | stroke 1 | 0 (the bottom layer is drawn back over the pillow with the top) |
+| 0.15 | 0.08 | 0.30-0.35 | | 0.25 |
+| 0.20 | 0.08 | 0.35 | | 0.25 |
+| **0.20** | **0.08** | **0.35** | **stroke 1** | **0.5** |
+| 0.25 | 0.10 | 0.35 | stroke 1 | 0.25 |
+
+The bottom layer goes wherever the top layer takes it. Drawn back, its hem moves 0.1-0.4 m a stroke with the top
+layer instead of sliding under the raised end. A high mouth (0.35) lifts the bottom layer's corners with the top
+layer through the side seams, so the whole case lands on top of the pillow.
+
 What blocks it:
 - **The bottom layer slides ahead.** The case's bottom layer is light (0.12 kg) and nothing holds it, so the pillow's
   entering end pushes its hem along the bed: the bottom hem moved 0.05-0.24 m per stroke, close to the pillow's own

@@ -169,6 +169,22 @@ case "${1:-}" in
     cd "$ROOT"
     exec .venv/bin/python scripts/wifi_walk_check.py
     ;;
+  wifi)
+    # Put the robot on a Wi-Fi network over Bluetooth LE, like the app:
+    #   scripts/robot.sh wifi scan                     find the robot over BLE (no key needed)
+    #   scripts/robot.sh wifi status                   handshake + read time/serial/MAC (read-only)
+    #   scripts/robot.sh wifi connect <ssid> <pass>    provision a Wi-Fi (STA) network
+    # The AES key comes from the Keychain (same key as the WebRTC backend). macOS asks the
+    # terminal for Bluetooth access on first use (System Settings > Privacy & Security > Bluetooth).
+    cd "$ROOT"
+    sub="${2:-}"
+    if [ "$sub" = "scan" ]; then
+      exec .venv/bin/r1ai wifi scan "${@:3}"   # scan needs no key
+    fi
+    k="$(key)"; k="${k:-${UNITREE_AES_128_KEY:-}}"
+    [ -n "$k" ] || { echo "no key yet: scripts/robot.sh save-key <key>"; exit 1; }
+    UNITREE_AES_128_KEY="$k" exec .venv/bin/r1ai wifi "${@:2}"
+    ;;
   *)
     sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
     exit 1

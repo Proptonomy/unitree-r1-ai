@@ -329,6 +329,70 @@ Request to send to the seller or Unitree support:
 > Fetching it through the cloud API currently fails for us with HTTP 567. Could you send us the AES key
 > for this robot? Thanks!
 
+## Wi-Fi over BLE (`scripts/robot.sh wifi`) — put the robot on a network like the app
+
+The Unitree app sets the robot's Wi-Fi over Bluetooth LE. `scripts/robot.sh wifi` does the same
+from the laptop, so you can move the robot to a new network without the phone. Code: `src/r1ai/ble_wifi.py`
+(bleak for BLE, `cryptography` for AES-GCM; `uv sync --extra ble`). Tests: `tests/test_ble_wifi.py` (stubbed
+robot, no hardware). macOS asks the terminal for Bluetooth access on first use
+(System Settings > Privacy & Security > Bluetooth); without it, scan returns nothing.
+
+```bash
+scripts/robot.sh wifi scan                      # find the robot over BLE (no key needed)
+scripts/robot.sh wifi status                    # handshake + read its time/serial/AP-MAC (read-only)
+scripts/robot.sh wifi connect Framdrift '<pw>'  # provision a Wi-Fi (STA) network   <-- see the warning
+```
+
+**Warning — provisioning drops the live connection.** Applying a network (the 0x06 step below) runs
+`wpa_connect.sh -i wlan0 -S` (brings `wlan0` down) and then `mscli restart webrtc_multicast_responder`
++ `robot_state`. That kills whatever WebRTC/bridge session is holding the robot. Only provision when no
+bridge is running and nobody is driving — never while `scripts/robot.sh start` is up. `scan` and `status`
+are safe anytime (BLE on `hci0` is independent of Wi-Fi/WebRTC).
+
+### The protocol (reverse-engineered from the robot's `btgatt-server`, firmware 1.4.2)
+
+GATT service `0xFFE0`; write commands to `0xFFE2` (write-with-response), enable notifications on `0xFFE1`
+(CCC `0x2902`) for replies. The robot advertises device name `R1_04033` and 16 bytes of manufacturer data
+(= the serial). The remote also advertises, as `Unitree-<binding id>` — ignore it.
+
+Every message is one AES-128-GCM-encrypted, checksummed frame. **The key is `/unitree/etc/key/aes_key.bin`
+— the same 16-byte key the WebRTC backend uses** (macOS Keychain, service `unitree-r1-aes-key`). No key
+exchange is needed; the handshake is only a freshness check. Outer frame (both directions), no length prefix:
+
+```
+[nonce_len=0x0C][nonce:12][tag_len=0x10][tag:16][ct_len:1][ciphertext][checksum:1]
+```
+
+`checksum` is the two's complement of the sum of every earlier byte (so the whole frame sums to 0 mod 256).
+The ciphertext decrypts (12-byte nonce, 16-byte tag, no AAD) to a checksummed inner frame:
+
+```
+[marker][inner_len:1][instruction:1][data...][checksum:1]
+```
+
+`marker` is `0x52` for laptop→robot commands, `0x51` for robot→laptop replies; `inner_len = len(data)+4`.
+The robot echoes the command's instruction in its reply. Instructions:
+
+| Instr | Meaning | Command data | Reply data |
+|---|---|---|---|
+| `0x0B` | ask for timestamp | — | robot unix time, 8 bytes big-endian |
+| `0x0C` | handshake | `robot_time + 1`, 8 bytes big-endian | status |
+| `0x02` | serial number | — | ascii serial (needs handshake) |
+| `0x07` | AP interface MAC | — | 6 MAC bytes (needs handshake) |
+| `0x03` | set Wi-Fi mode | `[mode]` (1=AP, 2=STA); resets ssid/pass | status |
+| `0x04` | set SSID | `[seq][total][ssid chunk]` | status |
+| `0x05` | set password | `[seq][total][password chunk]` | status |
+| `0x06` | set country + **apply** | `[cc0][cc1][flag]` | status (1 = applied) |
+
+`0x02`–`0x07` are refused until a `0x0C` handshake has succeeded. Provisioning order is
+`0x0B → 0x0C → 0x03(mode) → 0x04(ssid) → 0x05(pass) → 0x06(country, applies)`.
+
+**Validated live 2026-11-03** (read-only): `scan` found `R1_04033`; `status` handshook and read back the
+serial `E39N1000Q5UB1F0D` and AP MAC. The provisioning (write) path reuses that same proven codec and is
+unit-tested, but was **not** run against the robot — the only safe write test (re-provisioning Framdrift in
+STA) still bounces `wlan0` and restarts the WebRTC responder, which would drop the live bridge. Run it only
+with the bridge down.
+
 ## Remote control (from MYBOTSHOP's R1 manual)
 
 | Buttons | Does |

@@ -76,6 +76,58 @@ def _poses(args: argparse.Namespace) -> None:
     main(args)
 
 
+def _wifi(args: argparse.Namespace) -> None:
+    import asyncio
+
+    from . import ble_wifi
+
+    if args.wifi_cmd == "scan":
+        results = asyncio.run(ble_wifi.run_scan(timeout=args.timeout))
+        if not results:
+            print("no R1 found over BLE (robot powered on and nearby? terminal has macOS Bluetooth access?)")
+            return
+        for name, address, rssi in results:
+            print(f"{name}\t{address}\t{'' if rssi is None else str(rssi) + ' dBm'}")
+        return
+
+    key = args.aes_key or os.environ.get("UNITREE_AES_128_KEY", "")
+    if not key:
+        sys.exit("no AES key: pass --aes-key or set UNITREE_AES_128_KEY (scripts/robot.sh reads it from the Keychain)")
+    try:
+        key_bytes = ble_wifi.parse_hex_key(key)
+    except ble_wifi.BleWifiError as exc:
+        sys.exit(str(exc))
+
+    if args.wifi_cmd == "status":
+        st = asyncio.run(ble_wifi.run_status(key_bytes, args.address, timeout=args.timeout))
+        print(f"handshake: {'ok' if st.handshake_ok else 'failed'}")
+        if st.robot_unix_time is not None:
+            print(f"robot time: {st.robot_unix_time} (unix)")
+        if st.serial:
+            print(f"serial: {st.serial}")
+        if st.ap_mac:
+            print(f"ap mac: {st.ap_mac}")
+        for note in st.notes:
+            print(f"note: {note}")
+        return
+
+    if args.wifi_cmd == "connect":
+        import math
+
+        mode = ble_wifi.MODE_AP if args.ap else ble_wifi.MODE_STA
+        if mode == ble_wifi.MODE_AP and not args.yes_ap:
+            sys.exit("--ap turns the robot into an access point and takes it off Wi-Fi; pass --yes-ap to confirm")
+        if not math.isfinite(args.timeout) or args.timeout <= 0:
+            sys.exit("--timeout must be a positive number")
+        status = asyncio.run(ble_wifi.run_connect(
+            key_bytes, args.address, args.ssid, args.password,
+            mode=mode, country=args.country, timeout=args.timeout))
+        print(f"provisioned ({'applied' if status == 1 else f'robot status {status}'}): "
+              f"{'AP' if mode == ble_wifi.MODE_AP else 'STA'} ssid={args.ssid!r}")
+        print("the robot now rejoins Wi-Fi; give it ~10-20 s, then `scripts/robot.sh check`.")
+        return
+
+
 def main(argv: Optional[List[str]] = None) -> None:
     p = argparse.ArgumentParser(prog="r1ai", description=__doc__)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -148,6 +200,21 @@ def main(argv: Optional[List[str]] = None) -> None:
     g.add_argument("--no-window", action="store_true", help="no preview window (headless); events are printed")
     g.add_argument("--model", choices=["lite", "full", "heavy"], default="full", help="MediaPipe pose model size")
     g.set_defaults(func=_poses)
+
+    wf = sub.add_parser("wifi", help="put the robot on a Wi-Fi network over Bluetooth LE, like the app (any R1, incl. AIR)")
+    wf.add_argument("--aes-key", help="the robot's AES-128 key (also UNITREE_AES_128_KEY; scripts/robot.sh reads the Keychain)")
+    wf.add_argument("--address", help="the robot's BLE address/UUID (default: the first R1 found)")
+    wf.add_argument("--timeout", type=float, default=8.0, help="BLE scan/reply timeout in seconds")
+    wsub = wf.add_subparsers(dest="wifi_cmd", required=True)
+    wsub.add_parser("scan", help="find R1 robots advertising over BLE (read-only, no key needed)")
+    wsub.add_parser("status", help="handshake and read the robot's time, serial and AP MAC (read-only, changes nothing)")
+    wc = wsub.add_parser("connect", help="provision a Wi-Fi network (STA by default)")
+    wc.add_argument("ssid")
+    wc.add_argument("password")
+    wc.add_argument("--country", default="US", help="two-letter Wi-Fi country code (regulatory domain)")
+    wc.add_argument("--ap", action="store_true", help="AP mode instead of STA (turns the robot into an access point)")
+    wc.add_argument("--yes-ap", action="store_true", help="confirm --ap (it takes the robot off Wi-Fi)")
+    wf.set_defaults(func=_wifi)
 
     args = p.parse_args(argv)
     args.func(args)

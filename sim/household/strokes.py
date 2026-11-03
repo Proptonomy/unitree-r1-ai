@@ -163,9 +163,12 @@ def shape(family: str, kind: str) -> Shape:
                  float(mean("length")), float(mean("dur")), any(s.two_hand for s in sel), float(mean("spacing")))
 
 
-def ranges(kind: str, family: str = "g1_rec") -> dict:
-    """Stroke parameters of the recorded strokes of one kind, as (min, median, max): the first learned prior for the
-    loop's sampling ranges (16 G1 snippets, not a fit over the whole datasets)."""
+def ranges(kind: str, family: str = "g1_fit") -> dict:
+    """Stroke parameters of the real strokes of one kind: g1_fit = p10 / p50 / p90 over all of that kind in Unitree's
+    datasets (fit_strokes.py); g1_rec / human = (min, median, max) over the snippets."""
+    if family == "g1_fit":
+        k = json.loads((DATA / "unitree_stroke_fit.json").read_text())["kinds"].get(kind)
+        return {"n": k["n"], **{n: tuple(v) for n, v in k["p10_p50_p90"].items()}} if k else {"n": 0}
     sel = [s for s in library() if s.family == family and s.kind == kind]
     q = lambda v: tuple(round(float(x), 3) for x in (np.min(v), np.median(v), np.max(v)))
     return {"n": len(sel),

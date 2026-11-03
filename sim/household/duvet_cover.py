@@ -32,12 +32,12 @@ PARAMS = {
     # two_hand_step: both hands grip the opening (near and far part) and the robot side-steps toward the foot holding
     # them (bench: two hand-wide grips of both layers, 42 -> 100 % in 7 strokes with no pin); step_sweep: one hand,
     # side-stepping; hold_near: the head-side hand holds the duvet, the other sweeps with the arm; sweep: arm only
-    "strategy": ("two_hand_step", ["two_hand_step", "step_sweep", "hold_near", "sweep"]),
+    "strategy": ("step_sweep", ["two_hand_step", "step_sweep", "hold_near", "sweep"]),
     "far_inset": (0.35, (0.2, 0.6)),    # m in from the bed edge for the far hand's grip (two_hand_step)
     "stroke": (0.4, (0.2, 0.6)),          # m the opening is swept toward the foot per stroke
     "grip_r": (0.4, (0.15, 0.5)),         # m around the hand whose opening points it grips
     "max_pts": (10, (4, 20)),             # opening points gripped at most
-    "standoff": (0.12, (0.05, 0.35)),     # m from the bed edge to the robot's base
+    "standoff": (0.1, (0.04, 0.35)),      # m from the bed edge to the robot's base
     "grip_inset": (0.15, (0.05, 0.5)),    # m in from the bed edge where the pull hand grips the opening
     "hold_inset": (0.12, (0.05, 0.3)),    # m in from the duvet's near edge where the other hand holds it
     "hold_ahead": (0.15, (0.05, 0.35)),   # m head-ward of the opening for the hold
@@ -47,6 +47,9 @@ PARAMS = {
     "stand_dy": (0.17, (-0.1, 0.35)),     # m the robot stands head-ward (+) of the opening
     "lift": (0.05, (0.0, 0.2)),           # m the pull hand rises during the stroke (real G1: 0.15, docs/unitree-bed-dataset.md)
     "max_strokes": (10, (4, 16)),
+    # grip only opening points lying on top of the mattress: from the side the hand's fistful was mostly the hem
+    # hanging down the bed's side, pulled along and drawn back down by gravity on release (springback 0.15-0.2 m)
+    "top_only": ("yes", ["yes", "no"]),
     # slide the duvet (in its cover) out toward the robot's edge first, so one fist reaches the whole opening, and
     # back afterwards: from one side only, the far half of the opening never moves and the cover stalls near 45 %
     # (bench, docs/household-sim.md); the robot cannot reach a single duvet's far side (0.6 m+ from its base)
@@ -140,17 +143,22 @@ def run(opts: dict, summary: str | None) -> dict:
                     held = sim.grab(hold_hand, cloths=(f"duvet{k}",), radius=P(sim, "hold_r"), max_pts=4)
                 want = np.array([edge_x - sign * P(sim, "grip_inset"), ey])
                 g = E[np.argmin(np.linalg.norm(E[:, :2] - want, axis=1))] + np.array([0, 0, 0.02])
+                grip_verts = op
+                if P(sim, "top_only") == "yes":
+                    C = sim.cloth_xyz(f"cover{k}")
+                    top = [v for v in op if C[v, 2] > lay.mattress_top + 0.01 and sign * (C[v, 0] - edge_x) < -0.02]
+                    grip_verts = top or op
                 if P(sim, "strategy") == "two_hand_step":
                     far = np.array([edge_x - sign * P(sim, "far_inset"), ey])
                     gf = E[np.argmin(np.linalg.norm(E[:, :2] - far, axis=1))] + np.array([0, 0, 0.02])
                     # the far grip with the head-side hand (it reaches across less), the near one with the other
                     sim.reach_over({pull_hand: g, hold_hand: gf}, 1.6, waist=True, clear=0.04)
                     r = P(sim, "grip_r")
-                    got = sum(sim.grab(h, cloths=(f"cover{k}",), verts={f"cover{k}": op}, radius=r,
+                    got = sum(sim.grab(h, cloths=(f"cover{k}",), verts={f"cover{k}": grip_verts}, radius=r,
                                        max_pts=int(P(sim, "max_pts"))) for h in (pull_hand, hold_hand))
                 else:
                     sim.reach_over({pull_hand: g}, 1.4, waist=True, clear=0.04)
-                    got = sim.grab(pull_hand, cloths=(f"cover{k}",), verts={f"cover{k}": op}, radius=P(sim, "grip_r"),
+                    got = sim.grab(pull_hand, cloths=(f"cover{k}",), verts={f"cover{k}": grip_verts}, radius=P(sim, "grip_r"),
                                    max_pts=int(P(sim, "max_pts")))
                 g0 = sim.grasp_point(pull_hand).copy()
                 o0 = float(np.median(opening(k)[:, 1]))

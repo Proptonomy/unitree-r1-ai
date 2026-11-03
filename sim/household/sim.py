@@ -429,9 +429,9 @@ class Sim:
             self.tick()
 
     def grab(self, side: str, cloths=None, verts: dict | None = None, radius: float | None = None,
-             max_pts: int | None = None) -> int:
+             max_pts: int | None = None, groups: list | None = None) -> int:
         self.hand(side, 1.0)
-        kw = {k: v for k, v in (("radius", radius), ("max_pts", max_pts)) if v is not None}
+        kw = {k: v for k, v in (("radius", radius), ("max_pts", max_pts), ("groups", groups)) if v is not None}
         n = self.pinch.close(self.d, side, cloths, verts, **kw)
         self.event("pinch", side=side, vertices=n, **({"cloth": list(cloths)} if cloths else {}))
         return n

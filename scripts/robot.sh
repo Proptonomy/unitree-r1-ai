@@ -12,7 +12,9 @@
 #   scripts/robot.sh physics                 (re)start the physics sim (MuJoCo + Unitree's policies) on :5196,
 #                                            following the bridge on :$R1AI_PORT (packs: ~/.cache/r1ai/policy-packs)
 #
-# Robot IP: argument, else $UNITREE_ROBOT_IP, else the last one that worked (172.20.10.4 on the hotspot).
+# Robot IP: argument, else $UNITREE_ROBOT_IP, else the last one that worked (~/.r1ai/robot_ip), else 172.20.10.4 (hotspot).
+# Without an IP argument, check/start look for the robot on this Mac's /24 when that IP doesn't answer (DHCP on the
+# office Wi-Fi hands out a new address now and then: 10.68.10.69, then .70).
 # The viewer is the Vite app in web/ (npm run dev, hot reload) on :5190, proxying the bridge's API, so a UI
 # change never needs a bridge restart. Its log: ~/.r1ai/viewer.log.
 set -euo pipefail
@@ -20,7 +22,9 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SERVICE="unitree-r1-aes-key"
 SERIAL="E39N1000Q5UB1F0D"
-IP="${2:-${UNITREE_ROBOT_IP:-172.20.10.4}}"
+IP_FILE="$HOME/.r1ai/robot_ip"
+IP_GIVEN="${2:-}"
+IP="${2:-${UNITREE_ROBOT_IP:-$(cat "$IP_FILE" 2>/dev/null || echo 172.20.10.4)}}"
 PORT="${R1AI_PORT:-8765}"  # the bridge's port (R1AI_PORT=8766 for a second simulator)
 VIEWER_PORT=5190
 VIEWER="http://127.0.0.1:$VIEWER_PORT/"
@@ -30,6 +34,30 @@ key() { security find-generic-password -a "$SERIAL" -s "$SERVICE" -w 2>/dev/null
 
 reachable() {
   curl -s -m 3 "http://$IP:9991/con_notify" | base64 -d 2>/dev/null | grep -q '"data2"'
+}
+
+# the robot on this Mac's subnet: the first address whose WebRTC port answers like the robot (all 254 in parallel)
+find_robot() {
+  local me net tmp
+  me="$(ipconfig getifaddr en0 2>/dev/null || true)"; [ -n "$me" ] || return 1
+  net="${me%.*}"; tmp="$(mktemp -d)"
+  for i in $(seq 1 254); do
+    (curl -s -m 3 "http://$net.$i:9991/con_notify" | base64 -d 2>/dev/null | grep -q '"data2"' && touch "$tmp/$net.$i") &
+  done
+  wait
+  local found; found="$(ls "$tmp" | head -1)"; rm -rf "$tmp"
+  [ -n "$found" ] || return 1
+  IP="$found"
+}
+
+# reachable at $IP, else (no IP argument) found on the subnet; remembers the address that worked
+locate() {
+  if ! reachable; then
+    [ -z "$IP_GIVEN" ] || return 1
+    echo "robot not at $IP; looking on this Mac's subnet..."
+    find_robot && reachable || return 1
+  fi
+  mkdir -p "$HOME/.r1ai"; echo "$IP" > "$IP_FILE"
 }
 
 # Jev (fast pilot decisions) needs an OpenRouter key: env, else the Keychain, else the Proptonomy
@@ -82,7 +110,7 @@ case "${1:-}" in
     echo "saved to the Keychain (service $SERVICE, account $SERIAL)"
     ;;
   check)
-    if reachable; then echo "robot:  reachable at $IP (WebRTC port 9991)"; else echo "robot:  NOT reachable at $IP: same Wi-Fi/hotspot? robot powered on?"; fi
+    if locate; then echo "robot:  reachable at $IP (WebRTC port 9991)"; else echo "robot:  NOT reachable at $IP: same Wi-Fi/hotspot? robot powered on?"; fi
     if [ -n "$(key)" ]; then echo "key:    in the Keychain"; else echo "key:    missing: scripts/robot.sh save-key <key>"; fi
     if lsof -nP -iTCP:$PORT -sTCP:LISTEN >/dev/null 2>&1; then echo "bridge: something already listens on :$PORT (an old bridge? stop it first)"; else echo "bridge: port $PORT free"; fi
     echo "app:    close the Unitree app on every phone: the robot takes one Wi-Fi client at a time"
@@ -90,7 +118,7 @@ case "${1:-}" in
   start)
     k="$(key)"; k="${k:-${UNITREE_AES_128_KEY:-}}"
     [ -n "$k" ] || { echo "no key yet: scripts/robot.sh save-key <key>"; exit 1; }
-    reachable || { echo "robot not reachable at $IP (pass the IP: scripts/robot.sh start <ip>)"; exit 1; }
+    locate || { echo "robot not reachable at $IP or on this subnet (pass the IP: scripts/robot.sh start <ip>)"; exit 1; }
     openrouter_key
     [ -n "${OPENROUTER_API_KEY:-}" ] || echo "note: no OpenRouter key, so the AI pilot uses Gemini (slower)"
     viewer && echo "viewer: $VIEWER"

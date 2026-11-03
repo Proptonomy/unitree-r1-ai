@@ -130,7 +130,10 @@ def _simready_ok() -> bool:
 
 
 def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: float = 0.004,
-          furnish: bool = True, linen: tuple = ()) -> mujoco.MjSpec:
+          furnish: bool = True, linen: tuple = (), rooms: tuple | None = None) -> mujoco.MjSpec:
+    """rooms: furnish only these rooms (bedroom, bathroom, kitchen, living, hall); None = all. A bed task needs the
+    bedroom only: the other rooms' SimReady models were most of the compile time (57 s on the PC), memory and the
+    6 MB scene sent to the browser. Walls and floors are always built."""
     s = mujoco.MjSpec()
     s.option.timestep = timestep
     # Measured on an M1 Max (docs/household-sim.md): cloth with bending stiffness needs the discrete integrator and
@@ -253,7 +256,7 @@ def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: f
 
     # the sponge the robot wipes with: SimReady's when converted, a box otherwise; a site marks where it is held
     sponge_at = [kx - 0.42, ky - 0.15, kt]
-    placed = furnish and _simready_ok() and _attach_item(s, "cleaning_sponge", sponge_at[0], sponge_at[1], 0, kt,
+    placed = furnish and (rooms is None or "kitchen" in rooms) and _simready_ok() and _attach_item(s, "cleaning_sponge", sponge_at[0], sponge_at[1], 0, kt,
                                                          name="sponge")
     if placed:
         sx, sy, h = (float(v) for v in placed["bbox_m"])
@@ -273,7 +276,7 @@ def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: f
         sp.add_site(name="sponge_hold", pos=[0, 0, 0.02], size=[0.005, 0, 0])
 
     if furnish:
-        _furnish(s, wb)
+        _furnish(s, wb, layout, rooms)
 
     if dirt:
         rng = np.random.default_rng(3)
@@ -316,11 +319,19 @@ SURFACE_Z = {   # where small items stand when FURNITURE gives no z
 }
 
 
-def _furnish(s, wb):
+def room_of(layout: Layout, x: float, y: float) -> str:
+    if x < layout.living_x:
+        return "bedroom" if y > layout.bed_wall_y else ("hall" if x > layout.bed_door_x[0] - 0.1 else "bathroom")
+    return "kitchen" if y > 4.4 else "living"
+
+
+def _furnish(s, wb, layout: Layout = L, rooms: tuple | None = None):
     _count.clear()
     if not _simready_ok():
         return
     for item, x, y, facing, z in FURNITURE:
+        if rooms is not None and room_of(layout, x, y) not in rooms:
+            continue
         zz = z if z is not None else SURFACE_Z.get(item, 0.9) + 0.01
         yaw = facing - FRONT.get(item, -90)
         if _attach_item(s, item, x, y, yaw, zz) is None and item in FALLBACK:

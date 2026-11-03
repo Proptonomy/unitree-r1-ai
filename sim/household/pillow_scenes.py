@@ -1,15 +1,17 @@
-"""Two single-pillow scenes on a small single bed (1.0 x 2.0 m):
+"""Two single-pillow scenes on a small single bed (1.0 x 2.0 m), the robot standing at the bed's long (west) side,
+facing it, square to the pillow, within reach of all of it (from the foot the far end of the pillow was 0.6-0.75 m
+away, out of the R1's reach: measured). It starts on that spot: walking up to the bed stopped 0.19 m short (walk_to's
+"close enough") and added nothing.
 
-  pillow_off  the robot at the foot of the bed; one pillow in a dirty (grey) pillowcase, fully on: take the case off,
-              the pillow stays on the bed. First method: one hand holds the pillow down through the case, the other
-              takes the case's opening (both layers) and draws it back toward the robot, a stroke at a time, so the
-              case slides off the held pillow (the holding hand is kept where it is during the pull: with the waist
-              free it swung with the trunk and dragged the pillow off the bed, measured).
-  pillow_on   the robot at the long side of the bed; a bare pillow and a clean (blue) pillowcase lie end to end in
-              front of it near the edge, the case's opening facing the pillow's end (at the foot, the case lay 0.75 m
-              out of reach). Put the case on. First method: the right hand lifts the case's top layer at the opening,
-              the left holds the pillow from above and pushes it in along the bed, a stroke at a time. Not expected
-              to work yet: it is the scene to learn on.
+  pillow_off  one pillow in a dirty (greyish) pillowcase, fully on, lying along the bed, the case's opening toward the
+              foot (the robot's right): take the case off, the pillow stays on the bed. Method (as in the hotel
+              videos, the hands move apart along the pillow): the left hand takes the case near its closed end and
+              draws it toward the head, the right holds the pillow near the opening and draws it toward the foot;
+              let go, take new holds, again.
+  pillow_on   a bare pillow and a clean (blue) pillowcase lie end to end along the bed in front of the robot, the
+              case's opening facing the pillow's end: put the case on. Method: the right hand lifts the case's top
+              layer at the opening (opens it), the left holds the pillow from above and pushes it in toward the head,
+              a stroke at a time.
 
     .venv/bin/python worker.py '{"task": "pillow_off", "robot": "r1"}'
 """
@@ -17,8 +19,8 @@
 from __future__ import annotations
 
 import dataclasses
-import json
 
+import mujoco
 import numpy as np
 
 import apartment as A
@@ -30,58 +32,76 @@ SMALL = dataclasses.replace(A.L, bed_size=(1.0, 2.0))
 DIRTY = (0.55, 0.53, 0.48, 1.0)       # a used, greyish-yellow case
 CLEAN = (0.45, 0.62, 0.86, 1.0)       # a fresh blue case
 PARAMS = {
-    "stand_back": (0.2, (0.08, 0.4)),     # m behind the foot edge
-    "hold_dy": (0.25, (0.05, 0.5)),       # m from the pillow's near end where the hold hand presses (pillow_off)
-    "pull": (0.25, (0.1, 0.4)),           # m per stroke
+    "stand_back": (0.22, (0.12, 0.35)),   # m from the robot's base to the mattress edge
+    "in_x": (0.25, (0.23, 0.4)),          # m from the mattress edge to the pillow's centre line
+    "hold_dy": (0.0, (-0.2, 0.3)),        # pillow_on: m from the pillow's centre (toward the head) where the left hand holds it
+    "take_in": (0.12, (0.0, 0.3)),         # pillow_off: m in from the case's closed end where the left hand takes it
+    "hold_in": (0.12, (0.05, 0.35)),      # pillow_off: m in from the pillow's foot end where the right hand holds it
+    "reach_dy": (0.3, (0.15, 0.45)),      # pillow_off: holds no further than this to either side of the robot
+    "pull": (0.25, (0.1, 0.45)),          # m per stroke: the case toward the head (off) / the pillow in (on)
+    "push": (0.2, (0.0, 0.35)),           # pillow_off: m the right hand draws the pillow toward the foot per stroke
     "lift": (0.06, (0.0, 0.15)),
-    "grip_r": (0.2, (0.08, 0.35)),
-    "strokes": (6, (2, 10)),
-    "apart_dx": (0.0, (-0.1, 0.1)),       # unused for now (scene layout knob)
+    "grip_r": (0.26, (0.06, 0.32)),       # the case's grid is ~10 cm: a 0.15 m grip caught 0-3 points (measured)
+    "max_pts": (10, (2, 16)),
+    "on_dy": (-0.15, (-0.35, 0.1)),       # pillow_on: the robot's spot from the junction (toward the pillow: < 0)
+    "strokes": (5, (2, 10)),
 }
+_, _, _TOP, _BOT = bags.bag_points((1.0, 1.0), L.S.case_count, 0.01)
+LAYERS = [sorted(set(_TOP.ravel().tolist())), sorted(set(_BOT.ravel().tolist()) - set(_TOP.ravel().tolist()))]
+GAP = 0.03          # m between the pillow's end and the case's opening (pillow_on)
 
 
 def P(sim: Sim, name: str):
     return sim.params.get(name, PARAMS[name][0])
 
 
-GAP = 0.03          # m between the pillow's end and the case's opening (pillow_on)
-
-
-def _scene(opts, apart, pillow_xy=None, start=None):
-    L.CASE_ONE = True
-    L.CASE_APART = apart
-    L.PILLOW_XY = pillow_xy
+def _layout(params: dict, apart: bool):
+    """Pillow centre, robot spot (x, y, yaw) and the case's offset from the pillow (None: over it)."""
     lay = SMALL
-    cx, cy = lay.bed_center
-    foot = cy - lay.bed_size[1] / 2
-    o = {k: v for k, v in opts.items() if k not in ("layout", "start", "skip_routes")}
-    sim = Sim(**o, layout=lay, start=start or (cx, foot - 0.65, np.pi / 2), skip_routes=True, linen=("case",),
-              cloths=(), tools=("pillow1",), static_sheet=True, prepared=False)
-    return sim, lay, cx, foot
-
-
-def side_layout(lay=SMALL):
-    """pillow_on: the junction (pillow end / case opening) 0.2 m toward the foot from the bed's middle, the pillow 0.26 m
-    in from the robot's (west) edge; the robot stands west of the bed facing east, square to the junction."""
     cx, cy = lay.bed_center
     west = cx - lay.bed_size[0] / 2
     hy = L.S.pillow_half[1]
-    j = cy - 0.2
-    pillow = (west + 0.26, j - GAP / 2 - hy)
-    apart = (0.0, 2 * hy + GAP)
-    return west, j, pillow, apart
+    g = lambda k: params.get(k, PARAMS[k][0])
+    y0 = cy - 0.3                                             # clear of the bedside table at the head
+    if apart:                                                 # pillow then case, the robot square to the junction
+        pillow = (west + g("in_x"), y0 - GAP / 2 - hy)
+        robot_y = y0 + g("on_dy")       # at the junction the pillow's middle was 0.57 m to the side: out of reach
+        off = (0.0, 2 * hy + GAP)
+    else:
+        pillow = (west + g("in_x"), y0)
+        robot_y = y0
+        off = None
+    return lay, pillow, (west - g("stand_back"), robot_y, 0.0), off
+
+
+def _scene(opts, apart):
+    lay, pillow, start, off = _layout(opts.get("params") or {}, apart)
+    L.CASE_ONE = True
+    L.CASE_APART = off
+    L.PILLOW_XY = pillow
+    o = {k: v for k, v in opts.items() if k not in ("layout", "start", "skip_routes")}
+    sim = Sim(**o, layout=lay, start=start, skip_routes=True, linen=("case",), cloths=(), tools=("pillow1",),
+              static_sheet=True, prepared=False)
+    return sim
 
 
 def inside(sim) -> float:
-    """Share of the pillow's length inside the case. bags.covered compares positions along the length only, so a
-    pillow on the floor beside the case read 97 % in (measured): the pillow's centre must also be within the case's
-    width and height."""
-    p = sim.body_pos("pillow1")
-    C = sim.cloth_xyz("case1")
-    lo, hi = C.min(axis=0) - 0.03, C.max(axis=0) + 0.03
-    if not (lo[0] <= p[0] <= hi[0] and lo[2] <= p[2] <= hi[2]):
-        return 0.0
-    return L.inside(sim.m, sim.d, "case1", L.S.case_count, p, 0.0, L.S.pillow_half[1])
+    """Share of the pillow's length the case encloses: the pillow cut into slices along its own length axis, a slice
+    counts when the case has cloth both above and below the pillow there (within its width). Measured in the pillow's
+    frame, so a case that turns on the bed is still seen. (bags.covered, which compares the case's opening and closed
+    end along the bed, read 97 % for a pillow on the floor beside the case and 4 % for a case turned 90 degrees
+    still wrapped round the pillow: both measured.)"""
+    m, d = sim.m, sim.d
+    b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
+    R = d.xmat[b].reshape(3, 3)
+    hx, hy, hz = L.S.pillow_half
+    Q = (sim.cloth_xyz("case1") - d.xpos[b]) @ R           # case points in the pillow's frame
+    Q = Q[np.abs(Q[:, 0]) < hx + 0.04]
+    s = np.linspace(-hy + 0.04, hy - 0.04, 12)
+    near = np.abs(Q[:, 1][None, :] - s[:, None]) < 0.07     # (slice, point): the grid is ~0.1 m along the case
+    up = (near & (Q[:, 2] > hz - 0.04)[None, :]).any(axis=1)
+    down = (near & (Q[:, 2] < -hz + 0.04)[None, :]).any(axis=1)
+    return round(float((up & down).mean()), 3)
 
 
 def on_bed(sim) -> bool:
@@ -92,49 +112,70 @@ def on_bed(sim) -> bool:
     return bool(abs(p[0] - cx) < bw / 2 + 0.05 and abs(p[1] - cy) < bl / 2 + 0.05 and p[2] > lay.mattress_top)
 
 
+def _withdraw(sim, sides=("left", "right")):
+    """Hands straight up off the bed, then home: swung home directly they swept through the pillow and knocked it
+    0.35 m away from the robot, out of reach for the next stroke (measured)."""
+    sim.reach({s: sim.grasp_point(s) + np.array([0.0, 0.0, 0.15]) for s in sides}, 0.5, waist=True)
+    sim.arms_home(0.6)
+
+
+def _stroke_apart(sim, result: dict):
+    """pillow_off, one stroke: the hands move apart along the pillow. The case's opening faces the foot (-y), so the
+    case has to go toward the head relative to the pillow: the left (head-side) hand takes the case near its closed
+    end and draws it toward the head, the right holds the pillow near the opening and draws it toward the foot.
+    (Pulling the opening toward the foot, the first try, only pushed the case further on: 1.0 -> 0.86 in five
+    strokes with ten points held, measured.) Each hold is taken within reach of where the robot stands."""
+    half = L.S.pillow_half
+    by = sim.r.base_pos(sim.d)[1]
+    p = sim.body_pos("pillow1")
+    C = sim.cloth_xyz("case1")
+    closed = C[bags.closed_end(L.S.case_count)].mean(axis=0)
+    take = np.array([closed[0], min(closed[1] - P(sim, "take_in"), by + P(sim, "reach_dy")), C[:, 2].max() + 0.01])
+    hold = np.array([p[0], max(p[1] - half[1] + P(sim, "hold_in"), by - P(sim, "reach_dy")), p[2] + half[2] + 0.01])
+    sim.reach_over({"left": take, "right": hold}, 1.2, waist=True, clear=0.05)
+    # both layers, an even share each: a fistful of the top layer alone only sheared it over the bottom one, which
+    # the pillow's weight keeps on the bed, and the case rode along with the pillow (100 % on after five strokes)
+    n = sim.grab("left", cloths=("case1",), radius=P(sim, "grip_r"), max_pts=int(P(sim, "max_pts")), groups=LAYERS)
+    sim.grip("pillow1", "right")
+    result.setdefault("pinched", []).append(n)
+    lift = np.array([0, 0, P(sim, "lift")])
+    sim.reach({"left": sim.grasp_point("left") + np.array([0.0, P(sim, "pull"), 0.0]) + lift,
+               "right": sim.grasp_point("right") + np.array([0.0, -P(sim, "push"), 0.0])}, 1.2, waist=True)
+    sim.release("left")
+    sim.grip("pillow1", "right", on=False)
+    _withdraw(sim)
+
+
+def _finish(sim, result, summary):
+    result["case_inside"] = inside(sim)
+    result["pillow_on_bed"] = on_bed(sim)
+    result["case_on_bed"] = bool(np.mean(sim.cloth_xyz("case1")[:, 2] > sim.layout.mattress_top - 0.05) > 0.5)
+    return sim.close(summary, **result)
+
+
 def run_off(opts: dict, summary) -> dict:
-    sim, lay, cx, foot = _scene(opts, None)
+    sim = _scene(opts, apart=False)
     sim.tint("case1", DIRTY)
     result = {"task": "pillow_off", "robot": sim.robot, "params": {k: P(sim, k) for k in PARAMS}}
-    op = bags.opening(L.S.case_count)
-    half = L.S.pillow_half
     try:
         sim.caption = "a pillow in a dirty pillowcase"
-        sim.hold(2.0)
+        sim.hold(1.5)
         result["case_start"] = inside(sim)
-        sim.walk_to(cx, foot - P(sim, "stand_back"), heading=np.pi / 2, tol=0.05)
         for s in range(int(P(sim, "strokes"))):
-            if inside(sim) <= 0.05:
-                break
-            sim.caption = f"hold the pillow, draw the case off ({inside(sim):.0%} still in)"
-            p = sim.body_pos("pillow1")
-            hold = p + np.array([0.0, -half[1] + P(sim, "hold_dy"), half[2] + 0.01])
-            E = sim.cloth_xyz("case1")[op]
-            g = E.mean(axis=0) + np.array([0, 0, 0.02])
-            sim.reach_over({"left": hold, "right": g}, 1.4, waist=True, clear=0.05)
-            sim.grip("pillow1", "left")
-            sim.grab("right", cloths=("case1",), verts={"case1": op}, radius=P(sim, "grip_r"), max_pts=8)
-            sim.reach({"right": sim.grasp_point("right") + np.array([0.0, -P(sim, "pull"), P(sim, "lift")]),
-                       "left": sim.grasp_point("left")}, 1.2, waist=True)
-            sim.release("right")
-            sim.grip("pillow1", "left", on=False)
-            sim.arms_home(0.6)
-            result.setdefault("case_after_stroke", []).append(inside(sim))
             if inside(sim) <= 0.08:
                 break
+            sim.caption = f"hold the pillow, draw the case off ({inside(sim):.0%} still on)"
+            _stroke_apart(sim, result)
+            result.setdefault("case_after_stroke", []).append(inside(sim))
         result["fell"] = False
     except Fell as e:
         result["fell"] = True
         result["error"] = str(e)
-    result["case_inside"] = inside(sim)
-    result["pillow_on_bed"] = on_bed(sim)
-    out = sim.close(summary, **result)
-    return out
+    return _finish(sim, result, summary)
 
 
 def run_on(opts: dict, summary) -> dict:
-    west, j, pillow_xy, apart = side_layout()
-    sim, lay, cx, foot = _scene(opts, apart, pillow_xy, start=(west - 0.65, j, 0.0))
+    sim = _scene(opts, apart=True)
     sim.tint("case1", CLEAN)
     result = {"task": "pillow_on", "robot": sim.robot, "params": {k: P(sim, k) for k in PARAMS}}
     op = bags.opening(L.S.case_count)
@@ -142,9 +183,8 @@ def run_on(opts: dict, summary) -> dict:
     half = L.S.pillow_half
     try:
         sim.caption = "a bare pillow and a clean pillowcase"
-        sim.hold(2.0)
+        sim.hold(1.5)
         result["case_start"] = inside(sim)
-        sim.walk_to(west - P(sim, "stand_back"), j, heading=0.0, tol=0.05)
         for s in range(int(P(sim, "strokes"))):
             if inside(sim) >= 0.9:
                 break
@@ -152,9 +192,11 @@ def run_on(opts: dict, summary) -> dict:
             E = sim.cloth_xyz("case1")[op[:nx]]                    # the top layer of the opening
             g = E.mean(axis=0) + np.array([0, 0, 0.02])
             p = sim.body_pos("pillow1")
-            push = p + np.array([0.0, -half[1] + P(sim, "hold_dy"), half[2] + 0.01])
-            sim.reach_over({"right": g, "left": push}, 1.4, waist=True, clear=0.05)
-            sim.grab("right", cloths=("case1",), verts={"case1": op[:nx]}, radius=P(sim, "grip_r"), max_pts=4)
+            push = p + np.array([0.0, P(sim, "hold_dy"), half[2] + 0.01])
+            sim.reach_over({"right": g, "left": push}, 1.2, waist=True, clear=0.05)
+            n = sim.grab("right", cloths=("case1",), verts={"case1": op[:nx]}, radius=P(sim, "grip_r"),
+                         max_pts=int(P(sim, "max_pts")))
+            result.setdefault("pinched", []).append(n)
             sim.reach({"right": sim.grasp_point("right") + np.array([0, 0, P(sim, "lift")]),
                        "left": sim.grasp_point("left")}, 0.6, waist=True)          # open it
             sim.grip("pillow1", "left")
@@ -162,13 +204,10 @@ def run_on(opts: dict, summary) -> dict:
                        "right": sim.grasp_point("right")}, 1.2, waist=True)
             sim.grip("pillow1", "left", on=False)
             sim.release("right")
-            sim.arms_home(0.6)
+            _withdraw(sim)
             result.setdefault("case_after_stroke", []).append(inside(sim))
         result["fell"] = False
     except Fell as e:
         result["fell"] = True
         result["error"] = str(e)
-    result["case_inside"] = inside(sim)
-    result["pillow_on_bed"] = on_bed(sim)
-    out = sim.close(summary, **result)
-    return out
+    return _finish(sim, result, summary)

@@ -19,8 +19,15 @@ start again**, so no workers since. To fix, on the PC in an administrator PowerS
 with one run every 5 minutes and fills its 16 slots again as soon as ssh answers. Its link is relayed (DERP, London), so
 workers stream thinned frames and scenes by hash.
 
+**Stripping redefined (09:30, the user):** "strip the bed" now means both pillows out of their old cases, both duvets
+out of their old covers, the sheet off, and the old linen in the laundry basket, not on the floor. The overnight
+strip_bed passes below only took the sheet off (the R1 left it beside the basket): by the new definition nothing
+passed yet. First results: holding the pillow through its case and side-stepping toward the foot brings it out
+(bench 3-4 strokes; R1 100 -> 56 % in 5; a G1 uncase trial passed); duvets come out of their covers only slowly on
+the robots (R1 100 -> 84 % in 8 pulls; the hand's grip slips; bench: one 1.8 m pull with the cover held empties it).
+
 **What works** (passes both the measured checks and the vision judge):
-- strip the bed (old sheet off, into the basket): R1 every run, G1 about half (it still falls in the other half);
+- take the old sheet off the mattress (the old strip_bed): R1 every run, G1 about half;
 - walk the apartment on its own head camera + lidar map, every room and back (`autonav`): both robots;
 - **a full clean on its own sensors** (`autoclean`: find the way to the bedroom on the lidar + camera map, strip the
   bed, find the way to the kitchen, wipe the worktop, walk back): the R1's first run did all of it, sheet fully off

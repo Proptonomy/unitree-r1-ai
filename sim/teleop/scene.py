@@ -320,6 +320,19 @@ class Scene:
         ok = (inside >= SUCCESS["cover_on"]) if self.task == "cover_on" else (inside <= SUCCESS["cover_off"])
         return {"inside": inside, "on_bed": on_bed, "success": bool(ok and on_bed >= ON_BED)}
 
+    def cloth_settings(self) -> dict:
+        """The cloth this episode ran on, as compiled (recorded in every episode's meta.json)."""
+        fc, fd = self._flex["cover1"], self._flex["duvet1"]
+        sol = {self.m.eq_obj1id[e]: self.m.eq_solref[e].tolist() for e in range(self.m.neq)
+               if self.m.eq_type[e] == mujoco.mjtEq.mjEQ_FLEX}
+        return {"linen_version": L.VERSION, "edges": self.edges,
+                "edge_solref": {"cover": sol.get(fc), "duvet": sol.get(fd)},
+                "friction": {"cover": self.m.flex_friction[fc].round(4).tolist(),
+                             "duvet": self.m.flex_friction[fd].round(4).tolist()},
+                "cover_count": list(L.S.cover_count), "cover_size": list(L.S.cover_size), "cover_gap": L.S.cover_gap,
+                "duvet_count": list(L.S.duvet_count), "duvet_size": list(L.S.duvet_size),
+                "cover_verts": int(self.m.flex_vertnum[fc]), "duvet_verts": int(self.m.flex_vertnum[fd])}
+
     def wrists(self) -> dict:
         return {s: {"pos": self.d.mocap_pos[self.mocap[s]].round(5).tolist(),
                     "quat": self.d.mocap_quat[self.mocap[s]].round(6).tolist()} for s in HANDS}

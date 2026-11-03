@@ -114,6 +114,30 @@ through the case (a stack), and the hands moved apart. The case stayed on (1.0):
 holding fist sliding at its limit, and lowering the case's friction to 0.5 or 0.35 changed nothing. A palm-down hand
 can't reach the pillow inside the opening either: the case fits the pillow snugly, and the game has no wrist pitch.
 
+## Grip modes (2026-11-03)
+
+An action's `mode` is `auto` (the default), `duvet` (inner first: the duvet or pillow if the fingers reach it bare,
+else the stack), or `top`.
+- **`top`** pinches the opening's top layer only (`hem_top`; for the case the same, from bags.bag_points' top grid),
+  still under line of sight, so the bottom layer stays on the bed. Nothing else is taken: no opening in reach means
+  no grip.
+- **`auto` at the opening** takes the top layer only when the fingertips are more than 1.5 cm above it (the hand came
+  down onto the opening). Level with it or below (at the edge from the side, fingers between the layers), it takes
+  both layers. The honest cover_on player approaches level, so it is unchanged.
+- **Measured, case_on:** a top-only lift of the case's opening by 0.12 m opens a 12 cm gap at the hem, with the bottom
+  layer under it still on the bed. `auto` from the side takes 3 + 3 points of both layers, and both come up (no gap).
+
+**Pitched hands.** The page has no wrist pitch, but the protocol takes any quaternion. A hand pitched fingers-down
+works with the press limit and the palm/finger boxes (every box corner is checked).
+- The pillow also counts as in reach when the open hand's straight fingertips (the far end of the finger box) are
+  within 3 cm of it, with a clear line from the palm to them and on to the pillow. A hand coming at it fingers first
+  touches it with them before closing.
+- Measured in case_off, with the fingertips 1 cm short of the pillow's end in the opening: a pillow grip at pitch 0,
+  30, 45, 60 and 75 degrees.
+- Pulling the pillow out with the other hand holding the case's closed end did not get it out: that hand holds 2 case
+  points, slides at its 40 N limit, and the case bunches along with the pillow (inside stays 1.0). The case grips the
+  pillow tightly (friction 0.8, 5 cm per side), like the duvet cover before its roomier fit.
+
 ## Every episode is kept
 
 An episode that has started is written to disk however it ends, so attempts can be analysed. `meta.json`

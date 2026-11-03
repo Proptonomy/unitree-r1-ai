@@ -24,7 +24,8 @@ FALL_TILT = np.radians(50)   # lying across a bed keeps the pelvis above FALL_Z:
 
 
 REACH = {"g1": 0.53, "r1": 0.60}   # m, shoulder to grasp point with the arm straight (measured)
-TOOL_SLIP_N = 40.0      # a held tool (pillow, sponge) is let go above this force at the hand
+TOOL_SLIP_N = 40.0
+ARMS_HOME_RAD_S = 0.8   # mean joint speed at most when the arms go back to the walking pose      # a held tool (pillow, sponge) is let go above this force at the hand
 
 
 class Fell(RuntimeError):
@@ -382,12 +383,21 @@ class Sim:
         return idx + (list(self.r.waist) if waist else [])
 
     def arms_home(self, sec: float = 1.2):
-        """Hand the arms (and the waist) back to the policy, smoothly."""
+        """Hand the arms (and the waist) back to the policy, smoothly: min-jerk, and no joint faster than about
+        0.8 rad/s on average. A fixed 0.5-1 s linear swing back from a long reach whipped the G1 over: most G1 falls
+        in the loop came 0.2-2 s after letting go of the cloth, during this (measured)."""
         start = dict(self.r.arm_override)
+        if not start:
+            return
+        own = getattr(self.r, "policy_target", self.r.target)
+        far = max(abs(float(own[i]) - v) for i, v in start.items())
+        sec = max(sec, far / ARMS_HOME_RAD_S)
         n = max(1, int(round(sec / self.r.step_dt)))
         for k in range(1, n + 1):
             s = k / n
-            self.r.arm_override = {i: v + s * (float(self.r.target[i]) - v) for i, v in start.items()}
+            s = 10 * s ** 3 - 15 * s ** 4 + 6 * s ** 5
+            own = getattr(self.r, "policy_target", self.r.target)
+            self.r.arm_override = {i: v + s * (float(own[i]) - v) for i, v in start.items()}
             self.tick()
         self.r.arm_override = {}
 

@@ -48,6 +48,9 @@ def bag_points(size, count, gap):
 # cover (0.12-0.17 m of a 0.2 m stroke, measured) and the cover never gained on it. Covers get 0.35 and contact
 # priority, so the cover's friction is the one used between cover and duvet (MuJoCo otherwise takes the larger).
 BAG_FRICTION = 0.35
+# The bags' edge constraints' time constant (MuJoCo's default is 0.02 s): at 0.02 a case stretched 20-35 % under 10-20 N
+# (0.80 -> 0.98-1.07 m, measured on the pillow bench), which cotton does not. Must stay >= 2 timesteps (8 ms).
+EDGE_SOLREF = 0.008
 
 
 def bag_xml(name, center, size, count, gap, mass, yaw=0.0, rgba=(0.9, 0.92, 1.0, 1.0), radius=0.006,
@@ -62,7 +65,7 @@ def bag_xml(name, center, size, count, gap, mass, yaw=0.0, rgba=(0.9, 0.92, 1.0,
   mass="{mass}" rgba="{' '.join(str(v) for v in rgba)}">
  <contact condim="3" solref="0.01 1" selfcollide="none" friction="{friction} 0.01 0.001" contype="2" conaffinity="3"
   priority="1"/>
- <edge equality="true" damping="0.02"/>
+ <edge equality="true" damping="0.02" solref="{EDGE_SOLREF} 1"/>
 </flexcomp>"""
 
 

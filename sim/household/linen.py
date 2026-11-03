@@ -28,7 +28,7 @@ import numpy as np
 import bags
 
 CACHE = Path(os.environ.get("R1AI_HOUSEHOLD_CACHE", Path.home() / ".cache/r1ai/household")) / "linen"
-VERSION = 21          # bump when prepare() changes how a start state is made (it is part of the cache key)
+VERSION = 22          # bump when prepare() changes how a start state is made (it is part of the cache key)
 
 
 @dataclass(frozen=True)

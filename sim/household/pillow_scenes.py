@@ -58,6 +58,7 @@ PARAMS = {
     # all the way out toward the foot in one long stroke
     "off_mode": ("apart", ["apart", "reach_in"]),
     "case_mu": (0.8, (0.2, 0.8)),         # the case's friction (linen.CASE_FRICTION)
+    "edge_tc": (0.008, (0.008, 0.02)),    # the case's edge-constraint time constant (bags.EDGE_SOLREF)
     "pillow_dy": (0.3, (0.0, 0.5)),       # reach_in: m the pillow (and robot) sit further toward the head, so the
                                           # pillow is still on the bed after coming out
     "deep": (0.2, (0.0, 0.3)),            # reach_in: m from the pillow's centre toward the closed end where it is taken
@@ -100,6 +101,7 @@ def _scene(opts, apart):
     L.CASE_APART = off
     L.PILLOW_XY = pillow
     L.CASE_FRICTION = (opts.get("params") or {}).get("case_mu", PARAMS["case_mu"][0])
+    bags.EDGE_SOLREF = (opts.get("params") or {}).get("edge_tc", PARAMS["edge_tc"][0])
     o = {k: v for k, v in opts.items() if k not in ("layout", "start", "skip_routes")}
     sim = Sim(**o, layout=lay, start=start, skip_routes=True, linen=("case",), cloths=(), tools=("pillow1",),
               static_sheet=True, prepared=False)

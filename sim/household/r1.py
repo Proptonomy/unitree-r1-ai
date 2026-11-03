@@ -37,7 +37,7 @@ import numpy as np
 import onnxruntime as ort
 import yaml
 
-from g1 import G1_XML, HAND_EFFORT, HAND_JOINTS, HAND_KD, HAND_KP, HAND_OPEN
+from g1 import G1_XML, HAND_EFFORT, HAND_JOINTS, HAND_KD, HAND_KP
 
 REPO = Path(__file__).resolve().parents[2]
 R1_XML = REPO / "sim/mujoco-web/public/assets/models/r1/R1_C++.xml"
@@ -168,7 +168,8 @@ class R1:
     Same interface as g1.G1: cmd (vx, vy, wz in m/s, rad/s), arm_override {motor index: target}, hand_target,
     place(), policy_step(), apply_pd(), q(), dq(), base_pos(), yaw()."""
 
-    def __init__(self, model: mujoco.MjModel, prefix: str = "", policy: str = "816_154", feed_cmd: bool = True):
+    def __init__(self, model: mujoco.MjModel, prefix: str = "", policy: str = "816_154", feed_cmd: bool = True,
+                 hand_joints: list[str] = HAND_JOINTS):
         self.m = model
         self.prefix = prefix
         self.policy = policy
@@ -216,7 +217,7 @@ class R1:
         self.lim = model.actuator_ctrlrange[self.act, 1].copy()
         self.hand = {}
         for side in ("left", "right") if jid("left_hand_thumb_0_joint") >= 0 else ():
-            names = [f"{side}_hand_{j}" for j in HAND_JOINTS]
+            names = [f"{side}_hand_{j}" for j in hand_joints]
             self.hand[side] = (np.array([model.jnt_qposadr[jid(n + "_joint")] for n in names]),
                                np.array([model.jnt_dofadr[jid(n + "_joint")] for n in names]),
                                np.array([aid(n) for n in names]))
@@ -229,7 +230,7 @@ class R1:
         for (a, b), mm in ANKLE_PAIRS:
             det = mm[0] * mm[3] - mm[1] * mm[2]
             self.pairs.append((a, b, mm, (mm[3] / det, -mm[1] / det, -mm[2] / det, mm[0] / det)))
-        self.hand_target = {"left": HAND_OPEN.copy(), "right": HAND_OPEN.copy()}
+        self.hand_target = {"left": np.zeros(len(hand_joints)), "right": np.zeros(len(hand_joints))}
         self.target = self.default.copy()
         self.arm_override: dict[int, float] = {}
         # for manip.ArmIK: arms and waist (roll, yaw), and how far the waist may turn under an arm override

@@ -47,7 +47,7 @@ class Sim:
                  prepared: bool = True, final_prefix: str | None = None, freeze_props: bool = True,
                  dirt: bool | None = None, static_sheet: bool = False, skip_routes: bool = False,
                  solver_iters: int | None = None, params: dict | None = None, rooms: tuple | None = None,
-                 trial: bool = False):
+                 trial: bool = False, hands: str = "dex3"):
         """video: mp4 path. speed: the video plays this many times faster than real time (frames are taken every
         speed/fps simulated seconds). live: a MuJoCo window shows the run as it simulates (needs `mjpython` on
         macOS); realtime: the run is held to `speed` x real time instead of running as fast as it can.
@@ -69,7 +69,18 @@ class Sim:
             g, Robot = g1_spec(), G1
         else:
             raise ValueError(f"robot: g1 or r1, not {robot!r}")
+        # hands: "dex3" (Unitree Dex3-1, three fingers) | "five" (Unitree Dex5-1, five fingers: dex5.py)
+        self._hand_pose, hand_kw = hand_pose, {}
+        if hands == "five":
+            import dex5
+            dex5.graft(g, robot)
+            self._hand_pose, hand_kw = dex5.hand_pose, {"hand_joints": dex5.JOINTS}
+        elif hands != "dex3":
+            raise ValueError(f"hands: dex3 or five, not {hands!r}")
         add_grasp_sites(g)
+        if hands == "five":
+            for side in ("left", "right"):
+                g.site(f"{side}_grasp").pos = dex5.GRASP[side]
         spec.worldbody.add_frame().attach_body(g.body("pelvis"), "", "")
         for c in cloths:
             n = sum(1 for b in spec.bodies if b.name.startswith(c + "_") and b.name[len(c) + 1:].isdigit())
@@ -86,7 +97,7 @@ class Sim:
         self.skip_routes = skip_routes      # started in the room: the walk from the hall is skipped
         self.d = mujoco.MjData(self.m)
         self.layout = layout
-        self.r = Robot(self.m)
+        self.r = Robot(self.m, **hand_kw)
         self.r.place(self.d, *(start or layout.start))
         mujoco.mj_forward(self.m, self.d)
         for kind in (linen if prepared else ()):   # the cover / cases started (cached backwards run, linen.py)
@@ -455,7 +466,7 @@ class Sim:
         self.r.arm_override = {}
 
     def hand(self, side: str, closed: float, sec: float = 0.4):
-        self.r.hand_target[side] = hand_pose(side, closed)
+        self.r.hand_target[side] = self._hand_pose(side, closed)
         for _ in range(int(round(sec / self.r.step_dt))):
             self.tick()
 

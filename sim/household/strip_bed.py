@@ -123,13 +123,15 @@ LINEN = ("sheet", "cover1", "cover2", "case1", "case2")
 PARAMS = {   # the feedback loop's knobs (autoloop.py)
     "case_standoff": (0.15, (0.05, 0.35)),   # m from the bed side when pulling a pillow out
     "case_stroke": (0.5, (0.3, 0.8)),        # m the pillow is carried toward the foot per stroke
-    "case_strokes": (5, (2, 8)),
+    "case_strokes": (8, (3, 10)),
     "cover_stand": (0.25, (0.12, 0.45)),     # m behind the foot edge for the duvet pulls
     "hold_dx": (0.2, (0.05, 0.35)),          # m to the side of the duvet's centre where the cover is held
-    "pull_dy": (0.15, (0.0, 0.35)),          # m back (toward the robot) per duvet pull
-    "pull_dz": (0.3, (0.1, 0.45)),           # m down per duvet pull (over the foot edge)
+    # mostly back, a little down: 0.15 back / 0.3 down pressed the duvet into the cover's bottom layer at the foot
+    # edge and it did not move at 165 N; 0.4 back / 0.12 down: 100 -> 84 %% in 8 pulls on the R1 (measured)
+    "pull_dy": (0.4, (0.15, 0.6)),           # m back (toward the robot) per duvet pull
+    "pull_dz": (0.12, (0.0, 0.35)),          # m down per duvet pull (over the foot edge)
     "pull_r": (0.45, (0.2, 0.6)),            # m: the duvet points a pull hand takes
-    "pulls": (14, (6, 20)),
+    "pulls": (20, (8, 30)),
 }
 
 

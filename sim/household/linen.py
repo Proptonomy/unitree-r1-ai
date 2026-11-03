@@ -28,7 +28,7 @@ import numpy as np
 import bags
 
 CACHE = Path(os.environ.get("R1AI_HOUSEHOLD_CACHE", Path.home() / ".cache/r1ai/household")) / "linen"
-VERSION = 20          # bump when prepare() changes how a start state is made (it is part of the cache key)
+VERSION = 21          # bump when prepare() changes how a start state is made (it is part of the cache key)
 
 
 @dataclass(frozen=True)
@@ -123,6 +123,13 @@ def case_places(layout) -> list[tuple]:
     if CASE_ONE:
         return [(PILLOW_XY[0], PILLOW_XY[1], z) if PILLOW_XY else (cx, y, z)]
     return [(cx - 0.36, y, z), (cx + 0.36, y, z)]
+
+
+def helpers_off(m: mujoco.MjModel, d: mujoco.MjData):
+    """Switch off every helper, pinch and grip constraint, but not the cloth's own edge constraints (mjEQ_FLEX):
+    `d.eq_active[:] = 0` turned those off too, and every start state up to VERSION 20 settled limp (a 24 N pull
+    stretched a case from 0.82 to 1.18 m: measured on the pillow bench)."""
+    d.eq_active[m.eq_type != mujoco.mjtEq.mjEQ_FLEX] = 0
 
 
 # ---- start states by running backwards, cached ------------------------------------------------------------------
@@ -262,7 +269,7 @@ def _prepare_side(kind: str, layout, spec: Spec, support: dict) -> dict:
                 if (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_EQUALITY, e) or "").startswith("pull_"):
                     d.eq_active[e] = 0
             steps(2.0)
-            d.eq_active[:] = 0
+            helpers_off(m, d)
             # then free: with the cover slipping easily over the duvet (bags.BAG_FRICTION) the stack kept moving for
             # about 10 s after 0.3 s of this (0.18 m, coverage -0.07: measured), so let it come to rest first
             steps(8.0)
@@ -283,9 +290,9 @@ def _prepare_side(kind: str, layout, spec: Spec, support: dict) -> dict:
             mujoco.mj_forward(m, d)
             attach("pull", nm, range(len(P)))
             drag("pull", [0, 2 * spec.pillow_half[1] * (1 - spec.case_started), 0.0], 2.0)
-            d.eq_active[:] = 0
+            helpers_off(m, d)
             steps(2.0)
-    d.eq_active[:] = 0
+    helpers_off(m, d)
     steps(1.0)
     out = {}
     for nm in names:

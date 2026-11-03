@@ -308,8 +308,9 @@ def create_app(
     stops = [0]
     walks = [0, 0.0]  # walks sent so far, monotonic time the last one ends
 
-    def do_walk(vx: float, vy: float, wz: float, duration: float) -> Dict[str, object]:
-        arrived, stop_seen = time.monotonic(), stops[0]
+    def do_walk(vx: float, vy: float, wz: float, duration: float, since: Optional[int] = None) -> Dict[str, object]:
+        """since: the stop count the caller started from (a sequence passes its own), else the one now."""
+        arrived, stop_seen = time.monotonic(), (stops[0] if since is None else since)
         _finite(vx=vx, vy=vy, wz=wz, duration=duration)
         (vx, vy, wz, duration), clipped = clamp_walk(limits, vx, vy, wz, duration)
         with cmd_lock:
@@ -515,13 +516,18 @@ def create_app(
 
     @app.post("/api/gesture", dependencies=[Depends(auth)])
     def gesture(req: NameReq) -> Dict[str, object]:
+        return do_gesture(req.name)
+
+    def do_gesture(name: str, since: Optional[int] = None) -> Dict[str, object]:
+        """since: the stop count the caller started from (a sequence passes its own), else the one now."""
+        req = NameReq(name=name)
         allowed = list(getattr(backend, "gestures", GESTURES))
         if req.name not in allowed:
             raise HTTPException(400, "gesture must be one of %s" % allowed)
         arm_st = arms.status()
         if arm_st["active"] and not arm_st.get("releasing"):
             raise HTTPException(409, "arms are being streamed (mimic/head); release them first")
-        stop_seen = stops[0]
+        stop_seen = stops[0] if since is None else since
         with cmd_lock:
             if stops[0] != stop_seen:
                 raise HTTPException(409, "dropped: a stop arrived while this gesture was waiting")
@@ -962,14 +968,17 @@ done
         return {"code": code, "started": req.name}
 
     # -- JSON command sequences -------------------------------------------------
-    def seq_move(vals: Dict[str, float]) -> float:
+    # A sequence's steps carry the stop count from when it started: a stop at any time after that drops the step's
+    # command, even one whose thread the runner has already left behind (sequence.py SequenceRunner._call). The pilot
+    # and tasks call seq_move without it (the stop count at the call, as before).
+    def seq_move(vals: Dict[str, float], since: Optional[int] = None) -> float:
         vx, vy, wz, duration, _ = plan_move(limits, vals.get("forward_m", 0.0), vals.get("left_m", 0.0), math.radians(vals.get("turn_deg", 0.0)))
         if duration > 0:
-            do_walk(vx, vy, wz, duration)
+            do_walk(vx, vy, wz, duration, since=since)
         return duration
 
-    def seq_gesture(name: str) -> None:
-        gesture(NameReq(name=name))
+    def seq_gesture(name: str, since: Optional[int] = None) -> None:
+        do_gesture(name, since=since)
 
     def seq_stop() -> None:
         memory.on_stop()  # the map must stop with the robot, or a stopped walk still counts its whole distance
@@ -984,7 +993,7 @@ done
             raise HTTPException(409, "the AI pilot is driving; stop it first")
         try:
             steps = validate_sequence(body.steps, list(getattr(backend, "gestures", GESTURES)))
-            sequences.start(steps)
+            sequences.start(steps, since=stops[0])
         except SequenceError as e:
             raise HTTPException(400, str(e))
         return sequences.status()

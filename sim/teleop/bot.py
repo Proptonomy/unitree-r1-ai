@@ -414,7 +414,8 @@ async def cover_on(b: Bot) -> bool:
     return bool(b.score().get("success"))
 
 
-S_ON = {"mouth": 0.25, "push": 0.3, "draw": 0.15, "tilt": 3.0, "strokes": 10, "in_from_end": 0.06, "off_centre": 0.08}
+S_ON = {"mouth": 0.25, "push": 0.3, "draw": 0.15, "tilt": 3.0, "strokes": 10, "in_from_end": 0.06, "off_centre": 0.08,
+        "lay": 0.14}
 
 
 async def case_on_started(b: Bot) -> bool:
@@ -446,8 +447,12 @@ async def case_on_started(b: Bot) -> bool:
         await b.grip("right", False)
         b.tgt["right"]["pitch"] = 0.0
         await b.move_for({"right": b.tgt["right"]["grasp"] + 0.15 * z}, 0.3)
+        # lay the opening down before letting go: released 0.25 m up, the case sprang back off the pillow (the first
+        # batch reached 0.9-1.0 mid-stroke and dropped to 0.67-0.92 after each release; 1/4 succeeded)
+        await b.move_for({"left": np.array([*b.tgt["left"]["grasp"][:2], BED_TOP + S_ON["lay"]])}, 0.6)
         await b.grip("left", False)
-        if b.score().get("success"):
+        await b.wait(0.5)
+        if b.score().get("success") or b.score().get("inside", 0) >= 0.9:
             break
     await b.wait(1.0)
     b.say("done:", "SUCCESS" if b.score().get("success") else "not yet")

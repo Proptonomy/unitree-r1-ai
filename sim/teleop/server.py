@@ -43,14 +43,47 @@ from websockets.http11 import Response
 import scene as S
 
 HERE = Path(__file__).resolve().parent
-WEB = HERE / "web"
+# the page: a built copy of the Vite app if there is one (npm run build), else the plain page
+WEB = next((p for p in (HERE / "app" / "dist", HERE / "web") if (p / "index.html").is_file()), HERE / "web")
 DATA = S.HOUSEHOLD / "data" / "teleop"
 
 
-def episode_row(sc: S.Scene, action: dict, applied: dict, src: str, inp, score: dict) -> dict:
+def session_stats(day: str | None = None) -> dict:
+    """Episodes saved today (local date of meta.json's created), per task: saved, successes, minutes of play. Pipeline
+    tests are counted apart."""
+    day = day or time.strftime("%Y-%m-%d")
+    tasks = {t: {"saved": 0, "success": 0, "minutes": 0.0} for t in S.TASKS}
+    tests = 0
+    for mp in DATA.glob("*/*/meta.json"):
+        try:
+            m = json.loads(mp.read_text())
+        except (OSError, ValueError):
+            continue
+        if not str(m.get("created", "")).startswith(day) or m.get("task") not in tasks:
+            continue
+        if "pipeline_test" in m.get("tags", []):
+            tests += 1
+            continue
+        t = tasks[m["task"]]
+        t["saved"] += 1
+        t["success"] += bool(m.get("success"))
+        t["minutes"] += float(m.get("duration_s") or 0) / 60
+    for t in tasks.values():
+        t["minutes"] = round(t["minutes"], 1)
+        t["success_rate"] = round(t["success"] / t["saved"], 3) if t["saved"] else None
+    total = {k: sum(t[k] for t in tasks.values()) for k in ("saved", "success")}
+    total["minutes"] = round(sum(t["minutes"] for t in tasks.values()), 1)
+    total["success_rate"] = round(total["success"] / total["saved"], 3) if total["saved"] else None
+    return {"date": day, "tasks": tasks, "total": total, "pipeline_tests": tests}
+
+
+def episode_row(sc: S.Scene, action: dict, applied: dict, src: str, inp, score: dict, ops: dict | None = None,
+                step: int | None = None) -> dict:
     """One recorded tick: the action as commanded, the wrist pose the physics applied (after the speed and height
-    limits), and the observation after the tick (pinches, both cloths' vertex positions, the score)."""
-    return {"k": sc.k, "t": round(sc.t, 4), "src": src,
+    limits), and the observation after the tick (pinches, both cloths' vertex positions, the score). ops: per hand,
+    which operator and input drove it; step: the checklist's current step."""
+    return {"k": sc.k, "t": round(sc.t, 4), "src": src, **({"ops": ops} if ops else {}),
+            **({"step": step} if step is not None else {}),
             "action": {s: {"pos": a["pos"], "quat": a["quat"], "grip": a["grip"], "mode": a["mode"]}
                        for s, a in action.items()},
             "wrist": applied, "held": sc.held(), "grip_kind": dict(sc.grip_kind), "score": score,
@@ -86,7 +119,12 @@ class Game:
         self.broadcast = broadcast
         self.cmds: queue.Queue = queue.Queue()
         self.lock = threading.Lock()
-        self.latest = None          # (action, src, input, seq)
+        # the latest action per hand: side -> {"hand": {...}, "src", "input", "seq", "client", "name"}. A hand
+        # claimed by a client takes actions only from it; an unclaimed hand from anyone (latest wins)
+        self.latest = {}
+        self.claims = {s: None for s in S.HANDS}        # side -> (client id, name) or None
+        self.acks = {}                                   # client id -> last applied seq
+        self.session = session_stats()
         self.sc = S.Scene(edges=edges, threads=threads)
         self.hv = S.HandViz()
         self.seeds = {t: 0 for t in S.TASKS}
@@ -107,9 +145,11 @@ class Game:
             self.scene_msg, self.moving = S.scene_message(self.sc, self.hv)
         self.rows, self.running, self.wall0, self.first_success = [], False, None, None
         self.sources = set()
+        self.operators = {s: set() for s in S.HANDS}
+        self.checklist = self.sc.update_steps(self.sc.score())
         self.id = time.strftime("%Y%m%d-%H%M%S") + f"-{task}-s{seed}"
         with self.lock:
-            self.latest = None
+            self.latest = {}
         self.status(f"new episode: {S.TASKS[task]} (seed {seed}); move a hand to start")
         self.send_frame(0.0, 0)
 
@@ -129,7 +169,9 @@ class Game:
                 + (f"; the stack moved by seed {sc.seed}" if sc.seed else ""),
                 "grip_rule": S.GRIP_RULE, "edges": sc.edges, "threads": sc.threads, "hz": S.HZ, "timestep": S.DT, "frames": len(self.rows),
                 "duration_s": round(self.rows[-1]["t"], 3),
-                "sources": sorted(self.sources), "start_score": sc.start_score, "end_score": end,
+                "sources": sorted(self.sources), "operators": {k: sorted(v) for k, v in self.operators.items()},
+                "steps_done": [st["id"] for st in self.checklist["steps"] if st["done"]],
+                "start_score": sc.start_score, "end_score": end,
                 "success": bool(end["success"]), "first_success_t": self.first_success,
                 "success_rule": {"inside": (">= " if sc.task == "cover_on" else "<= ") + str(S.SUCCESS[sc.task]),
                                  "on_bed": f">= {S.ON_BED}"},
@@ -140,15 +182,20 @@ class Game:
                 "cloth": sc.cloth_settings(),
                 "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "tags": tags or []}
         (d / "meta.json").write_text(json.dumps(meta, indent=1))
+        self.session = session_stats()
         msg = f"saved {self.id} ({len(self.rows)} rows, {'success' if meta['success'] else 'no success'})"
         task = sc.task
         self.reset(task, None)
         self.status(msg + f"; new episode (seed {self.sc.seed})", saved=str(d))
 
+    def status_msg(self, text: str, **kw) -> dict:
+        return {"type": "status", "text": text, "task": self.sc.task, "seed": self.sc.seed, "id": self.id,
+                "edges": self.sc.edges, "home": self.home, "running": self.running, "session": self.session,
+                "claims": {s: ({"client": c[0], "name": c[1]} if c else None) for s, c in self.claims.items()},
+                "grip_rule": S.GRIP_RULE, **kw}
+
     def status(self, text: str, **kw):
-        self.broadcast({"type": "status", "text": text, "task": self.sc.task, "seed": self.sc.seed, "id": self.id,
-                        "edges": self.sc.edges,
-                        "home": self.home, "running": self.running, **kw})
+        self.broadcast(self.status_msg(text, **kw))
 
     # ---- the loop -------------------------------------------------------------------------------------------------
     def send_frame(self, rtf: float, ack: int):
@@ -157,8 +204,9 @@ class Game:
         self.last_frame = {"type": "frame", "t": round(sc.t, 3), "b": S.frame_bodies(sc, self.hv, self.moving),
                         "f": {c: sc.cloth(c).round(4).ravel().tolist() for c in ("duvet1", "cover1")},
                         "score": score, "held": sc.held(), "grip_kind": dict(sc.grip_kind), "wrists": sc.wrists(),
-                        "rtf": round(rtf, 2), "ack": ack, "rec": {"rows": len(self.rows), "running": self.running,
-                                                                  "first_success": self.first_success}}
+                        "rtf": round(rtf, 2), "ack": ack, "acks": dict(self.acks),
+                        "hands": sc.hand_state(), **self.checklist,
+                        "rec": {"rows": len(self.rows), "running": self.running, "first_success": self.first_success}}
         self.broadcast(self.last_frame)
 
     def started(self, action: dict) -> bool:
@@ -185,11 +233,18 @@ class Game:
             except queue.Empty:
                 pass
             with self.lock:
-                latest = self.latest
-            src, inp = "none", None
+                latest = dict(self.latest)
+            src, inp, ops = "none", None, None
             if latest:
-                self.action = clean_action(latest[0], self.action)
-                src, inp, ack = latest[1], latest[2], latest[3]
+                self.action = clean_action({s: v["hand"] for s, v in latest.items()}, self.action)
+                newest = max(latest.values(), key=lambda v: v["at"])
+                src, ack = newest["src"], newest["seq"]
+                for v in latest.values():
+                    self.acks[v["client"]] = max(self.acks.get(v["client"], 0), v["seq"])
+                clients = {v["client"] for v in latest.values()}
+                inp = newest["input"] if len(clients) == 1 else \
+                    ({"by_hand": {s: v["input"] for s, v in latest.items() if v["input"]}} or None)
+                ops = {s: {"op": v["name"], "src": v["src"]} for s, v in latest.items()}
             if not self.running:
                 if latest and self.started(self.action):
                     self.running, self.wall0 = True, time.time()
@@ -211,21 +266,47 @@ class Game:
                 self.first_success = round(self.sc.t, 3)
                 self.status(f"SUCCESS at {self.sc.t:.1f} s: press Enter to save")
             self.sources.add(src)
-            self.rows.append(episode_row(self.sc, self.action, applied, src, inp, score))
+            for s_, o in (ops or {}).items():
+                self.operators[s_].add(o["op"])
+            self.checklist = self.sc.update_steps(score)
+            self.rows.append(episode_row(self.sc, self.action, applied, src, inp, score, ops, self.checklist["step"]))
             self.hv.update(applied, {s: self.action[s]["grip"] for s in S.HANDS})
             rtf_win = (rtf_win + [(1 / S.HZ) / max(time.time() - t0, 1e-6)])[-30:]
             self.send_frame(float(np.median(rtf_win)), ack)
 
 
-async def main_async(port: int, open_page: bool, edges: bool, threads: int):
-    clients: set = set()
+def lan_addresses() -> list[str]:
+    """This machine's IPv4 addresses other than loopback (LAN, Tailscale 100.x), from ifconfig."""
+    import subprocess
+    try:
+        out = subprocess.run(["ifconfig"], capture_output=True, text=True, timeout=5).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    return [w[1] for w in (ln.split() for ln in out.splitlines()) if len(w) > 1 and w[0] == "inet"
+            and not w[1].startswith("127.")]
+
+
+def _local(addr) -> bool:
+    return bool(addr) and str(addr[0]) in ("127.0.0.1", "::1", "localhost")
+
+
+async def main_async(port: int, open_page: bool, edges: bool, threads: int, lan: bool = False):
+    import secrets
+    from http.cookies import SimpleCookie
+    from urllib.parse import parse_qs, urlparse
+    clients: dict = {}              # ws -> {"client": id, "name": str}
     loop = asyncio.get_running_loop()
+    # TELEOP_TEST_REMOTE=1: treat localhost as a remote player (needs the token), to test the join flow without
+    # listening beyond localhost
+    test_remote = os.environ.get("TELEOP_TEST_REMOTE") == "1"
+    token = secrets.token_urlsafe(12) if (lan or test_remote) else None
+    seq_ids = iter(range(1, 10 ** 9))
 
     def broadcast(msg: dict):
         data = json.dumps(msg, separators=(",", ":"))
 
         def go():
-            for ws in list(clients):
+            for ws in list(clients.keys()):
                 # drop frames for a client that is behind rather than queue them (latest frame wins)
                 if ws.transport and ws.transport.get_write_buffer_size() > 2_000_000 and msg["type"] == "frame":
                     continue
@@ -236,18 +317,29 @@ async def main_async(port: int, open_page: bool, edges: bool, threads: int):
         try:
             await ws.send(data)
         except Exception:  # noqa: BLE001 - a closed page
-            clients.discard(ws)
+            clients.pop(ws, None)
 
     game = Game(broadcast, edges=edges, threads=threads)
     threading.Thread(target=game.run, daemon=True).start()
 
+    def release(cid: int):
+        with game.lock:
+            for side, c in game.claims.items():
+                if c and c[0] == cid:
+                    game.claims[side] = None
+        game.acks.pop(cid, None)
+
+    def claims_msg(text: str) -> None:
+        broadcast(game.status_msg(text))
+
     async def handler(ws):
-        clients.add(ws)
+        cid = next(seq_ids)
+        me = {"client": cid, "name": f"player {cid}"}
+        clients[ws] = me
         try:
+            await ws.send(json.dumps({"type": "welcome", "client": cid, "name": me["name"], "lan": lan}))
             await ws.send(json.dumps(game.scene_msg, separators=(",", ":")))
-            await ws.send(json.dumps({"type": "status", "text": "connected", "task": game.sc.task, "seed": game.sc.seed,
-                                      "id": game.id, "home": game.home, "running": game.running,
-                                      "tasks": S.TASKS, "edges": game.sc.edges}))
+            await ws.send(json.dumps(game.status_msg("connected", tasks=S.TASKS), separators=(",", ":")))
             await ws.send(json.dumps(game.last_frame, separators=(",", ":")))
             async for raw in ws:
                 try:
@@ -257,9 +349,39 @@ async def main_async(port: int, open_page: bool, edges: bool, threads: int):
                 if not isinstance(m, dict):
                     continue
                 if m.get("type") == "action":
+                    hands = m.get("hands") if isinstance(m.get("hands"), dict) else {}
+                    seq = int(m.get("seq", 0)) if isinstance(m.get("seq"), int) else 0
+                    src = str(m.get("src", "keyboard"))[:16]
                     with game.lock:
-                        game.latest = (m.get("hands") or {}, str(m.get("src", "keyboard"))[:16], m.get("input"),
-                                       int(m.get("seq", 0)) if isinstance(m.get("seq"), int) else 0)
+                        for side in S.HANDS:
+                            c = game.claims[side]
+                            if side in hands and (c is None or c[0] == cid):
+                                game.latest[side] = {"hand": hands[side], "src": src, "input": m.get("input"),
+                                                     "seq": seq, "client": cid, "name": me["name"],
+                                                     "at": time.monotonic()}
+                elif m.get("type") == "hello":
+                    me["name"] = (str(m.get("name") or "").strip()[:32]) or me["name"]
+                    with game.lock:
+                        for side, c in game.claims.items():
+                            if c and c[0] == cid:
+                                game.claims[side] = (cid, me["name"])
+                    claims_msg(f"{me['name']} joined")
+                elif m.get("type") == "claim":
+                    want = [h for h in (m.get("hands") or []) if h in S.HANDS] if isinstance(m.get("hands"), list) else []
+                    taken = []
+                    with game.lock:
+                        for side, c in game.claims.items():
+                            if c and c[0] == cid and side not in want:
+                                game.claims[side] = None
+                        for side in want:
+                            c = game.claims[side]
+                            if c and c[0] != cid:
+                                taken.append(f"{side} ({c[1]})")
+                            else:
+                                game.claims[side] = (cid, me["name"])
+                    mine = [sd for sd, c in game.claims.items() if c and c[0] == cid]
+                    claims_msg(f"{me['name']} has {' + '.join(mine) or 'no hand'}"
+                               + (f"; taken: {', '.join(taken)}" if taken else ""))
                 elif m.get("type") in ("reset", "save", "discard"):
                     seed = m.get("seed")
                     tags = [str(t)[:32] for t in m.get("tags") or [] if isinstance(t, str)][:8] \
@@ -267,25 +389,59 @@ async def main_async(port: int, open_page: bool, edges: bool, threads: int):
                     game.cmds.put({"type": m["type"], "task": m.get("task"), "tags": tags,
                                    "seed": int(seed) if isinstance(seed, int) and seed >= 0 else None})
         finally:
-            clients.discard(ws)
+            clients.pop(ws, None)
+            had = any(c and c[0] == cid for c in game.claims.values())
+            release(cid)
+            if had:
+                claims_msg(f"{me['name']} left; their hand is free")
+
+    def allowed(connection, request) -> tuple[bool, bool]:
+        """(allowed, set the cookie): localhost always; from elsewhere (only with --lan) the join token, in the URL
+        (?token=) or the cookie the first page load set."""
+        if _local(connection.remote_address) and not test_remote:
+            return True, False
+        if not token:
+            return False, False
+        q = parse_qs(urlparse(request.path).query).get("token", [""])[0]
+        if q and secrets.compare_digest(q, token):
+            return True, True
+        ck = SimpleCookie(request.headers.get("Cookie", ""))
+        c = ck.get("teleop_token")
+        return bool(c and secrets.compare_digest(c.value, token)), False
 
     def http(connection, request):
+        ok, set_cookie = allowed(connection, request)
+        if not ok:
+            return connection.respond(HTTPStatus.FORBIDDEN, "join token required (the link the server printed)\n")
         if request.headers.get("Upgrade", "").lower() == "websocket":
             return None
         path = request.path.split("?")[0]
+        if path == "/api/state":        # for the Vite dev server's proxy and scripts: status + session, no frame
+            body = json.dumps(game.status_msg("state", tasks=S.TASKS)).encode()
+            return Response(200, "OK", Headers([("Content-Type", "application/json"),
+                                                ("Content-Length", str(len(body))), ("Cache-Control", "no-store")]), body)
         name = "index.html" if path in ("/", "") else path.lstrip("/")
         f = (WEB / name).resolve()
         if WEB not in f.parents or not f.is_file():
             return connection.respond(HTTPStatus.NOT_FOUND, "not found\n")
-        ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css"}.get(
-            f.suffix, "application/octet-stream")
+        ctype = {".html": "text/html; charset=utf-8", ".js": "text/javascript", ".css": "text/css",
+                 ".svg": "image/svg+xml", ".woff2": "font/woff2", ".json": "application/json",
+                 ".png": "image/png", ".wasm": "application/wasm"}.get(f.suffix, "application/octet-stream")
         body = f.read_bytes()
-        return Response(200, "OK", Headers([("Content-Type", ctype), ("Content-Length", str(len(body))),
-                                            ("Cache-Control", "no-store")]), body)
+        hdr = [("Content-Type", ctype), ("Content-Length", str(len(body))), ("Cache-Control", "no-store")]
+        if set_cookie:
+            hdr.append(("Set-Cookie", f"teleop_token={token}; Path=/; SameSite=Strict; HttpOnly"))
+        return Response(200, "OK", Headers(hdr), body)
 
-    async with serve(handler, "127.0.0.1", port, process_request=http, max_size=4_000_000, compression=None):
+    host = "0.0.0.0" if lan else "127.0.0.1"
+    async with serve(handler, host, port, process_request=http, max_size=4_000_000, compression=None):
         url = f"http://127.0.0.1:{port}/"
-        print("teleop game:", url, flush=True)
+        print("teleop game:", url, f"(page: {WEB.relative_to(HERE)})", flush=True)
+        if test_remote:
+            print(f"  (test) join: http://127.0.0.1:{port}/?token={token}", flush=True)
+        if lan:
+            for ip in lan_addresses():
+                print(f"  join from another machine: http://{ip}:{port}/?token={token}", flush=True)
         if open_page:
             webbrowser.open(url)
         await asyncio.Future()
@@ -300,6 +456,9 @@ def main():
     # MuJoCo's thread pool: 2 threads made the 9-point cover 13 % faster, 4 threads 16 % (measured; R1AI_MJ_THREADS as
     # in sim/household/sim.py)
     ap.add_argument("--threads", type=int, default=int(os.environ.get("R1AI_MJ_THREADS", "2")))
+    ap.add_argument("--lan", action="store_true",
+                    help="also listen on this machine's LAN / Tailscale addresses, for a second player; they need "
+                         "the join link the server prints (a random token); localhost needs none")
     a = ap.parse_args()
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     try:
@@ -307,7 +466,7 @@ def main():
     except OSError:
         pass
     try:
-        asyncio.run(main_async(a.port, a.open, a.edges == "on", a.threads))
+        asyncio.run(main_async(a.port, a.open, a.edges == "on", a.threads, a.lan))
     except KeyboardInterrupt:
         pass
 

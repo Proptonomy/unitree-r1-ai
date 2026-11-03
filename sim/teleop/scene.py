@@ -61,6 +61,25 @@ LOS_MARGIN = 0.015
 PRESS = 0.005         # m the palm's lowest corner may go below the first cloth surface under the palm's centre
 GRIP_KINDS = {"hem": "the cover's opening", "cover": "the cover", "duvet": "the duvet",
               "stack": "cover + duvet under it"}
+# The task's checklist ("action points"), ticked from the sim state each tick (Scene.update_steps). A step stays done
+# once done, except the score steps (covered / uncovered), which follow the live score; "save" is the operator's.
+STEPS = {
+    "cover_on": [("hold_duvet", "Hold the duvet: where it is bare, or from inside the opening"),
+                 ("take_opening", "Take the cover's opening"),
+                 ("open_mouth", "Open the mouth: lift the opening's top layer"),
+                 ("pull_along", "Pull the cover along the duvet, re-grip as needed"),
+                 ("covered", "Cover on 90 % of the duvet, the duvet on the bed"),
+                 ("save", "Save the episode (Enter)")],
+    "cover_off": [("hold_duvet", "Hold the duvet: from inside the opening, or where it is bare"),
+                  ("take_closed_end", "Take the cover near its closed end"),
+                  ("pull_off", "Pull the cover off the duvet"),
+                  ("uncovered", "Cover on 10 % or less, the duvet on the bed"),
+                  ("save", "Save the episode (Enter)")]}
+MOUTH_OPEN = 0.05     # m the opening's height (top layer over bottom layer, medians) has grown since the start: open
+# (at rest it is already 0.087 m in cover_on's start, 0.113 m in cover_off's: measured, so it is relative)
+GAIN = 0.15           # pull_along: the cover's share gained since the start
+LOSS = 0.30           # pull_off: the share lost since the start
+CLOSED_ROWS = 3       # take_closed_end: cover points in the last rows of the grid (the closed end's ~0.5 m)
 
 
 def palm_down_quat(side: str, yaw: float = np.pi / 2, roll: float = 0.0) -> np.ndarray:
@@ -144,6 +163,11 @@ class Scene:
         self.hem = bags.opening(L.S.cover_count)
         self.hem_top = [v for v in self.hem if v in set(top[:, 0].tolist())]
         self.hem_bot = [v for v in self.hem if v in set(bot[:, 0].tolist())]
+        self.cover_row = np.zeros(int(max(top.max(), bot.max())) + 1, int)    # vertex -> row (0 opening .. closed end)
+        for grid in (top, bot):
+            for (i, j), v in np.ndenumerate(grid):
+                self.cover_row[v] = j
+        self.cover_rows = int(top.shape[1])
         self._flex = {c: mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_FLEX, c) for c in ("duvet1", "cover1")}
         self.tris = {}       # cloth -> triangles (vertex indices in that cloth)
         for c, f in self._flex.items():
@@ -215,6 +239,8 @@ class Scene:
         self.grip = {side: 0.0 for side in HANDS}
         self.grip_kind = {side: "" for side in HANDS}
         self.start_score = self.score()
+        self.done = {k: False for k, _ in STEPS[task]}
+        self.mouth0 = self.mouth()
 
     def home(self) -> dict:
         """The parked hands as an action (the client's starting targets)."""
@@ -443,6 +469,56 @@ class Scene:
     def wrists(self) -> dict:
         return {s: {"pos": self.d.mocap_pos[self.mocap[s]].round(5).tolist(),
                     "quat": self.d.mocap_quat[self.mocap[s]].round(6).tolist()} for s in HANDS}
+
+    def held_points(self, side: str) -> list:
+        """(cloth, vertex) for each point the hand holds now (the slip rule can let some go)."""
+        if not hasattr(self, "_eq_pt"):
+            self._eq_pt = {int(e): (c, k) for c, (_, eqs) in self.pinch.verts.items()
+                           for sd in HANDS for k, e in enumerate(eqs[sd])}
+        return [self._eq_pt[int(e)] for e in self.pinch.held[side]]
+
+    def hand_state(self) -> dict:
+        """Per hand: what it holds (the grip kind, '' for nothing), how many cover / duvet points, the grip command,
+        and the grasp point's height above the mattress top (m)."""
+        out = {}
+        for s in HANDS:
+            pts = self.held_points(s)
+            out[s] = {"holding": self.grip_kind[s] if pts else "", "cover_points": sum(c == "cover1" for c, _ in pts),
+                      "duvet_points": sum(c == "duvet1" for c, _ in pts), "grip": int(self.grip[s]),
+                      "height": round(float(self.d.site_xpos[self.pinch.site[s]][2] - self.lay.mattress_top), 3)}
+        return out
+
+    def mouth(self) -> float:
+        """The opening's height: median z of its top layer minus its bottom layer's (m)."""
+        C = self.cloth("cover1")
+        return float(np.median(C[self.hem_top, 2]) - np.median(C[self.hem_bot, 2]))
+
+    def update_steps(self, score: dict) -> dict:
+        """Tick the task's checklist from the sim state; returns {"steps": [{id, label, done}], "step": current}."""
+        kinds = [self.grip_kind[s] for s in HANDS if self.pinch.held[s]]
+        d = self.done
+        d.setdefault("hold_duvet", False)
+        if "duvet" in kinds:
+            d["hold_duvet"] = True
+        if self.task == "cover_on":
+            if "hem" in kinds:
+                d["take_opening"] = True
+                if self.mouth() >= self.mouth0 + MOUTH_OPEN:
+                    d["open_mouth"] = True
+            if score["inside"] >= self.start_score["inside"] + GAIN:
+                d["pull_along"] = True
+            d["covered"] = bool(score["success"])
+        else:
+            for s in HANDS:
+                if any(c == "cover1" and self.cover_row[k] >= self.cover_rows - CLOSED_ROWS
+                       for c, k in self.held_points(s)):
+                    d["take_closed_end"] = True
+            if score["inside"] <= self.start_score["inside"] - LOSS:
+                d["pull_off"] = True
+            d["uncovered"] = bool(score["success"])
+        steps = [{"id": k, "label": lab, "done": bool(d.get(k, False))} for k, lab in STEPS[self.task]]
+        cur = next((i for i, st in enumerate(steps) if not st["done"]), len(steps) - 1)
+        return {"steps": steps, "step": cur}
 
     def held(self) -> dict:
         return {s: len(self.pinch.held[s]) for s in HANDS}

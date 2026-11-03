@@ -41,6 +41,62 @@ the cover, the duvet, or cover + duvet under it), the live score with its goal m
 view, a dot marks each hand's grasp point, a dashed line drops it to the bed, and a ghost dot shows where you are
 steering it.
 
+## Two players
+
+Two people can play one hand each, from two browsers on the same server. Each page claims a hand, and both see the
+same scene live. A claimed hand takes actions only from its player; an unclaimed hand from anyone (the latest action
+wins, as for one player). Each row records who drove each hand and with which input (`ops`), and meta.json lists
+the operators per hand. A player who leaves frees their hand.
+
+For a player on another machine, start the server with `--lan`. It then also listens on this Mac's LAN and Tailscale
+addresses and prints a join link per address, with a random token (`http://<ip>:8797/?token=...`). Without the token
+a remote browser gets 403; the first page load sets a cookie, so the WebSocket needs nothing more. Localhost never
+needs a token, and without `--lan` the server listens on localhost only. Measured on localhost: two players, each
+action to the frame that shows it, median 45 ms, p90 52 ms (the same as one player). A remote player adds their
+network round trip on top; not measured yet.
+
+## Server protocol (for the page)
+
+One WebSocket on :8797 (the page uses `/ws`). `GET /api/state` returns the current status as JSON. `GET /` serves
+`sim/teleop/app/dist` if it has been built (`npm run build`), else `sim/teleop/web`.
+
+- **page → server**
+  - `action`: `{seq, src, hands: {left|right: {pos [x,y,z], quat [w,x,y,z], grip 0|1, mode "auto"|"duvet"}}, input?}`.
+    The server rounds and checks every number.
+  - `reset`: `{task?, seed?}`; `save`: `{tags?}`; `discard`.
+  - `hello`: `{name}`; `claim`: `{hands: ["left"] | ["right"] | ["left", "right"] | []}`.
+- **server → page**
+  - `welcome`: `{client, name, lan}`.
+  - `scene`: once, on connect.
+  - `status`: `{text, task, seed, id, running, home, edges, grip_rule, claims: {side: {client, name} | null}, session,
+    tasks? (on connect), saved? (after a save)}`.
+  - `frame`, 30 Hz:
+    - `{t, b, f, score: {inside, on_bed, success}, held, grip_kind, wrists, rtf, ack, acks: {client: seq}, rec}`;
+    - `hands: {side: {holding: ""|"hem"|"cover"|"duvet"|"stack", cover_points, duvet_points, grip, height}}`, where
+      `height` is the grasp point's height above the mattress top in m;
+    - `steps: [{id, label, done}]` and `step`, the index of the first step not done.
+  - `session` (in `status`): episodes saved today per task (`saved`, `success`, `minutes`, `success_rate`), a
+    `total`, and the count of `pipeline_tests`.
+
+The checklist (`scene.STEPS`) ticks itself from the sim. A step stays done once done, except the score steps, which
+follow the live score.
+
+- **cover_on**
+  - `hold_duvet`: a hand holds the duvet alone;
+  - `take_opening`: a hand holds the opening;
+  - `open_mouth`: the opening is 5 cm taller than at the start;
+  - `pull_along`: the cover's share has gained 0.15;
+  - `covered`: the success rule holds;
+  - `save`.
+- **cover_off**
+  - `hold_duvet`;
+  - `take_closed_end`: cover points in the last 3 grid rows are held;
+  - `pull_off`: the share has dropped 0.3;
+  - `uncovered`;
+  - `save`.
+
+Each row records the current step (`step`).
+
 ## How it works
 
 `sim/teleop/scene.py` holds the physics. It is `linen._side_model("cover")`: the mattress, frame, headboard and wall,

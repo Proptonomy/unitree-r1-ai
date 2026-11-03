@@ -301,7 +301,9 @@ def main_on3(a, m, st, meta, engine):
     wall = time.perf_counter() - t0
     y = r["inside"][-1] * r["on_bed"][-1]
     out, boxes = {}, {}
-    for mode, rel in REL.items():
+    modes = [md for md in REL if md in space["mode"]]
+    for mode in modes:
+        rel = REL[mode]
         sel = p["mode"] == mode
         sp = {k: space[k] for k in rel}
         pm = {k: p[k][sel] for k in rel}
@@ -318,9 +320,9 @@ def main_on3(a, m, st, meta, engine):
                       "methods": out}), flush=True)
     del eng
     # fresh samples inside each method's box; per method the centre first, then random ones
-    n3 = a.check_worlds // 3
+    n3 = a.check_worlds // len(modes)
     q = {k: [] for k in space}
-    for i, mode in enumerate(REL):
+    for i, mode in enumerate(modes):
         qm = sample({k: space[k] for k in space if k != "mode"}, n3, np.random.default_rng(a.seed + 1 + i),
                     {k: v for k, v in boxes[mode].items()})
         c = center_of({k: space[k] for k in REL[mode]}, boxes[mode])
@@ -330,17 +332,17 @@ def main_on3(a, m, st, meta, engine):
         for k in space:
             q[k].append(np.full(n3, mode, dtype=object) if k == "mode" else qm[k])
     q = {k: np.concatenate(v) for k, v in q.items()}
-    eng = engine("gpu", 3 * n3)
+    eng = engine("gpu", len(modes) * n3)
     rq = run(eng, "on3", q)
     yq = rq["inside"][-1] * rq["on_bed"][-1]
     del eng
-    picks = [i * n3 + j for i in range(3) for j in range(a.cpu)]
+    picks = [i * n3 + j for i in range(len(modes)) for j in range(a.cpu)]
     sel = {k: v[picks] for k, v in q.items()}
     rc = run(engine("cpu", len(picks)), "on3", sel)
     yc = rc["inside"][-1] * rc["on_bed"][-1]
     print(json.dumps({"box_check": {mode: {"enclosed_mean": round(float(yq[i * n3:(i + 1) * n3].mean()), 3),
                                            "pass_rate": round(float((yq[i * n3:(i + 1) * n3] >= 0.9).mean()), 3)}
-                                    for i, mode in enumerate(REL)},
+                                    for i, mode in enumerate(modes)},
                       "cpu_confirm": [{"setting": {k: (str(sel[k][j]) if isinstance(sel[k][j], str) else round(float(sel[k][j]), 3))
                                                    for k in ["mode"] + REL[str(sel["mode"][j])]},
                                        "enclosed_gpu_cpu": [round(float(yq[picks[j]]), 3), round(float(yc[j]), 3)],
@@ -352,6 +354,9 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("model")
     ap.add_argument("--task", choices=["off", "on", "on3"], required=True)
+    ap.add_argument("--modes", default="", help="on3: only these methods (comma list)")
+    ap.add_argument("--range", action="append", default=[], metavar="NAME=LO,HI",
+                    help="override a parameter's range, e.g. --range mouth=0.3,0.6")
     ap.add_argument("--hands", choices=["rigid", "robot"], default="rigid",
                     help="robot: compliant wrists fitted to the R1, slip checked per policy step (batch_bench.set_robot_hands)")
     ap.add_argument("--worlds", type=int, default=2048)
@@ -364,6 +369,11 @@ def main():
                     "(batch_bench.stiffen_cloth_contacts); 1 = stock MuJoCo Warp, which passed strokes CPU fails")
     ap.add_argument("--save", default="", help="npz with every world's parameters and outcome")
     a = ap.parse_args()
+    for r_ in a.range:
+        k, v = r_.split("=")
+        SPACES[a.task][k] = tuple(float(x) for x in v.split(","))
+    if a.modes:
+        SPACES[a.task]["mode"] = a.modes.split(",")
     space = SPACES[a.task]
     m, st, meta = BB.load(a.model)
 

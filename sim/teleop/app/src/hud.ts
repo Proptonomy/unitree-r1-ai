@@ -1,7 +1,7 @@
 // The HUD: top bar, hand cards, action points, session panel, score, toasts and the modals.
 import { BED, HANDS, S, graspPoint, other, selected, store, type Frame, type Side } from "./state";
-import { camQuality } from "./inputs";
-import { latencyMs } from "./net";
+import { camQuality, pad } from "./inputs";
+import { latencyMs, me } from "./net";
 
 const $ = (id: string) => document.getElementById(id) as HTMLElement;
 const pct = (x: number) => `${Math.round(100 * x)} %`;
@@ -53,15 +53,32 @@ const STEPS: Record<string, Step[]> = {
   ],
 };
 export function resetEpisode() { episode.start = null; episode.latched.clear(); }
+// the server's step ids -> wording and a hint (its labels are short; the hints say which keys, for the active input)
+const SERVER_STEPS: Record<string, { text: string; hint: () => string }> = {
+  hold_duvet: { text: "Hold the duvet", hint: () => `One hand on a bare part of the duvet, or reach in through the opening: ${gripKeys(true)}.` },
+  take_opening: { text: "Take the cover's opening", hint: () => `Other hand to the cover's open edge: ${gripKeys(false)}.` },
+  open_mouth: { text: "Open the mouth", hint: () => "Lift the opening hand so the cover gapes over the duvet." },
+  pull_along: { text: "Pull the cover along", hint: () => "Draw the opening along the duvet; let go and re-grip closer in." },
+  covered: { text: "Cover ≥ 90 %, duvet on the bed", hint: () => "Keep the duvet on the mattress while you finish." },
+  take_closed_end: { text: "Take the cover's closed end", hint: () => `Other hand on the far end of the cover: ${gripKeys(false)}.` },
+  pull_off: { text: "Pull the cover off", hint: () => "Draw the cover away from the duvet; re-grip as you go." },
+  uncovered: { text: "Cover ≤ 10 %, duvet on the bed", hint: () => "Keep the duvet on the mattress." },
+  save: { text: "Save the episode", hint: () => "Press Enter to save it as a demonstration." },
+};
 function renderSteps(fr: Frame) {
-  const steps = STEPS[S.task] ?? STEPS.cover_on;
-  if (episode.start == null) episode.start = fr.score.inside;
-  for (const st of steps) {
-    // the server's own state wins when it sends one (an array of {id, done}, or a map id -> done)
-    const ss: any = fr.steps;
-    const srv: boolean | undefined = Array.isArray(ss) ? ss.find((x: any) => x.id === st.id)?.done : ss?.[st.id];
-    if (srv ?? st.done(fr, episode)) episode.latched.add(st.id);
+  if (Array.isArray(fr.steps)) {
+    const list = fr.steps, cur = fr.step ?? list.findIndex((x) => !x.done);
+    $("stepList").innerHTML = list.map((st, i) => {
+      const w = SERVER_STEPS[st.id];
+      return `<li class="${st.done ? "done" : i === cur ? "cur" : ""}"><b>${st.done ? "✓" : i + 1}</b><span>${w?.text ?? st.label ?? st.id}</span></li>`;
+    }).join("");
+    const c = list[cur];
+    $("hint").textContent = c ? (SERVER_STEPS[c.id]?.hint() ?? c.label ?? "") : "";
+    return;
   }
+  const steps = STEPS[S.task] ?? STEPS.cover_on;          // an older server: work the steps out here
+  if (episode.start == null) episode.start = fr.score.inside;
+  for (const st of steps) if (st.done(fr, episode)) episode.latched.add(st.id);
   const cur = steps.find((st) => !episode.latched.has(st.id));
   $("stepList").innerHTML = steps.map((st, i) =>
     `<li class="${episode.latched.has(st.id) ? "done" : st === cur ? "cur" : ""}"><b>${episode.latched.has(st.id) ? "✓" : i + 1}</b><span>${st.text}</span></li>`).join("");
@@ -84,11 +101,12 @@ export function noteSaved(task: string, success: boolean, seconds: number) {
   renderSession();
 }
 export function renderSession() {
+  const srv = S.status?.session;
   const row = (t: string, label: string) => {
-    const n = session.saved[t] || 0, ok = session.success[t] || 0;
+    const n = srv ? srv.tasks?.[t]?.saved ?? 0 : session.saved[t] || 0, ok = srv ? srv.tasks?.[t]?.success ?? 0 : session.success[t] || 0;
     return `<div>${label} <span>${n}</span> saved · <span>${n ? Math.round((100 * ok) / n) : 0} %</span> success</div>`;
   };
-  $("sessionBody").innerHTML = row("cover_on", "Cover on") + row("cover_off", "Cover off") + `<div>Recorded <span>${(session.seconds / 60).toFixed(1)}</span> min today</div>`;
+  $("sessionBody").innerHTML = row("cover_on", "Cover on") + row("cover_off", "Cover off") + `<div>Recorded <span>${(srv ? Object.values(srv.tasks ?? {}).reduce((a, v) => a + (v.minutes || 0), 0) : session.seconds / 60).toFixed(1)}</span> min today</div>`;
 }
 
 // ---------- per frame ----------
@@ -122,14 +140,18 @@ function driver(s: Side) {
   return selected().includes(s) ? "active" : "idle";
 }
 function renderHand(fr: Frame, s: Side) {
-  const el = $(s === "left" ? "handL" : "handR"), t = S.tgt[s], n = fr.held?.[s] || 0;
-  const h = fr.wrists?.[s] ? heightOf(fr, s) : 0;
+  const el = $(s === "left" ? "handL" : "handR"), t = S.tgt[s], n = fr.held?.[s] || 0, sh = fr.hands?.[s];
+  const h = sh ? sh.height : fr.wrists?.[s] ? heightOf(fr, s) : 0;
+  const kind = sh ? sh.holding : fr.grip_kind?.[s];
+  const cl = S.status?.claims?.[s], mine = !!cl && cl.client === me.client;
+  const claimBtn = `<button class="claim ${mine ? "mine" : cl ? "taken" : ""}" data-side="${s}">${mine ? `you · release` : cl ? `${cl.name}` : "claim"}</button>`;
   const active = S.src === "keyboard" && (S.kbMode === "two" || selected().includes(s));
   el.classList.toggle("sel", active || (S.src === "webcam" && camQuality[s] > 0.5));
   el.innerHTML = `<div class="head"><span class="name"><i></i>${s === "left" ? "Left" : "Right"}</span><span class="drv">${driver(s)}</span></div>
-    <div class="hold ${n ? "on" : ""}">${holdLabel(fr.grip_kind?.[s], n, t.grip, t.mode)}</div>
+    <div class="hold ${n ? "on" : ""}">${holdLabel(kind, n, t.grip, t.mode)}</div>
     <div class="row2"><span>height <b class="mono">${Math.round(100 * h)} cm</b></span><span>${n ? `<b class="mono">${n}</b> pts` : ""}</span></div>
-    <div class="gauge"><i style="width:${Math.max(0, Math.min(100, (100 * h) / 0.6))}%"></i></div>`;
+    <div class="gauge"><i style="width:${Math.max(0, Math.min(100, (100 * h) / 0.6))}%"></i></div>
+    <div class="claimRow">${claimBtn}</div>`;
 }
 
 // ---------- top bar chips ----------
@@ -146,6 +168,14 @@ export function renderChips() {
 
 // ---------- help: the controls for the active input ----------
 export function renderHelp() {
+  const { mode, own, common } = helpRows();
+  const row = ([k, v]: [string, string]) => `<tr><td><kbd>${k}</kbd></td><td>${v}</td></tr>`;
+  $("helpMode").textContent = mode;
+  $("helpTable").innerHTML = [...own, ...common].map(row).join("");
+  $("legendMode").textContent = mode;
+  $("legendTable").innerHTML = [...own, common[0]].map(row).join("");
+}
+function helpRows() {
   const common: [string, string][] = [["R · ↵ · ⌫", "reset · save · discard"], ["T · V", "switch task · next camera view"], ["right-drag · pinch · + / −", "orbit · zoom"], ["I · ?", "next input source · this help"]];
   const by: Record<string, [string, string][]> = {
     keyboard: S.kbMode === "two" ? [
@@ -158,11 +188,15 @@ export function renderHelp() {
       ["1 · 2 · 3 · Tab", "select left · right · both"], ["trackpad · arrows", "move the selected hand(s)"], ["scroll · W / S", "up / down"],
       ["Q / E · Z / C", "turn · tilt the palm"], ["Space / click · Shift+", "grip · grip the duvet"], ["M", "two-hands mode"],
     ],
-    gamepad: [["left / right stick", "left / right hand over the bed"], ["hold LB / RB", "that stick: up/down and turn"], ["LT / RT", "grip (hold X, the left face button: the duvet)"],
-      ["top face button · Start · Back", "reset · save · discard"], ["right face button", "next view"], ["Switch Pro", "same positions: its B is the bottom button"]],
+    gamepad: (() => {
+      const nin = /Pro Controller|057e/i.test(pad()?.id ?? "");      // a Switch Pro: same positions, Nintendo letters
+      const L = nin ? { lb: "L", rb: "R", lt: "ZL", rt: "ZR", left: "Y", top: "X", right: "A", start: "+", back: "−" } : { lb: "LB", rb: "RB", lt: "LT", rt: "RT", left: "X", top: "Y", right: "B", start: "Start", back: "Back" };
+      return [["left / right stick", "left / right hand over the bed"], [`hold ${L.lb} / ${L.rb}`, "that stick: up/down and turn"], [`${L.lt} / ${L.rt}`, `grip (hold ${L.left}: the duvet)`],
+        [`${L.top} · ${L.start} · ${L.back}`, "reset · save · discard"], [L.right, "next view"]] as [string, string][];
+    })(),
     webcam: [["move your hand", "left/right and forward/back over the bed (down = pull back)"], ["hold H", "up/down moves the hand's height instead"], ["E / Q", "both hands up / down"],
       ["pinch thumb + index", "grip"], ["make a fist", "lift the hand (clutch): re-centre, open to carry on"], ["swap · reach", "in the camera panel"]],
   };
-  $("helpMode").textContent = { keyboard: S.kbMode === "two" ? "keyboard + trackpad, two hands" : "keyboard + trackpad, one hand", gamepad: "gamepad", webcam: "webcam" }[S.src];
-  $("helpTable").innerHTML = [...by[S.src], ...common].map(([k, v]) => `<tr><td><kbd>${k}</kbd></td><td>${v}</td></tr>`).join("");
+  const mode = { keyboard: S.kbMode === "two" ? "keyboard + trackpad, two hands" : "keyboard + trackpad, one hand", gamepad: "gamepad", webcam: "webcam" }[S.src];
+  return { mode, own: by[S.src], common };
 }

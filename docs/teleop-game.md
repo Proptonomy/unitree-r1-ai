@@ -16,6 +16,23 @@ sim/household/.venv/bin/python sim/teleop/server.py          # then open http://
 `R1AI_MJ_THREADS`). `--edges off` runs the cloth without its edge constraints: that is rubber cloth, kept only as a
 labelled option, not for demonstrations. Ports in use elsewhere: 8790 (household server), 5190/5196, 8765/8766.
 
+**The page (sim/teleop/app, Vite + TypeScript + three.js).** For development, run it with hot reload so UI edits
+land without restarting the physics:
+
+```bash
+cd sim/teleop/app && npm install && npm run dev       # http://127.0.0.1:5197/ (forwards /ws and /api to :8797)
+npm run build                                         # app/dist, which server.py serves at :8797/ when present
+```
+
+It uses the R1 viewer's design tokens and fonts (app/src/tokens.css is a copy of web/src/styles/tokens.css). On
+screen: a top bar (task, REC, speed, latency, input, keyboard mode, your name), a card per hand (what it holds, its
+height, who drives it, a claim button), the action points with a hint for the current step, a session panel, the
+controls for the active input (bottom left; L hides it, ? shows all), and the score with its goal. A new tab only
+watches until you touch one of its controls, so it never overrides an episode driven from another tab; a reload
+mid-episode keeps the hands where they were. Keyboard + trackpad drive both hands at once by default (the keyboard
+one hand, the trackpad the other; H swaps, M switches to one hand at a time). A Switch Pro controller works through
+the standard (positional) mapping; the help shows its letters when one is connected.
+
 An episode starts frozen at its start state and begins on your first input (a hand moves or grips). It then runs in
 real time. When the Mac can't keep up it runs in slow motion, and the page shows the speed. Enter saves the episode
 and starts the next one (the next seed), ⌫ discards it and restarts from the same start, R resets.

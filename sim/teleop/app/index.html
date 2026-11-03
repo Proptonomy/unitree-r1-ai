@@ -18,6 +18,8 @@
     <span id="lat" class="pill mono" title="input → frame latency">–</span>
     <button id="srcChip" class="pill chip" title="input source (I)">keyboard</button>
     <button id="modeChip" class="pill chip" title="keyboard mode (M)">two hands</button>
+    <button id="nameChip" class="pill chip" title="your player name (for two players)">you</button>
+    <input id="nameEdit" class="pill hidden" maxlength="24" placeholder="your name">
   </div>
   <div class="actions">
     <button id="bTask" class="btn ghost" title="switch task (T)">Switch task</button>
@@ -38,6 +40,11 @@
 <section id="session" class="glass">
   <div class="k">Session</div>
   <div id="sessionBody" class="mono"></div>
+</section>
+
+<section id="legend" class="glass">
+  <div class="head"><span class="k">Controls · <span id="legendMode"></span></span><button id="legendHide" class="x" title="hide (L)">×</button></div>
+  <table id="legendTable"></table>
 </section>
 
 <footer id="score" class="glass">

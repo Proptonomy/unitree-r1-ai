@@ -17,8 +17,12 @@ export interface Frame {
   wrists: Record<Side, { pos: number[]; quat: number[] }>;
   rtf: number; ack: number; rec: { rows: number; running: boolean; first_success: number | null };
   steps?: { id: string; label?: string; done: boolean }[] | Record<string, boolean>;   // the server's action points
+  step?: number;                                                   // index of the server's current step
+  hands?: Record<Side, { holding: string; cover_points: number; duvet_points: number; grip: number; height: number }>;
+  acks?: Record<string, number>;
 }
-export interface Status { text: string; task: string; seed: number; id: string; running: boolean; home?: Record<Side, { pos: number[]; quat: number[] }>; tasks?: Record<string, string>; saved?: string; edges?: boolean; }
+export interface Session { date: string; tasks: Record<string, { saved: number; success: number; minutes: number; success_rate: number }>; total?: any; pipeline_tests?: number; }
+export interface Status { session?: Session; claims?: Record<Side, { client: string; name: string } | null>; grip_rule?: string; text: string; task: string; seed: number; id: string; running: boolean; home?: Record<Side, { pos: number[]; quat: number[] }>; tasks?: Record<string, string>; saved?: string; edges?: boolean; }
 
 export const S = {
   tgt: {} as Record<Side, Target>,

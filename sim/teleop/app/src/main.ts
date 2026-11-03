@@ -1,6 +1,6 @@
 import "./style.css";
 import { HANDS, S, persistTargets, resetTargets, restoreTargets, store, type Frame, type Source, type Status } from "./state";
-import { cmd, connect, send, sendAction, sinceSend } from "./net";
+import { claim, cmd, connect, hello, me, send, sendAction, sinceSend } from "./net";
 import { buildScene, nextView, render, showFrame, zoom } from "./view";
 import { applyHands, gamepadTick, keyboardTick, keys, onWheel, startWebcam, stopWebcam, toggleGrip, webcamTick, kbHands } from "./inputs";
 import { episode, noteSaved, renderChips, renderFrame, renderHelp, renderSession, resetEpisode, toast } from "./hud";
@@ -24,8 +24,9 @@ function onStatus(m: Status) {
     toast(`Saved · ${ok ? "success" : "no success"}`, ok ? "ok" : "");
   } else if (/^discarded/.test(m.text)) toast("Discarded · same start again", "warn");
   else if (/^SUCCESS/.test(m.text)) { /* the done card says it */ }
-  renderChips();
+  renderChips(); renderSession(); renderName();
 }
+function renderName() { $("nameChip").textContent = me.name ? `you · ${me.name}` : "you"; }
 function onFrame(fr: Frame) {
   S.frame = fr; lastFrameT = fr.t;
   if (!S.ready && fr.wrists) {      // running, nothing stored for this episode: take the hands where they are
@@ -38,6 +39,7 @@ function onFrame(fr: Frame) {
   renderFrame(fr);
 }
 connect({
+  welcome: () => renderName(),
   scene: buildScene, frame: onFrame, status: onStatus,
   closed: () => { $("rec").textContent = "OFFLINE · start sim/teleop/server.py"; $("rec").classList.remove("on"); S.ready = false; },
 });
@@ -67,6 +69,7 @@ addEventListener("keydown", (e) => {
   if (["Tab", " ", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter"].includes(k)) e.preventDefault();
   if (k === "Escape") { for (const id of ["help", "done", "onboard"]) modal(id, false); return; }
   if (k === "?") { renderHelp(); modal("help"); return; }
+  if (lk === "l" && !e.repeat) { $("legend").classList.toggle("hidden"); store("teleop.legend", $("legend").classList.contains("hidden") ? "0" : "1"); return; }
   if (e.repeat && [" ", "enter", "backspace", "r", "t", "tab", "v", "m", "h", "i"].includes(lk)) return;
   keys.add(lk);
   if (e.metaKey || e.ctrlKey) return;
@@ -98,8 +101,27 @@ renderer.domElement.addEventListener("wheel", (e) => onWheel(e, zoom), { passive
 $("bReset").onclick = act.reset; $("bSave").onclick = act.save; $("bDiscard").onclick = act.discard;
 $("dSave").onclick = act.save; $("dRetry").onclick = act.reset; $("dDiscard").onclick = act.discard; $("dKeep").onclick = () => modal("done", false);
 $("bTask").onclick = act.task; $("bView").onclick = act.view;
+$("legendHide").onclick = () => { $("legend").classList.add("hidden"); store("teleop.legend", "0"); toast("Controls hidden · L shows them"); };
+try { if (localStorage.getItem("teleop.legend") === "0") $("legend").classList.add("hidden"); } catch { /* */ }
 $("bHelp").onclick = () => { renderHelp(); modal("help"); };
 $("srcChip").onclick = () => setSource(SOURCES[(SOURCES.indexOf(S.src) + 1) % SOURCES.length]);
+// two players: claim a hand on its card; a claimed hand takes actions only from its claimer
+for (const id of ["handL", "handR"]) $(id).addEventListener("click", (e) => {
+  const b = (e.target as HTMLElement).closest("button.claim") as HTMLButtonElement | null; if (!b) return;
+  const side = b.dataset.side!, cl = S.status?.claims ?? {} as any;
+  const mineNow = (["left", "right"] as const).filter((s) => cl[s]?.client === me.client);
+  if (cl[side]?.client === me.client) claim(mineNow.filter((s) => s !== side));
+  else if (!cl[side]) { claim([...mineNow, side]); toast(`You drive the ${side} hand`); }
+  else toast(`${cl[side].name} drives the ${side} hand`, "warn");
+});
+$("nameChip").onclick = () => { const i = $("nameEdit") as HTMLInputElement; i.value = me.name; $("nameChip").classList.add("hidden"); i.classList.remove("hidden"); i.focus(); i.select(); };
+$("nameEdit").addEventListener("keydown", (e) => {
+  const i = e.target as HTMLInputElement;
+  if (e.key === "Enter" || e.key === "Escape") {
+    if (e.key === "Enter" && i.value.trim()) { hello(i.value.trim()); renderName(); }
+    i.classList.add("hidden"); $("nameChip").classList.remove("hidden"); e.stopPropagation();
+  }
+});
 $("modeChip").onclick = () => dispatchEvent(new KeyboardEvent("keydown", { key: "m" }));
 for (const b of document.querySelectorAll<HTMLButtonElement>(".choice")) {
   b.onclick = () => { store("teleop.onboarded", "1"); modal("onboard", false); setSource(b.dataset.src as Source); renderHelp(); modal("help", true); };
@@ -107,6 +129,7 @@ for (const b of document.querySelectorAll<HTMLButtonElement>(".choice")) {
 try { if (!localStorage.getItem("teleop.onboarded")) modal("onboard", true); } catch { /* private mode: skip */ }
 if (S.src === "webcam") setSource("webcam").catch(() => {}); else stopWebcam();
 renderChips(); renderSession(); renderHelp();
+addEventListener("gamepadconnected", () => { renderHelp(); toast("Gamepad connected"); });
 
 // ---------- loop ----------
 let lastT = performance.now(), lastPersist = 0;

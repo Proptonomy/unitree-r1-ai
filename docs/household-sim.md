@@ -444,3 +444,34 @@ to the shipping 816 net fed a command (`policy="816_154", feed_cmd=True`). **Tha
 the shipping firmware 816 forces the walking command to 0 (docs/community-firmware-and-sim.md), so on a real R1 EDU
 the arms can be driven while it stands, not while it walks, until the firmware changes. Hand mass: about 0.78 kg per
 hand (the G1's), not something these nets were trained with; 816 carried it without trouble.
+
+## Five-finger hands: Unitree Dex5-1 (2026-11-03, option, not the default)
+
+![Dex5-1 on the G1 and the R1, open and closed; red: the grasp site](img/household-dex5-hands.png)
+
+`Sim(hands="five")` (worker setting `"hands": "five"`, default `"dex3"`) swaps the three-finger Dex3 for Unitree's
+**Dex5-1** on both robots (`sim/household/dex5.py`). The model is Unitree's own URDF (`unitree_ros`,
+`robots/dexterous_hand_description/dex5_1`, BSD-3); `fetch.sh` fetches it into the cache and nothing is committed.
+Each hand has 20 joints, all PD-driven (on the real hand 16 are motor-driven and 4 are coupled), and weighs 1.0 kg,
+the same as Unitree's spec sheet. That is 0.45 kg more at each G1 wrist than the Dex3. The hand is fixed at the
+wrist flange where the Dex3 palm sat. The grasp site sits where the thumb tip meets the index and middle fingertips
+in the closed pose: 0.157 m along the hand and 0.08 m toward the palm. Hand bodies are named
+`<side>_hand_<finger>_<k>_link`, so they pass through cloth like the Dex3 did.
+
+Measured with one run each (`start: room`, default task parameters), five fingers vs Dex3:
+
+| | G1 five | G1 Dex3 | R1 five | R1 Dex3 |
+|---|---|---|---|---|
+| stand 5 s: max tilt | 1.0 deg | 1.7 deg | 1.6 deg | 1.4 deg |
+| walk 1 m and back: max tilt | 18.7 deg | 8.4 deg | 5.6 deg | 6.0 deg |
+| strip_bed: sheet on the bed at the end | **fell** at 30 s (lifting the sheet held in both hands) | 0 %, no fall | 0 %, no fall | 0 %, no fall |
+| pillow_trial: case 2 inside (start) | 0.17 (0.52) | 0.20 (0.51) | 0.00 (0.42) | 0.86 (0.51) |
+| pillow_trial: case 1 inside (start) | 0.60 (0.61) | 0.00 (0.61) | 0.60 (0.61) | 0.59 (0.61) |
+
+The five-finger hands change what happens in the tasks. With the Dex5, both G1 hands pinched the sheet, where the
+Dex3 pinched with only one (1 + 1 vertices vs 0 + 1). With both hands loaded and the heavier hands, the lift that
+follows the pull tipped the G1 past the balance reflex. On the R1 with the Dex3, the pillow slipped out of the hand at
+each stroke (5 "tool slipped" events), and case 2 still ended 86 % on. With the Dex5 the pillow held and the case
+pinches caught 3 to 6 vertices, but case 2 came off. The task parameters were tuned with the Dex3, so the default stays
+`dex3` until the loop has tuned them for five fingers. Remote workers need the Dex5 files in their cache (run
+`fetch.sh` there) before they run with `hands: five`.

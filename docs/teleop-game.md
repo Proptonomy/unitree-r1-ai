@@ -226,6 +226,22 @@ layer through the side seams, so the whole case lands on top of the pillow.
   - case_on stays at 0.25-0.5 (pin-hold 0.25, lift-pull 0.5, stuffing 0.42).
   - The game's case is unchanged.
 
+**Scoop, and the pillow in the air (`--scoop`, `--air`).**
+- **Scoop:** the right hand raises the pillow's entering end; the left takes the opening by both layers and slides
+  the case low along the bed until its bottom layer is under the raised end. The pillow is set down on it. Then the
+  pillow is held at its far end and only the top layer is drawn.
+  - The scoop works: the bottom layer ends under the pillow and stays (its hem moves 0.01-0.03 m in later strokes),
+    and inside jumps to 0.33-0.5.
+  - Then the top layer moves only ~0.01 m a stroke, the opening hand at its 40 N limit. The two layers are sewn
+    together at the sides, so with the bottom pinned under the pillow the top can't go further. The case has to
+    slide on as a whole, and the pillow's weight on the bottom layer stops that.
+  - Best: 0.58 (raise 0.12, scoop height 0.03, 0.25 m under the raised end, mouth 0.15, draw 0.3).
+- **Air:** the right hand holds the bare pillow at its far end, lifted level 0.12-0.18 m off the bed; the left takes
+  the opening (both layers or the top only) at the pillow's height and draws the case over it.
+  - Worse: inside 0-0.17. Held one-handed at its end, the pillow sags (0.72 -> 0.63 m over 8 strokes). The opening
+    hand's auto grip often takes the pillow instead, and that fight reaches 73-93 N. The case slides along the bed
+    instead of going over.
+
 What blocks it:
 - **The bottom layer slides ahead.** The case's bottom layer is light (0.12 kg) and nothing holds it, so the pillow's
   entering end pushes its hem along the bed: the bottom hem moved 0.05-0.24 m per stroke, close to the pillow's own

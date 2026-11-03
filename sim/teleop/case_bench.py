@@ -52,6 +52,17 @@ def main():
     ap.add_argument("--hold-d", type=float, default=0.10, help="liftpull: m from the entering end the pillow is held")
     ap.add_argument("--raise", dest="raise_", type=float, default=0.06, help="liftpull: m the entering end is raised")
     ap.add_argument("--lp-pull", dest="pull_lp", type=float, default=0.35, help="liftpull: m the case is drawn per stroke")
+    ap.add_argument("--air", action="store_true",
+                    help="case_on instead: the right holds the bare pillow at its far end, lifted level --raise off the "
+                         "bed, all episode; each stroke the left takes the opening (both layers, from the side) at the "
+                         "pillow's height and draws the case --lp-pull m over it")
+    ap.add_argument("--air-mode", default="auto", help="air: the left's grip mode at the opening (auto: both layers)")
+    ap.add_argument("--scoop", action="store_true",
+                    help="case_on instead: stroke 0 slides the case (both layers, low) under the pillow's raised "
+                         "entering end and sets the pillow down on its bottom layer; then the top layer is drawn over "
+                         "the held pillow")
+    ap.add_argument("--scoop-z", type=float, default=0.02, help="scoop: m the opening is held over the bed")
+    ap.add_argument("--scoop-in", type=float, default=0.15, help="scoop: m the opening ends under the raised end")
     ap.add_argument("--left-limit", type=float,
                     help="the opening (left) hand's fist limit, N, for this bench only (the game: manip.FIST_N, 40)")
     ap.add_argument("--level", action="store_true",
@@ -86,6 +97,20 @@ def main():
                        "pull": a.pull,
                        "apart": a.apart}}
     t0 = time.time()
+    if a.air:
+        out["variant"].update({"raise": a.raise_, "draw": a.pull_lp, "air_mode": a.air_mode,
+                               "left_limit": a.left_limit})
+        out["air"] = air(S, a)
+        out["wall_s"] = round(time.time() - t0, 1)
+        print(json.dumps(out))
+        return
+    if a.scoop:
+        out["variant"].update({"raise": a.raise_, "scoop_z": a.scoop_z, "scoop_in": a.scoop_in, "mouth": a.mouth,
+                               "draw": a.pull_lp, "left_limit": a.left_limit})
+        out["scoop"] = scoop(S, a)
+        out["wall_s"] = round(time.time() - t0, 1)
+        print(json.dumps(out))
+        return
     if a.liftpull:
         out["variant"].update({"mouth": a.mouth, "hold_d": a.hold_d, "raise": a.raise_, "pull": a.pull_lp,
                                "both_after": a.both_after, "pin": a.pin, "pin_draw": a.pin_draw,
@@ -212,6 +237,206 @@ def main():
                        "bottom_rise_m": round(float((C[inner, 2] - z0).max()), 3)}
     out["wall_s"] = round(time.time() - t0, 1)
     print(json.dumps(out))
+
+
+def air(S, a) -> dict:
+    """case_on with the pillow off the bed (see --air): nothing presses the case's bottom layer onto the bed, so the
+    whole case can slide over the pillow."""
+    import numpy as np
+    sc = S.make_scene("case_on", threads=a.threads)
+    sc.reset("case_on")
+    left_limit(sc, a)
+    act = sc.home()
+    hx, hy, hz = sc.spec.pillow_half
+    b = sc.m.body("pillow1").id
+    nb = [k for k in sc.hem_bot if k not in sc.hem_top]
+    peak = [0.0]
+
+    def g_off(side):
+        return S._quat_mat(np.asarray(act[side]["quat"])) @ S.dex5.GRASP[side]
+
+    def gp(side):
+        return np.asarray(act[side]["pos"]) + g_off(side)
+
+    def move(goals: dict, sec: float):
+        st = {s: gp(s) for s in goals}
+        n = max(1, int(sec * S.HZ))
+        for i in range(1, n + 1):
+            u = i / n
+            u = 10 * u ** 3 - 15 * u ** 4 + 6 * u ** 5
+            for s, g in goals.items():
+                act[s]["pos"] = (st[s] + u * (np.asarray(g) - st[s]) - g_off(s)).tolist()
+            sc.tick(act)
+            peak[0] = max(peak[0], sc.hand_state()["left"]["grip_force"])
+
+    def grip(side, on, mode="auto"):
+        act[side]["grip"], act[side]["mode"] = int(on), mode
+        sc.tick(act)
+        return sc.grip_kind[side] if (sc.pinch.held[side] or sc.welded.get(side)) else ""
+
+    x0 = sc.place()[0]
+    p = sc.d.xpos[b].copy()
+    fh = np.array([p[0] - 0.05, p[1] - hy + 0.06, p[2] + hz])
+    move({"right": fh + [0, 0, 0.12]}, max(0.4, float(np.linalg.norm(fh + [0, 0, 0.12] - gp("right")))))
+    move({"right": fh + [0, 0, -0.01]}, 0.4)
+    rk = grip("right", True, "duvet")
+    move({"right": gp("right") + [0, 0, a.raise_]}, 0.8)
+    strokes = []
+    for k in range(a.strokes):
+        peak[0] = 0.0
+        pz = float(sc.d.xpos[b][2])
+        C = sc.cloth("case1")
+        E = C[sc.hem]
+        g = E[np.argmin(np.abs(E[:, 0] - x0) - 0.3 * E[:, 2])]
+        # from the head side, level with the opening, fingers... the hand comes at the edge from above-front
+        move({"left": g + [0, 0, 0.12]}, max(0.4, float(np.linalg.norm(g + [0, 0, 0.12] - gp("left")))))
+        move({"left": g + [0, 0.02, 0.0]}, 0.4)
+        lk = grip("left", True, a.air_mode)
+        y0 = float(np.median(sc.cloth("case1")[nb, 1]))
+        hem0 = float(np.median(sc.cloth("case1")[sc.hem_top, 1]))
+        move({"left": [g[0], g[1], pz]}, 0.4)                                # the opening up to the pillow's height
+        move({"left": gp("left") + [0, -a.pull_lp, 0.0]}, max(0.9, a.pull_lp / 0.3))
+        grip("left", False)
+        move({"left": gp("left") + [0, 0, 0.1]}, 0.3)
+        C = sc.cloth("case1")
+        sco = sc.score()
+        strokes.append({"inside": sco["inside"], "on_bed": sco["on_bed"], "left": lk, "right": rk,
+                        "right_holding": sc.hand_state()["right"]["holding"], "left_peak_n": round(peak[0], 1),
+                        "pillow_z": round(float(sc.d.xpos[b][2]), 3),
+                        "hem_dy": round(float(np.median(C[sc.hem_top, 1])) - hem0, 3),
+                        "bottom_hem_dy": round(float(np.median(C[nb, 1])) - y0, 3)})
+        if sco["inside"] >= 0.9:
+            break
+    # set the pillow down and let go
+    move({"right": gp("right") - [0, 0, a.raise_]}, 0.8)
+    grip("right", False)
+    for _ in range(15):
+        sc.tick(act)
+    sco = sc.score()
+    return {"start_inside": sc.start_score["inside"], "strokes": strokes, "end": sco, "success": bool(sco["success"]),
+            "sim_s": round(sc.t, 1)}
+
+
+def scoop(S, a) -> dict:
+    """case_on: (0) the right hand takes the bare pillow 0.12 m from its entering end and turns it about its far
+    bottom edge so that end rises --raise; the left takes the opening from above with every layer it reaches (auto:
+    both), and drags the case toward the foot --scoop-z over the bed until the opening is --scoop-in under the raised
+    end (the bottom layer slides under it); the pillow is set down on the bottom layer, both let go. (1..) the right
+    holds the bare pillow at its far end; the left takes the opening's top layer (mode top), lifts it to --mouth and
+    draws it --lp-pull m over the pillow; both let go."""
+    import mujoco
+    import numpy as np
+    sc = S.make_scene("case_on", threads=a.threads)
+    sc.reset("case_on")
+    left_limit(sc, a)
+    act = sc.home()
+    hx, hy, hz = sc.spec.pillow_half
+    b = sc.m.body("pillow1").id
+    top_ = sc.lay.mattress_top
+    nb = [k for k in sc.hem_bot if k not in sc.hem_top]
+    peak = [0.0]
+
+    def g_off(side):
+        return S._quat_mat(np.asarray(act[side]["quat"])) @ S.dex5.GRASP[side]
+
+    def gp(side):
+        return np.asarray(act[side]["pos"]) + g_off(side)
+
+    def move(goals: dict, sec: float, wrist: dict | None = None, quats: dict | None = None):
+        st = {s: gp(s) for s in goals}
+        sw = {s: np.asarray(act[s]["pos"]) for s in (wrist or {})}
+        q0 = {s: np.asarray(act[s]["quat"]) for s in (quats or {})}
+        n = max(1, int(sec * S.HZ))
+        for i in range(1, n + 1):
+            u = i / n
+            u = 10 * u ** 3 - 15 * u ** 4 + 6 * u ** 5
+            for s, q1 in (quats or {}).items():
+                act[s]["quat"] = S._slerp(q0[s], q1, u).tolist()
+            for s, g in goals.items():
+                act[s]["pos"] = (st[s] + u * (np.asarray(g) - st[s]) - g_off(s)).tolist()
+            for s, w in (wrist or {}).items():
+                act[s]["pos"] = (sw[s] + u * (np.asarray(w) - sw[s])).tolist()
+            sc.tick(act)
+            peak[0] = max(peak[0], sc.hand_state()["left"]["grip_force"])
+
+    def far_time(side, g):
+        return max(0.4, float(np.linalg.norm(np.asarray(g) - gp(side))))
+
+    def grip(side, on, mode="auto"):
+        act[side]["grip"], act[side]["mode"] = int(on), mode
+        sc.tick(act)
+        return sc.grip_kind[side] if (sc.pinch.held[side] or sc.welded.get(side)) else ""
+
+    def log(stage, lk, rk, y_bot0, p):
+        C = sc.cloth("case1")
+        sco = sc.score()
+        strokes.append({"stage": stage, "inside": sco["inside"], "on_bed": sco["on_bed"], "left": lk, "right": rk,
+                        "left_peak_n": round(peak[0], 1), "pillow_dy": round(float(sc.d.xpos[b][1] - p[1]), 3),
+                        "pillow_z": round(float(sc.d.xpos[b][2]), 3),
+                        "bottom_hem_dy": round(float(np.median(C[nb, 1])) - y_bot0, 3),
+                        "hem_y": round(float(np.median(C[sc.hem_top, 1])), 3),
+                        "bottom_hem_y": round(float(np.median(C[nb, 1])), 3)})
+
+    strokes = []
+    x0 = sc.place()[0]
+    # ---- stage 0: the scoop ----
+    p = sc.d.xpos[b].copy()
+    hold = np.array([p[0] - 0.05, p[1] + hy - 0.12, p[2] + hz])
+    move({"right": hold + [0, 0, 0.12]}, far_time("right", hold + [0, 0, 0.12]))
+    move({"right": hold + [0, 0, -0.01]}, 0.4)
+    rk = grip("right", True, "duvet")
+    far = np.array([p[0], p[1] - hy, top_])
+    th = float(np.arcsin(min(0.9, a.raise_ / (2 * hy))))
+    qr = np.array([np.cos(th / 2), np.sin(th / 2), 0, 0])
+    w = np.asarray(act["right"]["pos"])
+    w_up = far + S._quat_mat(qr) @ (w - far)
+    q_up = np.zeros(4)
+    mujoco.mju_mulQuat(q_up, qr, np.asarray(act["right"]["quat"]))
+    move({}, 0.6, wrist={"right": w_up}, quats={"right": q_up})
+    C = sc.cloth("case1")
+    E = C[sc.hem_top]
+    g = E[np.argmin(np.abs(E[:, 0] - x0))]
+    move({"left": g + [0, 0, 0.10]}, far_time("left", g + [0, 0, 0.10]))
+    move({"left": g + [0, 0, 0.025]}, 0.3)
+    lk = grip("left", True, "auto")
+    y_bot0 = float(np.median(sc.cloth("case1")[nb, 1]))
+    end_y = float(sc.d.xpos[b][1] + hy * np.cos(th))
+    hem_y = float(np.median(sc.cloth("case1")[sc.hem_top, 1]))
+    d = max(0.0, hem_y - (end_y - a.scoop_in))
+    gl = gp("left")
+    move({"left": [gl[0], gl[1], top_ + a.scoop_z]}, 0.3)
+    move({"left": [gl[0], gl[1] - d, top_ + a.scoop_z]}, max(0.8, d / 0.25))
+    # set the pillow down on the bottom layer
+    move({}, 0.6, wrist={"right": w}, quats={"right": S.palm_down_quat("right")})
+    for s in S.HANDS:
+        grip(s, False)
+    move({"left": gp("left") + [0, 0, 0.1], "right": gp("right") + [0, 0, 0.1]}, 0.3)
+    log("scoop", lk, rk, y_bot0, p)
+    # ---- stages 1..: hold the pillow, draw the top layer over it ----
+    for k in range(1, a.strokes):
+        if sc.score()["success"]:
+            break
+        peak[0] = 0.0
+        p = sc.d.xpos[b].copy()
+        fh = np.array([p[0] - 0.05, p[1] - hy + 0.06, p[2] + hz])
+        move({"right": fh + [0, 0, 0.1]}, far_time("right", fh + [0, 0, 0.1]))
+        move({"right": fh + [0, 0, -0.01]}, 0.3)
+        rk = grip("right", True, "duvet")
+        C = sc.cloth("case1")
+        E = C[sc.hem_top]
+        g = E[np.argmin(np.abs(E[:, 0] - x0))]
+        move({"left": g + [0, 0, 0.10]}, far_time("left", g + [0, 0, 0.10]))
+        move({"left": g + [0, 0, 0.025]}, 0.3)
+        lk = grip("left", True, "top")
+        y_bot0 = float(np.median(sc.cloth("case1")[nb, 1]))
+        move({"left": [g[0], g[1], top_ + a.mouth]}, 0.5)
+        move({"left": gp("left") + [0, -a.pull_lp, -a.mouth * 0.5]}, max(0.9, a.pull_lp / 0.3))
+        for s in S.HANDS:
+            grip(s, False)
+        move({"left": gp("left") + [0, 0, 0.1], "right": gp("right") + [0, 0, 0.1]}, 0.3)
+        log("draw", lk, rk, y_bot0, p)
+    return {"start_inside": sc.start_score["inside"], "strokes": strokes, "success": bool(sc.score()["success"]),
+            "sim_s": round(sc.t, 1)}
 
 
 def left_limit(sc, a):

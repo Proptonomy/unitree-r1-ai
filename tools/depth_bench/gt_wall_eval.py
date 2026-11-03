@@ -89,7 +89,7 @@ EXTRA = {"moge2_b": (lambda d: Moge2(d, "b"), "moge", False), "moge2_l": (lambda
          "da2_metric": (lambda d: Live(d, "metric"), "metric", False), "da2_relative": (lambda d: Live(d, "relative"), "relative", False),
          "depthpro": (DepthPro, "metric", False)}
 FROM_NM = {"moge300": "moge", "yolo26n_512": "yolo", "yolo26n_768": "yolo", "yolo26s_768": "yolo", "unik3d_s_rect": "metric",
-           "da3s_504": "metric", "da3b_504": "metric", "da3l_504": "metric", "da3mono_l_504": "metric", "da3metric_l_504": "metric"}
+           "da3s_504": "metric", "da3s_336": "metric", "da3b_504": "metric", "da3l_504": "metric", "da3mono_l_504": "metric", "da3metric_l_504": "metric"}
 ALL = ["moge300", "moge2_b", "moge2_l", "yolo26n_512", "yolo26n_768", "yolo26s_768", "da2_metric", "da2_relative",
        "da3s_504", "da3b_504", "da3l_504", "da3mono_l_504", "da3metric_l_504", "unik3d_s_rect", "depthpro"]
 LIVE_NOTE = {"yolo26n_512": "live default", "moge300": "live option"}

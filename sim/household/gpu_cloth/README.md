@@ -214,3 +214,43 @@ lift_pull's box at both frictions:
 
 The CPU centre (mouth 0.31-0.33, raise 0.09, lp_pull 0.45, grip_r 0.24, 10 points, above 0.07-0.09, hold_dy 0.05)
 reached 1.0 at friction 0.35 and 0.83 at 0.8. push and pull_over put the case on at no setting and no friction.
+
+## Duvet vs cover: pull resistance against a first-principles estimate (2026-11-03, CPU MuJoCo)
+
+`duvet_pull.py`: one duvet and its cover on the bed (linen's side model), pulled at a constant 0.1 m/s through the
+side model's mocap helpers. The table gives the median force; peaks are the start, before the cloth moves. Real
+estimate: Coulomb with gravity as the only normal load and μ 0.3-0.5 for fabric on fabric and on the sheet. For S,
+duvet 8.8 N and cover 4.9 N (top layer 2.45 N); for NORDIC, 10.8 N and 6.4 N.
+
+| case | real, S | sim S now | sim S, recommended | real, NORDIC | sim NORDIC now | sim NORDIC, recommended |
+|---|---|---|---|---|---|---|
+| cover_off: cover slid off a held duvet, μ(2 top + duvet) + μ_sheet(duvet + cover) | 8-14 N | 35 N | 12 N | 10-17 N | 28 N | 14 N |
+| duvet_out: duvet drawn out of a cover held at its closed end, μ(2 top + duvet) | 4-7 N | 15 N | 5 N | 5-9 N | 6 N | 7 N |
+| free_duvet: dragged on the sheet, μ_sheet x duvet | 2.6-4.4 N | 6.9 N | 3.2 N | 3.2-5.4 N | 8.6 N | 3.9 N |
+| squeeze at rest: duvet + 2 x top layer (no μ) | 13.7 N | 58 N | 19 N | 17.2 N | 40 N | 25 N |
+| cover_on: started cover, duvet held by one row, opening drawn toward the foot | ~3-9 N | 34 N | 19 N | ~4-11 N | 31 N | 23 N |
+| top_layer: started cover, top layer's edge only | ~1-2 N | 40 N | 14 N | ~1-3 N | 31 N | 15 N |
+| jam: fully-on cover, opening drawn toward the foot, duvet pinned | (a lock, not friction) | 144 N | 115-130 N | | | |
+
+- **Recommended for S:** sheet (support) friction 0.4 instead of 0.9; cover_gap 0.07; duvet_radius 0.015; cover 0.92 x
+  2.02 m.
+- **Recommended for NORDIC:** sheet friction 0.4; cover 1.60 x 2.10 m.
+
+**What explains each gap:**
+- **The mattress/sheet friction**, 0.9 at priority 2, so it wins every cloth-on-mattress contact. It doubles the free
+  duvet and adds about 10 N to cover_off. Real cotton on cotton is 0.3-0.5.
+- **The squeeze is geometry: the cover is too tight around the duvet's flex radius.** The bag puts its side seams at
+  mid-height, with the layers at ±gap, so the duvet's thick edge lifts the cover and tensions it. The squeeze
+  multiplies every cover friction. It falls with a larger cover_gap, a smaller duvet radius or a wider cover (S:
+  58 -> 19 N). NORDIC's cover is only 2.5 cm wider each side than a duvet 8 cm thick, so it needs 1.60 m (40 -> 25 N).
+  A real duvet's fill compresses at the edges; a flex radius cannot.
+- **The cover's friction** (0.35) is within the real range. 0.3 changed little.
+- **The edge stiffness** (EDGE_SOLREF 0.008) is not to blame. Softer edges lower the jam but let the cloth stretch
+  20-35 % (the pillowcase bench).
+- **The jam (115-145 N) is a geometric lock, not friction.** From the fully-on cover, the closed end meets the
+  duvet's head end within about 8 cm. A "held pull from cover_on" measures this lock.
+- **Pinning the whole duvet** wedges the cover's bottom layer between the pinned duvet and the mattress: cover_on
+  reads 75 N median and 150 N peak. Holding one row, as a hand does, reads 34 N.
+- **Still 3-10x after the fixes: cover_on and top_layer.** Both start from linen.prepare's bunched, started cover.
+  The likely causes are the bunch's folds and CPU MuJoCo's duplicate contacts (on the pillowcase, CPU was 2x a
+  single-contact GPU run after the edge fix). Neither is a parameter in linen.Spec.

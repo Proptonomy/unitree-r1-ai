@@ -16,6 +16,7 @@ import mujoco
 import numpy as np
 
 import apartment as A
+import strokes
 from sim import Fell, Sim, cli
 
 CELL = 0.05
@@ -31,6 +32,7 @@ PARAMS = {   # the feedback loop's knobs (autoloop.py): default, range
     "stroke_sec": (3.6, (2.0, 6.0)),
     "strokes": (3, (2, 6)),               # strokes per side
     "stand_dy": (-0.05, (-0.3, 0.2)),     # m the robot stands head-ward (+) of the free edge
+    **strokes.PARAMS,    # line, or a recorded pull's shape (strokes.py) for the edge_pass strokes
 }
 
 
@@ -159,8 +161,9 @@ def edge_pass(sim: Sim, fold: dict, side_of_bed: str, result: dict, strokes: int
         got = {h: sim.grab(h, cloths=("sheet",), verts={"sheet": free}, radius=P(sim, "grip_r"),
                            max_pts=int(P(sim, "max_pts"))) for h in grips}
         if any(got.values()):
-            sim.carry_stroke(list(grips), [0.0, min(P(sim, "stroke"), head - 0.25 - sim.grasp_point(list(grips)[0])[1]),
-                                           P(sim, "lift")], sec=P(sim, "stroke_sec"))
+            delta = [0.0, min(P(sim, "stroke"), head - 0.25 - sim.grasp_point(list(grips)[0])[1]), P(sim, "lift")]
+            if not strokes.pull(sim, list(grips), delta, P(sim, "stroke_sec"), step=True, waist=None):
+                sim.carry_stroke(list(grips), delta, sec=P(sim, "stroke_sec"))
         for h in grips:
             sim.release(h)
         sim.arms_home(0.6)

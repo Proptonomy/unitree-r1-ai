@@ -25,6 +25,7 @@ import json
 import numpy as np
 
 import apartment as A
+import strokes
 from sim import Fell, Sim, cli
 
 
@@ -138,6 +139,7 @@ PARAMS = {   # the feedback loop's knobs (autoloop.py)
     "pull_mode": ("arm", ["arm", "walk"]),   # walk: both hands keep their hold while the robot steps back
     "pull_r": (0.45, (0.2, 0.6)),            # m: the duvet points a pull hand takes
     "pulls": (20, (8, 30)),
+    **strokes.PARAMS,    # line, or a recorded pull's shape (strokes.py) for the uncase and uncover strokes
 }
 
 
@@ -222,14 +224,17 @@ def uncase(sim: Sim, k: int, result: dict):
                      max_pts=6)
             sim.grip(f"pillow{k}", hand)
             # pull the pillow along the bed toward the foot past the held opening, by arm
-            sim.reach({hand: sim.grasp_point(hand) + np.array([0.0, -min(0.4, P(sim, "case_stroke")), 0.04])}, 1.2,
-                      waist=True)
+            delta = np.array([0.0, -min(0.4, P(sim, "case_stroke")), 0.04])
+            if not strokes.pull(sim, [hand], delta, 1.2, waist=True):
+                sim.reach({hand: sim.grasp_point(hand) + delta}, 1.2, waist=True)
             sim.grip(f"pillow{k}", hand, on=False)
             sim.release(other)
         else:
             sim.reach_over({hand: g}, 1.2, waist=True, clear=0.05)
             sim.grip(f"pillow{k}", hand)
-            sim.carry_stroke([hand], [0.0, -P(sim, "case_stroke"), 0.03], sec=max(1.5, P(sim, "case_stroke") / 0.3))
+            delta, sec = [0.0, -P(sim, "case_stroke"), 0.03], max(1.5, P(sim, "case_stroke") / 0.3)
+            if not strokes.pull(sim, [hand], delta, sec, step=True, waist=None):
+                sim.carry_stroke([hand], delta, sec=sec)
             sim.grip(f"pillow{k}", hand, on=False)
         sim.arms_home(0.6)
         result.setdefault(f"case{k}_after_stroke", []).append(linen_inside(sim, "case", k))
@@ -266,8 +271,10 @@ def uncover(sim: Sim, k: int, result: dict):
         if got:
             delta = np.array([0, -P(sim, "pull_dy"), -P(sim, "pull_dz")])
             if P(sim, "pull_mode") == "walk":
-                sim.carry_stroke([pull, hold], delta, sec=max(1.2, P(sim, "pull_dy") / 0.3))
-            else:
+                sec = max(1.2, P(sim, "pull_dy") / 0.3)
+                if not strokes.pull(sim, [pull, hold], delta, sec, step=True, waist=None, kind="pull_to_robot"):
+                    sim.carry_stroke([pull, hold], delta, sec=sec)
+            elif not strokes.pull(sim, [pull], delta, 1.2, waist=True, kind="pull_to_robot"):
                 sim.reach({pull: sim.grasp_point(pull) + delta}, 1.2, waist=True)
         sim.release(pull)
         sim.release(hold)

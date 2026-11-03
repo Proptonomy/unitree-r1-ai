@@ -17,6 +17,7 @@ import numpy as np
 import apartment as A
 import bags
 import linen as L
+import strokes
 from sim import Fell, Sim, cli
 
 GOAL = 0.92
@@ -38,6 +39,7 @@ PARAMS = {   # the feedback loop's knobs (autoloop.py): default, range
     # old way, side-steps with the arm fixed (moved the pillows 0.2 m of the 1 m, one onto the floor: measured)
     "to_head": ("carry", ["carry", "step"]),
     "head_stroke": (0.35, (0.2, 0.5)),
+    **strokes.PARAMS,    # line, or a recorded pull's shape (strokes.py) for case_one's pulls
 }
 
 
@@ -93,8 +95,9 @@ def case_one(sim: Sim, k: int, result: dict):
                     max_pts=int(P(sim, "max_pts"))):
             end_y = sim.body_pos(f"pillow{k}")[1] - half[1]
             pull = float(np.clip(sim.grasp_point(pull_hand)[1] - end_y + P(sim, "over"), 0.0, P(sim, "pull_max")))
-            sim.reach({pull_hand: sim.grasp_point(pull_hand) + np.array([0.0, -pull, P(sim, "lift")])}, 1.0,
-                      waist=True)
+            delta = np.array([0.0, -pull, P(sim, "lift")])
+            if not strokes.pull(sim, [pull_hand], delta, 1.0, waist=True, kind="pull_to_robot"):
+                sim.reach({pull_hand: sim.grasp_point(pull_hand) + delta}, 1.0, waist=True)
         sim.release(pull_hand)
         if hold:
             sim.grip(f"pillow{k}", hold_hand, on=False)

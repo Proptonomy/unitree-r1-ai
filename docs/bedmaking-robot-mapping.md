@@ -24,9 +24,9 @@ to 0.52 m, 0.4 rad lean). This page uses that envelope as the "can do" limit.
 | Open the bottom sheet on the centre line, flick it out (M1, J2) | **Hold the edge high and flick; never place by hand in the middle.** Holding an edge at 1.0-1.2 m works standing (F_high 100 %). Of the people's own flick and throw hand positions, 33-88 % are reachable standing, 8-21 % more crouched, 4-42 % not at all (J2 reaches 0.6 m into the bed). The middle of a 1.6 m bed (0.4-0.8 m in) is out of reach in every posture from either side (C_half, C_mid: 0 %): the sheet has to land there by being thrown or pulled from its edges |
 | Spread each top layer before tucking (J4-J6, A7) | Same, from both long sides: 42 % standing, 12 % leaning, 21 % crouched, 25 % unreachable (J4) |
 | Tuck along the side into the mattress (M2, J7, A5, A8) | **Lean or crouch, as the short attendant kneels.** Into the mattress side 0.40-0.50 m up: standing 67 %, lean (up to 0.3 rad) 17 %, crouch 17 %. The people's own tuck hand positions (M2, J7): standing 42 / 75 %, lean 17 / 8 %, crouch to 0.63-0.57 m 29 / 0 %, kneel 0 / 4 %, unreachable 12 / 12 % |
-| Tuck under the mattress (the real hotel tuck, 0.31-0.35 m up) | **Crouch to a 0.63 m pelvis and lean 0.4 rad** (100 % of samples, nothing less worked): exactly the edge of `r1wbc_v1`'s trained range. Kneeling on one knee also reaches it with the pelvis at 0.39 m and an upright trunk, but no controller exists for kneeling |
+| Tuck under the mattress (the real hotel tuck, 0.31-0.35 m up) | **Crouch to a 0.63 m pelvis and lean 0.4 rad** (100 % of samples, nothing less worked): at `r1wbc_v1`'s lean limit (0.4 rad), with the crouch mid-range. Kneeling on one knee also reaches it with the pelvis at 0.39 m and an upright trunk, but no controller exists for kneeling |
 | Mitered corners, all four (J3, J7) | The same postures at each corner; plan a relocation per corner (the people made 5-7 per tucking lap, the real G1 2-3 per side) |
-| Duvet into its cover | The fast inside-out shake needs the hands 1.5 m up (bedmaking-research.md); the R1's both-hand edge hold tops out at 1.2-1.3 m. The roll (burrito) is done flat on the bed, but rolling across a duvet's full width needs hands 1.4 m apart over a bed the R1 reaches 0.3 m into: it has to roll from the short end, walking along the bed. Not solved here |
+| Duvet into its cover | The fast inside-out shake needs the hands 1.5 m up (bedmaking-research.md); the R1's both-hand edge hold tops out at 1.2-1.3 m. The roll (burrito) is done flat on the bed, but the roll's axis spans the duvet's width (1.35-1.6 m) and every point along it gets pushed; the R1 reaches 0.35 m in with both hands from either side, so the middle of the roll is out of reach whichever way it is rolled (a single duvet too, and from the foot: the bed is 2 m long). Not solved here |
 | Pillowcases (M5, J9, A10) | Hands together in front of the chest: the R1's shoulder roll stops 0.23 rad short of bringing them in (retarget at the limit 52-62 % of the frames, hand error p90 up to 0.19 m). Needs in-hand regrasps the sim does not have; leave last |
 
 ## 1. Joint space: the human arm poses copied onto the R1
@@ -123,7 +123,8 @@ lean: the pelvis drops to 0.39 m and the trunk stays upright, the attendant's wa
   2.43), the back ankle at its limit (-0.87 rad, toes on the floor), the front hip at -1.84 rad and the front knee at
   2.12 rad: a deep kneel at the edge of the ranges. Its support polygon (front foot, back knee, back toes) is 0.051 m^2
   against 0.034 m^2 for two feet 0.17 m apart, half as large again, so it is the stabler pose for pushing cloth.
-- **What is missing.** No controller: `r1wbc_v1` was trained for crouching on two feet; Unitree's policies do not kneel.
+- **What is missing.** No controller: nothing in this repo kneels, and `r1wbc_v1` was trained for crouching on two
+  feet only (whether any Unitree policy, e.g. a fall-recovery, passes through kneeling poses was not checked).
   The knee contact is on the shin's collision mesh; whether the R1's knee shell takes the robot's 30 kg on a hard
   floor is unknown. Getting down and up again is a dynamic move nobody has trained for the R1.
 - **For our bed it is not needed**: the crouch-and-lean reaches the under-mattress tuck. Kneeling would buy margin
@@ -162,7 +163,10 @@ lean: the pelvis drops to 0.39 m and the trunk stays upright, the attendant's wa
 - The people's targets carry the two mapping assumptions above (pelvis 0.15 m from the edge, forward = across the
   bed); points that land inside the mattress in the reach map come from those assumptions.
 - The posture bands are `r1wbc_v1`'s trained range in simulation, not measured on the robot.
-- IK local minima: a posture is reported only if the solver found it, so the shares are lower bounds.
+- IK local minima: a posture is reported only if the solver found it, so the shares are lower bounds, and the bias
+  runs toward harder postures: when the standing solve stops in a local minimum, the target is counted under lean or
+  crouch (the one-hand reach map at 0.60 m shows stand at 0.45-0.50 m in but lean/crouch at 0.30-0.40 m). The
+  "stand" shares are understated and the "lean/crouch" shares overstated by such cells.
 
 Reproduce (scripts outside the repo, `~/projects/bedmaking-videos/scripts/`): `retarget_videos.py` (repo `.venv`,
 `python -I`) for section 1; `r1_feasibility.py`, `reach_map.py` and `robot_figs.py` (their own venv with MuJoCo

@@ -291,7 +291,9 @@ async def case_on(b: Bot) -> bool:
     p = b.body_pos("pillow1")
     b.say(f"case opening {np.round(op, 2)}, pillow {np.round(p, 2) if p is not None else '?'}")
     await b.move({"left": op + np.array([0, 0, 0.02])}, lift=op[2] + 0.12)
-    h = await b.grip("left")
+    # the top layer only (as a person pinches it): with both layers the lift raised the bottom one too and the pillow
+    # went under the case (the user saw it); "top" is the server's top-layer grip mode
+    h = await b.grip("left", mode="top")
     b.say("left on the opening:", h.get("holding"), h.get("cover_points"))
     await b.move({"left": b.tgt["left"]["grasp"] + np.array([0, 0, Q["mouth"]])})
     for k in range(int(Q["strokes"])):

@@ -38,11 +38,15 @@ import stream  # noqa: E402
 HANDS = ("left", "right")
 HZ = 30
 DT = 0.004
-TASKS = {"cover_on": "put the cover on the duvet", "cover_off": "take the cover off the duvet"}
-SUCCESS = {"cover_on": 0.9, "cover_off": 0.1}     # cover's share of the duvet's length (>= on, <= off)
-ON_BED = 0.8                                       # and at least this share of the duvet still on the bed
+# the pillow tasks first: the smaller warm-up before the duvet (T cycles in this order)
+TASKS = {"case_off": "take the pillow out of its case", "case_on": "put the case on the pillow",
+         "cover_on": "put the cover on the duvet", "cover_off": "take the cover off the duvet"}
+# the bag's share of what is inside it (>= for _on, <= for _off): the cover's share of the duvet's length
+# (bags.covered), the case's of the pillow's (bags.enclosed, in the pillow's frame)
+SUCCESS = {"cover_on": 0.9, "cover_off": 0.1, "case_on": 0.9, "case_off": 0.1}
+ON_BED = 0.8                                       # and at least this share of the duvet (the pillow: all) on the bed
 CACHE = L.CACHE.parent / "teleop"
-VERSION = 6           # bump when the scene or the start states change (part of the start-state cache key)
+VERSION = 7           # bump when the scene or the start states change (part of the start-state cache key)
 
 PALM_HALF = (0.05, 0.012, 0.042)    # wrist frame: along the hand, palm normal, across (Dex5 palm ~0.1 x 0.085 m)
 PALM_POS = (0.085, 0.03, 0.0)       # palm box centre in the wrist frame (y sign flips to the palm side per hand)
@@ -63,6 +67,10 @@ GRIP_PTS = {"hem": 6, "cover": 4, "duvet": 4}
 GRIP_RULE = "line_of_sight_v2"
 LOS_MARGIN = 0.015
 PRESS = 0.005         # m the palm's lowest corner may go below the first cloth surface under the palm's centre
+# N a hand presses at most: past it, the hand gives (rises) until it presses less (a surface that gives, a pillow
+# sinking into the mattress, let the depth limit ratchet down a tick at a time: 1660 N on the pillow in 1.3 s; only
+# stopping the descent still left 290 N, measured)
+PRESS_MAX = 40.0
 GRIP_KINDS = {"hem": "the cover's opening", "cover": "the cover", "duvet": "the duvet",
               "stack": "cover + duvet under it"}
 # The task's checklist ("action points"), ticked from the sim state each tick (Scene.update_steps). A step stays done
@@ -78,7 +86,27 @@ STEPS = {
                   ("take_closed_end", "Take the cover near its closed end"),
                   ("pull_off", "Pull the cover off the duvet"),
                   ("uncovered", "Cover on 10 % or less, the duvet on the bed"),
-                  ("save", "Save the episode (Enter)")]}
+                  ("save", "Save the episode (Enter)")],
+    "case_off": [("hold_case_end", "Hold the case near its closed end"),
+                 ("reach_in", "Reach into the case through its opening"),
+                 ("take_pillow", "Take the pillow"),
+                 ("pull_out", "Pull the pillow out of the case (or the case off it)"),
+                 ("uncovered", "Case on 10 % or less of the pillow, the pillow on the bed"),
+                 ("save", "Save the episode (Enter)")],
+    "case_on": [("take_opening", "Take the case's opening"),
+                ("open_mouth", "Open the mouth: lift the opening's top layer"),
+                ("pull_over", "Pull the case over the pillow"),
+                ("covered", "Case on 90 % of the pillow, the pillow on the bed"),
+                ("save", "Save the episode (Enter)")]}
+PILLOW_REACH = 0.06   # m from the grasp point to the pillow's surface: the fingers can take it
+# N: a hand holding the pillow through its case holds the pillow (welded) but the case only by friction between the
+# fingers and the pillow: pulled harder than this, the case slides out from under the hand (how people strip a
+# pillow: hold it through the case, pull the case off by its open end). The fist's 40 N pinned the case with it.
+STACK_SLIP_N = 12.0
+# N a hand holds the rigid pillow with (a weld has no limit of its own: two hands welded to it and moving apart
+# pulled 4.5 kN, measured); past it the pillow slides in the hand (re-held where it is now)
+PILLOW_SLIP_N = 60.0
+CASE_GAP = 0.15       # case_on: the case lies this far beyond the pillow's end, its opening toward it
 MOUTH_OPEN = 0.05     # m the opening's height (top layer over bottom layer, medians) has grown since the start: open
 # (at rest it is already 0.087 m in cover_on's start, 0.113 m in cover_off's: measured, so it is relative)
 GAIN = 0.15           # pull_along: the cover's share gained since the start
@@ -144,7 +172,7 @@ class Scene:
         self.threads = threads
         self.lay = A.L
         self.spec = SPEC
-        s = L._side_model("cover", self.spec, _support(self.lay, self.spec))
+        s = self._model_spec()
         sgn = {"left": -1.0, "right": 1.0}
         for side in HANDS:
             w = s.worldbody.add_body(name=f"{side}_wrist_yaw_link", mocap=True, pos=[0, 0, 2.0])
@@ -157,8 +185,9 @@ class Scene:
             w.add_geom(name=f"{side}_fingers", type=mujoco.mjtGeom.mjGEOM_BOX, size=list(FINGERS_HALF),
                        pos=[FINGERS_POS[0], sgn[side] * FINGERS_POS[1], FINGERS_POS[2]], contype=1, conaffinity=2,
                        solref=[0.02, 1], friction=[0.9, 0.01, 0.001], rgba=[0.8, 0.6, 0.5, 0.0])
-        for c in ("duvet1", "cover1"):
+        for c in self.cloths:
             manip.add_pinch_constraints(s, c, self._nvert(s, c))
+        self._extra_spec(s)
         self.m = s.compile()
         # colours for the page (the side model has none): bed, frame, wall, floor
         for g, rgba in (("support", (0.93, 0.92, 0.88, 1)), ("frame", (0.55, 0.40, 0.28, 1)),
@@ -168,14 +197,15 @@ class Scene:
         self.d = mujoco.MjData(self.m)
         if threads:
             mujoco.mju_threadpool(self.d, threads)
-        self.pinch = manip.Pinch(self.m, ["duvet1", "cover1"])
+        self.pinch = manip.Pinch(self.m, list(self.cloths))
         self.mocap = {side: int(self.m.body(f"{side}_wrist_yaw_link").mocapid[0]) for side in HANDS}
         self.palm = {side: self.m.geom(f"{side}_palm").id for side in HANDS}
         self.fingers = {side: self.m.geom(f"{side}_fingers").id for side in HANDS}
-        _, _, top, bot = bags.bag_points(self.spec.cover_size, self.spec.cover_count, self.spec.cover_gap)
+        size, count, gap = self._bag_dims()
+        _, _, top, bot = bags.bag_points(size, count, gap)
         self.cover_top = sorted(set(top.ravel().tolist()))
         self.cover_bot = sorted(set(bot.ravel().tolist()))
-        self.hem = bags.opening(self.spec.cover_count)
+        self.hem = bags.opening(count)
         self.hem_top = [v for v in self.hem if v in set(top[:, 0].tolist())]
         self.hem_bot = [v for v in self.hem if v in set(bot[:, 0].tolist())]
         self.cover_row = np.zeros(int(max(top.max(), bot.max())) + 1, int)    # vertex -> row (0 opening .. closed end)
@@ -183,12 +213,30 @@ class Scene:
             for (i, j), v in np.ndenumerate(grid):
                 self.cover_row[v] = j
         self.cover_rows = int(top.shape[1])
-        self._flex = {c: mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_FLEX, c) for c in ("duvet1", "cover1")}
+        self._flex = {c: mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_FLEX, c) for c in self.cloths}
         self.tris = {}       # cloth -> triangles (vertex indices in that cloth)
         for c, f in self._flex.items():
             a, n = self.m.flex_elemdataadr[f], self.m.flex_elemnum[f]
             self.tris[c] = self.m.flex_elem[a:a + 3 * n].reshape(-1, 3).copy()
-        self.task, self.seed, self.k = "cover_on", 0, 0
+        self.task, self.seed, self.k = self.TASKS[0], 0, 0
+
+    # the duvet and its cover (CaseScene: the pillow and its case)
+    kind = "cover"
+    bag, inner = "cover1", "duvet1"
+    cloths = ("duvet1", "cover1")
+    TASKS = ("cover_on", "cover_off")
+
+    def _model_spec(self):
+        return L._side_model("cover", self.spec, _support(self.lay, self.spec))
+
+    def _extra_spec(self, s):
+        pass
+
+    def _bag_dims(self):
+        return self.spec.cover_size, self.spec.cover_count, self.spec.cover_gap
+
+    def place(self) -> list:
+        return _support(self.lay, self.spec)["places"][0]
 
     @staticmethod
     def _nvert(s, c: str) -> int:
@@ -210,7 +258,7 @@ class Scene:
         self._park()
         for _ in range(int(10.0 / DT)):
             mujoco.mj_step(self.m, self.d)
-        out = {c: self.cloth(c).round(5).tolist() for c in ("duvet1", "cover1")}
+        out = {c: self.cloth(c).round(5).tolist() for c in self.cloths}
         CACHE.mkdir(parents=True, exist_ok=True)
         path.write_text(json.dumps(out))
         return out
@@ -231,16 +279,24 @@ class Scene:
         return out
 
     def start_state(self, task: str, seed: int) -> dict:
-        st = self._off_state() if task == "cover_off" else self._on_state()
+        st = self._off_state() if task.endswith("_off") else self._on_state()
         if seed:
             # the whole stack moved a little on the bed: up to 6 cm and 4 degrees (seed 0: as prepared)
             r = np.random.default_rng(seed)
             dx, dy = r.uniform(-0.06, 0.06, 2)
             a = np.radians(r.uniform(-4, 4))
-            P = np.asarray(st["duvet1"])
-            c = P.mean(axis=0)
+            c = np.asarray(self.place(), float)
             R = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
-            st = {k: ((np.asarray(v) - c) @ R.T + c + [dx, dy, 0]).tolist() for k, v in st.items()}
+            out = {}
+            for k, v in st.items():
+                if k in self.cloths:
+                    out[k] = ((np.asarray(v) - c) @ R.T + c + [dx, dy, 0]).tolist()
+                else:                       # a rigid body: [pos, quat]
+                    pos = (np.asarray(v[0]) - c) @ R.T + c + [dx, dy, 0]
+                    qz = np.zeros(4)
+                    mujoco.mju_mulQuat(qz, np.array([np.cos(a / 2), 0, 0, np.sin(a / 2)]), np.asarray(v[1], float))
+                    out[k] = [pos.tolist(), qz.tolist()]
+            st = out
         return st
 
     def _constraints(self):
@@ -250,13 +306,14 @@ class Scene:
 
     def _park(self):
         cx, cy = self.lay.bed_center
-        x0 = _support(self.lay, self.spec)["places"][0][0]
+        x0 = self.place()[0]
         for side, dx in (("left", -0.25), ("right", 0.25)):
             self.d.mocap_pos[self.mocap[side]] = [x0 + dx, cy - 1.25, self.lay.mattress_top + 0.35]
             self.d.mocap_quat[self.mocap[side]] = palm_down_quat(side)
 
-    def reset(self, task: str = "cover_on", seed: int = 0):
-        assert task in TASKS, task
+    def reset(self, task: str | None = None, seed: int = 0):
+        task = task or self.TASKS[0]
+        assert task in self.TASKS, task
         self.task, self.seed, self.k = task, int(seed), 0
         st = self.start_state(task, seed)
         mujoco.mj_resetData(self.m, self.d)
@@ -264,6 +321,7 @@ class Scene:
         for side in HANDS:
             self.pinch.held[side] = []
             self.palm_contact(side, True)
+        self.welded = {side: False for side in HANDS}
         self._park()
         L.apply(self.m, self.d, st)
         self.grip = {side: 0.0 for side in HANDS}
@@ -294,6 +352,8 @@ class Scene:
         n = float(np.linalg.norm(step))
         if n > MAX_SPEED / HZ:
             p = p0 + step * (MAX_SPEED / HZ / n)
+        if self.forces(side)["press_force"] > PRESS_MAX:
+            p[2] = max(p[2], p0[2] + 0.003)        # too hard: the hand gives, 3 mm a tick, until it is under it
         R = _quat_mat(q)
         R0 = _quat_mat(q0)
         sg = -1.0 if side == "left" else 1.0
@@ -306,16 +366,20 @@ class Scene:
         for pos_b, half_b in boxes:
             off = np.array([pos_b[0], sg * pos_b[1], pos_b[2]])
             c = R @ off
-            low = float((c + (corners * half_b) @ R.T)[:, 2].min())
-            floor = (self.lay.mattress_top if over_bed else 0.0) + CLEAR
-            # nor through the cloth: the first cloth surface under the box's centre, looking down from where the box
+            pts = c + (corners * half_b) @ R.T
+            # the box's centre and its four lowest corners each stay above the mattress (or the floor) and above
+            # the first surface under them (cloth; CaseScene: the pillow's top too), looking down from where the box
             # is now (from the target, a target already deep in the stack would look past the top layer); a held
             # cloth hangs from the fingers, below the palm, so it doesn't stop the hand
+            low = pts[np.argsort(pts[:, 2])[:4]]
             here = p0 + R0 @ off
-            z_s = self.surface_below(np.array([p[0] + c[0], p[1] + c[1], max(here[2], p[2] + c[2]) + 0.005]))
-            if z_s is not None:
-                floor = max(floor, z_s - PRESS)
-            lift = max(lift, floor - (p[2] + low))
+            for o in [c] + list(low):
+                floor = (self.lay.mattress_top if over_bed else 0.0) + CLEAR
+                z_s = self.surface_below(np.array([p[0] + o[0], p[1] + o[1],
+                                                   max(here[2] + o[2] - c[2], p[2] + o[2]) + 0.005]))
+                if z_s is not None:
+                    floor = max(floor, z_s - PRESS)
+                lift = max(lift, floor - (p[2] + o[2]))
         p[2] += lift
         return p, q
 
@@ -362,6 +426,7 @@ class Scene:
                     self._grip(side, float(a.get("grip", 0)) > 0.5, a.get("mode", "auto"))
             mujoco.mj_step(m, d)
             self.pinch.slip(d)
+            self.slip_inner()
         self.k += 1
         return {s: {"pos": applied[s][0].round(5).tolist(), "quat": applied[s][1].round(6).tolist()} for s in HANDS}
 
@@ -370,6 +435,7 @@ class Scene:
             self.grip_kind[side] = self.grab(side, mode)
         elif not closed and self.grip[side]:
             self.pinch.open(self.d, side)
+            self.release_inner(side)
             self.grip_kind[side] = ""
         self.grip[side] = 1.0 if closed else 0.0
         self.palm_contact(side, not closed)
@@ -382,6 +448,43 @@ class Scene:
         for g in (self.palm[side], self.fingers[side]):
             self.m.geom_contype[g] = 1 if on else 0
             self.m.geom_conaffinity[g] = 2 if on else 0
+
+    def release_inner(self, side: str):
+        pass
+
+    def slip_inner(self):
+        pass
+
+    def obs(self) -> dict:
+        """What a recorded row keeps of the scene: every cloth vertex (and a rigid inner object's pose)."""
+        return {"duvet": self.cloth("duvet1").round(4).ravel().tolist(),
+                "cover": self.cloth("cover1").round(4).ravel().tolist()}
+
+    def seg_clear(self, a, b, margin: float = LOS_MARGIN) -> bool:
+        """No cloth crosses the segment a -> b, except within `margin` of b."""
+        a, b = np.asarray(a, float), np.asarray(b, float)
+        n = float(np.linalg.norm(b - a))
+        if n <= margin:
+            return True
+        return self.clear_between(a, a + (b - a) * (1 - margin / n))
+
+    def surface_above(self, x) -> float | None:
+        """Height of the first cloth surface straight above the point x, or None."""
+        best = None
+        for c, T in self.tris.items():
+            P = self.cloth(c)
+            A, B, C = P[T[:, 0]], P[T[:, 1]], P[T[:, 2]]
+            v0, v1, v2 = (B - A)[:, :2], (C - A)[:, :2], x[:2] - A[:, :2]
+            den = v0[:, 0] * v1[:, 1] - v1[:, 0] * v0[:, 1]
+            ok = np.abs(den) > 1e-9
+            den = np.where(ok, den, 1.0)
+            b1 = (v2[:, 0] * v1[:, 1] - v1[:, 0] * v2[:, 1]) / den
+            b2 = (v0[:, 0] * v2[:, 1] - v2[:, 0] * v0[:, 1]) / den
+            z = A[:, 2] + b1 * (B - A)[:, 2] + b2 * (C - A)[:, 2]
+            z = z[ok & (b1 >= 0) & (b2 >= 0) & (b1 + b2 <= 1) & (z > x[2])]
+            if len(z) and (best is None or z.min() < best):
+                best = float(z.min())
+        return best
 
     def visible(self, p, cloth: str, ks) -> np.ndarray:
         """For cloth points ks: does the straight line from p reach each without crossing any cloth on the way
@@ -562,8 +665,10 @@ class Scene:
         out = {}
         for s in HANDS:
             pts = self.held_points(s)
-            out[s] = {"holding": self.grip_kind[s] if pts else "", "cover_points": sum(c == "cover1" for c, _ in pts),
-                      "duvet_points": sum(c == "duvet1" for c, _ in pts), "grip": int(self.grip[s]),
+            inner = sum(c == self.inner for c, _ in pts) + int(self.welded.get(s, False))
+            out[s] = {"holding": self.grip_kind[s] if (pts or self.welded.get(s)) else "",
+                      "cover_points": sum(c == self.bag for c, _ in pts), "duvet_points": inner,
+                      "grip": int(self.grip[s]),
                       "height": round(float(self.d.site_xpos[self.pinch.site[s]][2] - self.lay.mattress_top), 3),
                       **self.forces(s)}
         return out
@@ -596,7 +701,7 @@ class Scene:
 
     def mouth(self) -> float:
         """The opening's height: median z of its top layer minus its bottom layer's (m)."""
-        C = self.cloth("cover1")
+        C = self.cloth(self.bag)
         return float(np.median(C[self.hem_top, 2]) - np.median(C[self.hem_bot, 2]))
 
     def update_steps(self, score: dict) -> dict:
@@ -616,7 +721,7 @@ class Scene:
             d["covered"] = bool(score["success"])
         else:
             for s in HANDS:
-                if any(c == "cover1" and self.cover_row[k] >= self.cover_rows - CLOSED_ROWS
+                if any(c == self.bag and self.cover_row[k] >= self.cover_rows - CLOSED_ROWS
                        for c, k in self.held_points(s)):
                     d["take_closed_end"] = True
             if score["inside"] <= self.start_score["inside"] - LOSS:
@@ -627,11 +732,258 @@ class Scene:
         return {"steps": steps, "step": cur}
 
     def held(self) -> dict:
-        return {s: len(self.pinch.held[s]) for s in HANDS}
+        return {s: len(self.pinch.held[s]) + int(self.welded.get(s, False)) for s in HANDS}
 
     @property
     def t(self) -> float:
         return self.k / HZ
+
+
+class CaseScene(Scene):
+    """The pillow tasks: one pillow (rigid, 0.6 kg) and its case (linen.S's case, a bag on bags.bag_points) on the
+    mattress, the same frame, headboard and wall, and the same hands. The pillow is held by welding it to the hand
+    (manip.grip_tool), only where the fingers can reach it: where it is bare, or from inside the case's opening.
+
+    case_off: the pillow in its case, fully on (as the side model builds it), settled 3 s.
+    case_on:  the bare pillow, its case lying flat CASE_GAP beyond the pillow's head-ward end, the opening toward it
+              (pillow_scenes' pillow_on layout, the pillow then the case along the bed).
+    Score: bags.enclosed, the share of the pillow's length the case encloses (in the pillow's own frame)."""
+
+    kind = "case"
+    bag, inner = "case1", "pillow1"
+    cloths = ("case1",)
+    TASKS = ("case_off", "case_on")
+
+    def _model_spec(self):
+        self.spec = L.S
+        cx, cy = self.lay.bed_center
+        bw, bl = self.lay.bed_size
+        sup = {"half": [bw / 2, bl / 2, (self.lay.mattress_top + L.SHEET_T) / 2], "center": [cx, cy],
+               "wall_y": self.lay.room[1], "places": [self.place()]}
+        return L._side_model("case", self.spec, sup)
+
+    def _extra_spec(self, s):
+        for side in HANDS:
+            manip.add_tool_weld(s, "pillow1", side)
+
+    def _bag_dims(self):
+        return L.S.case_size, L.S.case_count, L.S.case_gap
+
+    def place(self) -> list:
+        cx, cy = self.lay.bed_center
+        return [cx, round(cy - 0.45, 4), round(self.lay.mattress_top + L.SHEET_T + 0.075, 4)]
+
+    def _key(self, name: str) -> Path:
+        key = hashlib.sha1(json.dumps([VERSION, L.VERSION, L.S.__dict__, self.place(), self.edges, L.CASE_FRICTION,
+                                       bags.EDGE_SOLREF, CASE_GAP], sort_keys=True,
+                                      default=list).encode()).hexdigest()[:16]
+        return CACHE / f"{name}-{key}.json"
+
+    def _settled(self, secs: float) -> dict:
+        for _ in range(int(secs / DT)):
+            mujoco.mj_step(self.m, self.d)
+        b = self.m.body("pillow1").id
+        return {"case1": self.cloth("case1").round(5).tolist(),
+                "pillow1": [self.d.xpos[b].round(5).tolist(), self.d.xquat[b].round(6).tolist()]}
+
+    def _off_state(self) -> dict:
+        path = self._key("case_off")
+        if path.exists():
+            return json.loads(path.read_text())
+        mujoco.mj_resetData(self.m, self.d)
+        self._constraints()
+        self._park()
+        out = self._settled(3.0)
+        CACHE.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(out))
+        return out
+
+    def _on_state(self) -> dict:
+        path = self._key("case_on")
+        if path.exists():
+            return json.loads(path.read_text())
+        mujoco.mj_resetData(self.m, self.d)
+        self._constraints()
+        self._park()
+        px, py, pz = self.place()
+        hy = L.S.pillow_half[1]
+        size, count, _ = self._bag_dims()
+        P, _, _, _ = bags.bag_points(size, count, 0.012)          # the case flat, opening (-y) toward the pillow
+        P = P + [px, py + hy + CASE_GAP + size[1] / 2, self.lay.mattress_top + L.SHEET_T + 0.02]
+        L.apply(self.m, self.d, {"case1": P.tolist(), "pillow1": [[px, py, pz], [1, 0, 0, 0]]})
+        out = self._settled(2.0)
+        CACHE.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(out))
+        return out
+
+    def start_text(self) -> str:
+        return {"case_off": "the pillow in its case, fully on, settled 3 s",
+                "case_on": f"the bare pillow, its case lying flat {CASE_GAP} m beyond the pillow's head-ward end, "
+                           "the opening toward it"}.get(self.task, self.task)
+
+    def release_inner(self, side: str):
+        if self.welded.get(side):
+            manip.grip_tool(self.m, self.d, "pillow1", side, on=False)
+            self.welded[side] = False
+
+    def weld_force(self, side: str) -> float:
+        e = mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_EQUALITY, f"grip_{side}_pillow1")
+        d = self.d
+        rows = np.nonzero((d.efc_type[:d.nefc] == mujoco.mjtConstraint.mjCNSTR_EQUALITY) & (d.efc_id[:d.nefc] == e))[0]
+        return float(np.linalg.norm(d.efc_force[rows[:3]])) if len(rows) >= 3 else 0.0
+
+    def slip_inner(self):
+        for side in HANDS:
+            if self.welded.get(side) and self.weld_force(side) > PILLOW_SLIP_N:
+                manip.grip_tool(self.m, self.d, "pillow1", side, on=True)     # slides: re-held where it is now
+
+    def _weld(self, side: str) -> bool:
+        manip.grip_tool(self.m, self.d, "pillow1", side, on=True)
+        self.welded[side] = True
+        return True
+
+    def _pillow_point(self, p):
+        """The point on the pillow's box nearest p, and its distance (0 inside)."""
+        b = self.m.body("pillow1").id
+        R = self.d.xmat[b].reshape(3, 3)
+        c = self.d.xpos[b]
+        loc = np.clip(R.T @ (np.asarray(p) - c), -np.asarray(L.S.pillow_half), np.asarray(L.S.pillow_half))
+        q = c + R @ loc
+        return q, float(np.linalg.norm(np.asarray(p) - q))
+
+    def surface_below(self, x) -> float | None:
+        """The cloth surfaces (Scene.surface_below) and the pillow's top face: a hand presses on a rigid pillow, it
+        does not grind into it (683 N pressing on the bare pillow without this, measured)."""
+        best = super().surface_below(x)
+        b = self.m.body("pillow1").id
+        R = self.d.xmat[b].reshape(3, 3)
+        c = self.d.xpos[b]
+        hx, hy, hz = L.S.pillow_half
+        loc = R.T @ (np.asarray(x) - c)
+        if abs(loc[0]) <= hx and abs(loc[1]) <= hy and loc[2] > hz:
+            top = float((c + R @ np.array([loc[0], loc[1], hz]))[2])
+            if top < x[2] and (best is None or top > best):
+                best = top
+        return best
+
+    def _over_pillow(self, pts) -> bool:
+        b = self.m.body("pillow1").id
+        R = self.d.xmat[b].reshape(3, 3)
+        hx, hy, _ = L.S.pillow_half
+        loc = (self.cloth("case1")[pts] - self.d.xpos[b]) @ R
+        return bool(((np.abs(loc[:, 0]) <= hx + 0.03) & (np.abs(loc[:, 1]) <= hy + 0.03) & (loc[:, 2] > 0)).any())
+
+    def grab(self, side: str, mode: str = "auto") -> str:
+        """As Scene.grab, with the pillow for the duvet:
+          hem     the case's opening (its edge, alone)
+          case    case points in reach, no pillow under them
+          stack   case points over the pillow, from outside: the pillow comes along (welded), the case pinned
+          pillow  the pillow, welded to the hand, where the fingers reach it: bare, or from inside the case
+        mode 'duvet' (Shift): the pillow first."""
+        self.release_inner(side)
+        p = self.d.site_xpos[self.pinch.site[side]].copy()
+        eye = self.d.geom_xpos[self.palm[side]].copy()
+        eyes = [eye] + ([p] if self.clear_between(eye, p) else [])
+        C = self.cloth("case1")
+        dc = np.linalg.norm(C - p, axis=1)
+        cc = [int(k) for k in np.argsort(dc) if dc[k] <= GRIP_R["hem"]]
+        vis_c = np.any([self.visible(e, "case1", cc) for e in eyes], axis=0) if cc else []
+        if cc and len(eyes) == 1:
+            hem = np.array([k in self.hem for k in cc])
+            vis_c = vis_c | (hem & self.visible(p, "case1", cc))
+        vc = [k for k, ok in zip(cc, vis_c) if ok]
+        near = [k for k in vc if dc[k] <= GRIP_R["cover"]]
+        q, dp = self._pillow_point(p)
+        pillow_ok = dp <= PILLOW_REACH and any(self.seg_clear(e, q) for e in eyes)
+        if pillow_ok and (mode == "duvet" or not vc or dp < dc[vc[0]]):
+            self.pinch.open(self.d, side)
+            return "pillow" if self._weld(side) else ""
+        if mode != "duvet" and any(k in self.hem for k in near):
+            hem = [k for k in vc if k in self.hem][:GRIP_PTS["hem"]]
+            return "hem" if self._pin(side, [("case1", k) for k in hem]) else ""
+        pts = near[:GRIP_PTS["cover"]]
+        if not pts:
+            return ""
+        self._pin(side, [("case1", k) for k in pts])
+        if self._over_pillow(pts):
+            self._weld(side)
+            self.pinch.hand_limit[side] = STACK_SLIP_N
+            return "stack"
+        return "case"
+
+    def forces(self, side: str) -> dict:
+        out = super().forces(side)
+        if self.welded.get(side):
+            out["grip_force"] = round(out["grip_force"] + self.weld_force(side), 1)
+            if out["grip_limit"] is None:
+                out["grip_limit"] = PILLOW_SLIP_N
+        return out
+
+    def score(self) -> dict:
+        b = self.m.body("pillow1").id
+        inside = bags.enclosed(self.cloth("case1"), self.d.xpos[b], self.d.xmat[b], L.S.pillow_half)
+        cx, cy = self.lay.bed_center
+        bw, bl = self.lay.bed_size
+        pp = self.d.xpos[b]
+        on = abs(pp[0] - cx) < bw / 2 + 0.05 and abs(pp[1] - cy) < bl / 2 + 0.05 and pp[2] > self.lay.mattress_top
+        ok = (inside >= SUCCESS[self.task]) if self.task.endswith("_on") else (inside <= SUCCESS[self.task])
+        return {"inside": round(float(inside), 3), "on_bed": 1.0 if on else 0.0, "success": bool(ok and on)}
+
+    def success_rule(self) -> dict:
+        return {"inside": (">= " if self.task.endswith("_on") else "<= ") + str(SUCCESS[self.task]),
+                "on_bed": "the pillow on the mattress"}
+
+    def obs(self) -> dict:
+        b = self.m.body("pillow1").id
+        return {"case": self.cloth("case1").round(4).ravel().tolist(),
+                "pillow": np.concatenate([self.d.xpos[b], self.d.xquat[b]]).round(5).tolist()}
+
+    def update_steps(self, score: dict) -> dict:
+        kinds = [self.grip_kind[s] for s in HANDS if self.pinch.held[s] or self.welded.get(s)]
+        d = self.done
+        if self.task == "case_off":
+            for s in HANDS:
+                if any(c == "case1" and self.cover_row[k] >= self.cover_rows - CLOSED_ROWS
+                       for c, k in self.held_points(s)):
+                    d["hold_case_end"] = True
+                pc = self.d.geom_xpos[self.palm[s]]
+                above, below = self.surface_above(pc), self.surface_below(pc)
+                if above is not None and below is not None and above - below < 0.25:
+                    d["reach_in"] = True
+            if "pillow" in kinds:
+                d["take_pillow"] = True
+            if score["inside"] <= self.start_score["inside"] - LOSS:
+                d["pull_out"] = True
+            d["uncovered"] = bool(score["success"])
+        else:
+            if "hem" in kinds:
+                d["take_opening"] = True
+                if self.mouth() >= self.mouth0 + MOUTH_OPEN:
+                    d["open_mouth"] = True
+            if score["inside"] >= self.start_score["inside"] + LOSS:
+                d["pull_over"] = True
+            d["covered"] = bool(score["success"])
+        steps = [{"id": k, "label": lab, "done": bool(d.get(k, False))} for k, lab in STEPS[self.task]]
+        cur = next((i for i, st in enumerate(steps) if not st["done"]), len(steps) - 1)
+        return {"steps": steps, "step": cur}
+
+    def cloth_settings(self) -> dict:
+        fc = self._flex["case1"]
+        sol = {self.m.eq_obj1id[e]: self.m.eq_solref[e].tolist() for e in range(self.m.neq)
+               if self.m.eq_type[e] == mujoco.mjtEq.mjEQ_FLEX}
+        return {"linen_version": L.VERSION, "edges": self.edges, "edge_solref": {"case": sol.get(fc)},
+                "friction": {"case": self.m.flex_friction[fc].round(4).tolist()},
+                "case_size": list(L.S.case_size), "case_count": list(L.S.case_count), "case_gap": L.S.case_gap,
+                "case_mass": L.S.case_mass, "pillow_half": list(L.S.pillow_half), "pillow_mass": L.S.pillow_mass,
+                "case_verts": int(self.m.flex_vertnum[fc])}
+
+
+def kind_of(task: str) -> str:
+    return "case" if task.startswith("case") else "cover"
+
+
+def make_scene(task: str, threads: int = 0, edges: bool = True) -> Scene:
+    return (CaseScene if kind_of(task) == "case" else Scene)(threads=threads, edges=edges)
 
 
 class HandViz:

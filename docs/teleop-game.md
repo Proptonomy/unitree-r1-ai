@@ -72,6 +72,48 @@ needs a token, and without `--lan` the server listens on localhost only. Measure
 action to the frame that shows it, median 45 ms, p90 52 ms (the same as one player). A remote player adds their
 network round trip on top; not measured yet.
 
+## The pillow tasks (warm-up)
+
+`case_off` (take the pillow out of its case) and `case_on` (put the case on the pillow) come first when T cycles,
+before the duvet tasks. They use `CaseScene` (sim/teleop/scene.py):
+- One rigid pillow (0.7 x 0.44 x 0.12 m, 0.6 kg) and its case (linen.S: 0.54 x 0.80 m, 6 x 8 grid, the robots'
+  pillowcase), centred on the bed, on the same mattress, frame and wall.
+- case_off starts with the case fully on, settled 3 s.
+- case_on starts with the case lying flat 0.15 m beyond the pillow's head-ward end, its opening toward the pillow
+  (the pillow_on layout).
+- Score: `bags.enclosed`, the share of the pillow's length the case encloses, in the pillow's own frame. Success:
+  at least 0.9 (on), at most 0.1 (off), with the pillow on the mattress.
+
+Grips follow the same line-of-sight rule:
+- `hem`: the case's opening edge, taken alone.
+- `case`: case points with no pillow under them.
+- `stack`: case points over the pillow, taken from outside. The pillow comes along, welded. The case is held only by
+  friction: it slides out from under the hand past 12 N (`STACK_SLIP_N`), as when a person holds the pillow through
+  its case and pulls the case off.
+- `pillow`: the pillow, welded to the hand (`manip.grip_tool`). Only where the fingers reach it: bare, or from inside
+  the opening.
+
+A weld slides past 60 N (`PILLOW_SLIP_N`): two hands welded to the pillow and moving apart once pulled 4.5 kN. A hand
+that presses harder than 40 N (`PRESS_MAX`) gives a little: a pillow sinking into the mattress otherwise let the
+depth limit ratchet down to 1,660 N. On the rigid pillow the reading still spikes to 100-330 N, because the contact is
+stiff, but nothing moves.
+
+In frames and rows, `hands[side].cover_points` counts case points and `duvet_points` is 1 while the pillow is held.
+Rows record `case` (the case's vertices) and `pillow` (its pose, x y z + quaternion) instead of `duvet` / `cover`.
+`export_lerobot.py --kind case` exports the pillow tasks (`observation.cloth`: case vertices, then the pillow's
+pose); one export holds one kind. When T moves between the pillow and duvet tasks, the server sends a new `scene`
+message (with `kind`: "case" or "cover").
+
+The checklist:
+- case_off: `hold_case_end`, `reach_in` (a palm between the case's layers), `take_pillow`, `pull_out` (the case's
+  share down 0.3), `uncovered`, `save`.
+- case_on: `take_opening`, `open_mouth`, `pull_over` (up 0.3), `covered`, `save`.
+
+Known: a scripted honest case_off has not won yet. One hand held the case's closed end, the other the pillow
+through the case (a stack), and the hands moved apart. The case stayed on (1.0): it moved with the pillow, the
+holding fist sliding at its limit, and lowering the case's friction to 0.5 or 0.35 changed nothing. A palm-down hand
+can't reach the pillow inside the opening either: the case fits the pillow snugly, and the game has no wrist pitch.
+
 ## Every episode is kept
 
 An episode that has started is written to disk however it ends, so attempts can be analysed. `meta.json`

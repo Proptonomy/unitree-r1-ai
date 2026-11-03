@@ -9,6 +9,8 @@ GPU box) with its output piped back. Settings (all optional except task):
   pace       0 = as fast as the machine can; N = held to N x real time
   cloth      sheet grid, e.g. "16x18" (finer = slower)
   fps        frames per simulated second sent to the browser
+  engine     mujoco (this file) | isaac: NVIDIA Isaac Sim on the GPU PC (sim/isaac/isaac_worker.py, robot h2,
+             tasks pillow_off / pillow_on); this worker relays its lines, so the backend needs no change
 """
 
 from __future__ import annotations
@@ -33,7 +35,8 @@ TASKS = {"strip_bed": "Strip the bed", "make_bed": "Make the bed (spread a clean
          "uncase_trial": "Trial: pillow 2 out of its old case (trials.py)",
          "uncover_trial": "Trial: duvet 2 out of its old cover (trials.py)",
          "autoclean": "Clean on its own sensors: to the bedroom, strip the bed, to the kitchen, wipe, back (autoclean.py)"}
-ROBOTS = {"g1": "Unitree G1 + hands", "r1": "Unitree R1 EDU + hands"}
+ROBOTS = {"g1": "Unitree G1 + hands", "r1": "Unitree R1 EDU + hands",
+          "h2": "Unitree H2 + SharpaWave hands (engine isaac only, base pinned)"}
 SETTINGS = {   # name -> (default, description): the web app builds its form from this
     "task": ("strip_bed", "what the robot does"),
     "robot": ("g1", "which robot"),
@@ -48,6 +51,7 @@ SETTINGS = {   # name -> (default, description): the web app builds its form fro
     "params": ({}, "task parameters (the feedback loop's knobs, see each task's PARAMS)"),
     "host": ("local", "where the worker runs: local, or a host from out/hosts.json (ssh)"),
     "rooms": ("task", "furnished rooms: task (only the room the task needs) | all"),
+    "engine": ("mujoco", "physics engine: mujoco | isaac (Isaac Sim on the GPU PC; robot h2, pillow_off / pillow_on)"),
 }
 # in the room, clear of the furniture: east of the bed, level with its foot (a straight line from below the foot to
 # the bed's side crossed the bed's corner and tripped the robot: measured)
@@ -83,8 +87,9 @@ class _Writer:
 
     MAX_FRAMES = 40
 
-    def __init__(self):
+    def __init__(self, out=None):
         import collections
+        self.out = out                 # a stream other than sys.stdout (the Isaac worker keeps Kit's log off it)
         self.q = collections.deque()
         self.frames = 0
         self.cond = threading.Condition()
@@ -120,8 +125,9 @@ class _Writer:
                     return
                 frame, line = self.q.popleft()
                 self.frames -= frame
-            sys.stdout.write(line + "\n")
-            sys.stdout.flush()
+            out = self.out or sys.stdout
+            out.write(line + "\n")
+            out.flush()
 
     def close(self):
         with self.cond:
@@ -143,6 +149,10 @@ def main():
         arg = base64.b64decode(arg[4:]).decode()
     cfg.update(json.loads(arg))
     KNOWN_SCENES.update(cfg.get("known_scenes") or [])
+    if cfg.get("engine", "mujoco") == "isaac":
+        return isaac(cfg)
+    if cfg["robot"] == "h2":
+        raise SystemExit("the h2 runs on the isaac engine only")
     if cfg["task"] not in TASKS or cfg["robot"] not in ROBOTS:
         raise SystemExit("unknown task or robot")
     if cfg["hands"] not in ("dex3", "five"):
@@ -185,6 +195,55 @@ def main():
         from pathlib import Path
         imgs = [Path("out/runs", v).read_bytes() for v in out.get("final_views", [])]
         emit({"type": "rating", **judge.rate(cfg["task"], out, imgs, mode=cfg["judge"])})
+
+
+ISAAC_TASKS = ("pillow_off", "pillow_on")
+
+
+def isaac(cfg: dict):
+    """engine isaac: run sim/isaac/isaac_worker.py in the Isaac Sim venv, here if this machine has it, else over ssh
+    on the host in out/hosts.json that has an "isaac" entry ({"dir": ..., "python": ...}), and pass its JSON lines
+    through (frames thinned as usual when the reader falls behind). The backend starts this worker as any other."""
+    import os
+    import subprocess
+    from pathlib import Path
+    if cfg["task"] not in ISAAC_TASKS or cfg["robot"] != "h2":
+        raise SystemExit(f"engine isaac runs robot h2 on {', '.join(ISAAC_TASKS)}")
+    here = Path(__file__).parent
+    py = Path(os.environ.get("R1AI_ISAAC_PYTHON", "C:/r1ai/isaac/.venv/Scripts/python.exe"))
+    scenes = here / "out" / "scenes"
+    known = sorted(set(cfg.get("known_scenes") or []) | ({p.stem for p in scenes.glob("*.json")} if scenes.exists()
+                                                         else set()))
+    import base64
+    b64 = base64.b64encode(json.dumps(dict(cfg, known_scenes=known)).encode()).decode()
+    if py.exists():
+        cmd = [str(py), "-u", str(here.parent / "isaac" / "isaac_worker.py"), f"b64:{b64}"]
+    else:
+        try:
+            hosts = json.loads((here / "out" / "hosts.json").read_text())
+        except (OSError, ValueError):
+            hosts = {}
+        name, h = next(((k, v) for k, v in hosts.items() if v.get("isaac")), (None, None))
+        if not h:
+            raise SystemExit("engine isaac: no Isaac Sim here and no host with an \"isaac\" entry in out/hosts.json")
+        i = h["isaac"]
+        env = "; ".join(f"$env:{k}='{v}'" for k, v in {**h.get("env", {}), **i.get("env", {})}.items())
+        rc = f"{env}; cd '{i['dir']}'; & '{i['python']}' -u isaac_worker.py b64:{b64}"
+        cmd = ["ssh", "-C", "-o", "ControlMaster=no", "-o", "ControlPath=none", "-o", "BatchMode=yes",
+               "-o", "ServerAliveInterval=30", h["ssh"], rc]
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, text=True, encoding="utf-8", errors="replace", bufsize=1)
+    try:
+        for line in p.stdout:
+            line = line.rstrip("\n")
+            if line.startswith("{"):
+                _OUT.put(line, frame=line.startswith('{"type":"frame"'))
+            else:                              # Kit's own log lines: to stderr, the stream stays clean JSON
+                print(line, file=sys.stderr, flush=True)
+    finally:
+        if p.poll() is None:
+            p.terminate()
+    if p.wait():
+        raise SystemExit(f"isaac worker exited with {p.returncode}")
 
 
 if __name__ == "__main__":

@@ -721,9 +721,11 @@ live layer's own floor scaling (YOLO with its power law, as live). Shape = one s
   scale at about 0.5 and keep the last good keyframe's scale instead.
 - Raw metres (no scaling) are not usable alone: best DA3 Metric Large (12.5 % mean, -14 % at 0.50 m), MoGe-2 B 18 %,
   MoGe-2 S 41 %, YOLO and DA2 metric 2-4x too far.
-- Most models read the wall 5-9 % long after scaling; the shape scores (one scale on wall + floor) don't, so the floor
-  fit itself (whole lower picture, desks and side walls included) is the likely source. One room, one wall, six
-  distances: a first truth set, not a final ranking.
+- Most models read the wall 5-10 % long after scaling while the floor in the same band comes out within 0-3 % (DA3
+  Small: wall +5-9 %, floor +0-2 %), so the floor fit is right and the models place walls slightly further than the
+  floor relative to each other (or the lens sits a few cm behind the face where the tape started). One room, one wall,
+  six distances: a first truth set, not a final ranking. The bench scales exactly as live (power law for YOLO only,
+  `live.POWER_KINDS`).
 
 ### The same models on today's maps and camera recordings (2026-11-03)
 
@@ -739,9 +741,11 @@ floor fits (> 30 deg) left out; floor = fused points below 0.12 m (median height
 | DA2 metric | 15.3 / 16.1 / 15.3 / 18.1 / 13.7 | 25-40 cm | 56 |
 | DA3 Small 504 | 4.4 / 5.9 / 2.9 / 6.0 / 7.3 | 20-40 cm | 83 |
 
-DA2 metric bends the floor in every map (13-18 deg) despite its good wall distances: out. DA3 Small and YOLO trade the
-best gravity (3 and 2 sessions); YOLO's 26 deg on 145545 is the arms-and-desk session. The floor sits 2.5-12.5 cm under
-zero in every run (a small vertical offset left in the map). No doubled walls were found. With the floor-inlier gate
+The gravity check samples only 4-8 frames per session, so differences of a degree or two are noise. What holds: DA2
+metric bends the floor in every map (13-18 deg) despite its good wall distances, so it's out; YOLO reads 26 deg on
+145545 (the arms-and-desk session) where the others stay at 7-9. The floor medians of -2.5 to -12.5 cm are partly the
+metric itself (points below 0.12 m keep the downward noise and cut the upward), and 5 cm voxels make the spread coarse.
+No doubled walls were found. With the floor-inlier gate
 (>= 0.5, else the last good scale) 20-28 % of keyframes reused the last scale in every session that went near walls
 (1-2 % on the open walk 140943); the map scores barely move, since they don't measure distance to near walls (the wall
 truth above does).
@@ -761,6 +765,5 @@ corridor's nearest-obstacle distance (what the walking reflex reads) changes bet
 
 **Choice:** DA3 Small 504 for the live map on the laptop: the best wall distances (7.1 %, 2.4x the live YOLO near
 walls), the best shape (2.7 %), straight maps, low flicker; 62 ms a frame, 83 ms a keyframe end to end. Whatever the
-model, gate the floor scale on its inlier share (>= 0.5): close walls otherwise read up to twice as far. Check DA3
-Small's licence before shipping it (the bench treats it as Apache-2.0 like DA3 Base; DA3 Large and Giant are
-non-commercial). Not built for the robot's NPU yet (the robot has DA2 metric and MoGe builds).
+model, gate the floor scale on its inlier share (>= 0.5): close walls otherwise read up to twice as far. DA3 Small is
+Apache-2.0 (its model card, checked 2026-11-03). Not built for the robot's NPU yet (the robot has DA2 metric and MoGe builds).

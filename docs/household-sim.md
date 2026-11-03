@@ -66,6 +66,49 @@ backend (`server.py`) stores them and relays them to the browser, which draws th
 much faster: the kitchen task ran 46.6 simulated seconds in 6.3 s (7.4x real time); the bed task with cloth runs at
 about 1-2x. A worker on another machine can post its lines to the same backend (`/api/runs/<id>/ingest`).
 
+### The feedback loop, on two machines (2026-11-03)
+
+```bash
+cd sim/household
+.venv/bin/python server.py &                     # the backend, http://127.0.0.1:8790/?follow=latest
+.venv/bin/python autoloop.py --local 5 --host gpu4070=12 \
+    --arms duvet_cover:g1,duvet_cover:r1,pillowcase:g1,pillowcase:r1,make_bed:g1,make_bed:r1,strip_bed:g1,strip_bed:r1
+```
+
+- **Workers anywhere.** A run with `"host": "gpu4070"` starts `worker.py` on that machine over ssh (`out/hosts.json`,
+  not committed: ssh name, folder, python, environment) and its JSON lines come back through the ssh pipe; the
+  backend writes the still frames it sends and rates the run itself. The second machine is a Windows 11 PC with an RTX
+  4070 and a 14-core i5, reached over Tailscale; `autoloop.py` copies the task code there whenever it changes.
+- **The reviewer.** Every run is rated by the backend (`judge.py`): the measured checks against the bars give
+  pass/fail and a score 0..1 (each check's progress toward its bar, halved for a fall); the vision judge (a fresh
+  Claude instance that sees only two still frames of the bed) is asked only when the measured checks pass, and a run
+  passes only when both agree. Old linen is grey and fresh linen blue, as in the reference images, so the judge can
+  tell a sheet from the mattress.
+- **The feedback.** `autoloop.py` keeps every worker slot busy. Per task and robot it samples the next run's task
+  parameters (each task's `PARAMS`: default and range, including the choice of method) from the best-scoring runs so
+  far: the defaults first, a quarter of the runs random, the rest a mutation of one of the five best. Results go to
+  `out/loop/results.jsonl`, the summary to `out/loop/state.json`, which the web app shows (runs, passes, falls, best
+  score with a link to the run, the score of every run as a line, the most common failures). With `?follow=latest`
+  the page switches to each new run as it starts.
+
+**Making runs cheaper** (each measured on the M1 Max unless noted):
+
+| change | effect |
+|---|---|
+| props the task does not touch fixed in place (57 free bodies: plates, chairs, kettle) | 2230 -> 1730 contacts, 20 % less time per step |
+| the made bed's bottom sheet as a visual layer for the cover and case tasks (it was cloth doing nothing) | 750 fewer contacts; 2 s of simulation in 2.1 s instead of 5.35 s |
+| furnish only the room the task needs (the bedroom for bed tasks) | 2050 -> 260 geoms; build 20 s -> 6 s (57 s on the PC); scene sent to the browser 6 -> 1.9 MB |
+| SimReady collision meshes as their convex hulls, visual meshes decimated to 4000 faces (cached) | model 1 GB -> 0.4 GB, about 2 GB less memory per worker |
+| runs start in the room (`"start": "room"`) | skips 30-40 s of walking in from the hall |
+| onnxruntime on one thread | a G1 worker used about 3 cores for a tiny policy net |
+| Windows: power throttling off for python (`powercfg /powerthrottling disable /path ...`) | workers started from the ssh service ran 3x slower (EcoQoS) |
+| frames thinned in a buffer when the link is slow; scenes sent by hash | remote workers were blocked on a full pipe over a relayed link |
+
+The physics itself (MuJoCo's C solver, about 90 % of the time) is not something a Rust rewrite would speed up; what
+helped is giving it less to do. The GPU versions (MJX, MuJoCo Warp) batch thousands of copies of one model, which
+suits training a policy rather than these scripted runs; whether they handle this cloth (flex with equality
+constraints, cloth-cloth contact) is not tested yet. For now the 4070 PC adds CPU cores, not GPU speed.
+
 ## Results (2026-11-02, furnished apartment)
 
 | task | robot | outcome | simulated / wall time |

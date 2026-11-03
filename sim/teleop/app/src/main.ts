@@ -24,7 +24,7 @@ function onStatus(m: Status) {
     toast(`Saved · ${ok ? "success" : "no success"}`, ok ? "ok" : "");
   } else if (/^discarded/.test(m.text)) toast("Discarded · same start again", "warn");
   else if (/^SUCCESS/.test(m.text)) { /* the done card says it */ }
-  renderChips(); renderSession(); renderName();
+  renderChips(); renderSession(); renderName(); renderHelp();
 }
 function renderName() { $("nameChip").textContent = me.name ? `you · ${me.name}` : "you"; }
 function onFrame(fr: Frame) {

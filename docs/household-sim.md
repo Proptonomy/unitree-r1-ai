@@ -267,6 +267,7 @@ evaluation) and not for cloth. The solver iteration count is the one big knob le
 and always at its cap). Try `solver_iters` 20 as a loop arm against 30, judged on task scores.
 
 GPU cloth simulators surveyed (MuJoCo Warp contact cap, Newton VBD, Isaac, Genesis, IPC) and tested on the 4070: [gpu-cloth-research.md](gpu-cloth-research.md).
+Isaac Sim 6.2 as a second engine (Unitree H2 + SharpaWave hands, pillow_off / pillow_on, `engine: isaac`): [isaac-sim.md](isaac-sim.md).
 
 ## Standard method for cloth benches (2026-11-03)
 

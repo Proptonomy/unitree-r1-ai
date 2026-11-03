@@ -10,6 +10,9 @@ who tucks kneeling, and the bed-relevant size of five Unitree humanoids from the
 for the sim: `sim/household/data/bedmaking_wrists.json`. Videos and scripts are kept outside the repo
 (`~/projects/bedmaking-videos/`; never committed).
 
+The poses mapped onto the R1 (retargeted joints, the postures that reach the same hand positions on our bed, a reach
+map): [bedmaking-robot-mapping.md](bedmaking-robot-mapping.md).
+
 ## What the written sources say
 
 - **One bed in 2-5 minutes.** An experienced room attendant makes a bed "in under five minutes, start to finish"

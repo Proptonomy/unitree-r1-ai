@@ -29,17 +29,19 @@ def replay(ep: Path, threads: int | None = None) -> dict:
     if threads is None:
         threads = meta.get("threads", 0)
     rows = [json.loads(line) for line in open(ep / "episode.jsonl")]
-    sc = S.Scene(threads=threads, edges=meta.get("edges", True))
+    sc = S.make_scene(meta["task"], threads=threads, edges=meta.get("edges", True))
     sc.reset(meta["task"], meta["seed"])
     t0 = time.time()
-    dev = {"wrist": 0.0, "duvet": 0.0, "cover": 0.0}
+    keys = [k for k in ("duvet", "cover", "case", "pillow") if k in rows[0]]
+    dev = {"wrist": 0.0, **{k: 0.0 for k in keys}}
     first_bad = None
     for r in rows:
         applied = sc.tick(r["action"])
         for s in S.HANDS:
             dev["wrist"] = max(dev["wrist"], float(np.abs(np.subtract(applied[s]["pos"], r["wrist"][s]["pos"])).max()))
-        for c, name in (("duvet", "duvet1"), ("cover", "cover1")):
-            e = float(np.abs(sc.cloth(name).ravel() - np.asarray(r[c])).max())
+        now = sc.obs()
+        for c in keys:
+            e = float(np.abs(np.asarray(now[c]) - np.asarray(r[c])).max())
             dev[c] = max(dev[c], e)
             if e > TOL and first_bad is None:
                 first_bad = {"k": r["k"], "t": r["t"], "cloth": c, "dev_m": round(e, 5)}

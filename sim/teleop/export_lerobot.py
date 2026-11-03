@@ -11,7 +11,9 @@ Per row (30 Hz of simulated time):
   observation.state    20: per hand the wrist pose the physics applied (after the speed and height limits; 7), both
                        hands' pinched cloth points, then the cover's share of the duvet's length, the duvet's share on
                        the bed, success (0/1), and the input source (0 keyboard, 1 gamepad, 2 webcam, 3 script)
-  observation.cloth    375: every duvet vertex (40) then every cover vertex (85), x y z each, world frame, metres
+  observation.cloth    the duvet tasks: every duvet vertex then every cover vertex, x y z each; the pillow tasks: every
+                       case vertex, then the pillow's pose (x y z, quaternion w x y z); world frame, metres. One
+                       export holds one kind of task (--kind cover | case), so the feature has one shape
 World frame: the household apartment's (x across the bed, y toward its head, z up; the mattress top at z 0.55 m).
 Episodes tagged pipeline_test (smoke.py, and the developer's own checks) are left out unless --include-tests, and
 episodes recorded under an older grip rule (meta.json grip_rule, e.g. through_cloth_v1) unless --include-old-grips.
@@ -45,8 +47,14 @@ def state_names() -> list[str]:
     return out + [f"{s}_pinched_points" for s in S.HANDS] + ["cover_inside", "duvet_on_bed", "success", "input_source"]
 
 
-def cloth_names(n_duvet: int, n_cover: int) -> list[str]:
-    return [f"{c}_{k}_{a}" for c, n in (("duvet", n_duvet), ("cover", n_cover)) for k in range(n) for a in "xyz"]
+OBS_KEYS = ("duvet", "cover", "case")
+
+
+def cloth_names(row: dict) -> list[str]:
+    names = [f"{c}_{k}_{a}" for c in OBS_KEYS if c in row for k in range(len(row[c]) // 3) for a in "xyz"]
+    if "pillow" in row:
+        names += [f"pillow_{a}" for a in ("x", "y", "z", "qw", "qx", "qy", "qz")]
+    return names
 
 
 def arrays(rows: list[dict]) -> dict[str, np.ndarray]:
@@ -60,7 +68,7 @@ def arrays(rows: list[dict]) -> dict[str, np.ndarray]:
         st.append([*w["left"]["pos"], *w["left"]["quat"], *w["right"]["pos"], *w["right"]["quat"],
                    r["held"]["left"], r["held"]["right"], sc["inside"], sc["on_bed"], sc["success"],
                    SRC.get(r["src"], -1)])
-        cl.append(r["duvet"] + r["cover"])
+        cl.append([v for c in OBS_KEYS if c in r for v in r[c]] + list(r.get("pillow", [])))
     return {"action": np.asarray(act, np.float32), "observation.state": np.asarray(st, np.float32),
             "observation.cloth": np.asarray(cl, np.float32)}
 
@@ -81,14 +89,14 @@ def export(out: Path, episodes: list[Path]) -> dict:
         old.unlink()
     tasks: dict[str, int] = {}
     ep_meta, ep_stats = [], []
-    gi, nd, nc = 0, 0, 0
+    gi, names = 0, []
     for e, ep in enumerate(episodes):
         meta = json.loads((ep / "meta.json").read_text())
         rows = [json.loads(line) for line in open(ep / "episode.jsonl")]
         task = f"{meta['task_text']} (teleoperated in simulation: two floating hands, household cloth)"
         ti = tasks.setdefault(task, len(tasks))
         A = arrays(rows)
-        nd, nc = len(rows[0]["duvet"]) // 3, len(rows[0]["cover"]) // 3
+        names = cloth_names(rows[0])
         m = len(rows)
         cols = {k: pa.array(list(v), type=pa.list_(pa.float32())) for k, v in A.items()}
         t = (np.arange(m) / S.HZ).astype(np.float32)         # row k is the state after tick k (rows[k]["t"])
@@ -121,7 +129,7 @@ def export(out: Path, episodes: list[Path]) -> dict:
         "features": {
             "action": {"dtype": "float32", "shape": [len(action_names())], "names": action_names()},
             "observation.state": {"dtype": "float32", "shape": [len(state_names())], "names": state_names()},
-            "observation.cloth": {"dtype": "float32", "shape": [3 * (nd + nc)], "names": cloth_names(nd, nc)},
+            "observation.cloth": {"dtype": "float32", "shape": [len(names)], "names": names},
             "timestamp": {"dtype": "float32", "shape": [1], "names": None},
             "frame_index": {"dtype": "int64", "shape": [1], "names": None},
             "episode_index": {"dtype": "int64", "shape": [1], "names": None},
@@ -153,6 +161,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", default=str(DATA / "lerobot"))
     ap.add_argument("--task", choices=list(S.TASKS))
+    ap.add_argument("--kind", choices=["cover", "case"], default="cover",
+                    help="which tasks: the duvet's (cover_on/off, default) or the pillow's (case_on/off)")
     ap.add_argument("--success-only", action="store_true")
     ap.add_argument("--include-tests", action="store_true", help="also episodes tagged pipeline_test")
     ap.add_argument("--include-unsaved", action="store_true",
@@ -165,7 +175,8 @@ def main():
     eps = []
     for meta in sorted(Path(a.data).glob("*/*/meta.json")):
         m = json.loads(meta.read_text())
-        if (a.task and m["task"] != a.task) or (a.success_only and not m["success"]) or \
+        if (a.task and m["task"] != a.task) or S.kind_of(m["task"]) != (S.kind_of(a.task) if a.task else a.kind) or \
+                (a.success_only and not m["success"]) or \
                 ("pipeline_test" in m.get("tags", []) and not a.include_tests) or \
                 (m.get("grip_rule", "through_cloth_v1") != S.GRIP_RULE and not a.include_old_grips) or \
                 (m.get("end_reason", "saved") != "saved" and not a.include_unsaved):

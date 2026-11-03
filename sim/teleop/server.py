@@ -92,8 +92,7 @@ def episode_row(sc: S.Scene, action: dict, applied: dict, src: str, inp, score: 
                if hands else {}),
             "action": {s: {"pos": a["pos"], "quat": a["quat"], "grip": a["grip"], "mode": a["mode"]}
                        for s, a in action.items()},
-            "wrist": applied, "held": sc.held(), "grip_kind": dict(sc.grip_kind), "score": score,
-            "duvet": sc.cloth("duvet1").round(4).ravel().tolist(), "cover": sc.cloth("cover1").round(4).ravel().tolist(),
+            "wrist": applied, "held": sc.held(), "grip_kind": dict(sc.grip_kind), "score": score, **sc.obs(),
             **({"input": inp} if inp else {})}
 
 
@@ -134,7 +133,8 @@ class Game:
         self.claims = {s: None for s in S.HANDS}        # side -> (client id, name) or None
         self.acks = {}                                   # client id -> last applied seq
         self.session = session_stats(data=self.data)
-        self.sc = S.Scene(edges=edges, threads=threads)
+        self.edges, self.threads = edges, threads
+        self.sc = S.make_scene(task, threads=threads, edges=edges)
         self.hv = S.HandViz()
         self.seeds = {t: 0 for t in S.TASKS}
         self.scene_msg = None
@@ -142,6 +142,10 @@ class Game:
 
     # ---- episode lifecycle (physics thread only) -----------------------------------------------------------------
     def reset(self, task: str, seed: int | None):
+        if S.kind_of(task) != self.sc.kind:
+            # the duvet <-> the pillow: another model, so a new scene for the pages
+            self.sc = S.make_scene(task, threads=self.threads, edges=self.edges)
+            self.scene_msg = None
         if seed is None:
             seed = self.seeds[task]
         self.sc.reset(task, seed)
@@ -152,6 +156,8 @@ class Game:
         self.hv.update(self.sc.wrists(), {s: 0 for s in S.HANDS}, dt=1.0)
         if self.scene_msg is None:
             self.scene_msg, self.moving = S.scene_message(self.sc, self.hv)
+            self.scene_msg["kind"] = self.sc.kind
+            self.broadcast(self.scene_msg)
         self.rows, self.running, self.wall0, self.first_success = [], False, None, None
         self.sources = set()
         self.operators = {s: set() for s in S.HANDS}
@@ -221,7 +227,7 @@ class Game:
         sc = self.sc
         score = self.rows[-1]["score"] if self.rows else sc.score()
         self.last_frame = {"type": "frame", "t": round(sc.t, 3), "b": S.frame_bodies(sc, self.hv, self.moving),
-                        "f": {c: sc.cloth(c).round(4).ravel().tolist() for c in ("duvet1", "cover1")},
+                        "f": {c: sc.cloth(c).round(4).ravel().tolist() for c in sc.cloths},
                         "score": score, "held": sc.held(), "grip_kind": dict(sc.grip_kind), "wrists": sc.wrists(),
                         "rtf": round(rtf, 2), "ack": ack, "acks": dict(self.acks),
                         "hands": sc.hand_state(), **self.checklist,

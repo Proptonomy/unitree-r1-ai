@@ -44,6 +44,9 @@ def api(server: str, path: str, body: dict | None = None):
 
 def task_params(task: str) -> dict:
     try:
+        import trials
+        if task in trials.BASE:
+            task = trials.BASE[task]
         return getattr(importlib.import_module(task), "PARAMS", {})
     except Exception:  # noqa: BLE001
         return {}

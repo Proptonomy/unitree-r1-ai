@@ -185,7 +185,7 @@ def run(opts: dict, summary: str | None) -> dict:
         foot = cy - lay.bed_size[1] / 2
         for rnd, side in enumerate(("right", "left", "right", "left")):
             edge_pass(sim, fold, side, result)
-            if coverage(sim) >= 0.85 or rnd == 3:
+            if coverage(sim) >= 0.85 or rnd == 3 or opts.get("trial"):
                 break
             # back off and round the foot of the bed to the other side, clear of the cloth hanging over the foot
             sim.caption = "walk round the foot of the bed"

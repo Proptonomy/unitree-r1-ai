@@ -24,7 +24,10 @@ import apartment as A
 TASKS = {"strip_bed": "Strip the bed", "make_bed": "Make the bed (spread a clean sheet)",
          "duvet_cover": "Put the duvet in its cover", "pillowcase": "Pillows into their cases, onto the bed",
          "wipe_counter": "Wipe the kitchen counter",
-         "autonav": "Walk every room on its own camera + lidar (autonav.py)"}
+         "autonav": "Walk every room on its own camera + lidar (autonav.py)",
+         "duvet_trial": "Trial: duvet 2 into its cover, 3 strokes (trials.py)",
+         "pillow_trial": "Trial: pillow 2 into its case (trials.py)",
+         "sheet_trial": "Trial: one side of the sheet (trials.py)"}
 ROBOTS = {"g1": "Unitree G1 + hands", "r1": "Unitree R1 EDU + hands"}
 SETTINGS = {   # name -> (default, description): the web app builds its form from this
     "task": ("strip_bed", "what the robot does"),
@@ -47,7 +50,8 @@ ROOM_START = {"bed": lambda lay: (lay.bed_center[0] + lay.bed_size[0] / 2 + 0.7,
               "kitchen": lambda lay: (lay.route_kitchen[-1][0], lay.route_kitchen[-1][1], 1.5708),
               "hall": lambda lay: lay.start}
 TASK_ROOM = {"strip_bed": "bed", "make_bed": "bed", "duvet_cover": "bed", "pillowcase": "bed",
-             "wipe_counter": "kitchen", "autonav": "hall"}
+             "wipe_counter": "kitchen", "autonav": "hall", "duvet_trial": "bed", "pillow_trial": "bed",
+             "sheet_trial": "bed"}
 
 _lock = threading.Lock()
 KNOWN_SCENES: set = set()      # scene hashes the backend already has (settings "known_scenes")
@@ -153,7 +157,12 @@ def main():
         opts["rooms"] = ("bedroom",)   # only the bedroom furnished: faster to build, step and send (apartment.build)
     if cfg["start"] == "room":
         opts.update(start=ROOM_START[TASK_ROOM[cfg["task"]]](layout), skip_routes=True)
-    task = importlib.import_module(cfg["task"])
+    import trials
+    if cfg["task"] in trials.BASE:
+        import types
+        task = types.SimpleNamespace(run=trials.runner(cfg["task"]))
+    else:
+        task = importlib.import_module(cfg["task"])
     out = task.run(opts, None)
     if cfg.get("inline_views") and out:
         # a remote worker: send the still frames back in the stream (the backend writes them next to the run)

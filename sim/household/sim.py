@@ -38,7 +38,8 @@ class Sim:
                  emit=None, stream_fps: float = 25.0, linen: tuple = (), arms_through_cloth: bool = True,
                  prepared: bool = True, final_prefix: str | None = None, freeze_props: bool = True,
                  dirt: bool | None = None, static_sheet: bool = False, skip_routes: bool = False,
-                 solver_iters: int | None = None, params: dict | None = None, rooms: tuple | None = None):
+                 solver_iters: int | None = None, params: dict | None = None, rooms: tuple | None = None,
+                 trial: bool = False):
         """video: mp4 path. speed: the video plays this many times faster than real time (frames are taken every
         speed/fps simulated seconds). live: a MuJoCo window shows the run as it simulates (needs `mjpython` on
         macOS); realtime: the run is held to `speed` x real time instead of running as fast as it can.

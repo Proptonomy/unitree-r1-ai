@@ -48,7 +48,7 @@ PARAMS = {
     # slide the duvet (in its cover) out toward the robot's edge first, so one fist reaches the whole opening, and
     # back afterwards: from one side only, the far half of the opening never moves and the cover stalls near 45 %
     # (bench, docs/household-sim.md); the robot cannot reach a single duvet's far side (0.6 m+ from its base)
-    "shift_out": (0.25, (0.0, 0.4)),      # m the duvet is slid toward the robot before the strokes
+    "shift_out": (0.0, (0.0, 0.3)),       # m the duvet is slid toward the robot first (pulls the duvet out of its cover: measured 61 -> 23 %)
     "shift_grip_r": (0.3, (0.15, 0.45)),
 }
 GOAL = 0.95
@@ -112,7 +112,7 @@ def run(opts: dict, summary: str | None) -> dict:
             result[f"duvet{k}_start"] = inside(k)
         sim.caption = "walk to the bedroom"
         sim.walk_route(lay.route_bed)
-        for k, side in ((2, "right"), (1, "left")):
+        for k, side in (((2, "right"),) if opts.get("trial") else ((2, "right"), (1, "left"))):
             sign = 1 if side == "right" else -1
             x_side = cx + sign * (bw / 2 + P(sim, "standoff"))
             yaw = np.pi if side == "right" else 0.0
@@ -187,6 +187,8 @@ def run(opts: dict, summary: str | None) -> dict:
         result["error"] = str(e)
     for k in L.DUVETS:
         result[f"duvet{k}_inside"] = inside(k)
+        if f"duvet{k}_start" in result:
+            result[f"duvet{k}_gain"] = round(result[f"duvet{k}_inside"] - result[f"duvet{k}_start"], 3)
         if "duvet1_start" in result:
             result[f"duvet{k}_moved_m"] = round(float(np.linalg.norm(sim.cloth_xyz(f"duvet{k}").mean(axis=0)[:2]
                                                                     - d0[k][:2])), 3)

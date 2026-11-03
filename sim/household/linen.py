@@ -102,6 +102,9 @@ def cover_place(layout) -> tuple:
     return cover_places(layout)[0]
 
 
+CASE_AT = "foot"      # "head": the pillows in their old cases at the head of the bed, as found (strip_bed)
+
+
 def case_places(layout) -> list[tuple]:
     """Two pillows side by side at the foot of the bed, length along the bed, their bare ends at the foot edge (a robot
     at the foot holds that end with one hand and pulls the case with the other), case openings toward the foot."""
@@ -111,6 +114,9 @@ def case_places(layout) -> list[tuple]:
     # opening was 0.5-0.7 m out of the robots' reach from where they can stand behind the bed frame (measured)
     y = foot + 0.12
     z = layout.mattress_top + SHEET_T + 0.075
+    if CASE_AT == "head":     # on the duvets near the head, cases' closed ends to the headboard, openings toward the foot
+        y = cy + layout.bed_size[1] / 2 - 0.47
+        z = layout.mattress_top + SHEET_T + 0.15
     return [(cx - 0.36, y, z), (cx + 0.36, y, z)]
 
 

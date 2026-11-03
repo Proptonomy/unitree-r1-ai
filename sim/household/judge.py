@@ -26,7 +26,14 @@ URL = "https://openrouter.ai/api/v1/chat/completions"
 
 # task -> [(check, key in the summary, bar, how)]: how is ">=" or "==" (False for 'fell')
 CHECKS = {
-    "strip_bed": [("old sheet off the mattress", "sheet_on_bed_end", 0.05, "<="), ("did not fall", "fell", False, "==")],
+    # stripped = everything off and in the laundry, not on the floor (the user, 2026-11-03)
+    "strip_bed": [("pillow 1 out of its old case", "case1_inside", 0.10, "<="),
+                  ("pillow 2 out of its old case", "case2_inside", 0.10, "<="),
+                  ("duvet 1 out of its old cover", "duvet1_inside", 0.10, "<="),
+                  ("duvet 2 out of its old cover", "duvet2_inside", 0.10, "<="),
+                  ("old sheet off the mattress", "sheet_on_bed_end", 0.05, "<="),
+                  ("old linen in the laundry basket (share)", "linen_in_basket", 0.60, ">="),
+                  ("did not fall", "fell", False, "==")],
     "make_bed": [("new sheet covers the mattress", "coverage_end", 0.80, ">="), ("did not fall", "fell", False, "==")],
     "duvet_cover": [("duvet 1 inside its cover", "duvet1_inside", 0.90, ">="),
                     ("duvet 2 inside its cover", "duvet2_inside", 0.90, ">="), ("did not fall", "fell", False, "==")],

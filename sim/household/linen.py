@@ -77,7 +77,7 @@ def cover_xml(spec: Spec, center, yaw=0.0, name: str = "cover1", rgba=(0.45, 0.6
 
 def case_xml(spec: Spec, name, center, yaw=0.0) -> str:
     return bags.bag_xml(name, center=center, size=spec.case_size, count=spec.case_count, gap=spec.case_gap,
-                        mass=spec.case_mass, yaw=yaw, rgba=(0.45, 0.62, 0.86, 1.0), radius=0.006, friction=0.8)
+                        mass=spec.case_mass, yaw=yaw, rgba=(0.45, 0.62, 0.86, 1.0), radius=0.006, friction=CASE_FRICTION)
     # (cases keep 0.8: at the covers' 0.35 a case pushed back to half on sprang back over the rigid pillow to 85-92 %
     # by itself, measured; the pillow-in-case method was measured at 0.8)
 
@@ -105,6 +105,7 @@ def cover_place(layout) -> tuple:
 CASE_AT = "foot"      # "head": the pillows in their old cases at the head of the bed, as found (strip_bed)
 CASE_ONE = False      # one pillow, in the middle of the bed's width (the single-pillow scenes)
 CASE_APART = None     # (dx, dy): the case lies flat this far from its bare pillow instead of over it (pillow_on)
+CASE_FRICTION = 0.8   # the case's friction (scenes may lower it: pillow_scenes' case_mu)
 PILLOW_XY = None      # (x, y): where the one pillow lies (CASE_ONE), instead of the middle of the foot end
 
 

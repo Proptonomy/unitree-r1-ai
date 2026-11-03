@@ -72,11 +72,13 @@ uv run r1ai bridge --backend webrtc --robot-ip <robot IP>    # or --serial <seri
 <http://127.0.0.1:5190>: the live camera fills the window, with the controls on top of it. It is a Vite + React app in
 [`web/`](web/) in the Proptonomy design system (dark theme, Manrope, the same component rules); `scripts/robot.sh start`
 and `sim` start it next to the bridge. Works on a phone too (`npm run dev -- --host`, with a bridge token): the video and
-status on top, the pad and STOP at the thumbs.
+status on top, the pad and STOP at the thumbs. The HUD follows the teleop game's design: a glass top bar, a Robot card
+with the controls legend (L hides it), Telemetry and Action points cards on the right, STOP at the bottom centre; see
+[docs/viewer-hud.md](docs/viewer-hud.md).
 
 ![Click a detected person: the viewer gives its direction and rough distance, with Look at, Walk to, Describe, Remember and Follow](docs/img/objects.jpg)
 
-- Hold **W/S** (forward/back), **A/D** (step sideways), **Q/E** (turn). Letting go stops. **Space = STOP.** **H** hides the overlays.
+- Hold **W/S** (forward/back), **A/D** (step sideways), **Q/E** (turn). Letting go stops. **Space = STOP.** **H** hides the overlays, **L** the controls legend.
 - Keys never drive while you are typing in a text field.
 - The AI view, the AI pilot (a goal field) and the sequence panel (see below) are part of the page.
 

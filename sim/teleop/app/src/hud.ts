@@ -17,7 +17,7 @@ export function toast(text: string, kind: "ok" | "warn" | "" = "") {
 export function holdLabel(kind: string | null | undefined, n: number, grip: number, mode: string) {
   if (!grip) return mode === "duvet" ? "Open · duvet grip armed" : "Open";
   if (!n) return "Closed on nothing";
-  const names: Record<string, string> = { hem: "Cover opening", cover: "Cover", duvet: "Duvet" };
+  const names: Record<string, string> = { hem: "Cover opening", cover: "Cover", duvet: "Duvet", stack: "Cover + duvet together" };
   const k = kind ?? "";
   return names[k] ?? k.replace(/[_+]/g, " + ").replace(/\b\w/g, (c) => c.toUpperCase());     // e.g. cover+duvet
 }
@@ -57,7 +57,9 @@ function renderSteps(fr: Frame) {
   const steps = STEPS[S.task] ?? STEPS.cover_on;
   if (episode.start == null) episode.start = fr.score.inside;
   for (const st of steps) {
-    const srv = fr.steps?.[st.id];                     // the server's own state wins when it sends one
+    // the server's own state wins when it sends one (an array of {id, done}, or a map id -> done)
+    const ss: any = fr.steps;
+    const srv: boolean | undefined = Array.isArray(ss) ? ss.find((x: any) => x.id === st.id)?.done : ss?.[st.id];
     if (srv ?? st.done(fr, episode)) episode.latched.add(st.id);
   }
   const cur = steps.find((st) => !episode.latched.has(st.id));

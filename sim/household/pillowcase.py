@@ -34,6 +34,10 @@ PARAMS = {   # the feedback loop's knobs (autoloop.py): default, range
     "lift": (0.01, (0.0, 0.08)),
     "strokes": (8, (4, 14)),
     "hold": ("yes", ["yes", "no"]),
+    # to the head: carry = the hand follows a path along the bed while the robot steps (carry_stroke); step = the
+    # old way, side-steps with the arm fixed (moved the pillows 0.2 m of the 1 m, one onto the floor: measured)
+    "to_head": ("carry", ["carry", "step"]),
+    "head_stroke": (0.35, (0.2, 0.5)),
 }
 
 
@@ -120,12 +124,16 @@ def to_head(sim: Sim, k: int, side: str, result: dict):
     sim.grip(f"pillow{k}", hand)
     sim.reach({hand: sim.grasp_point(hand) + np.array([0.0, 0.0, 0.03])}, 0.5)
     target_y = head - 0.42
-    for _ in range(6):
+    for _ in range(8 if P(sim, "to_head") == "carry" else 6):
         p = sim.body_pos(f"pillow{k}")
-        if p[1] >= target_y - 0.05:
+        if p[1] >= target_y - 0.05 or hand not in sim.tool_held:
             break
-        here = sim.r.base_pos(sim.d)
-        sim.step_to(x_side, here[1] + min(0.35, target_y - p[1]), tol=0.05, timeout=6)
+        if P(sim, "to_head") == "carry":
+            sim.carry_stroke([hand], [0.0, min(P(sim, "head_stroke"), target_y - p[1] + 0.03), 0.0],
+                             sec=max(1.2, P(sim, "head_stroke") / 0.3))
+        else:
+            here = sim.r.base_pos(sim.d)
+            sim.step_to(x_side, here[1] + min(0.35, target_y - p[1]), tol=0.05, timeout=6)
     sim.grip(f"pillow{k}", hand, on=False)
     sim.hold(0.5)
     sim.arms_home(0.6)

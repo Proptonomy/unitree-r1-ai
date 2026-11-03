@@ -1,5 +1,5 @@
 // Inputs: keyboard + trackpad (two hands at once, or one at a time), gamepad, webcam. Each steers S.tgt.
-import { HANDS, S, clampTarget, other, selected, type Side } from "./state";
+import { HANDS, S, clampTarget, other, selected, type GripMode, type Side } from "./state";
 import { camAxes, planeHit, renderer } from "./view";
 
 export const keys = new Set<string>();
@@ -10,7 +10,8 @@ const move = (sides: Side[], dx: number, dy: number, dz: number) => {
 export const kbHands = (): Side[] => (S.kbMode === "two" ? [S.kbHand] : selected());
 export const padHands = (): Side[] => (S.kbMode === "two" ? [other(S.kbHand)] : selected());
 
-export function toggleGrip(sides: Side[], mode: "auto" | "duvet") {
+export const gripMode = (e: { shiftKey: boolean; altKey: boolean }): GripMode => (e.shiftKey ? "duvet" : e.altKey ? "top" : "auto");
+export function toggleGrip(sides: Side[], mode: GripMode) {
   const close = !sides.every((s) => S.tgt[s].grip);
   for (const s of sides) { S.tgt[s].grip = close ? 1 : 0; if (close) S.tgt[s].mode = mode; }
   S.dirty = true;
@@ -61,7 +62,7 @@ cv.addEventListener("pointermove", (e) => {
   lastPtr = [e.clientX, e.clientY];
 });
 cv.addEventListener("pointerleave", () => { lastPtr = null; });
-cv.addEventListener("pointerdown", (e) => { if (e.button === 0 && S.src === "keyboard") toggleGrip(padHands(), e.shiftKey ? "duvet" : "auto"); });
+cv.addEventListener("pointerdown", (e) => { if (e.button === 0 && S.src === "keyboard") toggleGrip(padHands(), gripMode(e)); });
 cv.addEventListener("contextmenu", (e) => e.preventDefault());
 export function onWheel(e: WheelEvent, zoom: (f: number) => void) {
   e.preventDefault();

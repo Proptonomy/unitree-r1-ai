@@ -15,7 +15,7 @@ export function toast(text: string, kind: "ok" | "warn" | "" = "") {
 
 // ---------- what a hand holds ----------
 export function holdLabel(kind: string | null | undefined, n: number, grip: number, mode: string) {
-  if (!grip) return mode === "duvet" ? "Open · duvet grip armed" : "Open";
+  if (!grip) return mode === "duvet" ? "Open · duvet grip armed" : mode === "top" ? "Open · top-layer grip" : "Open";
   if (!n) return "Closed on nothing";
   const pillowTask = S.task.startsWith("case");
   const names: Record<string, string> = pillowTask
@@ -207,6 +207,7 @@ function helpRows() {
     keyboard: S.kbMode === "two" ? [
       [`W A S D`, `move the ${S.kbHand} hand over the bed`], ["E / Q", `${S.kbHand} hand up / down`], ["Z / C", `turn the ${S.kbHand} hand`],
       ["Space · Shift+Space", `${S.kbHand} hand: grip / grip the ${innerName()}`],
+      ["Alt+Space · Alt+click", "grip the opening's top layer only (to open a mouth)"],
       ["trackpad", `move the ${other(S.kbHand)} hand`], ["scroll", `${other(S.kbHand)} hand up / down`], [", / .", `turn the ${other(S.kbHand)} hand`],
       ["click · Shift+click", `${other(S.kbHand)} hand: grip / grip the ${innerName()}`],
       ["H", "swap: keyboard drives the other hand"], ["M", "one-hand mode"],

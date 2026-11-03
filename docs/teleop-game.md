@@ -136,6 +136,29 @@ works with the press limit and the palm/finger boxes (every box corner is checke
   points, slides at its 40 N limit, and the case bunches along with the pillow (inside stays 1.0). The case grips the
   pillow tightly (friction 0.8, 5 cm per side), like the duvet cover before its roomier fit.
 
+## The pillow's case for the game (2026-11-03)
+
+The pillow tasks use `scene.CASE_SPEC`: linen.S's case at friction 0.5 instead of linen.CASE_FRICTION's 0.8 (real
+cotton on pillow ticking is ~0.4-0.6). The robots' linen.S is untouched, and meta.json records `case_friction`.
+Measured with `sim/teleop/case_bench.py`:
+- **Holding hand (left):** the case's closed end, from above, 3 cm past the seam: a case grip on 2 top-layer points.
+- **Pulling hand (right):** fingers pitched 45 degrees down into the opening, fingertips 1 cm short of the pillow's
+  end, which gives a pillow grip.
+
+| case friction | the right pulls 0.4 m, left holds | both move apart 0.35 m each | apart 0.45 m each |
+|---|---|---|---|
+| 0.8 (linen) | inside 1.0 (the case's end came 0.31 m with the pillow) | 0.58 | 0.25 |
+| **0.5 (the game)** | 0.83 | 0.33 | **0.0, pillow on the bed: win** |
+| 0.4 | | 0.25 | 0.0: win |
+| 0.35 | 0.58 | 0.17 | 0.0: win |
+| 0.5, case 0.60 m wide | 0.92 | | |
+
+- The holding hand works at its 40 N fist limit throughout (peaks 33-40 N).
+- Holding the closed end level from the head side welded the pillow instead, and 2.5 cm in from the seam took a stack.
+  Both fought the other hand at 80-100 N.
+- With mode `top`, a 0.12 m lift of case_on's opening gives a 12 cm mouth with the bottom layer flat (it rises at most
+  1 mm), at every friction tried.
+
 ## Every episode is kept
 
 An episode that has started is written to disk however it ends, so attempts can be analysed. `meta.json`

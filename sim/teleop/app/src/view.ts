@@ -185,7 +185,11 @@ function updateMarks(fr: Frame) {
     const gp = graspPoint(s, w.pos, w.quat);
     mk.dot.position.set(gp[0], gp[1], gp[2]);
     mk.halo.position.copy(mk.dot.position);
-    (mk.halo.material as THREE.MeshBasicMaterial).opacity = n ? 0.38 : t.grip ? 0.15 : 0;
+    // the glow grows with how hard the held cloth pulls, against where the grip slips
+    const h = fr.hands?.[s], q = h?.grip_force != null ? Math.min(1, h.grip_force / (h.grip_limit || 40)) : 0;
+    (mk.halo.material as THREE.MeshBasicMaterial).opacity = n ? 0.3 + 0.35 * q : t.grip ? 0.15 : 0;
+    (mk.halo.material as THREE.MeshBasicMaterial).color.set(q > 0.9 ? 0xe08585 : q > 0.7 ? 0xcca65c : 0xc47f64);
+    mk.halo.scale.setScalar(1 + 0.8 * q);
     (mk.dot.material as THREE.MeshBasicMaterial).color.set(n ? 0xe8a487 : COLORS[s]);
     const onBed = Math.abs(gp[0] - BED.cx) < BED.w / 2 && Math.abs(gp[1] - BED.cy) < BED.l / 2;
     const zf = onBed ? BED.top + 0.003 : 0.003;

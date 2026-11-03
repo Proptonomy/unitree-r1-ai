@@ -147,10 +147,23 @@ function renderHand(fr: Frame, s: Side) {
   const claimBtn = `<button class="claim ${mine ? "mine" : cl ? "taken" : ""}" data-side="${s}">${mine ? `you · release` : cl ? `${cl.name}` : "claim"}</button>`;
   const active = S.src === "keyboard" && (S.kbMode === "two" || selected().includes(s));
   el.classList.toggle("sel", active || (S.src === "webcam" && camQuality[s] > 0.5));
+  // what the grip holds, worked out from the points it holds: the cover alone, or the cover with the duvet under it
+  const cp = sh?.cover_points ?? 0, dp = sh?.duvet_points ?? 0;
+  const layers = !n ? "" : sh ? (cp && dp ? `<span class="tag both">cover + duvet</span> <span class="mono">${cp} + ${dp} pts</span>`
+    : cp ? `<span class="tag cover">${kind === "hem" ? "cover opening only" : "cover only"}</span> <span class="mono">${cp} pts</span>`
+    : dp ? `<span class="tag duvet">duvet only</span> <span class="mono">${dp} pts</span>` : "") : `<span class="mono">${n} pts</span>`;
+  // pressure: how hard the held cloth pulls (against where the grip slips) and how hard the hand presses down
+  const gf = sh?.grip_force, gl = sh?.grip_limit || 40, pf = sh?.press_force;
+  const gq = gf == null ? 0 : Math.min(1, gf / gl);
+  const gCls = gq > 0.9 ? "bad" : gq > 0.7 ? "warn" : "";
+  const meter = (label: string, v: number | undefined, frac: number, cls: string, unit = "N") =>
+    `<div class="meter ${cls}"><span>${label}</span><div class="mbar"><i style="width:${100 * frac}%"></i></div><b class="mono">${v == null ? "–" : `${v.toFixed(0)} ${unit}`}</b></div>`;
   el.innerHTML = `<div class="head"><span class="name"><i></i>${s === "left" ? "Left" : "Right"}</span><span class="drv">${driver(s)}</span></div>
     <div class="hold ${n ? "on" : ""}">${holdLabel(kind, n, t.grip, t.mode)}</div>
-    <div class="row2"><span>height <b class="mono">${Math.round(100 * h)} cm</b></span><span>${n ? `<b class="mono">${n}</b> pts` : ""}</span></div>
-    <div class="gauge"><i style="width:${Math.max(0, Math.min(100, (100 * h) / 0.6))}%"></i></div>
+    <div class="layers">${layers || "&nbsp;"}</div>
+    ${meter("grip", gf, gq, gCls)}${meter("press", pf, pf == null ? 0 : Math.min(1, pf / 40), pf != null && pf > 30 ? "warn" : "")}
+    ${meter("height", 100 * h, Math.max(0, Math.min(1, h / 0.6)), "", "cm")}
+    ${gCls === "bad" ? `<div class="slip">grip at its limit: it will slip</div>` : ""}
     <div class="claimRow">${claimBtn}</div>`;
 }
 

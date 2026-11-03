@@ -68,6 +68,19 @@ kbd { font: 600 10.5px var(--font-mono); padding: 1px 5px; border-radius: 4px; b
 .hand .gauge { height: 3px; border-radius: 2px; background: rgb(255 255 255 / .08); margin-top: 6px; overflow: hidden; }
 .hand .gauge i { display: block; height: 100%; background: var(--hc); transition: width .12s linear; }
 
+.layers { font-size: 11.5px; color: var(--color-default-500); margin: -4px 0 8px; display: flex; gap: 6px; align-items: center; }
+.tag { font-size: 10.5px; font-weight: 600; padding: 1px 7px; border-radius: 999px; border: 1px solid var(--glass-border); }
+.tag.cover { color: #9cc0e6; border-color: rgb(156 192 230 / .4); }
+.tag.duvet { color: #e9e2d0; border-color: rgb(233 226 208 / .4); }
+.tag.both { color: var(--color-warning); border-color: rgb(204 166 92 / .5); }
+.meter { display: grid; grid-template-columns: 44px 1fr 46px; gap: 8px; align-items: center; font-size: 11px; color: var(--color-default-500); margin-top: 4px; }
+.meter b { text-align: right; color: var(--color-foreground); font-weight: 600; font-size: 11px; }
+.mbar { height: 4px; border-radius: 2px; background: rgb(255 255 255 / .08); overflow: hidden; }
+.mbar i { display: block; height: 100%; background: var(--hc); transition: width .1s linear, background .2s var(--ease); }
+.meter.warn .mbar i { background: var(--color-warning); }
+.meter.bad .mbar i { background: var(--color-danger); }
+.meter.bad b { color: var(--color-danger); }
+.slip { margin-top: 6px; font-size: 11px; color: var(--color-danger); }
 .claimRow { margin-top: 8px; display: flex; justify-content: flex-end; }
 .claim { font: 600 10.5px var(--font-sans); padding: 3px 9px; border-radius: 999px; cursor: pointer; background: transparent; color: var(--color-default-500); border: 1px dashed var(--glass-border); }
 .claim:hover { color: var(--color-foreground); border-color: var(--hc); }
@@ -75,7 +88,7 @@ kbd { font: 600 10.5px var(--font-mono); padding: 1px 5px; border-radius: 4px; b
 .claim.taken { color: var(--color-default-400); border-style: solid; cursor: default; }
 
 /* action points */
-#steps { left: 12px; top: 214px; width: 214px; padding: 12px 14px; }
+#steps { left: 12px; top: 268px; width: 214px; padding: 12px 14px; }
 #steps ol { list-style: none; margin: 8px 0 6px; padding: 0; display: grid; gap: 6px; }
 #steps li { display: grid; grid-template-columns: 18px 1fr; gap: 8px; align-items: start; color: var(--color-default-400); font-size: 12.5px; transition: color .2s var(--ease); }
 #steps li b { width: 18px; height: 18px; border-radius: 50%; border: 1px solid var(--color-default-300); display: grid; place-items: center; font: 600 10px var(--font-mono); }
@@ -85,7 +98,7 @@ kbd { font: 600 10.5px var(--font-mono); padding: 1px 5px; border-radius: 4px; b
 #steps li.done b { background: var(--color-success); border-color: var(--color-success); color: var(--color-success-foreground); }
 .hint { font-size: 11.5px; color: var(--color-primary-500); border-top: 1px solid var(--glass-border); padding-top: 8px; min-height: 2.8em; }
 
-#session { right: 12px; top: 214px; width: 214px; padding: 12px 14px; }
+#session { right: 12px; top: 268px; width: 214px; padding: 12px 14px; }
 #sessionBody { margin-top: 6px; display: grid; gap: 3px; font-size: 11.5px; color: var(--color-default-500); }
 #sessionBody span { color: var(--color-foreground); }
 

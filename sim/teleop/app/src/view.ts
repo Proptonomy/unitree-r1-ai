@@ -61,6 +61,10 @@ addEventListener("resize", resize); resize();
 const b64 = <T>(s: string, T: new (b: ArrayBuffer) => T) => { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new T(u.buffer); };
 const qmj = (q: number[]) => new THREE.Quaternion(q[1], q[2], q[3], q[0]);   // MuJoCo (w,x,y,z) -> three (x,y,z,w)
 
+// cloth drawn with its thickness (half of it, in m: the flex's collision radius in linen.py). A duvet drawn as a
+// paper-thin sheet looked like a sheet, not a duvet.
+const THICK: Record<string, number> = { duvet1: 0.02, duvet2: 0.02 };
+const sheets: Record<string, { tri: Uint32Array; n: number; half: number; normals: Float32Array }> = {};
 let world: THREE.Group | null = null;
 let bodies: THREE.Group[] = [];
 const cloths: Record<string, THREE.Mesh> = {};
@@ -100,12 +104,30 @@ export function buildScene(sc: any) {
   for (const f of sc.flex) {
     const tri = b64(f.tri, Uint32Array);
     let n = 0; for (const v of tri) if (v > n) n = v;
+    n += 1;
+    const half = THICK[f.name] ?? 0;
     const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3 * (n + 1)), 3));
-    g.setIndex(new THREE.BufferAttribute(tri, 1));
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: new THREE.Color(f.rgba[0], f.rgba[1], f.rgba[2]), side: THREE.DoubleSide, roughness: 0.92, sheen: 1 } as THREE.MeshStandardMaterialParameters));
+    let index: Uint32Array = tri;
+    if (half) {      // a thick slab: top and bottom surfaces, sides along the sheet's free edges
+      const count = new Map<string, number>(), dir = new Map<string, [number, number]>();
+      for (let i = 0; i < tri.length; i += 3) for (const [a, b] of [[tri[i], tri[i + 1]], [tri[i + 1], tri[i + 2]], [tri[i + 2], tri[i]]]) {
+        const key = a < b ? `${a},${b}` : `${b},${a}`; count.set(key, (count.get(key) ?? 0) + 1); dir.set(key, [a, b]);
+      }
+      const sides: number[] = [];
+      for (const [key, c] of count) if (c === 1) { const [a, b] = dir.get(key)!; sides.push(a, b, n + b, a, n + b, n + a); }
+      index = new Uint32Array(2 * tri.length + sides.length);
+      index.set(tri, 0);
+      for (let i = 0; i < tri.length; i += 3) { index[tri.length + i] = n + tri[i]; index[tri.length + i + 1] = n + tri[i + 2]; index[tri.length + i + 2] = n + tri[i + 1]; }
+      index.set(sides, 2 * tri.length);
+    }
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3 * n * (half ? 2 : 1)), 3));
+    g.setIndex(new THREE.BufferAttribute(index, 1));
+    const mat = new THREE.MeshPhysicalMaterial({ color: new THREE.Color(f.rgba[0], f.rgba[1], f.rgba[2]), side: THREE.DoubleSide, roughness: 0.95,
+      sheen: half ? 0.6 : 0.4, sheenRoughness: 0.8, sheenColor: new THREE.Color(1, 1, 1) });
+    const m = new THREE.Mesh(g, mat);
     m.castShadow = m.receiveShadow = true;
     world.add(m); cloths[f.name] = m;
+    sheets[f.name] = { tri, n, half, normals: new Float32Array(3 * n) };
   }
   scene3.add(world);
 }
@@ -119,8 +141,25 @@ export function showFrame(fr: Frame) {
   }
   for (const [name, pts] of Object.entries(fr.f || {})) {
     const m = cloths[name]; if (!m) continue;
-    const attr = m.geometry.attributes.position as THREE.BufferAttribute;
-    (attr.array as Float32Array).set(pts); attr.needsUpdate = true;
+    const attr = m.geometry.attributes.position as THREE.BufferAttribute, arr = attr.array as Float32Array;
+    const sh = sheets[name];
+    if (sh && sh.half) {        // offset the sheet both ways along its own normals
+      const N = sh.normals; N.fill(0);
+      const t = sh.tri;
+      for (let i = 0; i < t.length; i += 3) {
+        const a = 3 * t[i], b = 3 * t[i + 1], c = 3 * t[i + 2];
+        const ux = pts[b] - pts[a], uy = pts[b + 1] - pts[a + 1], uz = pts[b + 2] - pts[a + 2];
+        const vx = pts[c] - pts[a], vy = pts[c + 1] - pts[a + 1], vz = pts[c + 2] - pts[a + 2];
+        const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+        for (const k of [a, b, c]) { N[k] += nx; N[k + 1] += ny; N[k + 2] += nz; }
+      }
+      for (let i = 0; i < sh.n; i++) {
+        const k = 3 * i, l = Math.hypot(N[k], N[k + 1], N[k + 2]) || 1, s = sh.half / l;
+        // the sheet's normal can point down: the slab is symmetric, so either way gives the same thickness
+        for (let j = 0; j < 3; j++) { arr[k + j] = pts[k + j] + s * N[k + j]; arr[3 * sh.n + k + j] = pts[k + j] - s * N[k + j]; }
+      }
+    } else arr.set(pts);
+    attr.needsUpdate = true;
     m.geometry.computeVertexNormals(); m.geometry.computeBoundingSphere();
   }
   updateMarks(fr);

@@ -297,6 +297,30 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
 
   const img = document.getElementById("cam") as HTMLImageElement | null;
   const g2 = pip.getContext("2d");
+  // the 1 m / 2 m floor rings (GET /api/camera/floor_rings, runs of [u, v] in 0..1), painted onto the feed so they
+  // show on the camera frustum and the dock's camera tile as in the POV view
+  let ringRuns: { radius_m: number; runs: number[][][] }[] = [];
+  function paintRings(g: CanvasRenderingContext2D, w: number, h: number) {
+    g.save(); g.lineWidth = 2; g.setLineDash([7, 5]); g.font = "600 13px ui-monospace, monospace"; g.textAlign = "center";
+    for (const r of ringRuns) {
+      const half = !Number.isInteger(r.radius_m);
+      const col = r.radius_m === 1 ? "#e9b44c" : half ? "rgba(255,255,255,0.6)" : "#ffffff";
+      g.strokeStyle = col; g.lineWidth = half ? 1.5 : 2; g.setLineDash(half ? [3, 6] : [7, 5]);
+      let best: number[] | null = null;
+      for (const run of r.runs) {
+        g.beginPath();
+        run.forEach((p, i) => (i ? g.lineTo(p[0] * w, p[1] * h) : g.moveTo(p[0] * w, p[1] * h)));
+        g.stroke();
+        for (const p of run) if (!best || Math.abs(p[0] - 0.5) < Math.abs(best[0] - 0.5)) best = p;
+      }
+      if (best && best[1] < 0.95) {
+        const t = r.radius_m + " m", x = best[0] * w, y = best[1] * h - 9, tw = g.measureText(t).width + 8;
+        g.fillStyle = "rgba(0,0,0,0.6)"; g.fillRect(x - tw / 2, y - 11, tw, 15);
+        g.fillStyle = col; g.fillText(t, x, y);
+      }
+    }
+    g.restore();
+  }
   let lastPip = 0, raf = 0, last = performance.now();
   function frameLoop(now: number) {
     const dt = Math.min(0.1, (now - last) / 1000); last = now;
@@ -312,7 +336,11 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
     poseBody();
     grid.position.set(Math.round(shown.x), Math.round(shown.y), 0);
     if (img && g2 && img.naturalWidth && now - lastPip > 66) {  // the camera feed into the PiP / texture, ~15 fps
-      try { g2.drawImage(img, 0, 0, pip.width, pip.height); tex.needsUpdate = true; } catch { /* frame not ready */ }
+      try {
+        g2.drawImage(img, 0, 0, pip.width, pip.height);
+        if (ringRuns.length) paintRings(g2, pip.width, pip.height);
+        tex.needsUpdate = true;
+      } catch { /* frame not ready */ }
       lastPip = now;
     }
     follow();
@@ -336,6 +364,7 @@ export function createWorld(host: HTMLElement, pip: HTMLCanvasElement, onStats: 
     setColor(m: ColorMode) { ptMat.uniforms.uMode.value = m === "photo" ? 0 : m === "distance" ? 1 : 2; },
     setCam(m: CamMode) { camMode = m; offset.copy(m === "top" ? TOP : HOME); },
     setSize(cm: number) { ptMat.uniforms.uSize.value = cm / 100; },  // point diameter in centimetres (default 3)
+    setRings(r: { radius_m: number; runs: number[][][] }[]) { ringRuns = r || []; },
     dispose() {
       cancelAnimationFrame(raf); clearInterval(cloudTimer); unsub(); ro.disconnect(); controls.dispose();
       clearCloud(); clearMarks(); pinMat.dispose(); ptMat.dispose();

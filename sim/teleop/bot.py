@@ -290,7 +290,7 @@ _, _, CTOP, CBOT = bags.bag_points((1.0, 1.0), L.S.case_count, 0.01)
 CASE_OPEN_TOP = [int(CTOP[i, 0]) for i in range(L.S.case_count[0])]
 CASE_CLOSED = bags.closed_end(L.S.case_count)
 PILLOW_HALF = np.asarray(L.S.pillow_half)
-Q = {"mouth": 0.12, "push": 0.2, "regrip": 0.12, "strokes": 8, "reach": 0.25, "pull_out": 0.75, "pitch": 45}
+Q = {"mouth": 0.12, "push": 0.2, "regrip": 0.12, "strokes": 8, "reach": 0.25, "pull_out": 0.45, "pitch": 45, "apart_s": 3.0}
 
 
 def _case(b: Bot):
@@ -334,71 +334,35 @@ async def case_on(b: Bot) -> bool:
     return bool(b.score().get("success"))
 
 
+TIP = {"left": np.array([0.225, -0.026, 0.0]), "right": np.array([0.225, 0.026, 0.0])}   # straight fingertips, wrist frame
+
+
 async def case_off(b: Bot) -> bool:
-    """The left hand holds the case near its closed end; the right reaches in through the opening along the pillow's
-    top, takes the pillow and draws it out (the move that passed on the H2 in Isaac), then lays it on the bed."""
+    """The recipe that won with honest grips (teleop case_bench.py, case friction 0.5): the left hand takes the case's
+    closed-end seam 3 cm past it from above (a case grip); the right, pitched 45 degrees fingers-down, brings its
+    straight fingertips to just inside the opening at the pillow's end and takes the pillow (pillow first); then the
+    hands move apart together, 0.45 m each over 3 s, and let go: one stroke."""
     C, op, cl, ax = _case(b)
-    take = cl - 0.04 * ax
-    await b.move({"left": take + np.array([0, 0, 0.02])}, lift=C[:, 2].max() + 0.12)
+    z = np.array([0, 0, 1.0])
+    take = cl + 0.03 * ax + 0.01 * z
+    await b.move({"left": take + 0.12 * z}, lift=C[:, 2].max() + 0.15)
+    await b.move_for({"left": take}, 0.5)
     h = await b.grip("left")
     b.say("left on the closed end:", h.get("holding"), h.get("cover_points"))
     p = b.body_pos("pillow1")
-    # the right hand pitched fingers-down (teleop measured a pillow grip in the opening at 0-75 deg; 45 here),
-    # straight fingertips brought to the pillow's end face just inside the opening (from 0.15 m out, 0.08 m up)
     b.tgt["right"]["pitch"] = np.radians(Q["pitch"])
     b.tgt["right"]["yaw"] = float(np.arctan2(ax[1], ax[0]))        # fingers along the case, into the opening
-    end = (p - ax * PILLOW_HALF[1]) if p is not None else op + 0.02 * ax
-    await b.move({"right": end - 0.15 * ax + np.array([0, 0, 0.08])}, lift=end[2] + 0.15)
-    await b.move_for({"right": end - 0.03 * ax + np.array([0, 0, 0.0])}, 1.0)
-    h = await b.grip("right", mode="duvet")          # "duvet first" = the inner object (here the pillow)
+    q = hand_quat("right", b.tgt["right"]["yaw"], 0.0, b.tgt["right"]["pitch"])
+    tip2grasp = rotate(q, dex5.GRASP["right"]) - rotate(q, TIP["right"])
+    face = (p - ax * PILLOW_HALF[1]) if p is not None else op + 0.02 * ax   # the pillow's end at the opening
+    await b.move({"right": face - 0.15 * ax + 0.08 * z + tip2grasp}, lift=face[2] + 0.2)
+    await b.move_for({"right": face - 0.01 * ax + tip2grasp}, 0.8)
+    h = await b.grip("right", mode="duvet")          # the pillow first
     b.say("right inside:", h.get("holding"), h.get("cover_points"), h.get("duvet_points"))
-    await b.move({"right": b.tgt["right"]["grasp"] - Q["pull_out"] * ax + np.array([0, 0, 0.05])}, speed=0.25)
+    await b.move_for({"right": b.tgt["right"]["grasp"] - Q["pull_out"] * ax + 0.02 * z,
+                      "left": b.tgt["left"]["grasp"] + Q["pull_out"] * ax + 0.01 * z}, Q["apart_s"])
+    b.say("pulled apart:", f"left {b.hand('left').get('grip_force')} N, right {b.hand('right').get('grip_force')} N")
     await b.grip("right", False)
-    await b.grip("left", False)
-    await b.wait(1.0)
-    b.say("done:", "SUCCESS" if b.score().get("success") else "not yet")
-    return bool(b.score().get("success"))
-
-
-C_ON = {"strokes": 12, "hold_from_head": 0.25, "pull": 0.3}
-
-
-async def cover_on(b: Bot) -> bool:
-    """The method that won with honest grips (cloth_bench.honest, --hold head, on linen.NORDIC): the left hand presses
-    onto cover + duvet together 0.25 m from the duvet's head end and closes (a stack grip: it keeps the cover's closed
-    end on the duvet's head); the right takes the opening's edge from the foot side and pulls 0.3 m toward the foot,
-    a stroke at a time, the opening's two sides taking turns."""
-    D = b.cloth("duvet1")
-    x0 = float(D[:, 0].mean())
-    xl = x0 - 0.3 * SPEC.duvet_size[0] / 0.74 * 0.5
-    hy = float(D[:, 1].max()) - C_ON["hold_from_head"]
-    C = b.cloth("cover1")
-    near = np.linalg.norm(np.r_[C[:, :2], D[:, :2]] - [xl, hy], axis=1) < 0.15
-    top = float(np.r_[C[:, 2], D[:, 2]][near].max()) if near.any() else 0.75
-    # the wrist so that the palm's bottom is 1 cm into the stack's top, then the grasp point that goes with it
-    w = np.array([xl - P_OFF["left"][0], hy - P_OFF["left"][1], top - 0.01 - P_OFF["left"][2]])
-    await b.move_for({"left": w + G_OFF["left"] + np.array([0, 0, 0.15])}, 0.5)
-    await b.move_for({"left": w + G_OFF["left"]}, 0.5)
-    h = await b.grip("left")
-    b.say("left on the head end:", h.get("holding"), h.get("cover_points"), h.get("duvet_points"))
-    for k in range(int(C_ON["strokes"])):
-        C, D = b.cloth("cover1"), b.cloth("duvet1")
-        E = C[HEM]
-        xr = x0 + (x0 - xl) * (1 if k % 2 == 0 else -0.6)            # the opening's two sides take turns
-        g = E[np.argmin(np.abs(E[:, 0] - xr) - 0.3 * E[:, 2])]
-        # as cloth_bench.honest: straight in from the foot side in three short moves (0.5 / 0.4 / 0.3 s), a 1.2 s pull
-        await b.move_for({"right": g + [0, -0.2, 0.06]}, 0.5)
-        await b.move_for({"right": g + [0, -0.08, 0.01]}, 0.4)
-        await b.move_for({"right": g + [0, 0.02, 0.0]}, 0.3)
-        h = await b.grip("right")
-        await b.move_for({"right": b.tgt["right"]["grasp"] + [0, -C_ON["pull"], 0.04]}, 1.2)
-        f = b.hand("right")
-        b.say(f"stroke {k + 1}: right held {h.get('holding')} {h.get('cover_points')}+{h.get('duvet_points')},"
-              f" grip {f.get('grip_force')} N")
-        await b.grip("right", False)
-        await b.move_for({"right": b.tgt["right"]["grasp"] + [0, 0, 0.15]}, 0.3)
-        if b.score().get("success"):
-            break
     await b.grip("left", False)
     await b.wait(1.0)
     b.say("done:", "SUCCESS" if b.score().get("success") else "not yet")

@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1a1a1a">
+<title>R1 camera</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+</head>
+<body class="phone">
+<header class="bar"><span class="logo">R1</span><b>Camera</b><span class="muted" id="conn">connecting…</span></header>
+<main id="cam"></main>
+<p class="hint">Keep this screen on and the page open while recording. The Mac starts and stops every camera.</p>
+<script type="module">
+  import { Camera } from "/static/camera.js";
+  const cam = new Camera(document.getElementById("cam"), { preview: true });
+  const conn = document.getElementById("conn");
+  const orig = cam.link.onMessage;
+  cam.link.onMessage = (m) => {
+    if (m.type === "_open") conn.textContent = "connected to the Mac";
+    if (m.type === "_closed") conn.textContent = "reconnecting…";
+    orig(m);
+  };
+</script>
+</body>
+</html>

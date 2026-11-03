@@ -1,0 +1,64 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#1a1a1a">
+<title>Demo recorder</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@600&family=Manrope:wght@400;500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/static/style.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+</head>
+<body>
+<header class="bar">
+  <span class="logo">R1</span><b>Demo recorder</b><span class="muted">human demonstrations for the teleop dataset</span>
+  <span class="grow"></span><span id="conn" class="pill">connecting…</span>
+</header>
+
+<div class="layout">
+  <section>
+    <div id="tiles" class="tiles"></div>
+  </section>
+
+  <aside class="side">
+    <div class="panel" id="takePanel">
+      <div class="k">Take</div>
+      <label>Task <select id="task"></select></label>
+      <label>Start state <input id="startState" placeholder="e.g. case flat beside the pillow, opening toward it"></label>
+      <button id="rec" class="btn rec"><span class="dot"></span><span id="recTxt">Record</span><kbd>R</kbd></button>
+      <div id="recInfo" class="muted small">Every camera starts 1.5 s after you press Record. Clap once at the start so the videos can be lined up.</div>
+      <div id="outcome" class="outcome hidden">
+        <div class="k">How did it go?</div>
+        <div class="row"><button class="btn" data-o="success">Success</button><button class="btn" data-o="partial">Partial</button><button class="btn" data-o="fail">Fail</button></div>
+        <input id="note" placeholder="note (optional): what went wrong, which hand did what…">
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="k">Add a phone</div>
+      <div class="qrrow"><div id="qr"></div><div>
+        <p>Same Wi-Fi as this Mac. Scan, then accept the certificate warning once (Safari: <i>Show Details → visit this website</i>; Chrome: <i>Advanced → Proceed</i>) and allow the camera.</p>
+        <p class="mono small" id="camUrl"></p>
+      </div></div>
+    </div>
+
+    <div class="panel">
+      <div class="k">Where to put the cameras</div>
+      <ol class="small">
+        <li><b>Robot view</b> (most important): behind and a little above your shoulder, ~1.6 m high, looking down at the bed at ~45°. Stand at the bed's long side. Both hands, the pillow and the opening in frame the whole time.</li>
+        <li><b>Side view</b>: across the bed, ~1 m away, 20–30 cm above the mattress, looking along the pillow: shows which layer each hand holds and how deep a hand goes in.</li>
+        <li>Optional <b>top view</b> straight down.</li>
+      </ol>
+      <p class="small muted">Good even light; a coloured case on a white pillow; short sleeves. 10–15 takes per task, failures too.</p>
+    </div>
+
+    <div class="panel">
+      <div class="k">Recent takes</div>
+      <div id="takes" class="takes small"></div>
+    </div>
+  </aside>
+</div>
+<script type="module" src="/static/controller.js"></script>
+</body>
+</html>

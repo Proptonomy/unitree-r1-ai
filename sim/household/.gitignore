@@ -4,3 +4,5 @@ __pycache__/
 MUJOCO_LOG.TXT
 # teleop game episodes (sim/teleop): about 1 MB per 10 s of play, kept on this machine
 data/teleop/
+# human demonstrations from tools/demo_recorder (videos: never in the repo)
+data/human_demos/

@@ -123,3 +123,36 @@ at `--dup 4`, pillow mid-bed (`export_bench.py --center`).
   not reproduce the robot's passing pillow_off: the case stays on (0.92 vs the robot's 0.0), although the pinch counts
   and the pillow's motion match. Under these hands every method scored about 0 and the pillow mostly left the bed. Bench
   passes with rigid hands are the transferable result. Bench failures are inconclusive.
+
+### Bench vs robot scene, and the pull-out force (2026-11-03)
+
+**The bisect.** The scene model and the bench differ in nothing that matters:
+- Solver options are identical (CG, implicitfast, 4 ms, 30 iterations, elliptic cone).
+- Contact parameters are identical, apart from the mattress damping ratio (0.8 vs 1.0).
+- The settled start states match (276 case-pillow contacts in each).
+
+Replaying the robot kinematically inside the scene's own model reproduces the robot's pass (enclosed 0.0 at the end).
+It still passes with robot collisions off, with the mattress damping at 1.0, and with the bench's larger support. The
+bench replay of the robot's wrist poses fails (0.92), and the difference is **which cloth points are pinched**. By the
+first pinch the bench's case sits 3 cm further along -x relative to the pillow. The 0.26 m grip then takes a column of
+points one over (vertices 20-52 instead of 34-66). Copying the robot's own pinch constraints into the bench brings it
+to 0.42. So the two models agree up to chaos, and the outcome hangs on which column the grip catches. That is the
+"4 of 9 nearby settings pass" fragility.
+
+**Pull-out force** (`pullout.py`): one hand pinches the case's closed end (both layers), the other welds to the pillow
+and draws it out at 0.1 m/s for 0.6 m. Slip limits are off and the hands' own contacts are off. "Force" is the
+pillow hand's weld force over the first 0.3 m, median / peak.
+
+| engine | case_mu 0.2 | 0.35 | 0.5 | 0.65 | 0.8 | case length after (rest 0.80 m) | enclosed after |
+|---|---|---|---|---|---|---|---|
+| CPU MuJoCo | 9 / 26 N | | 14 / 27 N | | 17 / 45 N | 0.98 m at 0.2 | 0.83, 0.42, 0.92 |
+| GPU, K = 4 | 11 / 26 N | 15 / 34 N | 16 / 45 N | 17 / 45 N | 17 / 45 N | 0.81-1.07 m | 0.42-0.92 |
+| GPU, K = 1 (one contact per point) | 1.1 / 10 N | | 4.3 / 14 N | | 11 / 17 N | 0.79-0.82 m | 0.33-0.42 |
+
+- **CPU and K = 4:** the case grips the pillow 3-8x harder than single contacts do. It stretches 20-35 % (its edge
+  constraints are soft), and the pillow does not come out in 0.6 m.
+- **K = 1:** the force scales with friction, as μ times the pillow's weight would (0.6 kg: 1.2-4.7 N for one surface).
+  The case keeps its length, and the pillow slides out.
+- **Calibration:** a real cotton case barely stretches. If the luggage-scale pull-out force comes out at a few newtons,
+  the duplicate-contact stiffness is the artifact, and CPU MuJoCo is the model to fix: drop duplicate cloth contacts,
+  stiffen the case's edge constraint, or lower its friction to match.

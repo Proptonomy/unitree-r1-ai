@@ -26,6 +26,10 @@ export function placeVideoOverlay() {
 }
 
 type Ring = { radius_m: number; runs: number[][][] };
+// floor distance rings every half metre to 3 m (the bridge allows at most 6 radii); 1 m is the warning colour,
+// whole metres white, half metres fainter
+const RING_RADII = "0.5,1,1.5,2,2.5,3";
+const ringClass = (r: number) => (r === 1 ? "r1" : Number.isInteger(r) ? "whole" : "half");
 
 // Floor distance rings: where the floor is 1 m and 2 m from the robot, projected through the head camera's lens by the
 // bridge (/api/camera/floor_rings). Own layer over the visible picture (#videoOverlay belongs to vision-overlay.js).
@@ -38,7 +42,7 @@ function FloorRings() {
   useEffect(() => {
     if (!on || noCamera) return;
     let alive = true;
-    const load = () => getJson("/api/camera/floor_rings?radii=1,2").then((r) => { if (alive && r?.rings) setRings(r.rings); });
+    const load = () => getJson("/api/camera/floor_rings?radii=" + RING_RADII).then((r) => { if (alive && r?.rings) setRings(r.rings); });
     const onRect = (e: Event) => { setRect((e as CustomEvent).detail); load(); };
     const o = document.getElementById("videoOverlay");
     if (o?.dataset.rect) setRect(JSON.parse(o.dataset.rect));
@@ -56,12 +60,12 @@ function FloorRings() {
     <div id="floorRings" aria-hidden style={{ left: rect.left, top: rect.top, width: rect.width, height: rect.height }}>
       <svg viewBox="0 0 1 1" preserveAspectRatio="none">
         {rings.map((r) => r.runs.map((run, i) => (
-          <polyline key={r.radius_m + "-" + i} className={"ring r" + Math.round(r.radius_m)} points={run.map((p) => p.join(",")).join(" ")} />
+          <polyline key={r.radius_m + "-" + i} className={"ring " + ringClass(r.radius_m)} points={run.map((p) => p.join(",")).join(" ")} />
         )))}
       </svg>
       {rings.map((r) => {
         const p = label(r);
-        return p && p[1] < 0.97 ? <span key={r.radius_m} className="ringLbl" style={{ left: p[0] * 100 + "%", top: p[1] * 100 + "%" }}>{r.radius_m} m</span> : null;
+        return p && p[1] < 0.97 ? <span key={r.radius_m} className={"ringLbl " + ringClass(r.radius_m)} style={{ left: p[0] * 100 + "%", top: p[1] * 100 + "%" }}>{r.radius_m} m</span> : null;
       })}
     </div>
   );
@@ -74,7 +78,9 @@ function World3D() {
   const view = useStore(uiStore, (u) => u.view);
   const noCamera = useStore(bridgeStore, (b) => b.noCamera);
   const host = useRef<HTMLDivElement>(null), pip = useRef<HTMLCanvasElement>(null);
-  const world = useRef<{ dispose: () => void; resetView: () => void; setColor: (m: "distance" | "height" | "photo") => void; setCam: (m: "chase" | "top") => void; setSize: (cm: number) => void } | null>(null);
+  const world = useRef<{ dispose: () => void; resetView: () => void; setColor: (m: "distance" | "height" | "photo") => void; setCam: (m: "chase" | "top") => void; setSize: (cm: number) => void; setRings: (r: Ring[]) => void } | null>(null);
+  const ringsOn = useStore(uiStore, (u) => u.rings);
+  const ringData = useRef<Ring[]>([]);
   const color = useStore(uiStore, (u) => u.w3dColor), cam = useStore(uiStore, (u) => u.w3dCam), size = useStore(uiStore, (u) => u.w3dSize);
   const [stats, setStats] = useState<WorldStats | null>(null);
   const [live, setLive] = useState<{ active: boolean; text: string; last: number | null }>({ active: false, text: "", last: null });
@@ -87,12 +93,24 @@ function World3D() {
       if (!alive || !host.current || !pip.current) return;
       world.current = m.createWorld(host.current, pip.current, setStats);
       const u = uiStore.get(); world.current.setColor(u.w3dColor); world.current.setCam(u.w3dCam); world.current.setSize(u.w3dSize);
+      world.current.setRings(u.rings ? ringData.current : []);
     }).catch((e) => setLoadErr(String(e)));
     return () => { alive = false; world.current?.dispose(); world.current = null; };
   }, [on]);
   useEffect(() => { world.current?.setColor(color); }, [color]);
   useEffect(() => { world.current?.setCam(cam); }, [cam]);
   useEffect(() => { world.current?.setSize(size); }, [size]);
+  // the same 1 m / 2 m floor rings as the POV view, painted onto the feed (frustum and the dock's camera tile)
+  useEffect(() => {
+    if (!on || !ringsOn) { ringData.current = []; world.current?.setRings([]); return; }
+    let alive = true;
+    const load = () => getJson("/api/camera/floor_rings?radii=" + RING_RADII).then((r) => {
+      if (alive && r?.rings) { ringData.current = r.rings; world.current?.setRings(r.rings); }
+    }).catch(() => {});
+    load();
+    const t = setInterval(load, 30000);  // a bridge restart or a recalibration is picked up without a reload
+    return () => { alive = false; clearInterval(t); };
+  }, [on, ringsOn]);
   // the live depth worker's state, for the status line
   useEffect(() => {
     if (!on || !stats?.session) { setLive({ active: false, text: "", last: null }); return; }
@@ -160,8 +178,11 @@ function World3D() {
           <button type="button" className="tool w3dBtn" id="w3dPov" onClick={() => setView("pov")} title="Back to the camera (V)" aria-label="POV">
             <Video size={14} strokeWidth={1.75} aria-hidden /></button>
       </div>
-      {/* the live feed's copy for the picture on the camera frustum; not shown on its own (the frustum shows it) */}
-      <canvas id="w3dPip" ref={pip} width={480} height={270} hidden />
+      {/* the live feed's copy (with the floor rings): the picture on the camera frustum, and a camera tile in the dock */}
+      <figure className="w3dDock w3dCamTile">
+        <canvas id="w3dPip" ref={pip} width={480} height={270} />
+        <figcaption>Camera</figcaption>
+      </figure>
       {live.last != null && stats?.session ? (
         <figure className="w3dDock">
           <img id="w3dDepth" alt={`Depth map of keyframe ${live.last}`}

@@ -4,7 +4,7 @@ Question: can the household cloth tasks (duvet cover, pillowcase, sheet) run on 
 Windows 11, 12 GB) instead of CPU MuJoCo, and with which simulator? Builds on "GPU and CPU benchmark (2026-11-03)" in
 [household-sim.md](household-sim.md). All runs used their own venvs in `C:\r1ai\gpucloth` (`.venv-mjw`: MuJoCo 3.17 +
 MuJoCo Warp 3.17 + Warp 1.19; `.venv`: Newton 1.7.0), while the loop's 16 workers kept running. Scripts in
-`C:\r1ai\gpucloth\research`.
+[sim/household/gpu_cloth/](../sim/household/gpu_cloth/) (copies run from `C:\r1ai\gpucloth\research`).
 
 ## Short answer
 
@@ -12,13 +12,17 @@ MuJoCo Warp 3.17 + Warp 1.19; `.venv`: Newton 1.7.0), while the loop's 16 worker
   priority, connect pinches, the walking robot). Its flex contact differs from CPU MuJoCo in two ways, both by design.
   Most of the "missing" contacts are duplicates the CPU keeps (below). There is **no supported setting** for the
   flex-flex cap in 3.17; a 6-line patch makes it configurable.
-- With the cap raised, duvet_trial agrees with CPU at 2-5x the chaos floor after 0.2 s and **1-2x after 1 s**, where the
+- With the cap raised, duvet_trial agrees with CPU at 2-5x the chaos floor after 0.2 s and **1.2-2.3x after 1 s**, where the
   chaos floor itself has grown to 3-7 cm. Throughput is unchanged (24-29x real time at 64-256 worlds, the whole CPU does
   10-16x).
 - **NVIDIA Newton 1.7 installs and runs cloth natively on Windows.** Our duvet-in-cover at our resolution (125
   vertices) stayed contained with VBD self-contact and ran at 61-79x real time at 64-256 worlds. But the robot would have to
   move to a different solver with experimental coupling, and Newton pins MuJoCo 3.15, so our 3.17 models do not load in
   its MuJoCo solver.
+- **Pillow-in-case bench** (mattress box, rigid pillow, one 76-vertex case, two mocap hands, no robot) runs on stock
+  MuJoCo Warp within its contact limits at **~300x real time at 1024 worlds** (75 900 steps/s; 134x at 256, 280x at
+  4096), about 4-5x the whole CPU. It does not agree within the chaos floor (which is under 1 mm here): the case is
+  1.0 cm and the pillow 1.6 cm from the CPU run after 2 s, and the pillow's covered share differs by 2 points.
 - Recommendation: the GPU pays off only for **batched, scripted cloth benches** (many worlds of one small scene, every
   world stepping in lockstep). Stay on CPU for the full tasks with the robot. Details at the end.
 
@@ -67,10 +71,10 @@ Frictionless contact would break our cover-slides-over-duvet tasks, so it is not
 
 **The patch.** The first agent's patch replaced 4 of the 6 uses of the constant; the per-group gate
 (`if total_active <= MJ_MAXCONPAIR`) and the loop count of the non-graph path were left at 50.
-`C:\r1ai\gpucloth\research\patch_cap_all.py` replaces all six with `MJW_FLEX_CAP` (environment variable, read at
+`gpu_cloth/patch_cap_all.py` replaces all six with `MJW_FLEX_CAP` (environment variable, read at
 import; each new value recompiles the cloth kernels once).
 
-**Where the contacts go** (duvet_trial start state, one world, `contacts3.py`):
+**Where the contacts go** (duvet_trial start state, one world, `gpu_cloth/contacts_by_pair.py`):
 
 | pair | CPU | CPU after 1 mm dedup | GPU cap 50 | GPU cap 400 |
 |---|---|---|---|---|
@@ -111,7 +115,7 @@ Newton's `SolverMuJoCo` cannot load our 3.17 `.mjb` exports, and the robot scene
 reload under 3.15. The stock `cloth_twist` example runs headless (`python -m newton.examples cloth_twist --viewer null`;
 173 s for 60 frames, nearly all of it first-run kernel compilation).
 
-`bag_newton.py` builds our duvet cover (`bags.bag_points`, 5 x 11, two layers joined on three sides, 85 vertices) and
+`gpu_cloth/bag_newton.py` builds our duvet cover (`bags.bag_points`, 5 x 11, two layers joined on three sides, 85 vertices) and
 a 4 x 10 duvet (40 vertices) inside it on a bed box, `SolverVBD` with self-contact (radius 6 mm, margin 12 mm),
 2.5 ms substeps, 10 iterations, friction 0.35. Settle 0.5 s, then pull the opening edge (kinematic vertices) 0.375 m
 away from the closed end at 0.25 m/s.
@@ -125,7 +129,45 @@ away from the closed end at 0.25 m/s.
 
 ## Pillow-in-case bench on MuJoCo Warp
 
-(Pending: see the section added below when the run finishes.)
+`gpu_cloth/case_bench_gpu.py`: linen.py's case side model without the robot or the apartment (support box 1.6 x 2 m,
+the rigid pillow from `linen.add_pillow`, one case from `linen.case_xml`: 6 x 8 grid, 76 vertices), the case started
+half on (opening at the pillow's middle), and two mocap "hands" (boxes without contact), each pinching three opening
+vertices with connect equalities and pulling the opening toward the pillow's bare end at 0.2 m/s. Stock MuJoCo Warp
+3.17 (cap 50; this scene has no cloth-cloth pair, so the cap never applies). nv 234, 7 equalities.
+
+**Contact limits: fine.** No buffer overflow at `nconmax` 630 per world (only the `ITERATIONS` bit, as on CPU). CPU
+keeps 140-170 contacts, the GPU 36-41; the CPU's own contacts deduplicated at 1 mm are 33-34. As in duvet_trial, the
+difference is the CPU's duplicates (nefc 742 vs 340), not missing contacts.
+
+**Agreement: close in absolute terms, outside the chaos floor.** This scene has almost no chaos (no robot, the floor is
+under 1 mm), so the floor is a strict test:
+
+| | after 0.2 s | after 1 s | after 2 s |
+|---|---|---|---|
+| CPU chaos floor (case / pillow) | 0.05 / 0.04 cm | 0.05 / 0.04 cm | 0.07 / 0.12 cm |
+| GPU vs CPU (case / pillow) | 0.38 / 0.30 cm | 0.88 / 0.72 cm | 1.02 / 1.60 cm |
+| pillow covered, CPU / GPU | 53.3 / 53.5 % | 57.6 / 58.6 % | 58.5 / 60.8 % |
+
+So the GPU drifts about 1 cm in 2 s from the CPU (7-20x the floor), and the task measure differs by 2 points.
+That is a different contact model (one contact per point instead of one per triangle), not noise. A bench result
+from the GPU should be checked on CPU before it is trusted in the full tasks.
+
+**Throughput** (CUDA graph per step; hands moved by a kernel in the graph; RTX 4070, the loop busy on the CPU):
+
+| worlds | steps/s per world | world-steps/s | real time |
+|---|---|---|---|
+| 1 (incl. first-step compile: 22.6 s for 500 steps) | - | - | - |
+| 256 | 131 | 33 600 | 134x |
+| 1024 | 74 | 75 900 | **304x** |
+| 4096 | 17 | 70 100 | 280x |
+
+One CPU core ran the same scene at about 820 steps/s (3.3x real time) on the busy PC. The whole CPU is at most about
+20 such runs at once, about 65x real time in the best case, so the GPU is roughly **4-5x the whole CPU** for this
+bench, flat from about 1024 worlds. The team's hand bench (`sim/household/pillow_bench.py`: two Dex5 hands with 20
+PD-driven finger joints each and `manip.Pinch`, Python that picks the cloth points near the grasp and lets them slip
+past a force limit) adds 40 joints, finger-cloth contacts and per-step Python. On the GPU the pinch logic would have to
+become a Warp kernel (connect equalities toggled per world through `eq_active`) and the finger PD a control kernel;
+the speed above is the ceiling for that bench, not a measurement of it.
 
 ## Recommendation
 
@@ -140,7 +182,8 @@ rewrite of each task script, not a port, for 2-3x.
 **Cloth benches without the robot: the GPU fits.** A small scene (mattress box, rigid pillow, one case, two mocap
 hands), many worlds in lockstep, each with its own parameters or hand path, is the shape the GPU is good at: no
 policy, the hands are mocap positions written by one kernel, the pinches are connect equalities already supported by
-MuJoCo Warp. Stay on MuJoCo Warp for these (same MJCF as the CPU tasks, so a result moves back to CPU unchanged);
+MuJoCo Warp. Measured: about 300x real time at 1024 worlds, 4-5x the whole CPU, with the cloth about 1 cm from the
+CPU's after 2 s. Stay on MuJoCo Warp for these (same MJCF as the CPU tasks, so a result moves back to CPU unchanged);
 apply `patch_cap_all.py` if a scene has cloth-cloth contact; check a bench's results against CPU runs of the same
 scene on a sample, since the contacts differ.
 

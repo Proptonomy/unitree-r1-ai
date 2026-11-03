@@ -256,15 +256,21 @@ def run(opts: dict, summary: str | None) -> dict:
             result[f"duvet{k}_start"] = linen_inside(sim, "cover", k)
         sim.caption = "walk to the bedroom"
         sim.walk_route(sim.layout.route_bed)
+        trial = opts.get("trial")
         for k in (2, 1):
+            if trial == "uncover_trial" or (trial == "uncase_trial" and k == 1):
+                break
             uncase(sim, k, result)
-            if result[f"case{k}_inside"] <= 0.3:      # (a case with the pillow still in it is not laundry yet)
+            if result[f"case{k}_inside"] <= 0.3 and not trial:   # (a case with the pillow in it is not laundry)
                 to_basket(sim, f"case{k}", result)
         for k in (2, 1):
+            if trial == "uncase_trial" or (trial == "uncover_trial" and k == 1):
+                break
             uncover(sim, k, result)
-            if result[f"duvet{k}_inside"] <= 0.3:
+            if result[f"duvet{k}_inside"] <= 0.3 and not trial:
                 to_basket(sim, f"cover{k}", result)
-        strip(sim, result)
+        if not trial:
+            strip(sim, result)
         result["fell"] = False
     except Fell as e:
         result["fell"] = True

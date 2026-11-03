@@ -44,6 +44,8 @@ CHECKS = {
     "autoclean": [("old sheet off the mattress", "sheet_on_bed_end", 0.05, "<="),
                   ("counter wiped (share)", "counter_wiped_share", 0.35, ">="),
                   ("back at the start", "returned", True, "=="), ("did not fall", "fell", False, "==")],
+    "uncase_trial": [("pillow 2 out of its old case", "case2_inside", 0.10, "<="), ("did not fall", "fell", False, "==")],
+    "uncover_trial": [("duvet 2 out of its old cover", "duvet2_inside", 0.10, "<="), ("did not fall", "fell", False, "==")],
     "duvet_trial": [("cover gained on duvet 2 (share of its length)", "duvet2_gain", 0.3, ">="),
                     ("did not fall", "fell", False, "==")],
     "pillow_trial": [("pillow 2 in its case", "case2_inside", 0.90, ">="), ("did not fall", "fell", False, "==")],

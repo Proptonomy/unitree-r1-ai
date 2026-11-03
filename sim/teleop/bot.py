@@ -42,6 +42,24 @@ def palm_down_quat(side: str, yaw: float = np.pi / 2, roll: float = 0.0) -> list
             w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2, w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2]
 
 
+def qmul(a, b):
+    w1, x1, y1, z1 = a
+    w2, x2, y2, z2 = b
+    return [w1 * w2 - x1 * x2 - y1 * y2 - z1 * z2, w1 * x2 + x1 * w2 + y1 * z2 - z1 * y2,
+            w1 * y2 - x1 * z2 + y1 * w2 + z1 * x2, w1 * z2 + x1 * y2 - y1 * x2 + z1 * w2]
+
+
+def hand_quat(side: str, yaw: float = np.pi / 2, roll: float = 0.0, pitch: float = 0.0) -> list:
+    """palm_down_quat, then pitched fingers-down by `pitch` about the horizontal axis across the fingers (teleop's
+    check: a pillow grip inside the opening at 0-75 degrees; keep it within 0-60, a real wrist's range)."""
+    q = palm_down_quat(side, yaw, roll)
+    if not pitch:
+        return q
+    ax = np.array([np.sin(yaw), -np.cos(yaw), 0.0])         # horizontal, across fingers pointing at yaw
+    h = -pitch / 2
+    return qmul([np.cos(h), *(np.sin(h) * ax)], q)
+
+
 def rotate(q, v):
     w, x, y, z = q
     R = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
@@ -73,7 +91,7 @@ class Bot:
         self.client = None
         self.seq = 0
         self.events: list = []
-        self.tgt = {s: {"grasp": None, "yaw": np.pi / 2, "roll": 0.0, "grip": 0, "mode": "auto"} for s in HANDS}
+        self.tgt = {s: {"grasp": None, "yaw": np.pi / 2, "roll": 0.0, "pitch": 0.0, "grip": 0, "mode": "auto"} for s in HANDS}
 
     # ---- connection ----------------------------------------------------------------------------------------------
     async def __aenter__(self):
@@ -136,7 +154,7 @@ class Bot:
         hands = {}
         for s in HANDS:
             t = self.tgt[s]
-            q = palm_down_quat(s, t["yaw"], t["roll"])
+            q = hand_quat(s, t["yaw"], t["roll"], t.get("pitch", 0.0))
             wrist = np.asarray(t["grasp"]) - rotate(q, dex5.GRASP[s])
             hands[s] = {"pos": [float(v) for v in wrist], "quat": [float(v) for v in q], "grip": t["grip"], "mode": t["mode"]}
         self.seq += 1
@@ -201,7 +219,7 @@ class Bot:
         await asyncio.sleep(0.5)
         self.sync()
         for s in HANDS:
-            self.tgt[s].update(grip=0, mode="auto", yaw=np.pi / 2, roll=0.0)
+            self.tgt[s].update(grip=0, mode="auto", yaw=np.pi / 2, roll=0.0, pitch=0.0)
 
     def say(self, *a):
         sc = self.score() if self.frame else {}
@@ -272,7 +290,7 @@ _, _, CTOP, CBOT = bags.bag_points((1.0, 1.0), L.S.case_count, 0.01)
 CASE_OPEN_TOP = [int(CTOP[i, 0]) for i in range(L.S.case_count[0])]
 CASE_CLOSED = bags.closed_end(L.S.case_count)
 PILLOW_HALF = np.asarray(L.S.pillow_half)
-Q = {"mouth": 0.12, "push": 0.2, "regrip": 0.12, "strokes": 8, "reach": 0.25, "pull_out": 0.75}
+Q = {"mouth": 0.12, "push": 0.2, "regrip": 0.12, "strokes": 8, "reach": 0.25, "pull_out": 0.75, "pitch": 45}
 
 
 def _case(b: Bot):
@@ -325,12 +343,13 @@ async def case_off(b: Bot) -> bool:
     h = await b.grip("left")
     b.say("left on the closed end:", h.get("holding"), h.get("cover_points"))
     p = b.body_pos("pillow1")
-    entry = op - 0.1 * ax + np.array([0, 0, PILLOW_HALF[2] + 0.04])
-    deep = op + Q["reach"] * ax + np.array([0, 0, 0.0])
-    if p is not None:
-        deep[2] = p[2] + PILLOW_HALF[2] - 0.01
-    await b.move({"right": entry}, lift=entry[2] + 0.1)
-    await b.move({"right": deep}, speed=0.2)
+    # the right hand pitched fingers-down (teleop measured a pillow grip in the opening at 0-75 deg; 45 here),
+    # straight fingertips brought to the pillow's end face just inside the opening (from 0.15 m out, 0.08 m up)
+    b.tgt["right"]["pitch"] = np.radians(Q["pitch"])
+    b.tgt["right"]["yaw"] = float(np.arctan2(ax[1], ax[0]))        # fingers along the case, into the opening
+    end = (p - ax * PILLOW_HALF[1]) if p is not None else op + 0.02 * ax
+    await b.move({"right": end - 0.15 * ax + np.array([0, 0, 0.08])}, lift=end[2] + 0.15)
+    await b.move_for({"right": end - 0.03 * ax + np.array([0, 0, 0.0])}, 1.0)
     h = await b.grip("right", mode="duvet")          # "duvet first" = the inner object (here the pillow)
     b.say("right inside:", h.get("holding"), h.get("cover_points"), h.get("duvet_points"))
     await b.move({"right": b.tgt["right"]["grasp"] - Q["pull_out"] * ax + np.array([0, 0, 0.05])}, speed=0.25)

@@ -42,12 +42,15 @@ def replay(ep: Path, threads: int = 0) -> dict:
                 first_bad = {"k": r["k"], "t": r["t"], "cloth": c, "dev_m": round(e, 5)}
     end = sc.score()
     rec = rows[-1]["score"]
+    now = {"teleop": S.VERSION, "linen": S.L.VERSION, "mujoco": S.mujoco.__version__}
+    # an episode recorded on other cloth (a linen VERSION bump) or another MuJoCo is not expected to reproduce
+    changed = {k: [meta.get("versions", {}).get(k), v] for k, v in now.items() if meta.get("versions", {}).get(k) != v}
     return {"episode": meta["episode_id"], "task": meta["task"], "rows": len(rows), "edges": sc.edges,
             "start_score_match": sc.start_score == meta["start_score"] if "start_score" in meta else None,
             "recorded_end": rec, "replayed_end": end,
             "score_reproduces": abs(end["inside"] - rec["inside"]) < 1e-9 and end["success"] == rec["success"],
             "max_dev_m": {k: round(v, 6) for k, v in dev.items()}, "first_divergence": first_bad,
-            "reproduces": first_bad is None and max(dev.values()) <= TOL,
+            "reproduces": first_bad is None and max(dev.values()) <= TOL, "versions_changed": changed or None,
             "sim_s": round(sc.t, 2), "wall_s": round(time.time() - t0, 2)}
 
 

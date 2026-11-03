@@ -7,7 +7,7 @@ others. Where to find robots, models and assets: docs/humanoid-sim-resources.md.
 
 ## Status, night of 2026-11-03 (updated by the overnight session)
 
-**Runs.** The feedback loop (`sim/household/autoloop.py`, below) ran all night: <!--runs-->289 simulations rated by the loop as of 03:24 (196 on this Mac, 93 on the 4070 PC), plus the runs before the loop and the manual tests<!--/runs-->. Live view:
+**Runs.** The feedback loop (`sim/household/autoloop.py`, below) ran all night: <!--runs-->411 simulations rated by the loop as of 03:56 (318 on this Mac, 93 on the 4070 PC), plus the runs before the loop and the manual tests<!--/runs-->. Live view:
 http://127.0.0.1:8790/?follow=latest on this Mac (the loop panel shows runs, passes, falls and the best run per task).
 
 **The 4070 PC** (Njål's, `ssh gpu4070` over Tailscale) ran workers from 01:20 to about 02:40 (93 runs) and then went
@@ -22,10 +22,13 @@ workers stream thinned frames and scenes by hash.
   bed, find the way to the kitchen, wipe the worktop, walk back): the R1's first run did all of it, sheet fully off
   the bed, 55 % of the worktop wiped, back at the start, no fall, 159 s of simulation (its contacts were the knees
   against the kitchen cabinet while wiping and the basket's rim). The G1 could not reach the sheet from where its
-  navigation stopped and then fell; both are in the loop now;
+  navigation stopped and then fell in its first run; a later G1 run did everything but wiped 33.5 % of the
+  worktop against the 35 % bar; both robots are in the loop;
 - (earlier: wipe the kitchen counter, G1 53 %, R1 38 % of the worktop.)
 
-**Not yet passing:** duvet covers, pillowcases, the fresh bottom sheet. Best measured so far: <!--best-->duvet_cover:g1 score 0.0164 ([run](http://127.0.0.1:8790/?run=20261103-030629-198-duvet_cover-g1)); duvet_cover:r1 score 0.08 ([run](http://127.0.0.1:8790/?run=20261103-030253-177-duvet_cover-r1)); duvet_trial:g1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-025903-164-duvet_trial-g1)); duvet_trial:r1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-025903-165-duvet_trial-r1)); pillowcase:g1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-030253-178-pillowcase-g1)); pillowcase:r1 score 0.3368 ([run](http://127.0.0.1:8790/?run=20261103-031111-223-pillowcase-r1)); pillow_trial:g1 score 1.0 ([run](http://127.0.0.1:8790/?run=20261103-031316-232-pillow_trial-g1)); pillow_trial:r1 score 0.386 ([run](http://127.0.0.1:8790/?run=20261103-031326-233-pillow_trial-r1)); make_bed:g1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-030323-180-make_bed-g1)); make_bed:r1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-030323-181-make_bed-r1)); sheet_trial:g1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-025903-168-sheet_trial-g1)); sheet_trial:r1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-025903-169-sheet_trial-r1)) (runs since the last physics fix at 02:58; score: progress from the start toward the bar, 0..1, halved for a fall)<!--/best-->.
+**Not yet passing as whole tasks:** duvet covers, pillowcases, the fresh bottom sheet. Skill trials (one item, about a
+minute each) pass now and then: a G1 put pillow 2 fully into its case in one stroke (51 -> 94 %), the R1 reaches 96 %
+of the pillow-trial score; the pillows do not yet get from the foot to the head of the bed. Best measured so far: <!--best-->duvet_cover:g1 score 0.0164 ([run](http://127.0.0.1:8790/?run=20261103-030629-198-duvet_cover-g1)); duvet_cover:r1 score 0.08 ([run](http://127.0.0.1:8790/?run=20261103-030253-177-duvet_cover-r1)); duvet_trial:g1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-025903-164-duvet_trial-g1)); duvet_trial:r1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-025903-165-duvet_trial-r1)); pillowcase:g1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-030253-178-pillowcase-g1)); pillowcase:r1 score 0.3368 ([run](http://127.0.0.1:8790/?run=20261103-031111-223-pillowcase-r1)); pillow_trial:g1 score 1.0 ([run](http://127.0.0.1:8790/?run=20261103-031316-232-pillow_trial-g1)); pillow_trial:r1 score 1.0 ([run](http://127.0.0.1:8790/?run=20261103-035341-398-pillow_trial-r1)); make_bed:g1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-030323-180-make_bed-g1)); make_bed:r1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-030323-181-make_bed-r1)); sheet_trial:g1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-025903-168-sheet_trial-g1)); sheet_trial:r1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-025903-169-sheet_trial-r1)) (runs since the last physics fix at 02:58; score: progress from the start toward the bar, 0..1, halved for a fall)<!--/best-->.
 
 **What the night found** (each measured; details in the sections below):
 - Start states were built in a side simulation without the bed frame, headboard and wall; in the real scene the draped
@@ -40,6 +43,9 @@ workers stream thinned frames and scenes by hash.
   gave the first gains on the robot (G1 duvet 48 -> 65 % in 6 strokes).
 - Pillowcase: pulling the whole opening past the pillow's bare end, pillow held: 48 -> 94 % (bench); stopping 4 cm short
   stalled at 80 %.
+- A scoring bug: the duvet trial's check had no separate start value and was measured against itself, so every
+  duvet trial scored 0 until 03:34 (the optimiser had nothing to climb). Scores are now signed: below 0 means the
+  run left things worse than it found them.
 - Most G1 falls came right after letting go of the cloth, while the arms swung back; that swing is now min-jerk and
   no faster than 0.8 rad/s per joint. Reach targets beyond the arm are pulled in to its reach.
 

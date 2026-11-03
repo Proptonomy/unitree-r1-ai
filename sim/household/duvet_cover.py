@@ -106,7 +106,7 @@ def run(opts: dict, summary: str | None) -> dict:
 
     try:
         sim.caption = "two duvets on the bed, their fresh covers started over the head ends"
-        sim.hold(1.0)
+        sim.hold(4.0)        # the two covers touch in the middle and settle apart in the first seconds (measured)
         d0 = {k: sim.cloth_xyz(f"duvet{k}").mean(axis=0) for k in L.DUVETS}
         for k in L.DUVETS:
             result[f"duvet{k}_start"] = inside(k)

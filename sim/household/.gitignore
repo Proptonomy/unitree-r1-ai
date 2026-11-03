@@ -2,3 +2,5 @@
 out/
 __pycache__/
 MUJOCO_LOG.TXT
+# teleop game episodes (sim/teleop): about 1 MB per 10 s of play, kept on this machine
+data/teleop/

@@ -275,8 +275,10 @@ Cloth benches without the walking robot (the pillow bench first, later duvet and
 `export_bench.py` writes it from `pillow_bench.Bench`, `batch_bench.py` runs the bench's verbs over 256-1024 worlds
 with one parameter set per world, and `--cpu-check` reruns some of those worlds on CPU next to CPU's own chaos floor.
 Commands, sizing and the acceptance rule are in [sim/household/gpu_cloth/README.md](../sim/household/gpu_cloth/README.md).
-The GPU ranks and screens; a setting that drives a decision is confirmed on CPU. Full tasks with the robot stay on
-CPU MuJoCo (thread pool, the loop's workers).
+The GPU ranks and screens; a setting that drives a decision is confirmed on CPU. Stock MuJoCo Warp's cloth contact is
+softer than CPU's (one contact per point instead of 4-5 duplicates) and passed strokes CPU fails, so the GPU runs with
+`--dup 4`, calibrated against CPU by `calibrate_dup.py`. Full tasks with the robot stay on CPU MuJoCo (thread pool, the
+loop's workers).
 
 ## Results (2026-11-02, furnished apartment)
 

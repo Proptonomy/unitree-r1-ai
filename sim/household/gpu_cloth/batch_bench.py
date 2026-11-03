@@ -529,7 +529,8 @@ def main():
     ap.add_argument("--pull", default="0.2,0.5", help="stroke length per world: lo,hi spread over the worlds")
     ap.add_argument("--settle", type=float, default=1.0)
     ap.add_argument("--nconmax", type=int, default=600)
-    ap.add_argument("--dup", type=float, default=1.0, help="GPU only: stiffen cloth contacts to match CPU's duplicates")
+    ap.add_argument("--dup", type=float, default=4.0, help="GPU only: cloth contacts as stiff as CPU's duplicates "
+                    "(calibrate_dup.py); 1 = stock MuJoCo Warp")
     ap.add_argument("--cpu-check", type=int, default=0, help="rerun this many worlds (evenly spaced) on CPU MuJoCo")
     ap.add_argument("--vs-bench", action="store_true", help="CPU only, on the Mac: compare with pillow_bench.Bench")
     a = ap.parse_args()

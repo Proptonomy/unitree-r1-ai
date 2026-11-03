@@ -25,7 +25,9 @@ MuJoCo Warp 3.17 + Warp 1.19; `.venv`: Newton 1.7.0), while the loop's 16 worker
   1.0 cm and the pillow 1.6 cm from the CPU run after 2 s, and the pillow's covered share differs by 2 points.
 - **Standard method since 2026-11-03:** cloth benches run batched on the GPU and are confirmed on CPU
   ([sim/household/gpu_cloth/README.md](../sim/household/gpu_cloth/README.md)). The Dex5 pillow bench runs at 148-178x real
-  time at 256-1024 worlds, and its task measure stays within CPU's own chaos floor.
+  time at 256-1024 worlds. Stock MuJoCo Warp passed stroke settings that CPU fails (its single contacts are softer than
+  CPU's 4-5 duplicates); with `--dup 4` (cloth contacts stiffened to match) the GPU agrees with CPU on take-off pass/fail
+  96 % of the time. Calibrate `--dup` per bench (`calibrate_dup.py`) before trusting a GPU sweep.
 - Recommendation: the GPU pays off only for **batched, scripted cloth benches** (many worlds of one small scene, every
   world stepping in lockstep). Stay on CPU for the full tasks with the robot. Details at the end.
 

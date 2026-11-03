@@ -64,6 +64,26 @@ apart by a few mm in a second. So:
   with the length-only measure and no bed check, and named 0.5 m the best stroke: that pull drags the pillow off the
   bed.
 
+### Contact stiffness: `--dup`, and why stock MuJoCo Warp is not enough
+
+Stock MuJoCo Warp (`--dup 1`) **passed stroke settings that CPU fails**. In the pillow stroke sweeps (`pillow_sweep.py`)
+its best regions passed 81-82 % on the GPU, and CPU failed all 8 settings checked from them, for both take-off and
+put-on. CPU MuJoCo's 4-5 duplicate contacts per point make cloth contact stiffer, and cloth-on-pillow friction and
+squeeze larger. `--dup K` (`stiffen_cloth_contacts`) raises the solimp impedance of the cloth's contacts as if each had
+K copies. `calibrate_dup.py` runs the same 24 random settings on CPU (clean and with start noise) and on the GPU at
+several K, 4 copies each:
+
+| task (CPU pass rate) | K = 1 | 1.5 | 2 | 3 | 4 | CPU floor |
+|---|---|---|---|---|---|---|
+| take-off (4 %): pass/fail agrees with CPU | 72 % | 98 % | 96 % | 96 % | 96 % | 100 % |
+| take-off: enclosed share at the end, mean difference | 0.37 | 0.14 | 0.06 | 0.045 | 0.045 | 0.017 |
+| put-on (38 %): pass/fail agrees with CPU | 52 % | 47 % | 44 % | 52 % | 56 % | 67 % |
+| put-on: enclosed share at the end, mean difference | 0.084 | 0.084 | 0.087 | 0.095 | 0.071 | 0.063 |
+
+**K = 4 is the default** in `batch_bench.py` and `pillow_sweep.py`; calibrate again for a new bench. Put-on's
+pass/fail sits at the chaos floor: CPU agrees with itself on only 67 % of settings, and the GPU's copies agree on 75 %.
+No engine finds a robust put-on region there, so score it on the enclosed share, not on a 0.9 cut.
+
 ## Sizing
 
 - Dex5 scene (2 hands with 20 finger joints each, 76-vertex case): **`--nconmax 600`**, the driver's default. At the
@@ -72,6 +92,8 @@ apart by a few mm in a second. So:
   contacts were dropped.
 - Speed, demo included: 256 worlds 148x real time, 1024 worlds 178-223x. One CPU core runs the same bench at 2.4x (M1 Max)
   to 5.5x (the PC) real time.
-- `--dup K` stiffens the GPU's cloth contacts as if each had K copies. At K = 3-5 the case and pillow rest at the CPU's
-  height, but the cloth's mean distance from the CPU run gets no smaller (2.2 cm at K = 1 to 2.9 cm at K = 5 after 1 s),
-  so it is off by default.
+- `--dup K` (above): at K = 3-5 the case and pillow also rest at the CPU's height, though the cloth's mean vertex
+  distance from the CPU run after the 1 s settle stays at 2-3 cm.
+- The case's edge constraint: `pillow_bench.Bench` and `linen.prepare` clear every equality, the cloth's flex edge
+  equality included, so their case is limp and stretchy (0.82 -> 1.18 m under a 24 N pull). `export_bench.py` turns it
+  back on (`--no-edges` keeps Bench's state).

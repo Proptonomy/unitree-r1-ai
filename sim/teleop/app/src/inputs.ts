@@ -51,7 +51,7 @@ export function keyboardTick(dt: number) {
 let lastPtr: [number, number] | null = null;
 const cv = renderer.domElement;
 cv.addEventListener("pointermove", (e) => {
-  if (S.src !== "keyboard" || e.buttons & 2) { lastPtr = null; return; }
+  if (S.src !== "keyboard" || e.buttons & 2 || !S.active) { lastPtr = null; return; }
   const sides = padHands();
   const z = sides.reduce((a, s) => a + S.tgt[s].pos[2], 0) / sides.length;
   if (lastPtr) {
@@ -145,7 +145,7 @@ export function webcamTick(now: number) {
   const found = applyHands(res, W, H, now);
   const c = $("camdraw") as HTMLCanvasElement; c.width = W; c.height = H; const g = c.getContext("2d")!;
   const lms = res.landmarks || [];
-  for (const s of HANDS) { const i = found[s]; if (i === undefined) continue; g.fillStyle = s === "left" ? "#6fa8dc" : "#d98aa8"; for (const p of lms[i]) { g.beginPath(); g.arc(p.x * W, p.y * H, 3, 0, 7); g.fill(); } }
+  for (const s of HANDS) { const i = found[s]; if (i === undefined) continue; g.fillStyle = s === "left" ? "#5aa2ff" : "#ff9440"; for (const p of lms[i]) { g.beginPath(); g.arc(p.x * W, p.y * H, 3, 0, 7); g.fill(); } }
   const ms = [...cam.ms].sort((a, b) => a - b)[cam.ms.length >> 1];
   $("camtxt").textContent = `${lms.length} hand(s) · ${ms.toFixed(0)} ms/frame · hold H: up/down = height`;
 }

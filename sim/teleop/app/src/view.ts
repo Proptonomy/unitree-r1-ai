@@ -1,9 +1,13 @@
 // The three.js view: the scene the server describes (bodies, meshes, cloth), per-frame poses, and the hand markers.
 import * as THREE from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
+import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
+import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
+import { OutlinePass } from "three/examples/jsm/postprocessing/OutlinePass.js";
+import { OutputPass } from "three/examples/jsm/postprocessing/OutputPass.js";
 import { BED, HANDS, S, graspPoint, palmDown, type Frame, type Side } from "./state";
 
-export const COLORS: Record<Side, number> = { left: 0x6fa8dc, right: 0xd98aa8 };
+export const COLORS: Record<Side, number> = { left: 0x5aa2ff, right: 0xff9440 };   // blue / orange, as the HUD
 const view = document.getElementById("view")!;
 export const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -51,9 +55,28 @@ const rim = new THREE.DirectionalLight(0xc47f64, 0.35);
 rim.position.set(-3, 9, 3);
 scene3.add(rim);
 
+// a gripped cloth is outlined in the colour of the hand holding it (both colours when both hands hold it)
+const composer = new EffectComposer(renderer);
+composer.addPass(new RenderPass(scene3, camera));
+const outline = {} as Record<Side, OutlinePass>;
+for (const s of HANDS) {
+  const o = new OutlinePass(new THREE.Vector2(innerWidth, innerHeight), scene3, camera);
+  o.visibleEdgeColor.set(COLORS[s]); o.hiddenEdgeColor.set(COLORS[s]);
+  // no glow: the pass adds its colour, and with glow on the pale cloth both colours washed out to white
+  o.edgeStrength = 6; o.edgeThickness = 2.2; o.edgeGlow = 0; o.pulsePeriod = 0;
+  composer.addPass(o); outline[s] = o;
+}
+// an item held by both hands: one outline alternating blue and orange (the passes add their colours, so two outlines
+// on the same edge mixed to near-white)
+const shared = new OutlinePass(new THREE.Vector2(innerWidth, innerHeight), scene3, camera);
+shared.edgeStrength = 6; shared.edgeThickness = 2.2; shared.edgeGlow = 0; shared.pulsePeriod = 0;
+composer.addPass(shared);
+composer.addPass(new OutputPass());
+
 function resize() {
   const w = innerWidth, h = innerHeight;
   renderer.setSize(w, h, false);
+  composer.setSize(w, h);
   camera.aspect = w / Math.max(1, h); camera.updateProjectionMatrix();
 }
 addEventListener("resize", resize); resize();
@@ -178,7 +201,18 @@ for (const s of HANDS) {
   scene3.add(dot, halo, ghost, line, ring);
   marks[s] = { dot, halo, ghost, line, ring };
 }
+const held: Record<Side, THREE.Object3D[]> = { left: [], right: [] };
 function updateMarks(fr: Frame) {
+  for (const s of HANDS) {
+    // what this hand holds: the server's point counts per cloth, else its grip kind
+    const hh = fr.hands?.[s], kind = hh?.holding ?? fr.grip_kind?.[s] ?? "";
+    const cover = hh ? hh.cover_points > 0 : !!fr.held?.[s] && /hem|cover|stack/.test(kind);
+    const duvet = hh ? hh.duvet_points > 0 : !!fr.held?.[s] && /duvet|stack/.test(kind);
+    held[s] = [...(cover && cloths.cover1 ? [cloths.cover1] : []), ...(duvet && cloths.duvet1 ? [cloths.duvet1] : [])];
+  }
+  const both = held.left.filter((o) => held.right.includes(o));
+  for (const s of HANDS) outline[s].selectedObjects = held[s].filter((o) => !both.includes(o));
+  shared.selectedObjects = both;
   for (const s of HANDS) {
     const w = fr.wrists?.[s]; if (!w) continue;
     const n = fr.held?.[s] || 0, mk = marks[s], t = S.tgt[s];
@@ -190,7 +224,7 @@ function updateMarks(fr: Frame) {
     (mk.halo.material as THREE.MeshBasicMaterial).opacity = n ? 0.3 + 0.35 * q : t.grip ? 0.15 : 0;
     (mk.halo.material as THREE.MeshBasicMaterial).color.set(q > 0.9 ? 0xe08585 : q > 0.7 ? 0xcca65c : 0xc47f64);
     mk.halo.scale.setScalar(1 + 0.8 * q);
-    (mk.dot.material as THREE.MeshBasicMaterial).color.set(n ? 0xe8a487 : COLORS[s]);
+    (mk.dot.material as THREE.MeshBasicMaterial).color.set(n ? 0xffffff : COLORS[s]);
     const onBed = Math.abs(gp[0] - BED.cx) < BED.w / 2 && Math.abs(gp[1] - BED.cy) < BED.l / 2;
     const zf = onBed ? BED.top + 0.003 : 0.003;
     const la = mk.line.geometry.attributes.position as THREE.BufferAttribute;
@@ -221,4 +255,8 @@ export function planeHit(cx: number, cy: number, z: number): [number, number] | 
   const s = (z - o.z) / d.z; if (s <= 0) return null;
   return [o.x + s * d.x, o.y + s * d.y];
 }
-export function render() { controls.update(); renderer.render(scene3, camera); }
+export function render() {
+  const c = Math.floor(performance.now() / 500) % 2 ? COLORS.left : COLORS.right;
+  shared.visibleEdgeColor.set(c); shared.hiddenEdgeColor.set(c);
+  controls.update(); composer.render();
+}

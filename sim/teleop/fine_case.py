@@ -29,15 +29,18 @@ import bags
 BARY = np.array([[a, b, 1 - a - b] for a in np.linspace(0, 1, 7) for b in np.linspace(0, 1, 7) if a + b <= 1 + 1e-9])
 
 
-def variant(count, selfcollide: str, threads: int):
+def variant(count, selfcollide: str, threads: int, radius: float | None = None, solref: float | None = None):
     S.CASE_SPEC = dataclasses.replace(S.CASE_SPEC, case_count=tuple(count))
     orig = bags.bag_xml.__wrapped__ if hasattr(bags.bag_xml, "__wrapped__") else bags.bag_xml
 
     def bag_xml(*a, **k):
-        return orig(*a, **k).replace('selfcollide="none"', f'selfcollide="{selfcollide}"')
+        if radius:
+            k["radius"] = radius
+        x = orig(*a, **k).replace('selfcollide="none"', f'selfcollide="{selfcollide}"')
+        return x.replace('solref="0.01 1" selfcollide', f'solref="{solref} 1" selfcollide') if solref else x
     bag_xml.__wrapped__ = orig
     bags.bag_xml = bag_xml
-    S.CACHE = S.L.CACHE.parent / f"teleop-case-{count[0]}x{count[1]}-{selfcollide}"
+    S.CACHE = S.L.CACHE.parent / f"teleop-case-{count[0]}x{count[1]}-{selfcollide}-r{radius}-s{solref}"
     return S.make_scene("case_on_started", threads=threads)
 
 
@@ -68,13 +71,13 @@ def area(sc, nx=5, ny=12) -> float:
     return ok / (nx * ny)
 
 
-def run(ep: Path, count, selfcollide: str, secs: float | None, threads: int) -> dict:
+def run(ep: Path, count, selfcollide: str, secs: float | None, threads: int, radius=None, solref=None) -> dict:
     meta = json.loads((ep / "meta.json").read_text())
     rows = [json.loads(line) for line in open(ep / "episode.jsonl")]
     if secs:
         rows = [r for r in rows if r["t"] <= secs]
     t0 = time.time()
-    sc = variant(count, selfcollide, threads)
+    sc = variant(count, selfcollide, threads, radius, solref)
     sc.reset(meta["task"], meta["seed"])
     build = time.time() - t0
     f = mujoco.mj_name2id(sc.m, mujoco.mjtObj.mjOBJ_FLEX, "case1")
@@ -88,7 +91,7 @@ def run(ep: Path, count, selfcollide: str, secs: float | None, threads: int) -> 
             vd, td = max(vd, v), max(td, t)
             deep_frames += t > 0.01
     wall = time.time() - t1
-    return {"case": f"{count[0]}x{count[1]}", "selfcollide": selfcollide, "vertices": int(sc.m.flex_vertnum[f]),
+    return {"case": f"{count[0]}x{count[1]}", "selfcollide": selfcollide, "radius": radius, "solref": solref, "vertices": int(sc.m.flex_vertnum[f]),
             "sim_s": round(rows[-1]["t"], 1), "rtf": round(rows[-1]["t"] / wall, 3), "build_s": round(build, 1),
             "vertex_depth_cm": round(100 * vd, 1), "triangle_depth_cm": round(100 * td, 1),
             "frames_triangle_over_1cm": f"{deep_frames}/{(len(rows) + 4) // 5}",
@@ -103,8 +106,10 @@ def main():
     ap.add_argument("--selfcollide", default="none", help="MuJoCo flex selfcollide: none, narrow, bvh, sap, auto")
     ap.add_argument("--secs", type=float, help="only the first SECS of the episode")
     ap.add_argument("--threads", type=int, default=4)
+    ap.add_argument("--radius", type=float, help="the case's flex radius (m; the game's: 0.006)")
+    ap.add_argument("--solref", type=float, help="the case's contact time constant (s; the game's: 0.01, >= 0.008)")
     a = ap.parse_args()
-    print(json.dumps(run(Path(a.episode), a.count, a.selfcollide, a.secs, a.threads)), flush=True)
+    print(json.dumps(run(Path(a.episode), a.count, a.selfcollide, a.secs, a.threads, a.radius, a.solref)), flush=True)
 
 
 if __name__ == "__main__":

@@ -208,7 +208,7 @@ def main():
             except Exception:  # noqa: BLE001 - the server may be restarting
                 continue
             if info.get("running"):
-                if time.time() - job["started"] > 3600:          # stuck: stop it
+                if time.time() - job["started"] > 900:           # stuck or far too slow: stop it
                     try:
                         api(a.server, f"/api/runs/{rid}/stop", {})
                     except Exception:  # noqa: BLE001

@@ -68,6 +68,24 @@ def stiffen_cloth_contacts(m, dup: float):
     return m
 
 
+# Compliant hands (--comply K): the wrist gives way to the load from its pinches and tool welds, offset = F / K,
+# reached with time constant COMPLY_TAU, at most COMPLY_MAX. Fitted to the R1's hands in the passing pillow_off run
+# (20261103-122620-219, rerun with logging): under 7-22 N the hand lagged its IK goal by 7-11 cm, along the load
+# (cos -0.84 to the constraint force), K = F / lag ~ 190 N/m for the pinching hand and ~150 for the pillow hand.
+COMPLY_K = 170.0
+COMPLY_TAU = 0.02
+COMPLY_MAX = 0.3
+
+
+def set_robot_hands(engine, comply_k: float = COMPLY_K):
+    """The bench's hands as the robot's: compliant (comply_k N/m; 0 keeps them rigid) and slip checked once per
+    policy step (every 5 physics steps), as in sim.Sim.tick."""
+    engine.comply_k = comply_k
+    engine.slip_every = 5
+    engine.tool_slip_n = float(engine.meta.get("tool_slip_n", 80.0))
+    return engine
+
+
 class _Common:
     """What both engines share: the pinch bookkeeping arrays and the host copies of mocap, eq_data, finger targets."""
 
@@ -85,6 +103,23 @@ class _Common:
                 for k, e in enumerate(c["pinch_eq"][s]):
                     self.eq_side[e], self.eq_body[e] = si, c["bodies"][k]
         self.site = np.array([meta["grasp_site"][s] for s in self.hands], dtype=np.int32)
+        # every constraint that loads a hand (pinches and tool welds): the compliant hand gives way to their pull
+        self.eq_hand = self.eq_side.copy()
+        for tool in meta["grip"].values():
+            for si, s in enumerate(self.hands):
+                self.eq_hand[tool[s]] = si
+        self.mocap_idx = np.array([meta["mocap"][s] for s in self.hands], dtype=np.int32)
+        self.comply_k, self.comply_tau, self.comply_max = 0.0, COMPLY_TAU, COMPLY_MAX
+        # the robot scenes check pinch and tool slip once per policy step (sim.Sim.tick: every 5 physics steps);
+        # pillow_bench.Bench after every physics step. set_robot_hands() switches to the robot's way.
+        self.slip_every = 1
+        # a held tool is let go above this force (sim.TOOL_SLIP_N: a hand cannot hold on with unlimited force)
+        self.tool_slip_n = np.inf      # set_robot_hands: meta["tool_slip_n"] (pillow_bench.Bench has no limit)
+        self.is_tool = (self.eq_hand >= 0) & (self.eq_side < 0)
+        self.off = np.zeros((n, len(self.hands), 3))
+        self.geom_hand = np.full(m.ngeom, -1, dtype=np.int32)      # contacts on the hands load them too
+        for si, s in enumerate(self.hands):
+            self.geom_hand[meta.get("hand_geoms", {}).get(s, [])] = si
         self.mocap_pos = np.repeat(st["mocap_pos"][None], n, 0).astype(np.float64)
         self.mocap_quat = np.repeat(st["mocap_quat"][None], n, 0).astype(np.float64)
         self.target = np.zeros((n, len(self.f_q)))
@@ -129,12 +164,57 @@ class CpuEngine(_Common):
         self.push_controls()
         for w, d in enumerate(self.ds):
             m.eq_data[:] = self.eqd[w]
-            for _ in range(k):
+            for i in range(k):
                 d.ctrl[self.f_a] = self.kp * (self.target[w] - d.qpos[self.f_q]) - self.kd * d.qvel[self.f_v]
                 mujoco.mj_step(m, d)
-                self._slip(w, d)
+                if (self.steps + i + 1) % self.slip_every == 0:
+                    self._slip(w, d)
+                    self._tool_slip(d)
+                if self.comply_k:
+                    self._comply(w, d)
             self.eqd[w] = m.eq_data
         self.steps += k
+
+    def _tool_slip(self, d):
+        n = d.nefc
+        for e in np.nonzero(self.is_tool)[0]:
+            if d.eq_active[e]:
+                r = np.nonzero((d.efc_type[:n] == EQ) & (d.efc_id[:n] == e))[0]
+                if len(r) >= 3 and np.linalg.norm(d.efc_force[r[:3]]) > self.tool_slip_n:
+                    d.eq_active[e] = 0
+
+    def _contact_load(self, d, si):
+        """World-frame contact force on this hand's geoms (contact normal from geom 0 to geom 1)."""
+        F, f6 = np.zeros(3), np.zeros(6)
+        for i in range(d.ncon):
+            c = d.contact[i]
+            g0, g1 = c.geom
+            h0 = self.geom_hand[g0] == si if g0 >= 0 else False
+            h1 = self.geom_hand[g1] == si if g1 >= 0 else False
+            if h0 == h1:
+                continue
+            mujoco.mj_contactForce(self.m, d, i, f6)
+            fw = c.frame.reshape(3, 3).T @ f6[:3]
+            F += fw if h1 else -fw
+        return F
+
+    def _comply(self, w, d):
+        n = d.nefc
+        rows = d.efc_type[:n] == EQ
+        a = min(1.0, self.dt / self.comply_tau)
+        for si in range(len(self.hands)):
+            F = np.zeros(3)
+            for e in np.nonzero(self.eq_hand == si)[0]:
+                if d.eq_active[e]:
+                    r = np.nonzero(rows & (d.efc_id[:n] == e))[0]
+                    if len(r) >= 3:
+                        F += d.efc_force[r[:3]]
+            F += self._contact_load(d, si)
+            o = self.off[w, si] + (F / self.comply_k - self.off[w, si]) * a
+            norm = np.linalg.norm(o)
+            self.off[w, si] = o * (self.comply_max / norm if norm > self.comply_max else 1.0)
+            i = self.mocap_idx[si]
+            d.mocap_pos[i] = self.mocap_pos[w, i] + self.off[w, si]
 
     def _slip(self, w, d):
         """manip.Pinch.slip, with `held` = the side's active pinch equalities."""
@@ -185,6 +265,12 @@ class GpuEngine(_Common):
         dev = lambda a, t=wp.int32: wp.array(a, dtype=t)
         self.g_fq, self.g_fv, self.g_fa = dev(self.f_q), dev(self.f_v), dev(self.f_a)
         self.g_side, self.g_body, self.g_site = dev(self.eq_side), dev(self.eq_body), dev(self.site)
+        self.g_hand, self.g_midx = dev(self.eq_hand), dev(self.mocap_idx)
+        self.g_tool = dev(self.is_tool.astype(np.int32))
+        self.g_ghand = dev(self.geom_hand)
+        self.g_cload = wp.zeros((n, len(self.hands)), dtype=wp.vec3)
+        self.g_off = wp.zeros((n, len(self.hands)), dtype=wp.vec3)
+        self.g_base = wp.zeros((n, m.nmocap), dtype=wp.vec3)
         self.g_target = wp.zeros((n, len(self.f_q)), dtype=wp.float32)
         self.g_limit = wp.zeros((n, len(self.hands)), dtype=wp.float32)
         self.g_f = wp.zeros((n, m.neq, 3), dtype=wp.float32)
@@ -196,6 +282,7 @@ class GpuEngine(_Common):
         wp = self.wp
         kp, kd, slip_n = float(self.kp), float(self.kd), float(self.meta["slip_n"])
         vec12 = self.mm.eq_data.dtype
+        from mujoco_warp._src.types import vec5 as Vec5
 
         @wp.kernel
         def pd(fq: wp.array(dtype=wp.int32), fv: wp.array(dtype=wp.int32), fa: wp.array(dtype=wp.int32),
@@ -213,12 +300,11 @@ class GpuEngine(_Common):
             e = eid[w, r]
             if side[e] < 0:
                 return
-            c = int(0)
-            if r >= 1 and etype[w, r - 1] == EQ and eid[w, r - 1] == e:
-                c = 1
-                if r >= 2 and etype[w, r - 2] == EQ and eid[w, r - 2] == e:
-                    c = 2
-            f[w, e, c] = force[w, r]
+            c = int(0)      # the row's place in its constraint's block (a weld has 6 rows: the first 3 are force)
+            while c < 3 and r - c - 1 >= 0 and etype[w, r - c - 1] == EQ and eid[w, r - c - 1] == e:
+                c += 1
+            if c < 3:
+                f[w, e, c] = force[w, r]
 
         @wp.kernel
         def slip(side: wp.array(dtype=wp.int32), body: wp.array(dtype=wp.int32), site: wp.array(dtype=wp.int32),
@@ -255,19 +341,92 @@ class GpuEngine(_Common):
                         v[5] = off[2]
                         eq_data[w, e] = v
 
-        self.k_pd, self.k_collect, self.k_slip = pd, collect, slip
+        @wp.kernel
+        def comply(hand: wp.array(dtype=wp.int32), midx: wp.array(dtype=wp.int32), f: wp.array3d(dtype=wp.float32),
+                   eq_active: wp.array2d(dtype=bool), cload: wp.array2d(dtype=wp.vec3), k: float, a: float, omax: float,
+                   off: wp.array2d(dtype=wp.vec3),
+                   base: wp.array2d(dtype=wp.vec3), mocap_pos: wp.array2d(dtype=wp.vec3)):
+            w, s = wp.tid()
+            F = wp.vec3(0.0)
+            for e in range(hand.shape[0]):
+                if hand[e] == s and eq_active[w, e]:
+                    F += wp.vec3(f[w, e, 0], f[w, e, 1], f[w, e, 2])
+            F += cload[w, s]
+            o = off[w, s] + (F / k - off[w, s]) * a
+            n = wp.length(o)
+            if n > omax:
+                o = o * (omax / n)
+            off[w, s] = o
+            mocap_pos[w, midx[s]] = base[w, midx[s]] + o
 
-    def _one(self):
+        cone = int(self.m.opt.cone)
+        from mujoco_warp._src.support import contact_force_fn
+
+        @wp.kernel
+        def contact_load(nacon: wp.array(dtype=int), geom: wp.array(dtype=wp.vec2i), cworld: wp.array(dtype=int),
+                         frame: wp.array(dtype=wp.mat33), friction: wp.array(dtype=Vec5), dim: wp.array(dtype=int),
+                         efc_address: wp.array2d(dtype=int), adhesion: wp.array(dtype=float),
+                         efc_force: wp.array2d(dtype=float), njmax: int, geom_hand: wp.array(dtype=wp.int32),
+                         load: wp.array2d(dtype=wp.vec3)):
+            i = wp.tid()
+            if i >= nacon[0]:
+                return
+            g = geom[i]
+            h0 = int(-1)
+            h1 = int(-1)
+            if g[0] >= 0:
+                h0 = geom_hand[g[0]]
+            if g[1] >= 0:
+                h1 = geom_hand[g[1]]
+            if h0 == h1:
+                return
+            w = cworld[i]
+            f = contact_force_fn(cone, frame, friction, dim, efc_address, adhesion, efc_force, njmax, nacon, w, i, True)
+            fw = wp.spatial_top(f)
+            if h1 >= 0:
+                wp.atomic_add(load, w, h1, fw)
+            if h0 >= 0:
+                wp.atomic_add(load, w, h0, -fw)
+
+        @wp.kernel
+        def tool_slip(is_tool: wp.array(dtype=wp.int32), f: wp.array3d(dtype=wp.float32), lim: float,
+                      eq_active: wp.array2d(dtype=bool)):
+            w, e = wp.tid()
+            if is_tool[e] != 0 and eq_active[w, e]:
+                if wp.length(wp.vec3(f[w, e, 0], f[w, e, 1], f[w, e, 2])) > lim:
+                    eq_active[w, e] = False
+
+        self.k_pd, self.k_collect, self.k_slip, self.k_comply = pd, collect, slip, comply
+        self.k_tool_slip, self.k_contact_load = tool_slip, contact_load
+
+    def _block(self):
+        for j in range(self.slip_every):
+            self._one(slip=j == self.slip_every - 1)
+
+    def _one(self, slip=True):
         wp, d, mm = self.wp, self.d, self.mm
         wp.launch(self.k_pd, dim=(self.n, len(self.f_q)), inputs=[self.g_fq, self.g_fv, self.g_fa, self.g_target,
                                                                   d.qpos, d.qvel, d.ctrl])
         self.mjw.step(mm, d)
         self.g_f.zero_()
         wp.launch(self.k_collect, dim=(self.n, d.njmax), inputs=[d.nefc, d.efc.type, d.efc.id, d.efc.force,
-                                                                 self.g_side, self.g_f])
-        wp.launch(self.k_slip, dim=(self.n, len(self.hands)), inputs=[self.g_side, self.g_body, self.g_site,
-                                                                     self.g_limit, self.g_f, d.site_xpos, d.xpos,
-                                                                     d.eq_active, mm.eq_data])
+                                                                 self.g_hand, self.g_f])
+        if slip:
+            wp.launch(self.k_slip, dim=(self.n, len(self.hands)), inputs=[self.g_side, self.g_body, self.g_site,
+                                                                         self.g_limit, self.g_f, d.site_xpos, d.xpos,
+                                                                         d.eq_active, mm.eq_data])
+            wp.launch(self.k_tool_slip, dim=(self.n, self.m.neq),
+                      inputs=[self.g_tool, self.g_f, float(min(self.tool_slip_n, 1e30)), d.eq_active])
+        if self.comply_k:
+            self.g_cload.zero_()
+            wp.launch(self.k_contact_load, dim=d.naconmax,
+                      inputs=[d.nacon, d.contact.geom, d.contact.worldid, d.contact.frame, d.contact.friction,
+                              d.contact.dim, d.contact.efc_address, d.contact.adhesion, d.efc.force, d.njmax,
+                              self.g_ghand, self.g_cload])
+            wp.launch(self.k_comply, dim=(self.n, len(self.hands)),
+                      inputs=[self.g_hand, self.g_midx, self.g_f, d.eq_active, self.g_cload, float(self.comply_k),
+                              float(min(1.0, self.dt / self.comply_tau)), float(self.comply_max), self.g_off,
+                              self.g_base, d.mocap_pos])
 
     def pull(self, *names):
         return {k: getattr(self.d, k).numpy().astype(np.float64) for k in names}
@@ -280,6 +439,7 @@ class GpuEngine(_Common):
         self.d.eq_active.assign(act.astype(bool))
 
     def push_controls(self):
+        self.g_base.assign(self.mocap_pos.astype(np.float32))
         self.d.mocap_pos.assign(self.mocap_pos.astype(np.float32))
         self.d.mocap_quat.assign(self.mocap_quat.astype(np.float32))
         self.g_target.assign(self.target.astype(np.float32))
@@ -288,21 +448,23 @@ class GpuEngine(_Common):
     def step(self, k: int):
         wp = self.wp
         self.push_controls()
-        if self.graph is None and k < 2:
-            for _ in range(k):
-                self._one()
-            self.steps += k
+        se = self.slip_every
+        nb = k // se            # BatchBench.step rounds k up to whole blocks
+        if self.graph is None and nb < 2:
+            for _ in range(nb):
+                self._block()
+            self.steps += nb * se
             return
         if self.graph is None:
-            self._one(); wp.synchronize()
+            self._block(); wp.synchronize()
             with wp.ScopedCapture() as cap:
-                self._one()
+                self._block()
             self.graph = cap.graph
-            k -= 2
-            self.steps += 2
-        for _ in range(max(0, k)):
+            nb -= 2
+            self.steps += 2 * se
+        for _ in range(max(0, nb)):
             wp.capture_launch(self.graph)
-        self.steps += max(0, k)
+        self.steps += max(0, nb) * se
 
     def overflow(self):
         return int(self.d.overflow.numpy().max())
@@ -339,6 +501,8 @@ class BatchBench:
 
     def step(self, sec=0.004):
         k = max(1, int(round(sec / self.e.dt)))
+        se = self.e.slip_every
+        k = -(-k // se) * se
         self.e.step(k)
         self.t += k * self.e.dt
 
@@ -597,8 +761,6 @@ def main():
     if a.vs_bench:
         import pillow_bench as PB
         ref = PB.Bench(meta["state"])
-        ref.d.eq_active[meta.get("flex_edges_on", [])] = 1     # as exported (export_bench.edges_on)
-        mujoco.mj_forward(ref.m, ref.d)
         ref.step(a.settle)
         rlog = PB.demo_off(ref, pull=float(pulls[0]))
         dC = np.linalg.norm(ref.case_xyz(1) - b.case_xyz(1)[0], axis=1).mean()

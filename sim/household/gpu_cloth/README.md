@@ -94,6 +94,6 @@ No engine finds a robust put-on region there, so score it on the enclosed share,
   to 5.5x (the PC) real time.
 - `--dup K` (above): at K = 3-5 the case and pillow also rest at the CPU's height, though the cloth's mean vertex
   distance from the CPU run after the 1 s settle stays at 2-3 cm.
-- The case's edge constraint: `pillow_bench.Bench` and `linen.prepare` clear every equality, the cloth's flex edge
-  equality included, so their case is limp and stretchy (0.82 -> 1.18 m under a 24 N pull). `export_bench.py` turns it
-  back on (`--no-edges` keeps Bench's state).
+- The case's edge constraint: before ad84a8c, `pillow_bench.Bench` and `linen.prepare` cleared every equality, the
+  cloth's flex edge equality included, so their case was limp and stretchy (0.82 -> 1.18 m under a 24 N pull). Exports
+  made before that commit need redoing.

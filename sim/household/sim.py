@@ -26,6 +26,8 @@ FALL_TILT = np.radians(50)   # lying across a bed keeps the pelvis above FALL_Z:
 REACH = {"g1": 0.53, "r1": 0.60}   # m, shoulder to grasp point with the arm straight (measured)
 TOOL_SLIP_N = 80.0
 ARMS_HOME_RAD_S = 0.8
+CARRY_TILT_DEG = 7.0
+REACH_SPEED = 0.5       # m/s, mean hand speed of a reach at most (min-jerk peak about 0.94)    # body tilt under which a carried stroke may start stepping
 # Smallest walking commands that move the robot at all (measured, 2 s each from standing): G1 forward 0.15 -> 0.004 m/s,
 # 0.2 -> 0.155; sideways 0.15 -> 0.002, 0.2 -> 0.18. R1 forward 0.2 -> 0.004, 0.3 -> 0.27; sideways 0.3 -> 0.003,
 # 0.35 -> 0.25, 0.4 -> 0.33. Below these a short move never arrived and sat out walk_to's 40 s timeout.
@@ -278,6 +280,11 @@ class Sim:
         # (strip_bed; and most G1 falls in the loop's sheet and duvet trials came during these strokes)
         if waist is None:
             waist = self.robot != "g1"
+        # do not start stepping while the body is tipped (a long reach can lean it 10-16 deg; stepping from there
+        # was a fall): hold, easing the waist, until it is back under CARRY_TILT or 2 s have passed
+        t0 = self.t
+        while np.degrees(self.tilt()) > CARRY_TILT_DEG and self.t - t0 < 2.0:
+            self.reach({h: self.grasp_point(h) for h in hands}, 0.2, waist=False, settle=0.0)
         self.reach(goals, sec, waist=waist, walk=walk)
         self.r.cmd = np.zeros(3)
 
@@ -344,6 +351,10 @@ class Sim:
         goals = {side: np.asarray(g, dtype=float) for side, g in goals.items()}
         if walk is None:          # (a carried stroke walks the shoulder along with the goal)
             goals = self._reachable(goals, waist)
+            # a hand moves at most REACH_SPEED on average: a fixed-time reach swung a G1 hand 0.5 m in 0.2 s
+            # (2.6 m/s) and the body tipped from 4 to 9 deg and on over (measured, loop sheet trial)
+            far = max(float(np.linalg.norm(goals[s] - start[s])) for s in goals)
+            sec = max(sec, far / REACH_SPEED)
         n = max(1, int(round(sec / self.r.step_dt)))
         m = int(round(settle / self.r.step_dt))
         for k in range(1, n + m + 1):

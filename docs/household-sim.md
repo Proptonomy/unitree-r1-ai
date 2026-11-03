@@ -7,7 +7,8 @@ others. Where to find robots, models and assets: docs/humanoid-sim-resources.md.
 
 ## Status, night of 2026-11-03 (updated by the overnight session)
 
-**Runs.** The feedback loop (`sim/household/autoloop.py`, below) ran all night: <!--runs-->519 simulations rated by the loop as of 04:41 (426 on this Mac, 93 on the 4070 PC), plus the runs before the loop and the manual tests<!--/runs-->. Live view:
+**Runs.** 1,011 simulations through the backend by 07:22 (918 on this Mac, 93 on the 4070 PC; 30 hours of simulated
+time), plus 27 local test runs. The feedback loop (`sim/household/autoloop.py`, below) ran all night: <!--runs-->957 simulations rated by the loop as of 07:22 (864 on this Mac, 93 on the 4070 PC), plus the runs before the loop and the manual tests<!--/runs-->. Live view:
 http://127.0.0.1:8790/?follow=latest on this Mac (the loop panel shows runs, passes, falls and the best run per task).
 
 **The 4070 PC** (Njål's, `ssh gpu4070` over Tailscale) ran workers from 01:20 to about 02:40 (93 runs). Then it
@@ -28,9 +29,14 @@ workers stream thinned frames and scenes by hash.
   worktop against the 35 % bar; both robots are in the loop;
 - (earlier: wipe the kitchen counter, G1 53 %, R1 38 % of the worktop.)
 
+**Passes since the last physics fixes (04:40-07:22), per task and robot:** strip_bed G1 19/22, R1 15/21;
+autoclean R1 14/20 (G1 0/4, best 0.87); autonav R1 23/35, G1 8/37 (the loop is trying navigation settings, some
+too wide for the bathroom door); duvet trial R1 2/47 (best G1 0.71); pillow trial R1 1/46; sheet trial 0/86.
+G1 falls in that window: 40 of 200 G1 runs; R1: 8 of 219.
+
 **Not yet passing as whole tasks:** duvet covers, pillowcases, the fresh bottom sheet. Skill trials (one item, about a
 minute each) pass now and then: a G1 put pillow 2 fully into its case in one stroke (51 -> 94 %), the R1 reaches 96 %
-of the pillow-trial score; the pillows do not yet get from the foot to the head of the bed. Best measured so far: <!--best-->duvet_cover:g1 score 0.0164 ([run](http://127.0.0.1:8790/?run=20261103-030629-198-duvet_cover-g1)); duvet_cover:r1 score 0.3662 ([run](http://127.0.0.1:8790/?run=20261103-043341-502-duvet_cover-r1)); duvet_trial:g1 score 0.1017 ([run](http://127.0.0.1:8790/?run=20261103-040341-420-duvet_trial-g1)); duvet_trial:r1 score 0.5233 ([run](http://127.0.0.1:8790/?run=20261103-035201-390-duvet_trial-r1)); pillowcase:g1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-030253-178-pillowcase-g1)); pillowcase:r1 score 0.3913 ([run](http://127.0.0.1:8790/?run=20261103-035508-404-pillowcase-r1)); pillow_trial:g1 score 1.0 ([run](http://127.0.0.1:8790/?run=20261103-031316-232-pillow_trial-g1)); pillow_trial:r1 score 1.0 ([run](http://127.0.0.1:8790/?run=20261103-035341-398-pillow_trial-r1)); make_bed:g1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-030323-180-make_bed-g1)); make_bed:r1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-030323-181-make_bed-r1)); sheet_trial:g1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-025903-168-sheet_trial-g1)); sheet_trial:r1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-025903-169-sheet_trial-r1)) (runs since the last physics fix at 02:58; score: progress from the start toward the bar, 0..1, halved for a fall)<!--/best-->.
+of the pillow-trial score; the pillows do not yet get from the foot to the head of the bed. Best measured so far: <!--best-->duvet_cover:g1 score 0.0164 ([run](http://127.0.0.1:8790/?run=20261103-030629-198-duvet_cover-g1)); duvet_cover:r1 score 0.3662 ([run](http://127.0.0.1:8790/?run=20261103-043341-502-duvet_cover-r1)); duvet_trial:g1 score 0.7133 ([run](http://127.0.0.1:8790/?run=20261103-070537-966-duvet_trial-g1)); duvet_trial:r1 score 1.0 ([run](http://127.0.0.1:8790/?run=20261103-064813-913-duvet_trial-r1)); pillowcase:g1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-030253-178-pillowcase-g1)); pillowcase:r1 score 0.3913 ([run](http://127.0.0.1:8790/?run=20261103-035508-404-pillowcase-r1)); pillow_trial:g1 score 1.0 ([run](http://127.0.0.1:8790/?run=20261103-031316-232-pillow_trial-g1)); pillow_trial:r1 score 1.0 ([run](http://127.0.0.1:8790/?run=20261103-035341-398-pillow_trial-r1)); make_bed:g1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-030323-180-make_bed-g1)); make_bed:r1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-030323-181-make_bed-r1)); sheet_trial:g1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-025903-168-sheet_trial-g1)); sheet_trial:r1 score 0.0 ([run](http://127.0.0.1:8790/?run=20261103-025903-169-sheet_trial-r1)) (runs since the last physics fix at 02:58; score: progress from the start toward the bar, 0..1, halved for a fall)<!--/best-->.
 
 **What the night found** (each measured; details in the sections below):
 - Start states were built in a side simulation without the bed frame, headboard and wall; in the real scene the draped

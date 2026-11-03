@@ -41,10 +41,16 @@ HZ = 30
 DT = 0.004
 # the pillow tasks first: the smaller warm-up before the duvet (T cycles in this order)
 TASKS = {"case_off": "take the pillow out of its case", "case_on": "put the case on the pillow",
+         "case_on_started": "finish putting the case on (the pillow's end already in)",
          "cover_on": "put the cover on the duvet", "cover_off": "take the cover off the duvet"}
 # the bag's share of what is inside it (>= for _on, <= for _off): the cover's share of the duvet's length
 # (bags.covered), the case's of the pillow's (bags.enclosed, in the pillow's frame)
-SUCCESS = {"cover_on": 0.9, "cover_off": 0.1, "case_on": 0.9, "case_off": 0.1}
+SUCCESS = {"cover_on": 0.9, "cover_off": 0.1, "case_on": 0.9, "case_off": 0.1, "case_on_started": 0.9}
+STARTED_DRAG = 0.55   # case_on_started: m the fully-on case is drawn toward the head (leaves ~25 % of the pillow in)
+
+
+def putting_on(task: str) -> bool:
+    return "_on" in task
 ON_BED = 0.8                                       # and at least this share of the duvet (the pillow: all) on the bed
 CACHE = L.CACHE.parent / "teleop"
 VERSION = 7           # bump when the scene or the start states change (part of the start-state cache key)
@@ -94,6 +100,11 @@ STEPS = {
                  ("pull_out", "Pull the pillow out of the case (or the case off it)"),
                  ("uncovered", "Case on 10 % or less of the pillow, the pillow on the bed"),
                  ("save", "Save the episode (Enter)")],
+    "case_on_started": [("take_opening", "Take the case's opening"),
+                        ("open_mouth", "Open the mouth: lift the opening's top layer"),
+                        ("pull_over", "Pull the case over the pillow"),
+                        ("covered", "Case on 90 % of the pillow, the pillow on the bed"),
+                        ("save", "Save the episode (Enter)")],
     "case_on": [("take_opening", "Take the case's opening"),
                 ("open_mouth", "Open the mouth: lift the opening's top layer"),
                 ("pull_over", "Pull the case over the pillow"),
@@ -657,7 +668,7 @@ class Scene:
                 "cover_off": "the cover fully on the duvet, settled 10 s"}.get(self.task, self.task)
 
     def success_rule(self) -> dict:
-        return {"inside": (">= " if self.task.endswith("_on") else "<= ") + str(SUCCESS[self.task]),
+        return {"inside": (">= " if putting_on(self.task) else "<= ") + str(SUCCESS[self.task]),
                 "on_bed": f">= {ON_BED}"}
 
     def cloth_settings(self) -> dict:
@@ -783,7 +794,7 @@ class CaseScene(Scene):
     kind = "case"
     bag, inner = "case1", "pillow1"
     cloths = ("case1",)
-    TASKS = ("case_off", "case_on")
+    TASKS = ("case_off", "case_on", "case_on_started")
     ITERATIONS = None         # the side model's 30 (the pillow scene runs faster than real time)
 
     def _model_spec(self):
@@ -852,8 +863,72 @@ class CaseScene(Scene):
         path.write_text(json.dumps(out))
         return out
 
+    def start_state(self, task: str, seed: int) -> dict:
+        if task != "case_on_started":
+            return super().start_state(task, seed)
+        st = self._started_state()
+        return self._jitter(st, seed) if seed else st
+
+    def _jitter(self, st: dict, seed: int) -> dict:
+        r = np.random.default_rng(seed)
+        dx, dy = r.uniform(-0.06, 0.06, 2)
+        a = np.radians(r.uniform(-4, 4))
+        c = np.asarray(self.place(), float)
+        R = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+        out = {}
+        for k, v in st.items():
+            if k in self.cloths:
+                out[k] = ((np.asarray(v) - c) @ R.T + c + [dx, dy, 0]).tolist()
+            else:
+                qz = np.zeros(4)
+                mujoco.mju_mulQuat(qz, np.array([np.cos(a / 2), 0, 0, np.sin(a / 2)]), np.asarray(v[1], float))
+                out[k] = [((np.asarray(v[0]) - c) @ R.T + c + [dx, dy, 0]).tolist(), qz.tolist()]
+        return out
+
+    def _started_state(self) -> dict:
+        """case_on_started: the case started over the pillow's head-ward end, as linen's started cases for the robots
+        (_prepare_side 'case': the case fully on, the pillow held, the whole case slid toward its closed end): from
+        case_off's state, every case point pinned to one hand, drawn STARTED_DRAG m toward the head with the pillow
+        held still, let go, settled 2 s. About a quarter of the pillow stays in."""
+        path = self._key("case_on_started")
+        if path.exists():
+            return json.loads(path.read_text())
+        st = self._off_state()
+        mujoco.mj_resetData(self.m, self.d)
+        self._constraints()
+        self._park()
+        L.apply(self.m, self.d, st)
+        b = self.m.body("pillow1").id
+        j = self.m.body_jntadr[b]
+        qa, va = self.m.jnt_qposadr[j], self.m.jnt_dofadr[j]
+        q0 = self.d.qpos[qa:qa + 7].copy()
+        side = "left"
+        i = self.mocap[side]
+        self.d.mocap_pos[i] = self.cloth("case1").mean(axis=0) + [0, 0, 0.15]
+        mujoco.mj_forward(self.m, self.d)
+        n = len(self.cloth("case1"))
+        self._pin(side, [("case1", k) for k in range(n)])
+        self.pinch.hand_limit[side] = 1e6
+        p0 = self.d.mocap_pos[i].copy()
+        steps = int(2.0 / DT)
+        for k in range(1, steps + 1):
+            u = k / steps
+            u = 10 * u ** 3 - 15 * u ** 4 + 6 * u ** 5
+            self.d.mocap_pos[i] = p0 + [0, STARTED_DRAG * u, 0]
+            mujoco.mj_step(self.m, self.d)
+            self.d.qpos[qa:qa + 7], self.d.qvel[va:va + 6] = q0, 0
+        self.pinch.open(self.d, side)
+        self.pinch.hand_limit[side] = None
+        self._park()
+        out = self._settled(2.0)
+        CACHE.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(out))
+        return out
+
     def start_text(self) -> str:
         return {"case_off": "the pillow in its case, fully on, settled 3 s",
+                "case_on_started": f"the case started over the pillow's head-ward end (drawn {STARTED_DRAG} m back "
+                                   "from fully on, about a quarter on)",
                 "case_on": f"the bare pillow, its case lying flat {CASE_GAP} m beyond the pillow's head-ward end, "
                            "the opening toward it"}.get(self.task, self.task)
 
@@ -1010,11 +1085,11 @@ class CaseScene(Scene):
         bw, bl = self.lay.bed_size
         pp = self.d.xpos[b]
         on = abs(pp[0] - cx) < bw / 2 + 0.05 and abs(pp[1] - cy) < bl / 2 + 0.05 and pp[2] > self.lay.mattress_top
-        ok = (inside >= SUCCESS[self.task]) if self.task.endswith("_on") else (inside <= SUCCESS[self.task])
+        ok = (inside >= SUCCESS[self.task]) if putting_on(self.task) else (inside <= SUCCESS[self.task])
         return {"inside": round(float(inside), 3), "on_bed": 1.0 if on else 0.0, "success": bool(ok and on)}
 
     def success_rule(self) -> dict:
-        return {"inside": (">= " if self.task.endswith("_on") else "<= ") + str(SUCCESS[self.task]),
+        return {"inside": (">= " if putting_on(self.task) else "<= ") + str(SUCCESS[self.task]),
                 "on_bed": "the pillow on the mattress"}
 
     def obs(self) -> dict:

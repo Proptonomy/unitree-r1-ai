@@ -181,6 +181,9 @@ def honest(sc, n: int, hold: str = "head") -> dict:
         move({"right": g + [0, -0.08, 0.01]}, 0.4)
         move({"right": g + [0, 0.02, 0.0]}, 0.3)
         rk = grip("right", True)
+        rpts = [k_ for c_, k_ in sc.held_points("right") if c_ == "cover1"]
+        rlay = {"top": sum(k_ in sc.hem_top for k_ in rpts), "bottom": sum(k_ in sc.hem_bot and k_ not in sc.hem_top for k_ in rpts)}
+        rdist = round(float(np.linalg.norm(gp("right") - g)), 3)
         move({"right": gp("right") + [0, -0.3, 0.04]}, 1.2)
         grip("right", False)
         move({"right": gp("right") + [0, 0, 0.15]}, 0.3)
@@ -190,6 +193,7 @@ def honest(sc, n: int, hold: str = "head") -> dict:
             move_wrist({"left": np.asarray(act["left"]["pos"]) + [0, 0, 0.15]}, 0.3)
         sco = sc.score()
         strokes.append({"inside": sco["inside"], "on_bed": sco["on_bed"], "left": lk, "right": rk,
+                        "right_points": len(rpts), "right_layers": rlay, "right_grasp_to_edge_m": rdist,
                         "duvet_y": round(float(sc.cloth("duvet1")[:, 1].mean()), 3)})
         if sco["success"]:
             break

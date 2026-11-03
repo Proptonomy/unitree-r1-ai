@@ -74,13 +74,15 @@ network round trip on top; not measured yet.
 
 ## The pillow tasks (warm-up)
 
-`case_off` (take the pillow out of its case) and `case_on` (put the case on the pillow) come first when T cycles,
-before the duvet tasks. They use `CaseScene` (sim/teleop/scene.py):
+`case_off` (take the pillow out of its case), `case_on` (put the case on the pillow) and `case_on_started` (finish
+putting the case on, the pillow's end already in) come first when T cycles, before the duvet tasks. They use `CaseScene` (sim/teleop/scene.py):
 - One rigid pillow (0.7 x 0.44 x 0.12 m, 0.6 kg) and its case (linen.S: 0.54 x 0.80 m, 6 x 8 grid, the robots'
   pillowcase), centred on the bed, on the same mattress, frame and wall.
 - case_off starts with the case fully on, settled 3 s.
 - case_on starts with the case lying flat 0.15 m beyond the pillow's head-ward end, its opening toward the pillow
   (the pillow_on layout).
+- case_on_started starts with the case already over the pillow's head-ward end: inside 0.42, about 28 % of the
+  pillow's length (see below). It's a curriculum step for demonstrations and the bot; case_on stays the full task.
 - Score: `bags.enclosed`, the share of the pillow's length the case encloses, in the pillow's own frame. Success:
   at least 0.9 (on), at most 0.1 (off), with the pillow on the mattress.
 
@@ -111,7 +113,7 @@ message (with `kind`: "case" or "cover").
 The checklist:
 - case_off: `hold_case_end`, `reach_in` (a palm between the case's layers), `take_pillow`, `pull_out` (the case's
   share down 0.3), `uncovered`, `save`.
-- case_on: `take_opening`, `open_mouth`, `pull_over` (up 0.3), `covered`, `save`.
+- case_on and case_on_started: `take_opening`, `open_mouth`, `pull_over` (up 0.3), `covered`, `save`.
 
 Known: a scripted honest case_off has not won yet. One hand held the case's closed end, the other the pillow
 through the case (a stack), and the hands moved apart. The case stayed on (1.0): it moved with the pillow, the
@@ -236,6 +238,22 @@ layer through the side seams, so the whole case lands on top of the pillow.
     together at the sides, so with the bottom pinned under the pillow the top can't go further. The case has to
     slide on as a whole, and the pillow's weight on the bottom layer stops that.
   - Best: 0.58 (raise 0.12, scoop height 0.03, 0.25 m under the raised end, mouth 0.15, draw 0.3).
+- **Scoop, then lift and pull with both layers (`--scoop --scoop-lift`):** after the scoop, each stroke the right hand
+  lifts the pillow's entering end again by `--scoop-lift` (turning it about its far bottom edge) so it stops pressing
+  the bottom layer, while the left takes the opening's corner by both layers (mode auto, from the side, `--corner-dx`
+  0.30 m out from the middle) and draws it 0.25-0.3 m. Both let go every stroke and the lift is redone.
+  Raise 0.12, scoop height 0.03, 0.25 m in, mouth 0.16, 8 strokes:
+
+  | lift per stroke | draw | inside per stroke | the opening hand |
+  |---|---|---|---|
+  | 0.06 | 0.25 | 0.5 x 8 | 64-149 N: its auto grip takes the pillow |
+  | 0.09 | 0.25 | 0.5, 0.5, 0.5, 0.5, 0.42, 0.42, 0.42, 0.42 | 62-85 N (the pillow) |
+  | 0.09 (corner 0.30) | 0.25 | 0.5 x 8 | 36-40 N, then 74-76 N (the pillow) |
+  | 0.12 | 0.3 | 0.5 x 4, 0.42, 0.42, 0.5, 0.5 | 81-86 N, then 40 N |
+  | 0.12 (corner 0.30) | 0.3 | 0.5 x 5, 0.42, 0.5, 0.5 | 38-40 N: the fist's limit, it slides |
+
+  No gain over the scoop's 0.5. With the entering end lifted, the case still doesn't slide on: the opening hand
+  either slides at its 40 N limit or, when the corner lies near the pillow, its auto grip takes the pillow instead.
 - **Air:** the right hand holds the bare pillow at its far end, lifted level 0.12-0.18 m off the bed; the left takes
   the opening (both layers or the top only) at the pillow's height and draws the case over it.
   - Worse: inside 0-0.17. Held one-handed at its end, the pillow sags (0.72 -> 0.63 m over 8 strokes). The opening
@@ -248,6 +266,44 @@ What blocks it:
   travel. Tilting the pillow's front up more than about 5 degrees makes it climb onto the case instead.
 - **The top-only hold doesn't last.** The pillow drags the top layer along, and the hold slides at the fist's 40 N
   limit; past 0.5 m the points are let go. Re-taking it every stroke fixes that.
+
+## case_on_started: the started case (2026-11-03)
+
+A curriculum step before the full case_on, as linen's started cases are for the robots. The start
+(`CaseScene._started_state`, cached like the others): case_off's state (the case fully on), every case point pinned
+to one hand and drawn `STARTED_DRAG` = 0.55 m toward the head over 2 s with the pillow held still, let go, settled
+2 s. The pillow's head-ward end is in the mouth: inside 0.42, the hem at y 5.59 with the pillow's end at 5.78
+(~28 % by length). Seeds move the whole stack, as for the other tasks. Steps, score and success (inside >= 0.9, the
+pillow on the bed) are case_on's.
+
+`case_bench.py --task case_on_started` plays the scripted honest methods on it. Stuffing wins:
+
+| method | settings | inside per stroke | result |
+|---|---|---|---|
+| **stuffing, re-grip** | **mouth 0.25, push 0.3, draw 0.15, tilt 3** | **0.83, 1.0** | **success in 2 strokes (9.3 s)** |
+| stuffing, re-grip | mouth 0.2, push 0.2, draw 0.15, tilt 3 | 0.67, 0.58, 0.67, 0.67, 0.92 | success in 5 |
+| stuffing, re-grip | mouth 0.16, push 0.15, draw 0.1, tilt 3 | 0.42, 0.67, 0.75, 0.67, 0.67, 0.67, 0.67, 0.92 | success in 8 |
+| stuffing, re-grip | mouth 0.2, push 0.25, draw 0.1, tilt 3 | 0.58, 0.75, 0.83, then 0.5-0.75 | best 0.83 in 10 |
+| stuffing, re-grip | mouth 0.2, push 0.25, draw 0.1, no tilt | 0.58-0.83, then 0 | lost (the pillow went past) |
+| lift and pull, both layers (no scoop) | lift 0.12, draw 0.3 | 0.42, 0.42, 0.5, 0.5, 0.58, 0.83, 0.83, 0.83 | best 0.83 in 8 |
+| lift and pull, both layers (no scoop) | lift 0.08, draw 0.25 | 0.58, 0.67, 0.67, then 0.5-0.58 | best 0.67 |
+| top layer drawn, pillow held | mouth 0.15, draw 0.3 | 0.42 x 8 | no gain (40 N, slides) |
+| lift-pull (pillow_scenes) | mouth 0.2, raise 0.08 | 0.42, then 0-0.33 | worse |
+
+The winning stroke, from the start state:
+1. **Left (the opening):** from above (0.12 m over it, 0.10 on a re-grip, then down to 2.5 cm), pinch the opening's
+   top layer near the pillow's middle in mode `top`, and lift it to 0.25 m over the mattress's top.
+2. **Right (the pillow):** from 0.12 m above, come down to 1 cm under the pillow's top, 6 cm in from its foot-ward
+   end and 8 cm off its centre line, in mode `duvet` (a pillow grip). Tilt the wrist 3 degrees about world x (0.4 s)
+   so the entering end rises.
+3. **Together:** the right pushes 0.3 m toward the head while the left draws 0.15 m toward the foot (min-jerk, 1.5 s).
+4. The right lets go, turns palm down again and lifts 0.15 m; the left lets go and re-takes the top layer at the
+   opening's new place (step 1). Repeat.
+
+`python sim/teleop/case_bench.py --task case_on_started --stuff --regrip --strokes 10 --mouth 0.25 --push 0.3 --draw 0.15 --tilt 3`
+
+Why it wins here and not on case_on: the bottom layer already lies under the pillow's end, so the push no longer
+shoves its hem along the bed, and the pillow's weight holds it while the top layer is drawn back.
 
 ## Every episode is kept
 

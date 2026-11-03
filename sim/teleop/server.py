@@ -126,6 +126,7 @@ class Game:
         self.data = Path(data)
         self.tags = list(tags or [])         # added to every episode this server records (e.g. "bot")
         self.cmds: queue.Queue = queue.Queue()
+        self.stopped = threading.Event()
         self.lock = threading.Lock()
         # the latest action per hand: side -> {"hand": {...}, "src", "input", "seq", "client", "name"}. A hand
         # claimed by a client takes actions only from it; an unclaimed hand from anyone (latest wins)
@@ -168,7 +169,8 @@ class Game:
         self.status(f"new episode: {S.TASKS[task]} (seed {seed}); move a hand to start")
         self.send_frame(0.0, 0)
 
-    def write_episode(self, reason: str, tags: list | None = None, note: dict | None = None) -> Path | None:
+    def write_episode(self, reason: str, tags: list | None = None, note: dict | None = None,
+                      detail: str = "") -> Path | None:
         """Write the current episode (rows + meta.json) if it has started: end_reason saved (Enter), discarded
         (Backspace) or abandoned (a reset, a task switch or everyone leaving without saving). Discarded and abandoned
         episodes need MIN_ROWS rows; they are kept for analysis and left out of the export by default."""
@@ -183,7 +185,7 @@ class Game:
         end = self.rows[-1]["score"]
         meta = {"episode_id": self.id, "task": sc.task, "task_text": S.TASKS[sc.task], "seed": sc.seed,
                 "start_state": sc.start_text() + (f"; moved by seed {sc.seed}" if sc.seed else ""),
-                "end_reason": reason,
+                "end_reason": reason, **({"end_detail": detail} if detail else {}),
                 "grip_rule": S.GRIP_RULE, "edges": sc.edges, "threads": sc.threads, "hz": S.HZ, "timestep": S.DT,
                 "frames": len(self.rows), "duration_s": round(self.rows[-1]["t"], 3),
                 "sources": sorted(self.sources), "operators": {k: sorted(v) for k, v in self.operators.items()},
@@ -254,6 +256,14 @@ class Game:
                             self.status(f"the last episode was kept as abandoned ({kept.name})", kept=str(kept))
                     elif c["type"] == "save":
                         self.save(c.get("tags"), c.get("note"))
+                    elif c["type"] == "shutdown":
+                        # the server is stopping (a restart): keep the running episode, tell the pages, stop
+                        kept = self.write_episode("abandoned", tags=["server_restart"], detail="server restart")
+                        self.kept_on_stop = kept
+                        self.status("the server is restarting" + (f"; the episode was kept ({kept.name})" if kept
+                                                                   else ""), **({"kept": str(kept)} if kept else {}))
+                        self.stopped.set()
+                        return
                     elif c["type"] in ("discard", "abandon"):
                         n = len(self.rows)
                         kept = self.write_episode("discarded" if c["type"] == "discard" else "abandoned")
@@ -500,7 +510,24 @@ async def main_async(port: int, open_page: bool, edges: bool, threads: int, lan:
                 print(f"  join from another machine: http://{ip}:{port}/?token={token}", flush=True)
         if open_page:
             webbrowser.open(url)
-        await asyncio.Future()
+        # SIGINT / SIGTERM (a restart): the physics thread writes the running episode (abandoned, "server restart",
+        # if it has MIN_ROWS rows) before the process exits; a restart lost a person's episode once
+        import signal
+        stop = loop.create_future()
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            try:
+                loop.add_signal_handler(sig, lambda: stop.done() or stop.set_result(None))
+            except (NotImplementedError, RuntimeError):     # (Windows: KeyboardInterrupt below instead)
+                pass
+        try:
+            await stop
+        finally:
+            game.cmds.put({"type": "shutdown"})
+            await loop.run_in_executor(None, game.stopped.wait, 15.0)
+            await asyncio.sleep(0.2)                        # let the last status reach the pages
+            kept = getattr(game, "kept_on_stop", None)
+            print("teleop game: stopped" + ((f" (the running episode was kept: {kept})" if kept else "")
+                                            if game.stopped.is_set() else " (timed out writing the episode)"), flush=True)
 
 
 def main():

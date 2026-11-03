@@ -241,6 +241,10 @@ An episode that has started is written to disk however it ends, so attempts can 
 - `discarded`: Backspace, with at least 1 s of play;
 - `abandoned`: a reset, a task switch, or everyone leaving mid-episode, with at least 1 s of play.
 
+A server that is stopped (Ctrl-C or SIGTERM, e.g. a restart) first writes the running episode as `abandoned` (tag
+`server_restart`, meta.json `end_detail: "server restart"`, at least 1 s of play) and tells the pages. A restart once
+lost a person's episode.
+
 Only `saved` episodes count in the session stats. The export leaves the others out unless `--include-unsaved`. A save
 message may carry a `note` (a JSON object up to 4 KB, e.g. a bot's strategy and settings), stored in meta.json.
 

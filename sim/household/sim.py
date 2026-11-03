@@ -578,8 +578,24 @@ def _arms_through_cloth(spec: mujoco.MjSpec, robot: str):
     for g in spec.geoms:
         b = g.parent
         name = b.name if b is not None else ""
-        if any(w in name for w in ARM_WORDS) and (g.contype or g.conaffinity):
+        if (any(w in name for w in ARM_WORDS) or (BODY_THROUGH_CLOTH and _in_robot(b))) and (g.contype or g.conaffinity):
             g.contype, g.conaffinity = 8, 9
+
+
+# The whole robot passes through cloth, not only the arms (it still stands on the floor and collides with furniture,
+# rigid objects and itself). Standing and stepping beside the bed, its legs and body pushed the cover hanging over the
+# edge, and a stroke that put the cover on in the bodiless bench (61 -> 100 % in 5) lost ground on the robot.
+BODY_THROUGH_CLOTH = True
+
+
+def _in_robot(b) -> bool:
+    while b is not None:
+        if getattr(b, "name", "") == "pelvis":
+            return True
+        b = getattr(b, "parent", None)
+        if b is not None and getattr(b, "name", None) == "world":
+            return False
+    return False
 
 
 def cli(run, doc: str, name: str):

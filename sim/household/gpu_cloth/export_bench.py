@@ -25,8 +25,27 @@ import manip         # noqa: E402
 import pillow_bench as PB   # noqa: E402
 
 
-def export(state: str, out: str, settle: float = 0.0) -> dict:
+def center_on_bed(b) -> list:
+    """Move the pillow and its case together so the pillow's centre is over the bed's centre (the bench puts them at
+    the foot edge, where any stroke toward the foot drags the pillow off). Returns the shift."""
+    m, d = b.m, b.d
+    cx, cy = b.lay.bed_center
+    pb = m.body("pillow1").id
+    q = m.jnt_qposadr[m.body_jntadr[pb]]
+    shift = np.array([cx - d.qpos[q], cy - d.qpos[q + 1], 0.0])
+    d.qpos[q:q + 3] += shift
+    f = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_FLEX, "case1")
+    for v in range(m.flex_vertnum[f]):
+        vb = m.flex_vertbodyid[m.flex_vertadr[f] + v]
+        for j in range(m.body_jntadr[vb], m.body_jntadr[vb] + m.body_jntnum[vb]):   # three slide joints
+            d.qpos[m.jnt_qposadr[j]] += shift @ m.jnt_axis[j]
+    mujoco.mj_forward(m, d)
+    return shift.tolist()
+
+
+def export(state: str, out: str, settle: float = 0.0, center: bool = False) -> dict:
     b = PB.Bench(state)
+    shift = center_on_bed(b) if center else [0.0, 0.0, 0.0]
     if settle:
         b.step(settle)
     m, d = b.m, b.d
@@ -36,7 +55,7 @@ def export(state: str, out: str, settle: float = 0.0) -> dict:
              mocap_quat=d.mocap_quat, eq_active=d.eq_active, eq_data=m.eq_data)
     lay = b.lay
     meta = {
-        "state": state, "settle_s": settle, "timestep": m.opt.timestep, "ks": list(b.ks),
+        "state": state, "settle_s": settle, "shift": shift, "timestep": m.opt.timestep, "ks": list(b.ks),
         "hands": list(PB.HANDS),
         "mocap": {s: int(b.mocap[s]) for s in PB.HANDS},
         "wrist_body": {s: int(b.pinch.wrist[s]) for s in PB.HANDS},
@@ -70,6 +89,8 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--state", default="on", choices=["on", "started"])
     ap.add_argument("--settle", type=float, default=0.0, help="seconds stepped on CPU before export")
+    ap.add_argument("--center", action="store_true", help="pillow and case moved to the middle of the bed")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
-    print(json.dumps(export(a.state, a.out or os.path.join(HH, "out", "gpu", f"pillow_{a.state}"), a.settle)))
+    name = f"pillow_{a.state}" + ("_mid" if a.center else "")
+    print(json.dumps(export(a.state, a.out or os.path.join(HH, "out", "gpu", name), a.settle, a.center)))

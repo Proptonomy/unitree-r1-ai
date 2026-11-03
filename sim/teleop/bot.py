@@ -369,6 +369,51 @@ async def case_off(b: Bot) -> bool:
     return bool(b.score().get("success"))
 
 
+C_ON = {"strokes": 12, "hold_from_head": 0.25, "pull": 0.3}
+
+
+async def cover_on(b: Bot) -> bool:
+    """The method that won with honest grips (cloth_bench.honest, --hold head, on linen.NORDIC): the left hand presses
+    onto cover + duvet together 0.25 m from the duvet's head end and closes (a stack grip: it keeps the cover's closed
+    end on the duvet's head); the right takes the opening's edge from the foot side and pulls 0.3 m toward the foot,
+    a stroke at a time, the opening's two sides taking turns."""
+    D = b.cloth("duvet1")
+    x0 = float(D[:, 0].mean())
+    xl = x0 - 0.3 * SPEC.duvet_size[0] / 0.74 * 0.5
+    hy = float(D[:, 1].max()) - C_ON["hold_from_head"]
+    C = b.cloth("cover1")
+    near = np.linalg.norm(np.r_[C[:, :2], D[:, :2]] - [xl, hy], axis=1) < 0.15
+    top = float(np.r_[C[:, 2], D[:, 2]][near].max()) if near.any() else 0.75
+    # the wrist so that the palm's bottom is 1 cm into the stack's top, then the grasp point that goes with it
+    w = np.array([xl - P_OFF["left"][0], hy - P_OFF["left"][1], top - 0.01 - P_OFF["left"][2]])
+    await b.move_for({"left": w + G_OFF["left"] + np.array([0, 0, 0.15])}, 0.5)
+    await b.move_for({"left": w + G_OFF["left"]}, 0.5)
+    h = await b.grip("left")
+    b.say("left on the head end:", h.get("holding"), h.get("cover_points"), h.get("duvet_points"))
+    for k in range(int(C_ON["strokes"])):
+        C, D = b.cloth("cover1"), b.cloth("duvet1")
+        E = C[HEM]
+        xr = x0 + (x0 - xl) * (1 if k % 2 == 0 else -0.6)            # the opening's two sides take turns
+        g = E[np.argmin(np.abs(E[:, 0] - xr) - 0.3 * E[:, 2])]
+        # as cloth_bench.honest: straight in from the foot side in three short moves (0.5 / 0.4 / 0.3 s), a 1.2 s pull
+        await b.move_for({"right": g + [0, -0.2, 0.06]}, 0.5)
+        await b.move_for({"right": g + [0, -0.08, 0.01]}, 0.4)
+        await b.move_for({"right": g + [0, 0.02, 0.0]}, 0.3)
+        h = await b.grip("right")
+        await b.move_for({"right": b.tgt["right"]["grasp"] + [0, -C_ON["pull"], 0.04]}, 1.2)
+        f = b.hand("right")
+        b.say(f"stroke {k + 1}: right held {h.get('holding')} {h.get('cover_points')}+{h.get('duvet_points')},"
+              f" grip {f.get('grip_force')} N")
+        await b.grip("right", False)
+        await b.move_for({"right": b.tgt["right"]["grasp"] + [0, 0, 0.15]}, 0.3)
+        if b.score().get("success"):
+            break
+    await b.grip("left", False)
+    await b.wait(1.0)
+    b.say("done:", "SUCCESS" if b.score().get("success") else "not yet")
+    return bool(b.score().get("success"))
+
+
 STRATEGIES = {"cover_on": cover_on, "cover_off": cover_off, "case_on": case_on, "case_off": case_off}
 
 

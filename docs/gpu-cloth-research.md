@@ -23,6 +23,9 @@ MuJoCo Warp 3.17 + Warp 1.19; `.venv`: Newton 1.7.0), while the loop's 16 worker
   MuJoCo Warp within its contact limits at **~300x real time at 1024 worlds** (75 900 steps/s; 134x at 256, 280x at
   4096), about 4-5x the whole CPU. It does not agree within the chaos floor (which is under 1 mm here): the case is
   1.0 cm and the pillow 1.6 cm from the CPU run after 2 s, and the pillow's covered share differs by 2 points.
+- **Standard method since 2026-11-03:** cloth benches run batched on the GPU and are confirmed on CPU
+  ([sim/household/gpu_cloth/README.md](../sim/household/gpu_cloth/README.md)). The Dex5 pillow bench runs at 148-178x real
+  time at 256-1024 worlds and ranks stroke lengths exactly as CPU does.
 - Recommendation: the GPU pays off only for **batched, scripted cloth benches** (many worlds of one small scene, every
   world stepping in lockstep). Stay on CPU for the full tasks with the robot. Details at the end.
 
@@ -168,6 +171,23 @@ PD-driven finger joints each and `manip.Pinch`, Python that picks the cloth poin
 past a force limit) adds 40 joints, finger-cloth contacts and per-step Python. On the GPU the pinch logic would have to
 become a Warp kernel (connect equalities toggled per world through `eq_active`) and the finger PD a control kernel;
 the speed above is the ceiling for that bench, not a measurement of it.
+
+## The pillow bench batched (Dex5 hands)
+
+The standard method's first bench (see [sim/household/gpu_cloth/README.md](../sim/household/gpu_cloth/README.md)).
+`pillow_bench.Bench` exported (mattress block, pillow, 76-vertex case, two Dex5 hands with 20 PD finger joints each,
+pinch and pillow-hold equalities; nv 274, 155 equalities, 42 meshes). `batch_bench.py` drives it with the same verbs.
+On CPU it reproduces `Bench`'s `demo_off` exactly (case vertices 0.0 cm apart).
+
+- Contact buffer: at `nconmax` 292 per world the flex candidate buffer overflowed (bit 8, contacts dropped; the
+  candidates before deduplication exceed the final count). 500-600 is enough.
+- Speed, `demo_off` included (4 strokes, 9.2 s simulated, host-side pinch events): 256 worlds 148x real time, 1024
+  worlds 178x. One PC core does about 5.5x, the M1 Max 2.4x. On the PC that is about 2-3x the whole CPU when it is
+  idle, and the GPU's capacity comes on top of the loop's CPU workers.
+- Agreement on the task measure (8 stroke lengths 0.2-0.5 m): the inside share per stroke differs from CPU by 0.01-0.05
+  (CPU's own floor 0.01-0.04). The ranking of the stroke lengths matches CPU exactly (rank correlation 1.0; CPU against
+  noisy CPU 0.86), and the best length agrees (0.5 m). The cloth's shape differs from CPU by 2.2 cm after the 1 s
+  settle. Identical GPU worlds drift 0.4 cm apart in that time, so the GPU is not bit-reproducible.
 
 ## Recommendation
 

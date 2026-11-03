@@ -267,6 +267,16 @@ and always at its cap). Try `solver_iters` 20 as a loop arm against 30, judged o
 
 GPU cloth simulators surveyed (MuJoCo Warp contact cap, Newton VBD, Isaac, Genesis, IPC) and tested on the 4070: [gpu-cloth-research.md](gpu-cloth-research.md).
 
+## Standard method for cloth benches (2026-11-03)
+
+Cloth benches without the walking robot (the pillow bench first, later duvet and sheet benches) run **batched on the
+4070's GPU** in MuJoCo Warp, and their results are confirmed on CPU MuJoCo. Both run the same exported model:
+`export_bench.py` writes it from `pillow_bench.Bench`, `batch_bench.py` runs the bench's verbs over 256-1024 worlds
+with one parameter set per world, and `--cpu-check` reruns some of those worlds on CPU next to CPU's own chaos floor.
+Commands, sizing and the acceptance rule are in [sim/household/gpu_cloth/README.md](../sim/household/gpu_cloth/README.md).
+The GPU ranks and screens; a setting that drives a decision is confirmed on CPU. Full tasks with the robot stay on
+CPU MuJoCo (thread pool, the loop's workers).
+
 ## Results (2026-11-02, furnished apartment)
 
 | task | robot | outcome | simulated / wall time |

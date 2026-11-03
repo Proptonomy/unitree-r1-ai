@@ -1,0 +1,559 @@
+"""The pillow bench (sim/household/pillow_bench.py) in many worlds at once on the GPU (MuJoCo Warp), with the same
+verbs: wrists placed directly (mocap), the Dex5 fingers PD-driven to a pose, cloth pinched by the bench's own
+inactive `connect` equalities (nearest points, anchored where they are, sliding past manip.SLIP_N per point or
+manip.FIST_N per hand exactly as manip.Pinch.slip), the pillow held by its weld. Every world can take its own
+parameters (here: the stroke length of pillow_bench.demo_off).
+
+It runs the exported model (export_bench.py), so the GPU and the CPU step the identical .mjb. The same driver also
+runs on CPU MuJoCo (--engine cpu): that is the reference the GPU results are checked against (--cpu-check), and on
+the Mac it reproduces pillow_bench.Bench step for step (--vs-bench).
+
+    run_pc.sh --model out/gpu/pillow_on batch_bench.py models/pillow_on --worlds 256 --cpu-check 2
+    sim/household/.venv/bin/python gpu_cloth/batch_bench.py out/gpu/pillow_on --engine cpu --worlds 1 --vs-bench
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+from types import SimpleNamespace
+
+import mujoco
+import numpy as np
+
+HH = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, HH)
+import linen as L   # noqa: E402
+
+EQ = int(mujoco.mjtConstraint.mjCNSTR_EQUALITY)
+
+
+def load(stem: str):
+    m = mujoco.MjModel.from_binary_path(stem + ".mjb")
+    st = np.load(stem + ".npz")
+    with open(stem + ".json") as fh:
+        meta = json.load(fh)
+    m.eq_data[:] = st["eq_data"]
+    return m, st, meta
+
+
+def start_data(m, st) -> mujoco.MjData:
+    d = mujoco.MjData(m)
+    for k in ("qpos", "qvel", "act", "ctrl", "mocap_pos", "mocap_quat", "eq_active"):
+        getattr(d, k)[:] = st[k]
+    mujoco.mj_forward(m, d)
+    return d
+
+
+def stiffen_cloth_contacts(m, dup: float):
+    """A copy of m whose cloth contacts are as stiff as CPU MuJoCo's duplicated ones: CPU MuJoCo makes one contact per
+    (triangle, geom), so a cloth vertex resting on a box gets about `dup` identical rows (measured 4-5x); MuJoCo Warp
+    keeps one per point. `dup` identical rows act like one row with its regularizer R divided by `dup`; R scales with
+    (1 - d) / d (d = the solimp impedance), so d is raised to match. Applied to the cloth's solimp and to the solimp of
+    every geom whose priority wins over a cloth (those decide the mixed contact)."""
+    import copy
+    m = copy.deepcopy(m)
+
+    def harden(si):
+        for j in (0, 1):
+            r = (1 - si[j]) / si[j] / dup
+            si[j] = 1 / (1 + r)
+
+    for f in range(m.nflex):
+        harden(m.flex_solimp[f])
+        for g in np.nonzero(m.geom_priority > m.flex_priority[f])[0]:
+            harden(m.geom_solimp[g])
+    return m
+
+
+class _Common:
+    """What both engines share: the pinch bookkeeping arrays and the host copies of mocap, eq_data, finger targets."""
+
+    def _setup(self, m, st, meta, n):
+        self.m, self.meta, self.n = m, meta, n
+        self.dt = m.opt.timestep
+        self.hands = meta["hands"]
+        f = [x for s in self.hands for x in meta["fingers"][s]]
+        self.f_q, self.f_v, self.f_a = (np.array([x[i] for x in f], dtype=np.int32) for i in range(3))
+        self.kp, self.kd = meta["hand_kp"], meta["hand_kd"]
+        self.eq_side = np.full(m.neq, -1, dtype=np.int32)
+        self.eq_body = np.full(m.neq, -1, dtype=np.int32)
+        for c in meta["cloth"].values():
+            for si, s in enumerate(self.hands):
+                for k, e in enumerate(c["pinch_eq"][s]):
+                    self.eq_side[e], self.eq_body[e] = si, c["bodies"][k]
+        self.site = np.array([meta["grasp_site"][s] for s in self.hands], dtype=np.int32)
+        self.mocap_pos = np.repeat(st["mocap_pos"][None], n, 0).astype(np.float64)
+        self.mocap_quat = np.repeat(st["mocap_quat"][None], n, 0).astype(np.float64)
+        self.target = np.zeros((n, len(self.f_q)))
+        self.hand_limit = np.zeros((n, len(self.hands)))
+
+
+class CpuEngine(_Common):
+    """n separate MjData on CPU MuJoCo; the model's eq_data is swapped per world (pinch anchors are per world)."""
+    name = "cpu"
+
+    def __init__(self, m, st, meta, n=1, threads=0, noise=0.0):
+        self._setup(m, st, meta, n)
+        self.ds = [start_data(m, st) for _ in range(n)]
+        if noise:   # the chaos floor: the same run with tiny start-velocity noise
+            rng = np.random.default_rng(0)
+            for d in self.ds:
+                d.qvel[:] += rng.normal(0, noise, m.nv)
+                mujoco.mj_forward(m, d)
+        if threads:
+            for d in self.ds:
+                mujoco.mju_threadpool(d, threads)
+        self.eqd = np.repeat(m.eq_data[None], n, 0)
+        self.steps = 0
+
+    def pull(self, *names):
+        return {k: np.stack([getattr(d, k).copy() for d in self.ds]) for k in names}
+
+    def eq_get(self):
+        return self.eqd.copy(), np.stack([d.eq_active.copy() for d in self.ds]).astype(np.uint8)
+
+    def eq_set(self, eqd, act):
+        self.eqd[:] = eqd
+        for w, d in enumerate(self.ds):
+            d.eq_active[:] = act[w]
+
+    def push_controls(self):
+        for w, d in enumerate(self.ds):
+            d.mocap_pos[:], d.mocap_quat[:] = self.mocap_pos[w], self.mocap_quat[w]
+
+    def step(self, k: int):
+        m = self.m
+        self.push_controls()
+        for w, d in enumerate(self.ds):
+            m.eq_data[:] = self.eqd[w]
+            for _ in range(k):
+                d.ctrl[self.f_a] = self.kp * (self.target[w] - d.qpos[self.f_q]) - self.kd * d.qvel[self.f_v]
+                mujoco.mj_step(m, d)
+                self._slip(w, d)
+            self.eqd[w] = m.eq_data
+        self.steps += k
+
+    def _slip(self, w, d):
+        """manip.Pinch.slip, with `held` = the side's active pinch equalities."""
+        m = self.m
+        for si in range(len(self.hands)):
+            held = [e for e in np.nonzero(self.eq_side == si)[0] if d.eq_active[e]]
+            if not held:
+                continue
+            rows = d.efc_type[:d.nefc] == EQ
+            forces = {}
+            for e in held:
+                r = np.nonzero(rows & (d.efc_id[:d.nefc] == e))[0]
+                forces[e] = d.efc_force[r] if len(r) == 3 else np.zeros(3)
+            lim = self.hand_limit[w, si]
+            if lim > 0:
+                over = held if float(np.linalg.norm(sum(forces.values()))) > lim else []
+            else:
+                over = [e for e in held if float(np.linalg.norm(forces[e])) > self.meta["slip_n"]]
+            gp = d.site_xpos[self.site[si]]
+            for e in over:
+                off = gp - d.xpos[self.eq_body[e]]
+                if np.linalg.norm(off) > 0.5:
+                    d.eq_active[e] = 0
+                else:
+                    m.eq_data[e, 3:6] = off
+
+    def overflow(self):
+        return 0
+
+
+class GpuEngine(_Common):
+    """nworld copies in MuJoCo Warp; one captured graph per physics step: finger PD, mjw.step, the slip rule."""
+    name = "gpu"
+
+    def __init__(self, m, st, meta, n, nconmax=600, njmax=0, dup=1.0):
+        import warp as wp
+        import mujoco_warp as mjw
+        self.wp, self.mjw = wp, mjw
+        wp.init()
+        if dup != 1.0:
+            m = stiffen_cloth_contacts(m, dup)
+        self._setup(m, st, meta, n)
+        d0 = start_data(m, st)
+        self.mm = mjw.put_model(m, batch_sizes={"eq_data": n})
+        self.mm.eq_data.assign(np.repeat(m.eq_data[None], n, 0).astype(np.float32))
+        self.nconmax = nconmax
+        self.d = mjw.put_data(m, d0, nworld=n, nconmax=nconmax, njmax=njmax or int(2 * max(d0.nefc, 100) + 3 * m.neq + 300))
+        dev = lambda a, t=wp.int32: wp.array(a, dtype=t)
+        self.g_fq, self.g_fv, self.g_fa = dev(self.f_q), dev(self.f_v), dev(self.f_a)
+        self.g_side, self.g_body, self.g_site = dev(self.eq_side), dev(self.eq_body), dev(self.site)
+        self.g_target = wp.zeros((n, len(self.f_q)), dtype=wp.float32)
+        self.g_limit = wp.zeros((n, len(self.hands)), dtype=wp.float32)
+        self.g_f = wp.zeros((n, m.neq, 3), dtype=wp.float32)
+        self.graph = None
+        self.steps = 0
+        self._kernels()
+
+    def _kernels(self):
+        wp = self.wp
+        kp, kd, slip_n = float(self.kp), float(self.kd), float(self.meta["slip_n"])
+        vec12 = self.mm.eq_data.dtype
+
+        @wp.kernel
+        def pd(fq: wp.array(dtype=wp.int32), fv: wp.array(dtype=wp.int32), fa: wp.array(dtype=wp.int32),
+               target: wp.array2d(dtype=wp.float32), qpos: wp.array2d(dtype=float), qvel: wp.array2d(dtype=float),
+               ctrl: wp.array2d(dtype=float)):
+            w, j = wp.tid()
+            ctrl[w, fa[j]] = kp * (target[w, j] - qpos[w, fq[j]]) - kd * qvel[w, fv[j]]
+
+        @wp.kernel
+        def collect(nefc: wp.array(dtype=int), etype: wp.array2d(dtype=int), eid: wp.array2d(dtype=int),
+                    force: wp.array2d(dtype=float), side: wp.array(dtype=wp.int32), f: wp.array3d(dtype=wp.float32)):
+            w, r = wp.tid()
+            if r >= nefc[w] or etype[w, r] != EQ:
+                return
+            e = eid[w, r]
+            if side[e] < 0:
+                return
+            c = int(0)
+            if r >= 1 and etype[w, r - 1] == EQ and eid[w, r - 1] == e:
+                c = 1
+                if r >= 2 and etype[w, r - 2] == EQ and eid[w, r - 2] == e:
+                    c = 2
+            f[w, e, c] = force[w, r]
+
+        @wp.kernel
+        def slip(side: wp.array(dtype=wp.int32), body: wp.array(dtype=wp.int32), site: wp.array(dtype=wp.int32),
+                 limit: wp.array2d(dtype=wp.float32), f: wp.array3d(dtype=wp.float32),
+                 site_xpos: wp.array2d(dtype=wp.vec3), xpos: wp.array2d(dtype=wp.vec3),
+                 eq_active: wp.array2d(dtype=bool), eq_data: wp.array2d(dtype=vec12)):
+            w, s = wp.tid()
+            neq = side.shape[0]
+            lim = limit[w, s]
+            total = wp.vec3(0.0)
+            nheld = int(0)
+            for e in range(neq):
+                if side[e] == s and eq_active[w, e]:
+                    total += wp.vec3(f[w, e, 0], f[w, e, 1], f[w, e, 2])
+                    nheld += 1
+            if nheld == 0:
+                return
+            all_over = lim > 0.0 and wp.length(total) > lim
+            gp = site_xpos[w, site[s]]
+            for e in range(neq):
+                if side[e] != s or not eq_active[w, e]:
+                    continue
+                over = all_over
+                if lim <= 0.0:
+                    over = wp.length(wp.vec3(f[w, e, 0], f[w, e, 1], f[w, e, 2])) > slip_n
+                if over:
+                    off = gp - xpos[w, body[e]]
+                    if wp.length(off) > 0.5:
+                        eq_active[w, e] = False
+                    else:
+                        v = eq_data[w, e]
+                        v[3] = off[0]
+                        v[4] = off[1]
+                        v[5] = off[2]
+                        eq_data[w, e] = v
+
+        self.k_pd, self.k_collect, self.k_slip = pd, collect, slip
+
+    def _one(self):
+        wp, d, mm = self.wp, self.d, self.mm
+        wp.launch(self.k_pd, dim=(self.n, len(self.f_q)), inputs=[self.g_fq, self.g_fv, self.g_fa, self.g_target,
+                                                                  d.qpos, d.qvel, d.ctrl])
+        self.mjw.step(mm, d)
+        self.g_f.zero_()
+        wp.launch(self.k_collect, dim=(self.n, d.njmax), inputs=[d.nefc, d.efc.type, d.efc.id, d.efc.force,
+                                                                 self.g_side, self.g_f])
+        wp.launch(self.k_slip, dim=(self.n, len(self.hands)), inputs=[self.g_side, self.g_body, self.g_site,
+                                                                     self.g_limit, self.g_f, d.site_xpos, d.xpos,
+                                                                     d.eq_active, mm.eq_data])
+
+    def pull(self, *names):
+        return {k: getattr(self.d, k).numpy().astype(np.float64) for k in names}
+
+    def eq_get(self):
+        return self.mm.eq_data.numpy().astype(np.float64), self.d.eq_active.numpy().astype(np.uint8)
+
+    def eq_set(self, eqd, act):
+        self.mm.eq_data.assign(eqd.astype(np.float32))
+        self.d.eq_active.assign(act.astype(bool))
+
+    def push_controls(self):
+        self.d.mocap_pos.assign(self.mocap_pos.astype(np.float32))
+        self.d.mocap_quat.assign(self.mocap_quat.astype(np.float32))
+        self.g_target.assign(self.target.astype(np.float32))
+        self.g_limit.assign(self.hand_limit.astype(np.float32))
+
+    def step(self, k: int):
+        wp = self.wp
+        self.push_controls()
+        if self.graph is None and k < 2:
+            for _ in range(k):
+                self._one()
+            self.steps += k
+            return
+        if self.graph is None:
+            self._one(); wp.synchronize()
+            with wp.ScopedCapture() as cap:
+                self._one()
+            self.graph = cap.graph
+            k -= 2
+            self.steps += 2
+        for _ in range(max(0, k)):
+            wp.capture_launch(self.graph)
+        self.steps += max(0, k)
+
+    def overflow(self):
+        return int(self.d.overflow.numpy().max())
+
+
+class BatchBench:
+    """pillow_bench.Bench's verbs over n worlds: points are (n, 3) arrays (a (3,) is broadcast)."""
+
+    def __init__(self, engine):
+        self.e, self.meta, self.m, self.n = engine, engine.meta, engine.m, engine.n
+        self.t = 0.0
+        self.trace = []
+
+    def _b(self, x, width=3):
+        x = np.asarray(x, dtype=np.float64)
+        return np.broadcast_to(x, (self.n, width)).copy() if x.ndim == 1 else x
+
+    def _mq(self, s):
+        return self.meta["mocap"][s]
+
+    def set_wrist(self, side, pos, quat=None):
+        i = self._mq(side)
+        self.e.mocap_pos[:, i] = self._b(pos)
+        self.e.mocap_quat[:, i] = self._b(self.meta["palm_down_quat"][side] if quat is None else quat, 4)
+
+    def grasp_point(self, side):
+        return self.e.pull("site_xpos")["site_xpos"][:, self.meta["grasp_site"][side]]
+
+    def wrist_for_grasp(self, side, point):
+        R = np.zeros((self.n, 9))
+        for w in range(self.n):
+            mujoco.mju_quat2Mat(R[w], self.e.mocap_quat[w, self._mq(side)])
+        return self._b(point) - np.einsum("nij,j->ni", R.reshape(-1, 3, 3), np.array(self.meta["grasp_offset"][side]))
+
+    def step(self, sec=0.004):
+        k = max(1, int(round(sec / self.e.dt)))
+        self.e.step(k)
+        self.t += k * self.e.dt
+
+    def move(self, goals: dict, sec: float):
+        start = {s: self.grasp_point(s) for s in goals}
+        nt = max(1, int(round(sec / 0.02)))
+        for k in range(1, nt + 1):
+            u = k / nt
+            u = 10 * u ** 3 - 15 * u ** 4 + 6 * u ** 5
+            for s, g in goals.items():
+                self.set_wrist(s, self.wrist_for_grasp(s, start[s] + u * (self._b(g) - start[s])),
+                               self.e.mocap_quat[:, self._mq(s)].copy())
+            self.step(0.02)
+
+    def hand(self, side, closed, sec=0.3):
+        si = self.hands_index(side)
+        nf = len(self.e.f_q) // len(self.e.hands)
+        c = np.broadcast_to(np.asarray(closed, dtype=np.float64), (self.n,))
+        self.e.target[:, si * nf:(si + 1) * nf] = c[:, None] * np.array(self.meta["hand_closed"][side])[None]
+        self.step(sec)
+
+    def hands_index(self, side):
+        return self.e.hands.index(side)
+
+    # ---- pinch and hold (events: computed on the host from one pull, written as eq rows) ---------------------------
+    def open(self, side, eqd=None, act=None):
+        own = eqd is None
+        if own:
+            eqd, act = self.e.eq_get()
+        act[:, self.e.eq_side == self.hands_index(side)] = 0
+        if own:
+            self.e.eq_set(eqd, act)
+        return eqd, act
+
+    def close(self, side, cloth, verts=None, radius=None, max_pts=None):
+        meta = self.meta
+        radius = meta["pinch_r"] if radius is None else radius
+        max_pts = meta["pinch_max"] if max_pts is None else max_pts
+        eqd, act = self.open(side, *self.e.eq_get())
+        st = self.e.pull("xpos", "xmat", "site_xpos")
+        c = meta["cloth"][cloth]
+        bodies = np.array(c["bodies"])
+        ks = np.asarray(verts if verts is not None else range(len(bodies)))
+        eqs = np.array(c["pinch_eq"][side])
+        w_b, site = meta["wrist_body"][side], meta["grasp_site"][side]
+        got = np.zeros(self.n, dtype=int)
+        for w in range(self.n):
+            gp = st["site_xpos"][w, site]
+            dist = np.linalg.norm(st["xpos"][w, bodies[ks]] - gp, axis=1)
+            R = st["xmat"][w, w_b].reshape(3, 3)
+            for i in np.argsort(dist, kind="stable")[:max_pts]:
+                if dist[i] > radius:
+                    continue
+                k = ks[i]
+                e = eqs[k]
+                eqd[w, e, 0:3] = R.T @ (gp - st["xpos"][w, w_b])
+                eqd[w, e, 3:6] = gp - st["xpos"][w, bodies[k]]
+                act[w, e] = 1
+                got[w] += 1
+        self.e.hand_limit[:, self.hands_index(side)] = meta["fist_n"] if radius > meta["pinch_r"] else 0.0
+        self.e.eq_set(eqd, act)
+        return got
+
+    def grip_tool(self, tool, side, on=True):
+        e = self.meta["grip"][tool][side]
+        eqd, act = self.e.eq_get()
+        if not on:
+            act[:, e] = 0
+            self.e.eq_set(eqd, act)
+            return
+        st = self.e.pull("xpos", "xmat", "xquat")
+        w_b, t = self.meta["wrist_body"][side], self.meta["pillow"][tool]
+        for w in range(self.n):
+            Rw = st["xmat"][w, w_b].reshape(3, 3)
+            qinv, rq = np.zeros(4), np.zeros(4)
+            mujoco.mju_negQuat(qinv, st["xquat"][w, w_b])
+            mujoco.mju_mulQuat(rq, qinv, st["xquat"][w, t])
+            eqd[w, e, 0:3] = 0.0
+            eqd[w, e, 3:6] = Rw.T @ (st["xpos"][w, t] - st["xpos"][w, w_b])
+            eqd[w, e, 6:10] = rq
+            eqd[w, e, 10] = 1.0
+            act[w, e] = 1
+        self.e.eq_set(eqd, act)
+
+    def pinch_case(self, side, k, radius=0.2, max_pts=6, opening=True):
+        self.hand(side, 1.0)
+        return self.close(side, f"case{k}", self.meta["opening"] if opening else None, radius, max_pts)
+
+    def hold_pillow(self, side, k, on=True):
+        self.hand(side, 1.0 if on else 0.0, 0.2)
+        self.grip_tool(f"pillow{k}", side, on)
+
+    def let_go(self, side):
+        self.open(side)
+        for k in self.meta["ks"]:
+            self.grip_tool(f"pillow{k}", side, False)
+        self.hand(side, 0.0, 0.2)
+
+    # ---- measures ---------------------------------------------------------------------------------------------------
+    def pillow(self, k):
+        return self.e.pull("xpos")["xpos"][:, self.meta["pillow"][f"pillow{k}"]]
+
+    def case_xyz(self, k):
+        c = self.meta["cloth"][f"case{k}"]
+        return self.e.pull("flexvert_xpos")["flexvert_xpos"][:, c["vertadr"]:c["vertadr"] + c["vertnum"]]
+
+    def inside(self, k):
+        fv = self.e.pull("flexvert_xpos")["flexvert_xpos"]
+        P = self.pillow(k)
+        return np.array([L.inside(self.m, SimpleNamespace(flexvert_xpos=fv[w]), f"case{k}", L.S.case_count, P[w], 0.0,
+                                  self.meta["pillow_half"][1]) for w in range(self.n)])
+
+    def on_bed(self, k):
+        (cx, cy), (bw, bl) = self.meta["bed_center"], self.meta["bed_size"]
+        p = self.pillow(k)
+        return (np.abs(p[:, 0] - cx) < bw / 2 + 0.05) & (np.abs(p[:, 1] - cy) < bl / 2 + 0.05) & (p[:, 2] > self.meta["mattress_top"])
+
+
+def demo_off(b: BatchBench, k=1, strokes=4, pull=0.35) -> list:
+    """pillow_bench.demo_off over all worlds; `pull` may be one value per world."""
+    log = []
+    half = b.meta["pillow_half"]
+    pull = np.broadcast_to(np.asarray(pull, dtype=np.float64), (b.n,))
+    for _ in range(strokes):
+        p = b.pillow(k)
+        C = b.case_xyz(k)
+        closed = C[:, b.meta["closed_end"]].mean(axis=1)
+        b.move({"left": closed + [0, -0.05, 0.03], "right": p + [0, -half[1] + 0.08, half[2] + 0.01]}, 0.6)
+        got = b.pinch_case("left", k, radius=0.15, opening=False)
+        b.hold_pillow("right", k)
+        gp = b.grasp_point("right")
+        b.move({"right": gp + np.stack([np.zeros(b.n), -pull, np.full(b.n, 0.03)], 1)}, 0.8)
+        _, act = b.e.eq_get()
+        b.trace.append({"pinched": got, "still_pinched": act[:, b.e.eq_side == 0].sum(1),
+                        "pillow_y": b.pillow(k)[:, 1].copy()})
+        b.let_go("right")
+        b.let_go("left")
+        log.append(b.inside(k))
+    return log
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("model", help="export stem (export_bench.py)")
+    ap.add_argument("--engine", default="gpu", choices=["gpu", "cpu"])
+    ap.add_argument("--worlds", type=int, default=256)
+    ap.add_argument("--pull", default="0.2,0.5", help="stroke length per world: lo,hi spread over the worlds")
+    ap.add_argument("--settle", type=float, default=1.0)
+    ap.add_argument("--nconmax", type=int, default=600)
+    ap.add_argument("--dup", type=float, default=1.0, help="GPU only: stiffen cloth contacts to match CPU's duplicates")
+    ap.add_argument("--cpu-check", type=int, default=0, help="rerun this many worlds (evenly spaced) on CPU MuJoCo")
+    ap.add_argument("--vs-bench", action="store_true", help="CPU only, on the Mac: compare with pillow_bench.Bench")
+    a = ap.parse_args()
+    m, st, meta = load(a.model)
+    lo, hi = (float(x) for x in a.pull.split(","))
+    pulls = np.linspace(lo, hi, a.worlds) if a.worlds > 1 else np.array([lo])
+    t0 = time.perf_counter()
+    eng = GpuEngine(m, st, meta, a.worlds, a.nconmax, dup=a.dup) if a.engine == "gpu" else CpuEngine(m, st, meta, a.worlds)
+    b = BatchBench(eng)
+    b.step(a.settle)
+    t1 = time.perf_counter()
+    log = demo_off(b, pull=pulls)
+    t2 = time.perf_counter()
+    ins = np.array(log)                       # strokes x worlds
+    sim_s = b.t - a.settle
+    out = {"engine": eng.name, "worlds": a.worlds, "dup": a.dup, "pull_m": [lo, hi], "settle_and_compile_s": round(t1 - t0, 1),
+           "demo_sim_s": round(sim_s, 2), "demo_wall_s": round(t2 - t1, 1),
+           "x_realtime_total": round(a.worlds * sim_s / (t2 - t1), 1), "overflow_bits": eng.overflow(),
+           "inside_end": {"min": round(float(ins[-1].min()), 3), "median": round(float(np.median(ins[-1])), 3),
+                          "max": round(float(ins[-1].max()), 3)},
+           "on_bed_share": round(float(b.on_bed(1).mean()), 3),
+           "score_median": round(float(np.median(ins.mean(0))), 3),   # mean inside share over the strokes
+           "best_pull_m": round(float(pulls[int(np.argmin(ins.mean(0)))]), 3)}
+    picks = np.unique(np.linspace(0, a.worlds - 1, max(1, a.cpu_check)).round().astype(int)) if a.cpu_check else []
+    out["per_stroke"] = {f"pull {pulls[w]:.3f}": [round(float(x), 3) for x in ins[:, w]]
+                         for w in (picks if len(picks) else [0, a.worlds - 1])}
+    print(json.dumps(out), flush=True)
+    if len(picks):
+        # the GPU against CPU MuJoCo on the same model and schedule, beside the CPU's own chaos floor (CPU against
+        # CPU with 1e-4 m/s start noise). Score per world: mean inside share over the strokes (lower: off faster).
+        t0 = time.perf_counter()
+        runs = {}
+        for name, noise in (("cpu", 0.0), ("cpu_noisy", 1e-4)):
+            cb = BatchBench(CpuEngine(m, st, meta, len(picks), noise=noise))
+            cb.step(a.settle)
+            runs[name] = (np.array(demo_off(cb, pull=pulls[picks])), cb.case_xyz(1))
+        g, (c, cC), (cn, cnC) = ins[:, picks], runs["cpu"], runs["cpu_noisy"]
+        gC = b.case_xyz(1)[picks]
+
+        def rank_corr(x, y):
+            rx, ry = np.argsort(np.argsort(x)), np.argsort(np.argsort(y))
+            return round(float(np.corrcoef(rx, ry)[0, 1]), 2) if len(x) > 2 and rx.std() and ry.std() else None
+
+        sg, sc, sn = g.mean(0), c.mean(0), cn.mean(0)
+        print(json.dumps({"cpu_check": {
+            "pulls_m": [round(float(x), 3) for x in pulls[picks]],
+            "inside_abs_diff_per_stroke": {"gpu_vs_cpu": [round(float(x), 3) for x in np.abs(g - c).mean(1)],
+                                           "cpu_floor": [round(float(x), 3) for x in np.abs(cn - c).mean(1)]},
+            "case_vertex_cm_end": {"gpu_vs_cpu": round(100 * float(np.linalg.norm(gC - cC, axis=2).mean()), 1),
+                                   "cpu_floor": round(100 * float(np.linalg.norm(cnC - cC, axis=2).mean()), 1)},
+            "score_rank_corr": {"gpu_vs_cpu": rank_corr(sg, sc), "cpu_floor": rank_corr(sn, sc)},
+            "best_pull_m": {"gpu": round(float(pulls[picks][np.argmin(sg)]), 3),
+                            "cpu": round(float(pulls[picks][np.argmin(sc)]), 3),
+                            "cpu_noisy": round(float(pulls[picks][np.argmin(sn)]), 3)},
+            "score": {"gpu": [round(float(x), 3) for x in sg], "cpu": [round(float(x), 3) for x in sc],
+                      "cpu_noisy": [round(float(x), 3) for x in sn]}},
+            "cpu_wall_s": round(time.perf_counter() - t0, 1)}), flush=True)
+    if a.vs_bench:
+        import pillow_bench as PB
+        ref = PB.Bench(meta["state"])
+        ref.step(a.settle)
+        rlog = PB.demo_off(ref, pull=float(pulls[0]))
+        dC = np.linalg.norm(ref.case_xyz(1) - b.case_xyz(1)[0], axis=1).mean()
+        print(json.dumps({"vs_bench": {"bench": rlog, "batch_bench_world0": [round(float(x), 3) for x in ins[:, 0]],
+                                       "case_vertex_cm": round(100 * float(dC), 4)}}), flush=True)
+
+
+if __name__ == "__main__":
+    main()

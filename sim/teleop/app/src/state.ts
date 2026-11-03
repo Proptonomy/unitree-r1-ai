@@ -16,7 +16,7 @@ export interface Frame {
   held: Record<Side, number>; grip_kind: Record<Side, string | null>;
   wrists: Record<Side, { pos: number[]; quat: number[] }>;
   rtf: number; ack: number; rec: { rows: number; running: boolean; first_success: number | null };
-  steps?: Record<string, boolean>;           // the server's action-point states, when it sends them
+  steps?: { id: string; label?: string; done: boolean }[] | Record<string, boolean>;   // the server's action points
 }
 export interface Status { text: string; task: string; seed: number; id: string; running: boolean; home?: Record<Side, { pos: number[]; quat: number[] }>; tasks?: Record<string, string>; saved?: string; edges?: boolean; }
 

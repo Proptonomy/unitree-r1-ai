@@ -8,4 +8,4 @@ Every bot batch run by sim/teleop/trials.py, newest last. Each report says what 
 | [20261103-1801](20261103-1801-case_on.md) | case_on | 4 | 0/4 | 0.25 | – | stuffing with a top-layer-only opening grip (mode top) |
 | [20261103-1807](20261103-1807-case_off.md) | case_off | 4 | 4/4 | 0.0 | – | the honest winning recipe: closed-end seam + 45 deg pitched pillow grip, hands apart 0.45 m in 3 s, case friction 0.5 |
 | [20261103-1939](20261103-1939-case_on_started.md) | case_on_started | 4 | 1/4 | 1.0 | – | stuffing with a re-grip (teleop's winning stroke on the started case) |
-| [20261103-1950](20261103-1950-case_on_started.md) | case_on_started | 4 | 3/4 | 1.0 | – | v2: lay the opening down (0.14 m over the mattress) before letting go; stop once >= 0.9 |
+| [20261103-1950](20261103-1950-case_on_started.md) | case_on_started | 4 | 3/4 (scoring artefact: area coverage 0.18-0.72, see report) | 1.0 | – | v2: lay the opening down (0.14 m over the mattress) before letting go; stop once >= 0.9 |

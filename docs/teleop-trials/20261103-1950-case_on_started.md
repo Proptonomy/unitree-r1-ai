@@ -1,5 +1,12 @@
 # Trial batch 20261103-1950: case_on_started
 
+> **Correction (2026-11-04): the 3/4 is a scoring artefact.** `bags.enclosed` counts a slice along the pillow as
+> enclosed when the case has *any* point above and below it, anywhere across the width. Replaying s14
+> (`?replay=20261103-194743-case_on_started-s14`) shows the case pulled sideways: 6 cm of the pillow's width and a
+> 2 cm strip at one end bare, while the score reads 100 %. On a stricter area measure (5 x 12 cells over the
+> pillow, each needing case above and below), the end states are s8 0.42, s10 0.70, s12 0.18, s14 0.72 (start 0.37).
+> No episode is fully covered, and the "failed" s10 ends among the best.
+
 - code: `7349773 Teleop bot: case_on_started lays the opening down before letting go and stops once the case is on`
 - settings: defaults
 - episodes: 4 (asked 4)

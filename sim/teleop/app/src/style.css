@@ -166,3 +166,12 @@ kbd { font: 600 10.5px var(--font-mono); padding: 1px 5px; border-radius: 4px; b
   .hand { width: 180px; }
 }
 @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+
+/* replay (?replay=<episode_id>): play/pause, time and a seek bar along the bottom */
+#replayBar { left: 50%; transform: translateX(-50%); bottom: 16px; width: min(720px, calc(100% - 32px)); display: flex; align-items: center; gap: 12px; padding: 8px 12px; z-index: 30; }
+#replayBar input[type=range] { flex: 1; accent-color: var(--color-primary); min-width: 0; }
+#replayBar select { font: 600 12px var(--font-sans); background: rgb(255 255 255 / .05); color: var(--color-foreground); border: 1px solid var(--glass-border); border-radius: 8px; padding: 5px 6px; }
+#replayBar .btn { min-width: 64px; justify-content: center; }
+body.replay #score { bottom: 78px; }
+body.replay #legend { display: none; }
+body.replay #score .controls, body.replay #session, body.replay #srcChip, body.replay #done { display: none !important; }

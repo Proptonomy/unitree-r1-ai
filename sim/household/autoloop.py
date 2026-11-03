@@ -248,6 +248,15 @@ def main():
                     and (host == "local" or burst < 3):
                 burst += 1
                 if host != "local":
+                    if host_down[host]:
+                        # a quick check first: a sync to a host that does not answer blocked the whole loop (and
+                        # the local slots with it) for up to 5 minutes every probe
+                        ok = subprocess.run(["ssh", "-o", "ConnectTimeout=5", "-o", "BatchMode=yes",
+                                             "-o", "ControlMaster=no", "-o", "ControlPath=none",
+                                             hosts_cfg[host]["ssh"], "echo ok"], capture_output=True, timeout=20)
+                        if ok.returncode != 0:
+                            paused_until[host] = time.time() + 300
+                            break
                     sync(hosts_cfg[host], host, synced)
                 arm = rotation[turn % len(rotation)]
                 turn += 1

@@ -186,6 +186,7 @@ def main():
         print(f"could not adopt runs: {e}", flush=True)
     synced: dict[str, str] = {}
     host_errors = {h: 0 for h in slots}
+    host_down = {h: False for h in slots}     # after a pause, one probe run at a time until one succeeds
     paused_until = {h: 0.0 for h in slots}
     started_total = 0
     t0 = time.time()
@@ -217,12 +218,15 @@ def main():
             del running[rid]
             if r["error"]:
                 host_errors[job["host"]] += 1
+                if "connect to host" in r["error"] or "Connection reset" in r["error"] or "Broken pipe" in r["error"]:
+                    host_down[job["host"]] = True
                 if host_errors[job["host"]] >= 4:
                     paused_until[job["host"]] = time.time() + 300
                     host_errors[job["host"]] = 0
                     print(f"{job['host']}: 4 errors in a row, pausing 5 min ({r['error'][:200]})", flush=True)
             else:
                 host_errors[job["host"]] = 0
+                host_down[job["host"]] = False
             print(f"done {rid} on {job['host']}: score {r['score']} pass {r['pass']} {r['error'][:120]}", flush=True)
         # fill free slots
         for host, n in slots.items():
@@ -230,7 +234,8 @@ def main():
                 continue
             burst = 0
             # at most 3 new ssh connections per tick: 16 at once tripped sshd's MaxStartups (connection reset)
-            while sum(1 for j in running.values() if j["host"] == host) < n and started_total < a.max_runs \
+            cap = 1 if host_down[host] else n
+            while sum(1 for j in running.values() if j["host"] == host) < cap and started_total < a.max_runs \
                     and (host == "local" or burst < 3):
                 burst += 1
                 if host != "local":

@@ -158,6 +158,7 @@ function renderHand(fr: Frame, s: Side) {
   const claimBtn = `<button class="claim ${mine ? "mine" : cl ? "taken" : ""}" data-side="${s}">${mine ? `you · release` : cl ? `${cl.name}` : "claim"}</button>`;
   const active = S.src === "keyboard" && (S.kbMode === "two" || selected().includes(s));
   el.classList.toggle("sel", active || (S.src === "webcam" && camQuality[s] > 0.5));
+  el.classList.toggle("missed", !!t.grip && !n);
   // what the grip holds, worked out from the points it holds: the cover alone, or the cover with the duvet under it
   const cp = sh?.cover_points ?? 0, dp = sh?.duvet_points ?? 0, pt = S.task.startsWith("case");
   const outer = pt ? "case" : "cover", inner = pt ? "pillow" : "duvet", innerPts = pt ? "" : ` ${dp} pts`;
@@ -176,6 +177,7 @@ function renderHand(fr: Frame, s: Side) {
     ${meter("grip", gf, gq, gCls)}${meter("press", pf, pf == null ? 0 : Math.min(1, pf / 40), pf != null && pf > 30 ? "warn" : "")}
     ${meter("height", 100 * h, Math.max(0, Math.min(1, h / 0.6)), "", "cm")}
     ${gCls === "bad" ? `<div class="slip">grip at its limit: it will slip</div>` : ""}
+    ${t.grip && !n ? `<div class="miss">closed on nothing: let go (Space), move the dot onto the ${S.task.startsWith("case") ? "pillow or case" : "cover or duvet"} and grip again</div>` : ""}
     <div class="claimRow">${claimBtn}</div>`;
 }
 

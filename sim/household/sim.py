@@ -29,6 +29,7 @@ TOOL_SLIP_N = 80.0
 ARMS_HOME_RAD_S = 0.8
 CARRY_TILT_DEG = 7.0
 TILT_REFLEX_DEG = 12.0  # body tilt at which a reach is given up and the arms come back
+PRESHAPE = 0.5           # five-finger hands half closed while reaching over cloth (reach_over)
 REACH_SPEED = 0.5       # m/s, mean hand speed of a reach at most (min-jerk peak about 0.94)    # body tilt under which a carried stroke may start stepping
 # Smallest walking commands that move the robot at all (measured, 2 s each from standing): G1 forward 0.15 -> 0.004 m/s,
 # 0.2 -> 0.155; sideways 0.15 -> 0.002, 0.2 -> 0.18. R1 forward 0.2 -> 0.004, 0.3 -> 0.27; sideways 0.3 -> 0.003,
@@ -72,6 +73,7 @@ class Sim:
             raise ValueError(f"robot: g1 or r1, not {robot!r}")
         # hands: "dex3" (Unitree Dex3-1, three fingers) | "five" (Unitree Dex5-1, five fingers: dex5.py)
         self._hand_pose, hand_kw = hand_pose, {}
+        self.hands = hands
         if hands == "five":
             import dex5
             dex5.graft(g, robot)
@@ -443,6 +445,13 @@ class Sim:
         goals = {side: np.asarray(g, dtype=float) for side, g in goals.items()}
         here = {side: self.grasp_point(side) for side in goals}
         z = {side: max(here[side][2], goals[side][2]) + clear for side in goals}
+        if self.hands == "five":
+            # pre-shape, as a person does before taking cloth: an open five-finger hand's fingertips reach below its
+            # grasp point, jammed into the mattress on the way down and shoved the R1 0.6 m back (measured twice,
+            # pillow_on); half closed they stay clear. Not for a hand already holding something.
+            for side in goals:
+                if side not in self.tool_held and not self.pinch.held.get(side):
+                    self.r.hand_target[side] = self._hand_pose(side, PRESHAPE)
         self.reach({side: np.array([here[side][0], here[side][1], z[side]]) for side in goals}, sec * 0.3, **kw)
         self.reach({side: np.array([goals[side][0], goals[side][1], z[side]]) for side in goals}, sec * 0.45, **kw)
         return self.reach(goals, sec * 0.25, **kw)

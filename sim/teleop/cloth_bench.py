@@ -43,6 +43,7 @@ def main():
     ap.add_argument("--strokes", type=int, default=5)
     ap.add_argument("--skip", default="", help="measures to skip: pull, held, honest, settle")
     ap.add_argument("--threads", type=int, default=0)
+    ap.add_argument("--iterations", type=int, default=None, help="the solver's iteration cap (default: the model's 30)")
     ap.add_argument("--hold", choices=["inside", "head"], default="head",
                     help="honest player's holding hand: in through the opening (the duvet alone), or the cover and the "
                          "duvet together at the head end (a stack grip: the closed end stays on the duvet's head)")
@@ -65,7 +66,8 @@ def main():
     spec = dataclasses.replace(spec, **{k: (tuple(v) if isinstance(v, list) else v) for k, v in over.items()})
     S.SPEC = spec
     skip = set(filter(None, a.skip.split(",")))
-    out = {"variant": {"mu": bags.BAG_FRICTION, "edge_tc": bags.EDGE_SOLREF, "edges": a.edges, **spec.__dict__}}
+    out = {"variant": {"mu": bags.BAG_FRICTION, "edge_tc": bags.EDGE_SOLREF, "edges": a.edges,
+                       "iterations": a.iterations, **spec.__dict__}}
     # clearance: per side across, and the headroom over the duvet's long edge (top layer between the seam at
     # mid-height and the first inner column at +gap) against the duvet's and the cover's radii
     cw, dw, nx, gap = spec.cover_size[0], spec.duvet_size[0], spec.cover_count[0], spec.cover_gap
@@ -76,8 +78,9 @@ def main():
                         "needed_m": round(spec.duvet_radius + spec.cover_radius, 4),
                         "mouth_room_for_palm_m": round(2 * gap - 2 * spec.cover_radius - 2 * spec.duvet_radius, 4)}
     t0 = time.time()
-    sc = S.Scene(edges=a.edges == "on", threads=a.threads)
+    sc = S.Scene(edges=a.edges == "on", threads=a.threads, iterations=a.iterations)
     out["verts"] = {"duvet": len(sc.cloth("duvet1")), "cover": len(sc.cloth("cover1"))}
+    out["variant"]["iterations"] = int(sc.m.opt.iterations)
     out["weight_n"] = round(spec.duvet_mass * 9.81, 1)
     import mujoco
     m, d = sc.m, sc.d
@@ -98,7 +101,10 @@ def main():
                          "squeeze": squeeze(sc)}
     fist = S.manip.FIST_N
     if "honest" not in skip:
+        th = time.time()
         out["honest"] = honest(sc, max(a.strokes, 8), a.hold)
+        out["honest"]["rtf"] = round(out["honest"]["sim_s"] / (time.time() - th), 2)
+        out["honest"]["ncon_end"] = int(sc.d.ncon)
     S.manip.FIST_N = 1e6
     if "pull" not in skip:
         out["pull"] = pull(sc, a.strokes, held=False)

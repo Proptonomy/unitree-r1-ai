@@ -68,6 +68,9 @@ class Spec:
     duvet_priority: int = 0
     duvet_friction: float = 0.8
     cover_radius: float = 0.008
+    # the mattress (with its sheet) in the side model: 0.9 at priority 2 wins every cloth-on-mattress contact and
+    # doubles the drag of a duvet on it (sim/household/gpu_cloth/README.md, duvet_pull); a cotton sheet is ~0.4
+    support_friction: float = 0.9
     case_started: float = 0.5                     # the cases: half on (their openings 0.35 m from the bare end)
 
 
@@ -78,8 +81,8 @@ S = Spec()
 # the cover, ~23 x 20 cm on the duvet). The duvet is thick and soft (radius = half its loft, a soft contact that gives
 # under a hand or a cover), and the cover's layers leave a palm's room over it at the mouth. Used by the teleop game
 # (sim/teleop); the robots' scenes keep S (two 0.74 m duvets side by side) until their tasks take one centred duvet.
-NORDIC = Spec(duvet_size=(1.40, 2.00), duvet_count=(7, 11), duvet_mass=1.1,
-              cover_size=(1.45, 2.05), cover_count=(13, 11), cover_mass=0.65, cover_gap=0.07,
+NORDIC = Spec(duvet_size=(1.40, 2.00), duvet_count=(5, 9), duvet_mass=1.1,
+              cover_size=(1.60, 2.10), cover_count=(13, 11), cover_mass=0.65, cover_gap=0.07, support_friction=0.4,
               duvet_radius=0.04, duvet_solref=(0.04, 1.0), duvet_solimp=(0.2, 0.95, 0.04),
               duvet_priority=2, duvet_friction=0.35)
 # (measured with sim/teleop/cloth_bench.py, 2026-11-03: the fully-on cover settles flat, duvet top 0.667 m against
@@ -184,7 +187,7 @@ def _side_model(kind: str, spec: Spec, support: dict):
     cxy = support["center"]
     xml = [f"""<mujoco><option timestep="0.004" integrator="implicitfast" solver="CG" jacobian="sparse" iterations="30"
  cone="elliptic"/><worldbody><geom type="plane" size="6 6 .1"/>
-<geom name="support" type="box" size="{sx} {sy} {sz}" pos="{cxy[0]} {cxy[1]} {sz}" friction="0.9 0.01 0.001"
+<geom name="support" type="box" size="{sx} {sy} {sz}" pos="{cxy[0]} {cxy[1]} {sz}" friction="{spec.support_friction} 0.01 0.001"
  priority="2"/>""" + (f"""
 <geom name="frame" type="box" size="{sx + 0.04} {sy + 0.04} 0.15" pos="{cxy[0]} {cxy[1]} 0.15"/>
 <geom name="headboard" type="box" size="{sx + 0.06} 0.03 0.55" pos="{cxy[0]} {cxy[1] + sy + 0.06} 0.55"/>

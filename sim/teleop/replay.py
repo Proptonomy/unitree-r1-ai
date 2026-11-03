@@ -29,7 +29,8 @@ def replay(ep: Path, threads: int | None = None) -> dict:
     if threads is None:
         threads = meta.get("threads", 0)
     rows = [json.loads(line) for line in open(ep / "episode.jsonl")]
-    sc = S.make_scene(meta["task"], threads=threads, edges=meta.get("edges", True))
+    sc = S.make_scene(meta["task"], threads=threads, edges=meta.get("edges", True),
+                      iterations=(meta.get("cloth") or {}).get("iterations"))
     sc.reset(meta["task"], meta["seed"])
     t0 = time.time()
     keys = [k for k in ("duvet", "cover", "case", "pillow") if k in rows[0]]

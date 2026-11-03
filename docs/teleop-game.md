@@ -159,6 +159,35 @@ Measured with `sim/teleop/case_bench.py`:
 - With mode `top`, a 0.12 m lift of case_on's opening gives a 12 cm mouth with the bottom layer flat (it rises at most
   1 mm), at every friction tried.
 
+## case_on by stuffing: not won yet (2026-11-03)
+
+`case_bench.py --stuff` plays the user's method at the game's case (friction 0.5):
+- **Opening hand (left):** pinches the opening's top layer (mode `top`) and holds it at `--mouth` over the bed.
+- **Pillow hand (right), each stroke:** takes the bare pillow on top, 6 cm in from its foot-ward end (a pillow grip).
+  It raises it by `--lift` and tilts its entering end up by `--tilt`, then pushes `--push` m into the mouth while the
+  left draws the case `--draw` m back. Then it lets go, and the left optionally re-takes the opening (`--regrip`).
+
+No variant won in 8-10 strokes:
+
+| mouth | push | draw | tilt | lift | re-grip | inside per stroke (best) |
+|---|---|---|---|---|---|---|
+| 0.16 | 0.25 | | | | | 0.08, then 0 |
+| 0.16 | 0.25 | | 3 | | | up to 0.33 (left lost the opening after 5) |
+| 0.20 | 0.25 | 0.10 | 3 | | | up to 0.42 (left lost it after 3) |
+| 0.16 / 0.20 | 0.25 | | 8 / 12 | | | 0: the pillow climbs onto the case (z 0.68-0.76) |
+| 0.16 | 0.25 | | | 0.04 | | up to 0.25 |
+| 0.16 | 0 | 0.25 | 8 | 0.04 | | 0.08, then 0 (left lost it after 2) |
+| **0.20** | **0.25** | **0.10** | **3** | | **yes** | **0.17, 0.42, 0.42, 0.33, ..., 0.5, 0.58 (10 strokes, still rising)** |
+| 0.20 | 0.25 | | 3 | | yes | up to 0.42 |
+| 0.20 | 0.20 | 0.10 | 8 | 0.04 | yes | up to 0.25 |
+
+What blocks it:
+- **The bottom layer slides ahead.** The case's bottom layer is light (0.12 kg) and nothing holds it, so the pillow's
+  entering end pushes its hem along the bed: the bottom hem moved 0.05-0.24 m per stroke, close to the pillow's own
+  travel. Tilting the pillow's front up more than about 5 degrees makes it climb onto the case instead.
+- **The top-only hold doesn't last.** The pillow drags the top layer along, and the hold slides at the fist's 40 N
+  limit; past 0.5 m the points are let go. Re-taking it every stroke fixes that.
+
 ## Every episode is kept
 
 An episode that has started is written to disk however it ends, so attempts can be analysed. `meta.json`

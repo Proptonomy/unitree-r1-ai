@@ -1,0 +1,404 @@
+"""The teleop game's physics: one duvet and its cover on the mattress (linen.py's side model, the same cloth, contact and
+start states the robots are tested in), and two floating hands a person steers.
+
+Each hand is a mocap "wrist" (`<side>_wrist_yaw_link`, the frame manip.py and dex5.py use: the hand points along +x,
+the palm faces -y on the left hand and +y on the right) with one box for the palm that touches the cloth, so a hand
+can press and flatten it. Its fingers are not simulated: they are drawn (dex5.hand_pose between open and pinch) from a
+second, kinematics-only model (HandViz). Cloth is held as on the robots, with manip.Pinch: closing the hand connects
+the cloth points near its grasp point (dex5.GRASP) to the wrist, and they slide past the grip's force limit.
+
+The game advances in ticks of exactly 1/30 s of simulated time (8 or 9 steps of the 4 ms timestep), each with one
+action: per hand a target wrist pose and a grip command. The target is limited per tick (speed, height over the
+mattress) by a pure function of the state and the action, so re-running the recorded actions from the same start
+reproduces the episode (replay.py checks it).
+
+    .venv/bin/python ../teleop/scene.py --speed      # real-time factor with the hands in, both tasks
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import sys
+from pathlib import Path
+
+import mujoco
+import numpy as np
+
+HOUSEHOLD = Path(__file__).resolve().parents[1] / "household"
+sys.path.insert(0, str(HOUSEHOLD))
+
+import apartment as A  # noqa: E402
+import bags  # noqa: E402
+import dex5  # noqa: E402
+import linen as L  # noqa: E402
+import manip  # noqa: E402
+import stream  # noqa: E402
+
+HANDS = ("left", "right")
+HZ = 30
+DT = 0.004
+TASKS = {"cover_on": "put the cover on the duvet", "cover_off": "take the cover off the duvet"}
+SUCCESS = {"cover_on": 0.9, "cover_off": 0.1}     # cover's share of the duvet's length (>= on, <= off)
+ON_BED = 0.8                                       # and at least this share of the duvet still on the bed
+CACHE = L.CACHE.parent / "teleop"
+VERSION = 1           # bump when the scene or the start states change (part of the start-state cache key)
+
+PALM_HALF = (0.05, 0.012, 0.042)    # wrist frame: along the hand, palm normal, across (Dex5 palm ~0.1 x 0.085 m)
+PALM_POS = (0.085, 0.03, 0.0)       # palm box centre in the wrist frame (y sign flips to the palm side per hand)
+MAX_SPEED = 1.5       # m/s a wrist target may move (a jump of the mouse or the webcam is spread over ticks)
+MAX_TURN = 6.0        # rad/s
+CLEAR = 0.012         # m the palm's lowest corner stays above the mattress (the cloth lies on it)
+GRIP_R = {"hem": 0.22, "cover": 0.14, "duvet": 0.25}   # duvet: duvet_cover's hold_r (its grid is ~0.25 x 0.2 m)
+GRIP_PTS = {"hem": 6, "cover": 4, "duvet": 4}
+
+
+def palm_down_quat(side: str, yaw: float = np.pi / 2, roll: float = 0.0) -> np.ndarray:
+    """Palm down, fingers toward `yaw` (default +y, the head of the bed); `roll` tilts the palm about the fingers' axis
+    (+ turns the thumb side up). Same convention as pillow_bench.Bench.palm_down_quat."""
+    r = (np.pi / 2 if side == "left" else -np.pi / 2) + (roll if side == "left" else -roll)
+    q_roll = np.array([np.cos(r / 2), np.sin(r / 2), 0, 0])
+    q_yaw = np.array([np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)])
+    q = np.zeros(4)
+    mujoco.mju_mulQuat(q, q_yaw, q_roll)
+    return q
+
+
+def _quat_mat(q) -> np.ndarray:
+    R = np.zeros(9)
+    mujoco.mju_quat2Mat(R, np.asarray(q, float))
+    return R.reshape(3, 3)
+
+
+def _slerp(a: np.ndarray, b: np.ndarray, u: float) -> np.ndarray:
+    a, b = np.asarray(a, float), np.asarray(b, float)
+    dot = float(a @ b)
+    if dot < 0:
+        b, dot = -b, -dot
+    if dot > 0.9995:
+        q = a + u * (b - a)
+        return q / np.linalg.norm(q)
+    th = np.arccos(dot)
+    return (np.sin((1 - u) * th) * a + np.sin(u * th) * b) / np.sin(th)
+
+
+def _angle(a, b) -> float:
+    return float(2 * np.arccos(min(1.0, abs(float(np.dot(a, b))))))
+
+
+def _support(lay):
+    cx, cy = lay.bed_center
+    bw, bl = lay.bed_size
+    # wall_y: the frame, headboard and wall, as in linen.prepare's side simulation (the start states were made there)
+    return {"half": [bw / 2, bl / 2, (lay.mattress_top + L.SHEET_T) / 2], "center": [cx, cy], "wall_y": lay.room[1],
+            "places": [list(L.cover_places(lay)[0])], "ids": [1]}
+
+
+class Scene:
+    """One episode's physics. reset(task, seed) puts the start state in; tick(action) advances 1/30 s."""
+
+    def __init__(self, threads: int = 0, edges: bool = True):
+        """edges: keep the cloth's own edge constraints on (linen VERSION 21, as the robots' scenes now run). With them
+        on, a pulled cover dragged its duvet along 1:1 and never went further on (the docs' bench stroke: 0.56 stays
+        0.56 over 5 strokes); off (the cloth before VERSION 21) the same strokes put it on in 4 (measured, teleop)."""
+        self.edges = edges
+        self.lay = A.L
+        s = L._side_model("cover", L.S, _support(self.lay))
+        sgn = {"left": -1.0, "right": 1.0}
+        for side in HANDS:
+            w = s.worldbody.add_body(name=f"{side}_wrist_yaw_link", mocap=True, pos=[0, 0, 2.0])
+            w.add_site(name=f"{side}_grasp", pos=list(dex5.GRASP[side]), size=[0.012, 0, 0], rgba=[1, 0.2, 0.2, 0])
+            # the palm: touches the cloth (contype 2 / conaffinity 3), not the bed (mocap bodies are static anyway);
+            # soft, so a hand pressed onto the cloth on the mattress squeezes it rather than flinging it
+            w.add_geom(name=f"{side}_palm", type=mujoco.mjtGeom.mjGEOM_BOX, size=list(PALM_HALF),
+                       pos=[PALM_POS[0], sgn[side] * PALM_POS[1], PALM_POS[2]], contype=1, conaffinity=2,
+                       solref=[0.02, 1], friction=[0.9, 0.01, 0.001], rgba=[0.8, 0.6, 0.5, 0.0])
+        for c in ("duvet1", "cover1"):
+            manip.add_pinch_constraints(s, c, self._nvert(s, c))
+        self.m = s.compile()
+        # colours for the page (the side model has none): bed, frame, wall, floor
+        for g, rgba in (("support", (0.93, 0.92, 0.88, 1)), ("frame", (0.55, 0.40, 0.28, 1)),
+                        ("headboard", (0.55, 0.40, 0.28, 1)), ("wall", (0.86, 0.85, 0.82, 1))):
+            self.m.geom_rgba[self.m.geom(g).id] = rgba
+        self.m.geom_rgba[0] = (0.62, 0.56, 0.5, 1)      # the floor plane
+        self.d = mujoco.MjData(self.m)
+        if threads:
+            mujoco.mju_threadpool(self.d, threads)
+        self.pinch = manip.Pinch(self.m, ["duvet1", "cover1"])
+        self.mocap = {side: int(self.m.body(f"{side}_wrist_yaw_link").mocapid[0]) for side in HANDS}
+        self.palm = {side: self.m.geom(f"{side}_palm").id for side in HANDS}
+        _, _, top, bot = bags.bag_points(L.S.cover_size, L.S.cover_count, L.S.cover_gap)
+        self.cover_top = sorted(set(top.ravel().tolist()))
+        self.cover_bot = sorted(set(bot.ravel().tolist()))
+        self.hem = bags.opening(L.S.cover_count)
+        self.hem_top = [v for v in self.hem if v in set(top[:, 0].tolist())]
+        self.hem_bot = [v for v in self.hem if v in set(bot[:, 0].tolist())]
+        self._flex = {c: mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_FLEX, c) for c in ("duvet1", "cover1")}
+        self.task, self.seed, self.k = "cover_on", 0, 0
+
+    @staticmethod
+    def _nvert(s, c: str) -> int:
+        return sum(1 for b in s.bodies if b.name.startswith(c + "_") and b.name[len(c) + 1:].isdigit())
+
+    # ---- start states ---------------------------------------------------------------------------------------------
+    def _off_state(self) -> dict:
+        """cover_off: the cover fully on (the side model builds it that way), settled 3 s; cached."""
+        key = hashlib.sha1(json.dumps([VERSION, L.VERSION, L.S.__dict__, _support(self.lay), self.edges], sort_keys=True,
+                                      default=list).encode()).hexdigest()[:16]
+        path = CACHE / f"cover_off-{key}.json"
+        if path.exists():
+            return json.loads(path.read_text())
+        mujoco.mj_resetData(self.m, self.d)
+        self._constraints()
+        self._park()
+        for _ in range(int(3.0 / DT)):
+            mujoco.mj_step(self.m, self.d)
+        out = {c: self.cloth(c).round(5).tolist() for c in ("duvet1", "cover1")}
+        CACHE.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(out))
+        return out
+
+    def start_state(self, task: str, seed: int) -> dict:
+        st = (self._off_state() if task == "cover_off" else
+              {k: v for k, v in L.prepare("cover", self.lay).items() if k in ("duvet1", "cover1")})
+        if seed:
+            # the whole stack moved a little on the bed: up to 6 cm and 4 degrees (seed 0: as prepared)
+            r = np.random.default_rng(seed)
+            dx, dy = r.uniform(-0.06, 0.06, 2)
+            a = np.radians(r.uniform(-4, 4))
+            P = np.asarray(st["duvet1"])
+            c = P.mean(axis=0)
+            R = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+            st = {k: ((np.asarray(v) - c) @ R.T + c + [dx, dy, 0]).tolist() for k, v in st.items()}
+        return st
+
+    def _constraints(self):
+        L.helpers_off(self.m, self.d)
+        if not self.edges:
+            self.d.eq_active[self.m.eq_type == mujoco.mjtEq.mjEQ_FLEX] = 0
+
+    def _park(self):
+        cx, cy = self.lay.bed_center
+        x0 = L.cover_places(self.lay)[0][0]
+        for side, dx in (("left", -0.25), ("right", 0.25)):
+            self.d.mocap_pos[self.mocap[side]] = [x0 + dx, cy - 1.25, self.lay.mattress_top + 0.35]
+            self.d.mocap_quat[self.mocap[side]] = palm_down_quat(side)
+
+    def reset(self, task: str = "cover_on", seed: int = 0):
+        assert task in TASKS, task
+        self.task, self.seed, self.k = task, int(seed), 0
+        st = self.start_state(task, seed)
+        mujoco.mj_resetData(self.m, self.d)
+        self._constraints()
+        for side in HANDS:
+            self.pinch.held[side] = []
+            self.palm_contact(side, True)
+        self._park()
+        L.apply(self.m, self.d, st)
+        self.grip = {side: 0.0 for side in HANDS}
+        self.grip_kind = {side: "" for side in HANDS}
+        self.start_score = self.score()
+
+    def home(self) -> dict:
+        """The parked hands as an action (the client's starting targets)."""
+        return {side: {"pos": self.d.mocap_pos[self.mocap[side]].tolist(),
+                       "quat": self.d.mocap_quat[self.mocap[side]].tolist(), "grip": 0, "mode": "auto"}
+                for side in HANDS}
+
+    # ---- one tick -------------------------------------------------------------------------------------------------
+    def limit(self, side: str, pos, quat) -> tuple[np.ndarray, np.ndarray]:
+        """The target the wrist may reach this tick: at most MAX_SPEED / MAX_TURN from where it is, and the palm's
+        lowest corner above the mattress (or the floor off the bed)."""
+        i = self.mocap[side]
+        p0, q0 = self.d.mocap_pos[i].copy(), self.d.mocap_quat[i].copy()
+        q = np.asarray(quat, float)
+        q = q / (np.linalg.norm(q) or 1.0)
+        ang = _angle(q0, q)
+        if ang > MAX_TURN / HZ:
+            q = _slerp(q0, q, MAX_TURN / HZ / ang)
+        p = np.asarray(pos, float)
+        step = p - p0
+        n = float(np.linalg.norm(step))
+        if n > MAX_SPEED / HZ:
+            p = p0 + step * (MAX_SPEED / HZ / n)
+        R = _quat_mat(q)
+        sg = -1.0 if side == "left" else 1.0
+        c = R @ np.array([PALM_POS[0], sg * PALM_POS[1], PALM_POS[2]])
+        corners = np.array([[a, b, e] for a in (-1, 1) for b in (-1, 1) for e in (-1, 1)]) * PALM_HALF
+        low = float((c + corners @ R.T)[:, 2].min())
+        cx, cy = self.lay.bed_center
+        bw, bl = self.lay.bed_size
+        over_bed = abs(p[0] - cx) < bw / 2 + 0.1 and abs(p[1] - cy) < bl / 2 + 0.1
+        floor = (self.lay.mattress_top if over_bed else 0.0) + CLEAR
+        if p[2] + low < floor:
+            p[2] = floor - low
+        return p, q
+
+    def tick(self, action: dict) -> dict:
+        """action: side -> {pos [3], quat [4] (w x y z), grip 0|1, mode 'auto'|'duvet'}. Returns what was applied."""
+        m, d = self.m, self.d
+        applied = {}
+        p0 = {s: d.mocap_pos[self.mocap[s]].copy() for s in HANDS}
+        q0 = {s: d.mocap_quat[self.mocap[s]].copy() for s in HANDS}
+        for side in HANDS:
+            a = action.get(side) or {}
+            p, q = self.limit(side, a.get("pos", p0[side]), a.get("quat", q0[side]))
+            applied[side] = (p, q)
+        n = int(round((self.k + 1) / HZ / DT)) - int(round(self.k / HZ / DT))
+        for j in range(1, n + 1):
+            u = j / n
+            for side in HANDS:
+                d.mocap_pos[self.mocap[side]] = p0[side] + u * (applied[side][0] - p0[side])
+                d.mocap_quat[self.mocap[side]] = _slerp(q0[side], applied[side][1], u)
+            if j == 1:
+                mujoco.mj_forward(m, d)     # grasp sites where the hand is now, for the grip below
+                for side in HANDS:
+                    a = action.get(side) or {}
+                    self._grip(side, float(a.get("grip", 0)) > 0.5, a.get("mode", "auto"))
+            mujoco.mj_step(m, d)
+            self.pinch.slip(d)
+        self.k += 1
+        return {s: {"pos": applied[s][0].round(5).tolist(), "quat": applied[s][1].round(6).tolist()} for s in HANDS}
+
+    def _grip(self, side: str, closed: bool, mode: str):
+        if closed and not self.grip[side]:
+            self.grip_kind[side] = self.grab(side, mode)
+        elif not closed and self.grip[side]:
+            self.pinch.open(self.d, side)
+            self.grip_kind[side] = ""
+        self.grip[side] = 1.0 if closed else 0.0
+        self.palm_contact(side, not closed)
+
+    def palm_contact(self, side: str, on: bool):
+        """An open hand presses on the cloth; a closed one holds it through the pinch only. With the palm pressing
+        while it held, a hand holding the duvet through the cover pinned the cover too, and a hand pulling the
+        cover's opening pressed it into the duvet: the grip slid at its 40 N limit and the opening moved 2-7 cm
+        of a 38 cm pull (measured; 9-21 cm with the palm off)."""
+        self.m.geom_contype[self.palm[side]] = 1 if on else 0
+        self.m.geom_conaffinity[self.palm[side]] = 2 if on else 0
+
+    def grab(self, side: str, mode: str = "auto") -> str:
+        """Close the hand on the cloth near its grasp point. auto: the cover if any of it is within reach (its hem:
+        both layers over a hand's width, as measured in duvet_cover.py: one layer only stretched a patch and sprang
+        back; elsewhere the nearest few points), else the duvet; duvet: the duvet only (held through the cover, as
+        duvet_cover's hold_near does). Returns what it took ('' for nothing)."""
+        d, p = self.d, self.d.site_xpos[self.pinch.site[side]]
+        if mode != "duvet":
+            C = self.cloth("cover1")
+            dist = np.linalg.norm(C - p, axis=1)
+            near = int(np.argmin(dist))
+            if dist[near] <= GRIP_R["cover"]:
+                if near in self.hem:
+                    got = self.pinch.close(d, side, ("cover1",), {"cover1": self.hem}, radius=GRIP_R["hem"],
+                                           max_pts=GRIP_PTS["hem"], groups=[self.hem_top, self.hem_bot])
+                    if got:
+                        return "hem"
+                if self.pinch.close(d, side, ("cover1",), radius=GRIP_R["cover"], max_pts=GRIP_PTS["cover"]):
+                    return "cover"
+        if self.pinch.close(d, side, ("duvet1",), radius=GRIP_R["duvet"], max_pts=GRIP_PTS["duvet"]):
+            return "duvet"
+        return ""
+
+    # ---- measures -------------------------------------------------------------------------------------------------
+    def cloth(self, c: str) -> np.ndarray:
+        f = self._flex[c]
+        a = self.m.flex_vertadr[f]
+        return self.d.flexvert_xpos[a:a + self.m.flex_vertnum[f]].copy()
+
+    def score(self) -> dict:
+        """inside: the cover's share of the duvet's length (linen.inside = bags.covered, the measure behind
+        judge.py's duvet*_inside bars); on_bed: the share of the duvet's points on the mattress (strip_bed.on_bed)."""
+        D = self.cloth("duvet1")
+        inside = L.inside(self.m, self.d, "cover1", L.S.cover_count, D.mean(axis=0), 0.0, L.S.duvet_size[1] / 2)
+        cx, cy = self.lay.bed_center
+        bw, bl = self.lay.bed_size
+        on = (np.abs(D[:, 0] - cx) < bw / 2 + 0.05) & (np.abs(D[:, 1] - cy) < bl / 2 + 0.05) & \
+             (D[:, 2] > self.lay.mattress_top - 0.02)
+        on_bed = round(float(on.mean()), 3)
+        ok = (inside >= SUCCESS["cover_on"]) if self.task == "cover_on" else (inside <= SUCCESS["cover_off"])
+        return {"inside": inside, "on_bed": on_bed, "success": bool(ok and on_bed >= ON_BED)}
+
+    def wrists(self) -> dict:
+        return {s: {"pos": self.d.mocap_pos[self.mocap[s]].round(5).tolist(),
+                    "quat": self.d.mocap_quat[self.mocap[s]].round(6).tolist()} for s in HANDS}
+
+    def held(self) -> dict:
+        return {s: len(self.pinch.held[s]) for s in HANDS}
+
+    @property
+    def t(self) -> float:
+        return self.k / HZ
+
+
+class HandViz:
+    """Two Dex5-1 hands on mocap wrists, never stepped: only their kinematics, to draw the fingers between open and
+    pinch (dex5.hand_pose) wherever the physics puts the wrists."""
+
+    def __init__(self):
+        s = mujoco.MjSpec()
+        for side in HANDS:
+            s.worldbody.add_body(name=f"{side}_wrist_yaw_link", mocap=True, pos=[0, 0, 2.0])
+        dex5.graft(s, "g1")
+        self.m = s.compile()
+        self.d = mujoco.MjData(self.m)
+        self.mocap = {side: int(self.m.body(f"{side}_wrist_yaw_link").mocapid[0]) for side in HANDS}
+        self.qadr = {side: [self.m.jnt_qposadr[mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_JOINT,
+                                                                 f"{side}_hand_{j}_joint")] for j in dex5.JOINTS]
+                     for side in HANDS}
+        self.close = {side: 0.0 for side in HANDS}
+
+    def update(self, wrists: dict, grip: dict, dt: float = 1 / HZ):
+        for side in HANDS:
+            # the fingers close in about 0.2 s, as the PD-driven ones did on the bench
+            g = float(grip.get(side, 0.0))
+            self.close[side] += float(np.clip(g - self.close[side], -dt / 0.2, dt / 0.2))
+            self.d.mocap_pos[self.mocap[side]] = wrists[side]["pos"]
+            self.d.mocap_quat[self.mocap[side]] = wrists[side]["quat"]
+            self.d.qpos[self.qadr[side]] = dex5.hand_pose(side, self.close[side])
+        mujoco.mj_kinematics(self.m, self.d)
+
+
+def scene_message(sc: Scene, hv: HandViz) -> dict:
+    """stream.scene of the physics (bed, cloth) and the drawn hands, merged: the hands' bodies after the physics'."""
+    a = stream.scene(sc.m, sc.d, "teleop")
+    b = stream.scene(hv.m, hv.d, "hands")
+    nb = len(a["bodies"])
+    geoms = a["geoms"] + [dict(g, body=(g["body"] + nb if g["body"] >= 0 else -1),
+                               **({"mesh": "h" + g["mesh"]} if "mesh" in g else {})) for g in b["geoms"]]
+    meshes = dict(a["meshes"], **{"h" + k: v for k, v in b["meshes"].items()})
+    msg = {"type": "scene", "title": "teleop", "geoms": geoms, "meshes": meshes, "flex": a["flex"],
+           "bodies": a["bodies"] + b["bodies"]}
+    return msg, (a["_moving"], b["_moving"])
+
+
+def frame_bodies(sc: Scene, hv: HandViz, moving) -> list:
+    out = []
+    for (m, d), mv in ((( sc.m, sc.d), moving[0]), ((hv.m, hv.d), moving[1])):
+        if mv:
+            out += np.round(np.concatenate([d.xpos[mv], d.xquat[mv]], axis=1).ravel(), 4).tolist()
+    return out
+
+
+def _speed():
+    import time
+    out = {}
+    for task in TASKS:
+        sc = Scene()
+        t0 = time.time()
+        sc.reset(task)
+        t1 = time.time()
+        home = sc.home()
+        # the right hand sweeps over the cloth and presses on it, the left one holds still
+        for k in range(150):
+            a = {s: dict(home[s]) for s in HANDS}
+            a["right"]["pos"] = [1.3 + 0.3 * np.sin(k / 20), 5.6 + 0.4 * np.cos(k / 25), 0.6]
+            sc.tick(a)
+        t2 = time.time()
+        out[task] = {"reset_s": round(t1 - t0, 2), "rtf": round(150 / HZ / (t2 - t1), 2), "ncon": int(sc.d.ncon),
+                     "nefc": int(sc.d.nefc), "start": sc.start_score, "end": sc.score()}
+    print(json.dumps(out, indent=1))
+
+
+if __name__ == "__main__":
+    if "--speed" in sys.argv:
+        _speed()

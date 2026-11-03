@@ -1,0 +1,523 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Duvet Teleop</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#f4f4f1;--panel:#fff;--fg:#1c1c1a;--muted:#6d6d67;--line:#e0e0da;--accent:#2457c5;--ok:#1a7f37;--bad:#b42318;--chip:#efefea;--grip:#d9480f}
+@media (prefers-color-scheme:dark){:root{--bg:#121211;--panel:#1b1b19;--fg:#ececE8;--muted:#9a9a94;--line:#31312d;--accent:#7aa2ff;--ok:#4ac26b;--bad:#ff7b72;--chip:#262623;--grip:#ff922b}}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--fg);font:14px/1.45 -apple-system,system-ui,sans-serif;display:grid;grid-template-columns:300px 1fr;grid-template-rows:100%}
+aside{background:var(--panel);border-right:1px solid var(--line);overflow:auto;padding:14px}
+h1{font-size:17px;margin:0 0 2px} .sub{color:var(--muted);font-size:12px;margin:0 0 10px}
+h2{font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:var(--muted);margin:14px 0 6px}
+label{display:grid;grid-template-columns:70px 1fr;align-items:center;gap:8px;margin:5px 0;font-size:13px}
+select,input[type=number]{font:inherit;font-size:13px;padding:4px 6px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);width:100%}
+button{font:inherit;font-size:13px;padding:6px 10px;border-radius:6px;border:1px solid var(--accent);background:var(--accent);color:#fff;cursor:pointer}
+button.ghost{background:transparent;color:var(--accent)} button:disabled{opacity:.5;cursor:default}
+.row{display:flex;gap:6px;flex-wrap:wrap}
+.ok{color:var(--ok)} .bad{color:var(--bad)} .muted{color:var(--muted)}
+#status{font-size:12px;padding:6px 8px;background:var(--chip);border-radius:6px;margin-top:8px;min-height:2.6em}
+table.keys{border-collapse:collapse;font-size:12px;width:100%} table.keys td{padding:2px 4px;border-top:1px solid var(--line);vertical-align:top}
+table.keys td:first-child{white-space:nowrap;font-family:ui-monospace,monospace;font-size:11px}
+main{position:relative;min-width:0}
+#view{position:absolute;inset:0}
+#view canvas{display:block;width:100%;height:100%;touch-action:none}
+#hud{position:absolute;left:10px;top:10px;right:10px;display:flex;gap:8px;flex-wrap:wrap;pointer-events:none}
+.card{background:rgba(0,0,0,.62);color:#fff;padding:6px 10px;border-radius:8px;font-size:13px;min-width:120px}
+.card b{font-size:16px} .card .k{font-size:11px;opacity:.75;text-transform:uppercase;letter-spacing:.04em}
+.hand.sel{outline:2px solid #7aa2ff}
+.dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:#888;margin-right:5px;vertical-align:-1px}
+.dot.on{background:var(--grip);box-shadow:0 0 6px var(--grip)}
+.bar{height:6px;background:rgba(255,255,255,.25);border-radius:3px;margin-top:4px;position:relative;overflow:hidden}
+.bar i{position:absolute;left:0;top:0;bottom:0;background:#4ac26b}
+.bar s{position:absolute;top:-2px;bottom:-2px;width:2px;background:#fff}
+#cam{position:absolute;right:10px;bottom:10px;width:240px;border-radius:8px;overflow:hidden;display:none;background:#000}
+#cam video,#cam canvas{width:100%;display:block;transform:scaleX(-1)} #cam canvas{position:absolute;inset:0;height:100%}
+#cam div{position:absolute;left:6px;bottom:4px;color:#fff;font-size:11px;text-shadow:0 0 3px #000}
+#banner{position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);background:rgba(26,127,55,.9);color:#fff;font-size:22px;padding:10px 20px;border-radius:10px;display:none;pointer-events:none}
+@media (max-width:760px){body{grid-template-columns:1fr;grid-template-rows:auto 60vh} aside{border-right:0;border-bottom:1px solid var(--line)}}
+</style>
+</head>
+<body>
+<aside>
+  <h1>Duvet cover teleop</h1>
+  <p class="sub">Two hands, our household cloth physics. Every attempt is an episode; Enter saves it as a demonstration.</p>
+  <label>task <select id="task"></select></label>
+  <label>seed <input id="seed" type="number" min="0" step="1" placeholder="next"></label>
+  <div class="row"><button id="bReset" class="ghost">Reset (R)</button><button id="bSave">Save (Enter)</button><button id="bDiscard" class="ghost">Discard (⌫)</button></div>
+  <div id="status">connecting…</div>
+  <h2>Input</h2>
+  <label>source <select id="src"><option value="keyboard">keyboard + mouse/trackpad</option><option value="gamepad">gamepad</option><option value="webcam">webcam (MediaPipe hands)</option></select></label>
+  <div id="srcinfo" class="sub"></div>
+  <div id="camopts" style="display:none">
+    <label>clutch <select id="clutch"><option value="open">open hand follows; fist = lift</option><option value="key">hold X to follow</option></select></label>
+    <label>reach <input id="camscale" type="number" step="0.1" value="1.4"></label>
+    <label><span>swap</span><input id="camswap" type="checkbox" style="justify-self:start"></label>
+  </div>
+  <h2>Controls</h2>
+  <table class="keys" id="keys"></table>
+</aside>
+<main>
+  <div id="view"></div>
+  <div id="hud">
+    <div class="card"><div class="k">task</div><b id="hTask">–</b><div id="hTime" class="muted" style="color:#ddd">0.0 s</div></div>
+    <div class="card" style="min-width:170px"><div class="k">cover on duvet</div><b id="hScore">–</b> <span id="hBed" style="font-size:12px"></span><div class="bar"><i id="hBar"></i><s id="hGoal"></s></div></div>
+    <div class="card hand" id="hL"><div class="k">left hand</div><span class="dot" id="dL"></span><span id="gL">open</span></div>
+    <div class="card hand" id="hR"><div class="k">right hand</div><span class="dot" id="dR"></span><span id="gR">open</span></div>
+    <div class="card"><div class="k">speed · latency</div><span id="hSpeed">–</span> · <span id="hLat">–</span></div>
+    <div class="card"><div class="k">recording</div><span id="hRec">waiting for first move</span></div>
+  </div>
+  <div id="banner">SUCCESS · Enter to save</div>
+  <div id="cam"><video id="video" playsinline muted></video><canvas id="camdraw"></canvas><div id="camtxt"></div></div>
+</main>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const $ = (id) => document.getElementById(id);
+const HANDS = ["left", "right"];
+const BED = { cx: 1.7, cy: 5.88, w: 1.6, l: 2.0, top: 0.55 };
+// dex5.GRASP: the grasp point in the wrist frame
+const GRASP = { left: [0.157, -0.082, 0.022], right: [0.157, 0.082, 0.022] };
+
+// ---------- three.js view (sim/household/web/index.html's renderer) ----------
+const view = $("view");
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.shadowMap.enabled = true;
+view.prepend(renderer.domElement);
+const scene3 = new THREE.Scene();
+scene3.background = new THREE.Color(matchMedia("(prefers-color-scheme: dark)").matches ? 0x1a1a19 : 0xdde3ea);
+const camera = new THREE.PerspectiveCamera(50, 1, 0.02, 100);
+camera.up.set(0, 0, 1);
+const controls = new OrbitControls(camera, renderer.domElement);
+// the left button and the scroll wheel belong to the hands: orbit with the right button, zoom with pinch or +/-
+controls.mouseButtons = { LEFT: null, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+controls.enableZoom = false;
+const VIEWS = [
+  { name: "foot", pos: [1.3, 3.2, 2.1], tgt: [1.3, 5.6, 0.55] },
+  { name: "side", pos: [-0.8, 5.2, 1.9], tgt: [1.3, 5.75, 0.55] },
+  { name: "top", pos: [1.3, 5.0, 3.6], tgt: [1.3, 5.75, 0.55] },
+];
+let viewIdx = 0;
+function setView(i) { viewIdx = i % VIEWS.length; const v = VIEWS[viewIdx]; camera.position.set(...v.pos); controls.target.set(...v.tgt); controls.update(); }
+setView(0);
+scene3.add(new THREE.HemisphereLight(0xffffff, 0x8a7a66, 1.6));
+const sun = new THREE.DirectionalLight(0xffffff, 1.4);
+sun.position.set(2, 3, 6); sun.castShadow = true;
+sun.shadow.mapSize.set(2048, 2048);
+Object.assign(sun.shadow.camera, { left: -4, right: 4, top: 4, bottom: -4, near: 0.5, far: 20 });
+sun.target.position.set(1.5, 5.8, 0.5);
+scene3.add(sun, sun.target);
+function resize() {
+  const r = view.getBoundingClientRect();
+  renderer.setSize(r.width, r.height, false);
+  camera.aspect = r.width / Math.max(1, r.height); camera.updateProjectionMatrix();
+}
+new ResizeObserver(resize).observe(view);
+
+const b64 = (s, T) => { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new T(u.buffer); };
+const qmj = (q) => new THREE.Quaternion(q[1], q[2], q[3], q[0]);   // MuJoCo (w,x,y,z) -> three (x,y,z,w)
+
+let world = null, bodies = [], cloths = {};
+function buildScene(sc) {
+  if (world) scene3.remove(world);
+  world = new THREE.Group(); bodies = []; cloths = {};
+  for (let i = 0; i < sc.bodies.length; i++) { const g = new THREE.Group(); bodies.push(g); world.add(g); }
+  const meshGeo = {};
+  for (const [id, m] of Object.entries(sc.meshes)) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(b64(m.v, Float32Array), 3));
+    g.setIndex(new THREE.BufferAttribute(b64(m.f, Uint32Array), 1));
+    g.computeVertexNormals(); meshGeo[id] = g;
+  }
+  for (const e of sc.geoms) {
+    const [a, b, c] = e.size; let geo, axisZ = false;
+    switch (e.type) {
+      case "plane": geo = new THREE.PlaneGeometry(a ? 2 * a : 40, b ? 2 * b : 40); break;
+      case "box": geo = new THREE.BoxGeometry(2 * a, 2 * b, 2 * c); break;
+      case "sphere": geo = new THREE.SphereGeometry(a, 20, 14); break;
+      case "ellipsoid": geo = new THREE.SphereGeometry(1, 20, 14); geo.scale(a, b, c); break;
+      case "capsule": geo = new THREE.CapsuleGeometry(a, 2 * b, 6, 14); axisZ = true; break;
+      case "cylinder": geo = new THREE.CylinderGeometry(a, a, 2 * b, 20); axisZ = true; break;
+      case "mesh": geo = meshGeo[e.mesh]; break;
+    }
+    if (!geo) continue;
+    if (axisZ) { geo = geo.clone(); geo.rotateX(Math.PI / 2); }
+    const [r, g, bb, al] = e.rgba;
+    const mat = new THREE.MeshStandardMaterial({ color: new THREE.Color(r, g, bb), roughness: 0.75, metalness: e.type === "mesh" && e.body >= 0 ? 0.25 : 0.0, transparent: al < 1, opacity: al });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(...e.pos); mesh.quaternion.copy(qmj(e.quat));
+    mesh.castShadow = e.type !== "plane"; mesh.receiveShadow = true;
+    (e.body >= 0 ? bodies[e.body] : world).add(mesh);
+  }
+  for (const f of sc.flex) {
+    const tri = b64(f.tri, Uint32Array);
+    const n = Math.max(...tri) + 1;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3 * n), 3));
+    g.setIndex(new THREE.BufferAttribute(tri, 1));
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: new THREE.Color(...f.rgba.slice(0, 3)), side: THREE.DoubleSide, roughness: 0.9 }));
+    m.castShadow = m.receiveShadow = true;
+    world.add(m); cloths[f.name] = m;
+  }
+  scene3.add(world);
+}
+function showFrame(fr) {
+  const b = fr.b;
+  for (let i = 0; i < bodies.length; i++) {
+    const k = 7 * i;
+    bodies[i].position.set(b[k], b[k + 1], b[k + 2]);
+    bodies[i].quaternion.set(b[k + 4], b[k + 5], b[k + 6], b[k + 3]);
+  }
+  for (const [name, pts] of Object.entries(fr.f || {})) {
+    const m = cloths[name]; if (!m) continue;
+    m.geometry.attributes.position.array.set(pts); m.geometry.attributes.position.needsUpdate = true;
+    m.geometry.computeVertexNormals(); m.geometry.computeBoundingSphere();
+  }
+}
+
+// grasp-point markers (orange when holding), a drop line to the bed, and a ghost where the target is
+const marks = {};
+for (const s of HANDS) {
+  const dot = new THREE.Mesh(new THREE.SphereGeometry(0.016, 14, 10), new THREE.MeshBasicMaterial({ color: 0x888888 }));
+  const ghost = new THREE.Mesh(new THREE.SphereGeometry(0.02, 12, 8), new THREE.MeshBasicMaterial({ color: s === "left" ? 0x4dabf7 : 0xf783ac, transparent: true, opacity: 0.45 }));
+  const lg = new THREE.BufferGeometry(); lg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(6), 3));
+  const line = new THREE.Line(lg, new THREE.LineDashedMaterial({ color: s === "left" ? 0x4dabf7 : 0xf783ac, dashSize: 0.02, gapSize: 0.015 }));
+  const foot = new THREE.Mesh(new THREE.RingGeometry(0.02, 0.03, 20), new THREE.MeshBasicMaterial({ color: s === "left" ? 0x4dabf7 : 0xf783ac, side: THREE.DoubleSide }));
+  scene3.add(dot, ghost, line, foot);
+  marks[s] = { dot, ghost, line, foot };
+}
+
+// ---------- quaternions (w, x, y, z), as scene.palm_down_quat ----------
+const qmul = (a, b) => [a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3], a[0] * b[1] + a[1] * b[0] + a[2] * b[3] - a[3] * b[2],
+  a[0] * b[2] - a[1] * b[3] + a[2] * b[0] + a[3] * b[1], a[0] * b[3] + a[1] * b[2] - a[2] * b[1] + a[3] * b[0]];
+function palmDown(side, yaw, roll) {
+  const r = (side === "left" ? Math.PI / 2 + roll : -Math.PI / 2 - roll);
+  return qmul([Math.cos(yaw / 2), 0, 0, Math.sin(yaw / 2)], [Math.cos(r / 2), Math.sin(r / 2), 0, 0]);
+}
+function rotate(q, v) { const t = qmul(qmul(q, [0, ...v]), [q[0], -q[1], -q[2], -q[3]]); return [t[1], t[2], t[3]]; }
+
+// ---------- the controlled targets ----------
+const tgt = {}; let sel = "right";
+function resetTargets(home) {
+  for (const s of HANDS) tgt[s] = { pos: home ? [...home[s].pos] : [1.3, 4.6, 0.9], yaw: Math.PI / 2, roll: 0, grip: 0, mode: "auto" };
+}
+resetTargets(null);
+const selected = () => (sel === "both" ? HANDS : [sel]);
+function clampTarget(t) {
+  t.pos[0] = Math.min(BED.cx + 1.3, Math.max(BED.cx - 1.3, t.pos[0]));
+  t.pos[1] = Math.min(BED.cy + BED.l / 2 + 0.2, Math.max(BED.cy - BED.l / 2 - 1.0, t.pos[1]));
+  t.pos[2] = Math.min(1.7, Math.max(0.05, t.pos[2]));
+  t.roll = Math.max(-1.4, Math.min(1.4, t.roll));
+}
+function camAxes() {   // camera-relative directions in the bed plane
+  const f = new THREE.Vector3(); camera.getWorldDirection(f); f.z = 0;
+  if (f.lengthSq() < 1e-6) f.set(0, 1, 0);
+  f.normalize();
+  return { fwd: [f.x, f.y], right: [f.y, -f.x] };
+}
+function moveSel(dx, dy, dz) { for (const s of selected()) { const t = tgt[s]; t.pos[0] += dx; t.pos[1] += dy; t.pos[2] += dz; clampTarget(t); } }
+
+// ---------- connection ----------
+let ws, seq = 0, sent = new Map(), lat = [], lastSend = 0, dirty = true, running = false, wrists = null, tasks = {};
+let src = "keyboard", inputExtra = null;
+function connect() {
+  ws = new WebSocket(`ws://${location.host}/ws`);
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.type === "scene") buildScene(m);
+    else if (m.type === "frame") onFrame(m);
+    else if (m.type === "status") onStatus(m);
+  };
+  ws.onclose = () => { $("status").textContent = "disconnected: is server.py running? retrying…"; setTimeout(connect, 1500); };
+}
+connect();
+function send(obj) { if (ws && ws.readyState === 1) ws.send(JSON.stringify(obj)); }
+function sendAction(now) {
+  const hands = {};
+  for (const s of HANDS) { const t = tgt[s]; hands[s] = { pos: t.pos, quat: palmDown(s, t.yaw, t.roll), grip: t.grip, mode: t.mode }; }
+  seq++; sent.set(seq, now); if (sent.size > 400) sent.delete(sent.keys().next().value);
+  send({ type: "action", seq, src, hands, ...(inputExtra ? { input: inputExtra } : {}) });
+  lastSend = now; dirty = false;
+}
+function onStatus(m) {
+  if (m.tasks) { tasks = m.tasks; $("task").innerHTML = Object.entries(tasks).map(([k, v]) => `<option value="${k}">${v}</option>`).join(""); }
+  $("task").value = m.task;
+  $("hTask").textContent = m.task.replace("_", " ") + ` · seed ${m.seed}`;
+  $("status").textContent = m.text + (m.saved ? ` → ${m.saved.split("/data/")[1] || m.saved}` : "");
+  if (!m.running && m.home) { resetTargets(m.home); $("banner").style.display = "none"; }
+  running = m.running;
+}
+let lastFrame = null;
+function onFrame(fr) {
+  showFrame(fr); lastFrame = fr;
+  wrists = fr.wrists;
+  const sc = fr.score, task = $("task").value;
+  $("hTime").textContent = `${fr.t.toFixed(1)} s`;
+  $("hScore").textContent = `${Math.round(100 * sc.inside)} %`;
+  $("hBed").innerHTML = sc.on_bed < 0.8 ? `<span style="color:#ff8787">duvet off the bed (${Math.round(100 * sc.on_bed)} % on)</span>` : "";
+  $("hBar").style.width = `${100 * sc.inside}%`;
+  $("hBar").style.background = sc.success ? "#4ac26b" : "#7aa2ff";
+  $("hGoal").style.left = task === "cover_off" ? "10%" : "90%";
+  $("banner").style.display = sc.success ? "block" : "none";
+  for (const [s, k] of [["left", "L"], ["right", "R"]]) {
+    const n = fr.held[s], kind = fr.grip_kind[s];
+    $("d" + k).className = "dot" + (n ? " on" : "");
+    $("g" + k).textContent = tgt[s].grip ? (n ? `holding ${kind === "hem" ? "the cover's opening" : kind} (${n})` : "closed on nothing") : "open" + (tgt[s].mode === "duvet" ? " · duvet mode" : "");
+    $("h" + k).classList.toggle("sel", selected().includes(s));
+    // grasp point marker, drop line, target ghost
+    const w = fr.wrists[s], gp = rotate(w.quat, GRASP[s]).map((v, i) => v + w.pos[i]);
+    const mk = marks[s];
+    mk.dot.position.set(...gp); mk.dot.material.color.set(n ? 0xff6b00 : (tgt[s].grip ? 0xffd43b : 0x888888));
+    const onBed = Math.abs(gp[0] - BED.cx) < BED.w / 2 && Math.abs(gp[1] - BED.cy) < BED.l / 2;
+    const zf = onBed ? BED.top + 0.002 : 0.002;
+    mk.line.geometry.attributes.position.array.set([...gp, gp[0], gp[1], zf]); mk.line.geometry.attributes.position.needsUpdate = true; mk.line.computeLineDistances();
+    mk.foot.position.set(gp[0], gp[1], zf + 0.06);
+    const tq = palmDown(s, tgt[s].yaw, tgt[s].roll), tg = rotate(tq, GRASP[s]).map((v, i) => v + tgt[s].pos[i]);
+    mk.ghost.position.set(...tg);
+    // a target pushed into the mattress stays just under where the hand stopped (no wind-up below the bed)
+    if (tgt[s].pos[2] < w.pos[2] - 0.02) tgt[s].pos[2] = w.pos[2] - 0.02;
+  }
+  if (fr.ack && sent.has(fr.ack)) { lat.push(performance.now() - sent.get(fr.ack)); if (lat.length > 60) lat.shift(); }
+  const med = lat.length ? [...lat].sort((a, b) => a - b)[lat.length >> 1] : null;
+  $("hSpeed").textContent = fr.rec.running ? `${fr.rtf >= 1 ? "1.00" : fr.rtf.toFixed(2)}× real time` + (fr.rtf < 1 ? " (slow motion)" : "") : "paused";
+  $("hLat").textContent = med == null ? "–" : `${Math.round(med)} ms`;
+  $("hRec").textContent = fr.rec.running ? `● ${fr.rec.rows} rows` : "waiting for first move";
+}
+
+// ---------- keyboard + mouse / trackpad ----------
+const keys = new Set();
+const KEYS = [
+  ["mouse / trackpad", "move the selected hand(s) over the bed (follows the cursor)"],
+  ["scroll, W / S", "hand up / down"], ["arrows", "move the hand (camera-relative)"],
+  ["Q / E", "turn the hand (yaw)"], ["Z / C", "tilt the palm (roll)"],
+  ["click, Space", "grip / let go (the cover if it's in reach, else the duvet)"],
+  ["Shift + click / Space", "grip the duvet only, through the cover"],
+  ["1 · 2 · 3, Tab", "select left · right · both hands"],
+  ["right-drag, V", "orbit the camera · next view (foot, side, top)"], ["+ / − or pinch", "zoom"],
+  ["R · Enter · ⌫", "reset · save episode · discard"], ["T", "switch task"],
+  ["gamepad", "sticks: hands · LT/RT: grip · LB/RB held: that stick = height/turn · Y reset · Start save · Back discard"],
+  ["webcam", "pinch thumb and index: grip · fist: lift the hand (clutch) · or hold X to follow"],
+];
+$("keys").innerHTML = KEYS.map(([k, v]) => `<tr><td>${k}</td><td>${v}</td></tr>`).join("");
+function toggleGrip(mode) {
+  const ss = selected(); const close = !ss.every((s) => tgt[s].grip);
+  for (const s of ss) { tgt[s].grip = close ? 1 : 0; if (close) tgt[s].mode = mode; }
+  dirty = true;
+}
+function cmd(type, extra = {}) {
+  const seed = $("seed").value === "" ? null : Number($("seed").value);
+  send({ type, task: $("task").value, ...(type === "reset" && seed != null ? { seed } : {}), ...extra });
+  $("seed").value = "";
+}
+addEventListener("keydown", (e) => {
+  if (e.target.tagName === "INPUT" || e.target.tagName === "SELECT") { if (e.key === "Escape") e.target.blur(); else return; }
+  const k = e.key;
+  if (["Tab", " ", "Backspace", "ArrowUp", "ArrowDown", "ArrowLeft", "ArrowRight", "Enter"].includes(k)) e.preventDefault();
+  if (e.repeat && [" ", "Enter", "Backspace", "r", "R", "t", "T", "Tab", "v", "V"].includes(k)) return;
+  keys.add(k.toLowerCase());
+  if (k === "1") sel = "left"; else if (k === "2") sel = "right"; else if (k === "3") sel = "both";
+  else if (k === "Tab") sel = { left: "right", right: "both", both: "left" }[sel];
+  else if (k === " ") toggleGrip(e.shiftKey ? "duvet" : "auto");
+  else if (k === "r" || k === "R") cmd("reset");
+  else if (k === "Enter") cmd("save");
+  else if (k === "Backspace") cmd("discard");
+  else if (k === "t" || k === "T") { $("task").value = $("task").value === "cover_on" ? "cover_off" : "cover_on"; cmd("reset"); }
+  else if (k === "v" || k === "V") setView(viewIdx + 1);
+  else if (k === "+" || k === "=") zoom(0.85); else if (k === "-") zoom(1 / 0.85);
+});
+addEventListener("keyup", (e) => keys.delete(e.key.toLowerCase()));
+addEventListener("blur", () => keys.clear());
+function zoom(f) { const d = new THREE.Vector3().subVectors(camera.position, controls.target).multiplyScalar(f); if (d.length() > 0.4 && d.length() < 8) camera.position.copy(controls.target).add(d); }
+const ray = new THREE.Raycaster();
+function planeHit(cx, cy, z) {
+  const r = renderer.domElement.getBoundingClientRect();
+  ray.setFromCamera(new THREE.Vector2(((cx - r.left) / r.width) * 2 - 1, -((cy - r.top) / r.height) * 2 + 1), camera);
+  const o = ray.ray.origin, d = ray.ray.direction;
+  if (Math.abs(d.z) < 1e-4) return null;
+  const s = (z - o.z) / d.z; if (s <= 0) return null;
+  return [o.x + s * d.x, o.y + s * d.y];
+}
+let lastPtr = null;
+const cv = renderer.domElement;
+cv.addEventListener("pointermove", (e) => {
+  if (src !== "keyboard" || e.buttons & 2) { lastPtr = null; return; }
+  const z = selected().reduce((a, s) => a + tgt[s].pos[2], 0) / selected().length;
+  if (lastPtr) {
+    const a = planeHit(lastPtr[0], lastPtr[1], z), b = planeHit(e.clientX, e.clientY, z);
+    if (a && b) { const dx = b[0] - a[0], dy = b[1] - a[1]; if (Math.hypot(dx, dy) < 0.5) { moveSel(dx, dy, 0); dirty = true; } }
+  }
+  lastPtr = [e.clientX, e.clientY];
+});
+cv.addEventListener("pointerleave", () => { lastPtr = null; });
+cv.addEventListener("pointerdown", (e) => { if (e.button === 0 && src === "keyboard") { toggleGrip(e.shiftKey ? "duvet" : "auto"); } });
+cv.addEventListener("contextmenu", (e) => e.preventDefault());
+cv.addEventListener("wheel", (e) => {
+  e.preventDefault();
+  if (e.ctrlKey) { zoom(Math.exp(e.deltaY * 0.01)); return; }          // trackpad pinch
+  if (src === "keyboard") { moveSel(0, 0, -e.deltaY * (e.deltaMode ? 0.02 : 0.0008)); dirty = true; }
+}, { passive: false });
+
+function keyboardTick(dt) {
+  const v = 0.35 * dt, vz = 0.3 * dt, w = 1.6 * dt;
+  const { fwd, right } = camAxes();
+  let f = 0, r = 0;
+  if (keys.has("arrowup")) f += v; if (keys.has("arrowdown")) f -= v;
+  if (keys.has("arrowright")) r += v; if (keys.has("arrowleft")) r -= v;
+  let dz = 0; if (keys.has("w")) dz += vz; if (keys.has("s")) dz -= vz;
+  if (f || r || dz) { moveSel(f * fwd[0] + r * right[0], f * fwd[1] + r * right[1], dz); dirty = true; }
+  for (const s of selected()) {
+    const t = tgt[s];
+    if (keys.has("q")) { t.yaw += w; dirty = true; } if (keys.has("e")) { t.yaw -= w; dirty = true; }
+    if (keys.has("z")) { t.roll -= w; dirty = true; } if (keys.has("c")) { t.roll += w; dirty = true; }
+    clampTarget(t);
+  }
+}
+
+// ---------- gamepad (standard mapping, as sim/mujoco-web/src/input/gamepad.ts) ----------
+const BTN = { A: 0, B: 1, X: 2, Y: 3, LB: 4, RB: 5, LT: 6, RT: 7, BACK: 8, START: 9 };
+let padPrev = [];
+function pad() { for (const p of navigator.getGamepads ? navigator.getGamepads() : []) if (p && p.connected && !/LED Controller/i.test(p.id)) return p; return null; }
+function gamepadTick(dt) {
+  const p = pad();
+  $("srcinfo").textContent = src === "gamepad" ? (p ? `pad: ${p.id.slice(0, 40)}` : "no gamepad: press a button on it") : $("srcinfo").textContent;
+  if (!p) return;
+  const dz = (x) => (Math.abs(x) < 0.12 ? 0 : (x - Math.sign(x) * 0.12) / 0.88);
+  const ax = p.axes.map(dz), bt = p.buttons.map((b) => b.pressed), val = p.buttons.map((b) => b.value);
+  const press = (i) => bt[i] && !padPrev[i];
+  const { fwd, right } = camAxes();
+  for (const [s, ix, iy, lb, trig] of [["left", 0, 1, BTN.LB, BTN.LT], ["right", 2, 3, BTN.RB, BTN.RT]]) {
+    const t = tgt[s], x = ax[ix], y = -ax[iy];
+    if (bt[lb]) { t.pos[2] += 0.3 * y * dt; t.yaw -= 1.6 * x * dt; }
+    else { const v = 0.45 * dt; t.pos[0] += v * (y * fwd[0] + x * right[0]); t.pos[1] += v * (y * fwd[1] + x * right[1]); }
+    // the trigger is analog: hysteresis so a half-pressed trigger doesn't flicker the grip
+    if (!t.grip && val[trig] > 0.6) { t.grip = 1; t.mode = bt[BTN.X] ? "duvet" : "auto"; }
+    else if (t.grip && val[trig] < 0.3) t.grip = 0;
+    clampTarget(t);
+    if (x || y) dirty = true;
+  }
+  if (press(BTN.Y)) cmd("reset"); if (press(BTN.START)) cmd("save"); if (press(BTN.BACK)) cmd("discard");
+  if (press(BTN.B)) setView(viewIdx + 1);
+  padPrev = bt; dirty = true;
+}
+
+// ---------- webcam: MediaPipe hand landmarks in the browser (no video leaves the page) ----------
+class OneEuro {      // Casiez et al. 2012
+  constructor(minCut = 1.2, beta = 4.0, dCut = 1.0) { Object.assign(this, { minCut, beta, dCut, x: null, dx: 0, t: null }); }
+  filter(x, t) {
+    if (this.x == null) { this.x = x; this.t = t; return x; }
+    const dt = Math.max(1e-3, t - this.t); this.t = t;
+    const a = (c) => 1 / (1 + 1 / (2 * Math.PI * c * dt));
+    const dx = (x - this.x) / dt; this.dx += a(this.dCut) * (dx - this.dx);
+    this.x += a(this.minCut + this.beta * Math.abs(this.dx)) * (x - this.x); return this.x;
+  }
+}
+let cam = null;
+async function startWebcam() {
+  $("cam").style.display = "block"; $("camtxt").textContent = "loading MediaPipe…";
+  try {
+    const V = "0.10.14";
+    const { FilesetResolver, HandLandmarker } = await import(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${V}/vision_bundle.mjs`);
+    const fs = await FilesetResolver.forVisionTasks(`https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@${V}/wasm`);
+    const hl = await HandLandmarker.createFromOptions(fs, { baseOptions: { modelAssetPath: "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task", delegate: "GPU" }, runningMode: "VIDEO", numHands: 2, minHandDetectionConfidence: 0.6, minTrackingConfidence: 0.5 });
+    const video = $("video");
+    video.srcObject = await navigator.mediaDevices.getUserMedia({ video: { width: 640, height: 480, facingMode: "user" }, audio: false });
+    await video.play();
+    cam = { hl, video, last: -1, hands: {}, fps: [] };
+    for (const s of HANDS) cam.hands[s] = { f: [0, 1, 2, 3, 4].map(() => new OneEuro()), anchor: null, grip: 0, seen: 0 };
+    $("camtxt").textContent = "webcam on";
+  } catch (err) {
+    $("camtxt").textContent = "webcam failed: " + (err && err.message ? err.message : err);
+    $("srcinfo").textContent = "Webcam failed (" + (err && err.name ? err.name : "error") + "). Check the browser's camera permission for this page.";
+    cam = null;
+  }
+}
+function stopWebcam() { if (cam) { for (const t of cam.video.srcObject.getTracks()) t.stop(); cam = null; } $("cam").style.display = "none"; inputExtra = null; }
+const D = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, (a.z || 0) - (b.z || 0));
+function webcamTick(now) {
+  if (!cam || cam.video.readyState < 2 || cam.video.currentTime === cam.last) return;
+  cam.last = cam.video.currentTime;
+  const t0 = performance.now(), res = cam.hl.detectForVideo(cam.video, now);
+  cam.fps.push(performance.now() - t0); if (cam.fps.length > 30) cam.fps.shift();
+  const W = cam.video.videoWidth, H = cam.video.videoHeight;
+  const lms = res.landmarks || [], wl = res.worldLandmarks || [], hd = res.handedness || res.handednesses || [];
+  // which detected hand is which: two hands by where they are in the image (the user's left hand is on the raw
+  // image's right), one hand by MediaPipe's label (it assumes a mirrored image, so it is swapped here)
+  const found = {};
+  if (lms.length === 2) {
+    const [i, j] = lms[0][0].x > lms[1][0].x ? [0, 1] : [1, 0];
+    found.left = i; found.right = j;
+  } else if (lms.length === 1) found[(hd[0] && hd[0][0] && hd[0][0].categoryName === "Left") ? "right" : "left"] = 0;
+  if ($("camswap").checked) { const l = found.left; found.left = found.right; found.right = l; for (const k of HANDS) if (found[k] === undefined) delete found[k]; }
+  const scale = Number($("camscale").value) || 1.4, keyClutch = $("clutch").value === "key";
+  const { fwd, right } = camAxes(), extra = { hands: {} }, tsec = now / 1000;
+  for (const s of HANDS) {
+    const h = cam.hands[s], i = found[s];
+    if (i === undefined) { h.anchor = null; continue; }
+    const L = lms[i], Wd = wl[i] || L;
+    const px = (p) => ({ x: p.x * W, y: p.y * H, z: 0 });
+    const palm = D(px(L[0]), px(L[9])) / W;                  // hand size in the image: a depth proxy
+    const ang = Math.atan2(-(L[9].y - L[0].y) * H, -(L[9].x - L[0].x) * W);   // fingers' direction, mirrored image
+    const n = (() => { const a = [Wd[5].x - Wd[0].x, Wd[5].y - Wd[0].y, Wd[5].z - Wd[0].z], b = [Wd[17].x - Wd[0].x, Wd[17].y - Wd[0].y, Wd[17].z - Wd[0].z]; return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; })();
+    const tilt = Math.atan2(n[0], Math.abs(n[2]) + 1e-6) * (s === "left" ? 1 : -1);
+    const u = h.f[0].filter(1 - L[0].x, tsec), v = h.f[1].filter(1 - L[0].y, tsec), sz = h.f[2].filter(palm, tsec);
+    const yaw = h.f[3].filter(ang, tsec), roll = h.f[4].filter(tilt, tsec);
+    const pinch = D(Wd[4], Wd[8]) / Math.max(1e-6, D(Wd[0], Wd[9]));
+    const curl = [8, 12, 16, 20].reduce((a, k) => a + D(Wd[k], Wd[0]), 0) / 4 / Math.max(1e-6, D(Wd[0], Wd[9]));
+    const fist = curl < 1.15;
+    if (!h.grip && pinch < 0.28 && !fist) h.grip = 1; else if (h.grip && pinch > 0.45) h.grip = 0;
+    const engaged = !fist && (!keyClutch || keys.has("x"));
+    const t = tgt[s];
+    if (!engaged) h.anchor = null;
+    else if (!h.anchor) h.anchor = { u, v, sz, yaw, roll, pos: [...t.pos], tyaw: t.yaw, troll: t.roll };
+    else {
+      const a = h.anchor, du = scale * (u - a.u), dv = scale * 0.8 * (v - a.v), df = 1.6 * (sz / a.sz - 1);
+      t.pos = [a.pos[0] + du * right[0] + df * fwd[0], a.pos[1] + du * right[1] + df * fwd[1], a.pos[2] + dv];
+      t.yaw = a.tyaw + (yaw - a.yaw); t.roll = a.troll + 0.8 * (roll - a.roll);
+      clampTarget(t);
+    }
+    if (t.grip !== h.grip) { t.grip = h.grip; t.mode = "auto"; }
+    extra.hands[s] = { lm: L.map((p) => [+p.x.toFixed(4), +p.y.toFixed(4), +p.z.toFixed(4)]), pinch: +pinch.toFixed(3), fist, engaged };
+    dirty = true;
+  }
+  inputExtra = extra;
+  // landmarks over the preview
+  const c = $("camdraw"); c.width = W; c.height = H; const g = c.getContext("2d");
+  for (const s of HANDS) { const i = found[s]; if (i === undefined) continue; g.fillStyle = s === "left" ? "#4dabf7" : "#f783ac"; for (const p of lms[i]) { g.beginPath(); g.arc(p.x * W, p.y * H, 3, 0, 7); g.fill(); } }
+  const ms = [...cam.fps].sort((a, b) => a - b)[cam.fps.length >> 1];
+  $("camtxt").textContent = `${lms.length} hand(s) · tracking ${ms.toFixed(0)} ms/frame` + (keyClutch && !keys.has("x") ? " · hold X" : "");
+}
+
+$("src").addEventListener("change", async () => {
+  src = $("src").value; $("src").blur();
+  $("camopts").style.display = src === "webcam" ? "block" : "none";
+  $("srcinfo").textContent = { keyboard: "Move the mouse over the bed to steer the selected hand.", gamepad: "Press a button on the pad to wake it.", webcam: "Both hands in view of the camera, palms toward the screen." }[src];
+  if (src === "webcam") await startWebcam(); else stopWebcam();
+});
+$("bReset").onclick = () => cmd("reset"); $("bSave").onclick = () => cmd("save"); $("bDiscard").onclick = () => cmd("discard");
+$("task").onchange = () => { $("task").blur(); cmd("reset"); };
+
+// ---------- loop ----------
+let lastT = performance.now();
+function tick(now) {
+  const dt = Math.min(0.1, (now - lastT) / 1000); lastT = now;
+  keyboardTick(dt);
+  if (src === "gamepad") gamepadTick(dt);
+  if (src === "webcam") webcamTick(now);
+  if (dirty || now - lastSend > 100) sendAction(now);
+  controls.update();
+  renderer.render(scene3, camera);
+  requestAnimationFrame(tick);
+}
+requestAnimationFrame(tick);
+// for scripted checks in the page (pipeline tests): the targets, the latest frame, the commands
+window.teleop = { tgt, send, get sel() { return sel; }, set sel(v) { sel = v; }, get frame() { return lastFrame; }, toggleGrip, cmd };
+</script>
+</body>
+</html>

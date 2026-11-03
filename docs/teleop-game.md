@@ -93,7 +93,11 @@ Grips follow the same line-of-sight rule:
 - `pillow`: the pillow, welded to the hand (`manip.grip_tool`). Only where the fingers reach it: bare, or from inside
   the opening.
 
-A weld slides past 60 N (`PILLOW_SLIP_N`): two hands welded to the pillow and moving apart once pulled 4.5 kN. A hand
+One hand holds the pillow rigidly (a weld). With both hands on it, each hand holds it at a pivot (a connect at its
+grasp point), so moving one hand round the other turns the pillow. Two rigid holds disagreed as soon as the hands
+moved apart from a rigid motion, fought and slid: swinging one hand 45 degrees round the other turned the pillow 0
+degrees at 74 N. With pivots it turns 43.8 degrees at 3 N, a two-handed lift raises it with the hands, and when one
+hand lets go the other holds it rigidly again (it doesn't drop). A weld slides past 60 N (`PILLOW_SLIP_N`): two hands welded to the pillow and moving apart once pulled 4.5 kN. A hand
 that presses harder than 40 N (`PRESS_MAX`) gives a little: a pillow sinking into the mattress otherwise let the
 depth limit ratchet down to 1,660 N. On the rigid pillow the reading still spikes to 100-330 N, because the contact is
 stiff, but nothing moves.

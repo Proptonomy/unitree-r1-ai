@@ -336,6 +336,7 @@ class Scene:
             self.pinch.held[side] = []
             self.palm_contact(side, True)
         self.welded = {side: False for side in HANDS}
+        self.ball = {side: False for side in HANDS}
         self._park()
         L.apply(self.m, self.d, st)
         self.grip = {side: 0.0 for side in HANDS}
@@ -796,6 +797,10 @@ class CaseScene(Scene):
     def _extra_spec(self, s):
         for side in HANDS:
             manip.add_tool_weld(s, "pillow1", side)
+            # the same hold as a pivot (position only), for when both hands hold the pillow
+            s.add_equality(name=f"ball_{side}_pillow1", type=mujoco.mjtEq.mjEQ_CONNECT, name1=f"{side}_wrist_yaw_link",
+                           name2="pillow1", objtype=mujoco.mjtObj.mjOBJ_BODY, active=False, solref=[0.02, 1.0],
+                           data=np.zeros(12))
 
     def _bag_dims(self):
         return self.spec.case_size, self.spec.case_count, self.spec.case_gap
@@ -852,13 +857,38 @@ class CaseScene(Scene):
                 "case_on": f"the bare pillow, its case lying flat {CASE_GAP} m beyond the pillow's head-ward end, "
                            "the opening toward it"}.get(self.task, self.task)
 
+    # Holding the pillow: one hand holds it rigidly (a weld: position and orientation). With both hands on it, each
+    # hand holds it at a point it can pivot about (a connect at the grasp point): two rigid holds disagreed as soon as
+    # one hand moved round the other, fought (74 N) and slid, and the pillow could not be turned (the user, measured:
+    # 0 of 45 degrees). Two points still hold its position and turn it; it may swing about the line between them.
+    def _ball(self, side: str, on: bool):
+        e = mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_EQUALITY, f"ball_{side}_pillow1")
+        if not on:
+            self.d.eq_active[e] = 0
+            self.ball[side] = False
+            return
+        w = self.pinch.wrist[side]
+        b = self.m.body("pillow1").id
+        gp = self.d.site_xpos[self.pinch.site[side]]
+        self.m.eq_data[e, 0:3] = self.d.xmat[w].reshape(3, 3).T @ (gp - self.d.xpos[w])
+        self.m.eq_data[e, 3:6] = self.d.xmat[b].reshape(3, 3).T @ (gp - self.d.xpos[b])
+        self.d.eq_active[e] = 1
+        manip.grip_tool(self.m, self.d, "pillow1", side, on=False)
+        self.ball[side] = True
+
     def release_inner(self, side: str):
         if self.welded.get(side):
             manip.grip_tool(self.m, self.d, "pillow1", side, on=False)
+            self._ball(side, False)
             self.welded[side] = False
+            other = HANDS[1 - HANDS.index(side)]
+            if self.welded.get(other) and self.ball.get(other):      # the other hand alone again: a rigid hold
+                self._ball(other, False)
+                manip.grip_tool(self.m, self.d, "pillow1", other, on=True)
 
     def weld_force(self, side: str) -> float:
-        e = mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_EQUALITY, f"grip_{side}_pillow1")
+        e = mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_EQUALITY,
+                              f"{'ball' if self.ball.get(side) else 'grip'}_{side}_pillow1")
         d = self.d
         rows = np.nonzero((d.efc_type[:d.nefc] == mujoco.mjtConstraint.mjCNSTR_EQUALITY) & (d.efc_id[:d.nefc] == e))[0]
         return float(np.linalg.norm(d.efc_force[rows[:3]])) if len(rows) >= 3 else 0.0
@@ -866,10 +896,20 @@ class CaseScene(Scene):
     def slip_inner(self):
         for side in HANDS:
             if self.welded.get(side) and self.weld_force(side) > PILLOW_SLIP_N:
-                manip.grip_tool(self.m, self.d, "pillow1", side, on=True)     # slides: re-held where it is now
+                # slides: re-held where it is now
+                if self.ball.get(side):
+                    self._ball(side, True)
+                else:
+                    manip.grip_tool(self.m, self.d, "pillow1", side, on=True)
 
     def _weld(self, side: str) -> bool:
-        manip.grip_tool(self.m, self.d, "pillow1", side, on=True)
+        other = HANDS[1 - HANDS.index(side)]
+        if self.welded.get(other):            # both hands on the pillow: both hold it at pivots
+            if not self.ball.get(other):
+                self._ball(other, True)
+            self._ball(side, True)
+        else:
+            manip.grip_tool(self.m, self.d, "pillow1", side, on=True)
         self.welded[side] = True
         return True
 

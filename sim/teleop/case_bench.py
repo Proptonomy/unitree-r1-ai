@@ -45,6 +45,14 @@ def main():
     ap.add_argument("--lift", type=float, default=0.0, help="stuff: m the held pillow is raised before the push")
     ap.add_argument("--regrip", action="store_true", help="stuff: the opening hand re-takes the top layer every stroke")
     ap.add_argument("--strokes", type=int, default=8)
+    ap.add_argument("--liftpull", action="store_true",
+                    help="case_on instead: raise the pillow's entering end, draw the case back over it (pillow_scenes"
+                         "._lift_pull's method)")
+    ap.add_argument("--hold-d", type=float, default=0.10, help="liftpull: m from the entering end the pillow is held")
+    ap.add_argument("--raise", dest="raise_", type=float, default=0.06, help="liftpull: m the entering end is raised")
+    ap.add_argument("--lp-pull", dest="pull_lp", type=float, default=0.35, help="liftpull: m the case is drawn per stroke")
+    ap.add_argument("--both-after", type=int, default=-1,
+                    help="liftpull: from this stroke on the left takes both layers (auto) instead of the top one")
     a = ap.parse_args()
     os.environ["R1AI_HOUSEHOLD_CACHE"] = tempfile.mkdtemp(prefix="casebench-")
     import mujoco
@@ -63,6 +71,13 @@ def main():
                        "case_size": spec.case_size, "hold": a.hold, "pitch": a.pitch, "pull": a.pull,
                        "apart": a.apart}}
     t0 = time.time()
+    if a.liftpull:
+        out["variant"].update({"mouth": a.mouth, "hold_d": a.hold_d, "raise": a.raise_, "pull": a.pull_lp,
+                               "both_after": a.both_after})
+        out["liftpull"] = liftpull(S, a)
+        out["wall_s"] = round(time.time() - t0, 1)
+        print(json.dumps(out))
+        return
     if a.stuff:
         out["variant"].update({"mouth": a.mouth, "push": a.push, "draw": a.draw, "tilt": a.tilt, "lift": a.lift,
                                "regrip": a.regrip})
@@ -181,6 +196,116 @@ def main():
                        "bottom_rise_m": round(float((C[inner, 2] - z0).max()), 3)}
     out["wall_s"] = round(time.time() - t0, 1)
     print(json.dumps(out))
+
+
+def liftpull(S, a) -> dict:
+    """case_on as pillow_scenes._lift_pull: each stroke the right hand takes the bare pillow on top --hold-d m from
+    its entering (head-ward) end (a pillow grip) and raises that end --raise m, the pillow pivoting about its far
+    bottom edge (the far end stays on the bed); the left takes the opening's top layer (mode top; from --both-after on,
+    every layer: auto), lifts it --mouth m over the bed, carries it over the raised end and draws the case --pull m
+    back along the pillow (toward the foot); both let go and the pillow is set down."""
+    import mujoco
+    import numpy as np
+    sc = S.make_scene("case_on", threads=a.threads)
+    sc.reset("case_on")
+    act = sc.home()
+    hx, hy, hz = sc.spec.pillow_half
+    b = sc.m.body("pillow1").id
+    top_ = sc.lay.mattress_top
+    nb = [k for k in sc.hem_bot if k not in sc.hem_top]
+
+    def g_off(side):
+        return S._quat_mat(np.asarray(act[side]["quat"])) @ S.dex5.GRASP[side]
+
+    def gp(side):
+        return np.asarray(act[side]["pos"]) + g_off(side)
+
+    def move(goals: dict, sec: float, wrist: dict | None = None, quats: dict | None = None):
+        """goals: grasp points; wrist: wrist positions (with quats, a turn about a pivot)."""
+        st = {s: gp(s) for s in goals}
+        sw = {s: np.asarray(act[s]["pos"]) for s in (wrist or {})}
+        q0 = {s: np.asarray(act[s]["quat"]) for s in (quats or {})}
+        n = max(1, int(sec * S.HZ))
+        for i in range(1, n + 1):
+            u = i / n
+            u = 10 * u ** 3 - 15 * u ** 4 + 6 * u ** 5
+            for s, q1 in (quats or {}).items():
+                act[s]["quat"] = S._slerp(q0[s], q1, u).tolist()
+            for s, g in goals.items():
+                act[s]["pos"] = (st[s] + u * (np.asarray(g) - st[s]) - g_off(s)).tolist()
+            for s, w in (wrist or {}).items():
+                act[s]["pos"] = (sw[s] + u * (np.asarray(w) - sw[s])).tolist()
+            sc.tick(act)
+
+    def grip(side, on, mode="auto"):
+        act[side]["grip"], act[side]["mode"] = int(on), mode
+        sc.tick(act)
+        return sc.grip_kind[side] if (sc.pinch.held[side] or sc.welded.get(side)) else ""
+
+    strokes = []
+    x0 = sc.place()[0]
+    for k in range(a.strokes):
+        for s in S.HANDS:
+            grip(s, False)
+        act["right"]["quat"] = S.palm_down_quat("right").tolist()
+        p = sc.d.xpos[b].copy()
+        C = sc.cloth("case1")
+        hem_y = float(np.median(C[sc.hem_top, 1]))
+        # right: on top of the pillow, hold_d from its entering end, or just short of the opening if that has come
+        # further (the case already over the end)
+        hold_y = min(p[1] + hy - a.hold_d, hem_y - 0.08)
+        hold = np.array([p[0] - 0.05, hold_y, p[2] + hz])
+        move({"right": hold + [0, 0, 0.12]}, max(0.4, float(np.linalg.norm(hold + [0, 0, 0.12] - gp("right")))))
+        move({"right": hold + [0, 0, -0.01]}, 0.4)
+        rk = grip("right", True, "duvet")
+        # raise the entering end: turn the hand (and the welded pillow) about the far bottom edge
+        far = np.array([p[0], p[1] - hy, top_])
+        L_ = (p[1] + hy) - far[1]
+        th = float(np.arcsin(min(0.9, a.raise_ / L_)))
+        qr = np.array([np.cos(th / 2), np.sin(th / 2), 0, 0])
+        Rr = S._quat_mat(qr)
+        w = np.asarray(act["right"]["pos"])
+        w_new = far + Rr @ (w - far)
+        q_new = np.zeros(4)
+        mujoco.mju_mulQuat(q_new, qr, np.asarray(act["right"]["quat"]))
+        move({}, 0.6, wrist={"right": w_new}, quats={"right": q_new})
+        # left: the opening (top layer, or both from --both-after on), up to the mouth, over the raised end, back
+        C = sc.cloth("case1")
+        E = C[sc.hem_top]
+        both = a.both_after >= 0 and k >= a.both_after
+        # the middle of the opening; for both layers its corner beside the pillow (from outside over the pillow both
+        # layers would be a stack, or the pillow itself)
+        g = E[np.argmin(np.abs(E[:, 0] - (x0 + (hx + 0.04 if both else 0.0))))]
+        if both:
+            move({"left": g + [0, -0.2, 0.06]}, 0.5)
+            move({"left": g + [0, -0.08, 0.01]}, 0.4)
+            move({"left": g + [0, 0.02, 0.0]}, 0.3)
+        else:
+            move({"left": g + [0, 0, 0.10]}, max(0.4, float(np.linalg.norm(g + [0, 0, 0.10] - gp("left")))))
+            move({"left": g + [0, 0, 0.025]}, 0.3)
+        lk = grip("left", True, "auto" if both else "top")
+        if both and lk not in ("hem", "case"):        # not the case: let go and try the top layer instead
+            grip("left", False)
+            lk = grip("left", True, "top")
+        end_y = float(sc.d.xpos[b][1] + hy * np.cos(th))
+        move({"left": [g[0], max(g[1], end_y + 0.02), top_ + a.mouth]}, 0.6)
+        y_bot0 = float(np.median(sc.cloth("case1")[nb, 1]))
+        move({"left": gp("left") + [0, -a.pull_lp, -max(0.0, a.mouth - 0.2) * 0.5]}, max(0.9, a.pull_lp / 0.3))
+        # set the pillow down, let go
+        move({}, 0.5, wrist={"right": w}, quats={"right": S.palm_down_quat("right")})
+        for s in S.HANDS:
+            grip(s, False)
+        move({"left": gp("left") + [0, 0, 0.1], "right": gp("right") + [0, 0, 0.1]}, 0.3)
+        C = sc.cloth("case1")
+        sco = sc.score()
+        strokes.append({"inside": sco["inside"], "on_bed": sco["on_bed"], "right": rk, "left": lk,
+                        "pillow_dy": round(float(sc.d.xpos[b][1] - p[1]), 3), "pillow_z": round(float(sc.d.xpos[b][2]), 3),
+                        "bottom_hem_dy": round(float(np.median(C[nb, 1])) - y_bot0, 3),
+                        "hem_y": round(float(np.median(C[sc.hem_top, 1])), 3)})
+        if sco["success"]:
+            break
+    return {"start_inside": sc.start_score["inside"], "strokes": strokes, "success": bool(sc.score()["success"]),
+            "sim_s": round(sc.t, 1)}
 
 
 def stuff(S, a) -> dict:

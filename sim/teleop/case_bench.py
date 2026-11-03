@@ -52,6 +52,8 @@ def main():
     ap.add_argument("--hold-d", type=float, default=0.10, help="liftpull: m from the entering end the pillow is held")
     ap.add_argument("--raise", dest="raise_", type=float, default=0.06, help="liftpull: m the entering end is raised")
     ap.add_argument("--lp-pull", dest="pull_lp", type=float, default=0.35, help="liftpull: m the case is drawn per stroke")
+    ap.add_argument("--level", action="store_true",
+                    help="liftpull: raise the whole pillow level by --raise (instead of turning its entering end up)")
     ap.add_argument("--pin", action="store_true",
                     help="liftpull, two phases: draw only until the mouth is just past the raised end, set the pillow "
                          "down onto the bottom layer (pinning it), let go of it, then draw --pin-draw m more")
@@ -85,7 +87,7 @@ def main():
     if a.liftpull:
         out["variant"].update({"mouth": a.mouth, "hold_d": a.hold_d, "raise": a.raise_, "pull": a.pull_lp,
                                "both_after": a.both_after, "pin": a.pin, "pin_draw": a.pin_draw,
-                               "pin_hold": a.pin_hold})
+                               "pin_hold": a.pin_hold, "level": a.level})
         out["liftpull"] = liftpull(S, a)
         out["wall_s"] = round(time.time() - t0, 1)
         print(json.dumps(out))
@@ -276,11 +278,11 @@ def liftpull(S, a) -> dict:
         # raise the entering end: turn the hand (and the welded pillow) about the far bottom edge
         far = np.array([p[0], p[1] - hy, top_])
         L_ = (p[1] + hy) - far[1]
-        th = float(np.arcsin(min(0.9, a.raise_ / L_)))
+        th = 0.0 if a.level else float(np.arcsin(min(0.9, a.raise_ / L_)))
         qr = np.array([np.cos(th / 2), np.sin(th / 2), 0, 0])
         Rr = S._quat_mat(qr)
         w = np.asarray(act["right"]["pos"])
-        w_new = far + Rr @ (w - far)
+        w_new = far + Rr @ (w - far) + ([0, 0, a.raise_] if a.level else 0)
         q_new = np.zeros(4)
         mujoco.mju_mulQuat(q_new, qr, np.asarray(act["right"]["quat"]))
         move({}, 0.6, wrist={"right": w_new}, quats={"right": q_new})

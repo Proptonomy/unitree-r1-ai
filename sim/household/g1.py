@@ -133,8 +133,10 @@ class G1:
         # override (a 0.5 rad forward bend with the arms out tipped the G1 onto the bed: strip_bed)
         self.arms = {"left": ARM_L, "right": ARM_R}
         self.waist = [12, 13, 14]                  # yaw, roll, pitch
-        self.waist_lo = [-0.15, -0.05, -0.05]
-        self.waist_hi = [0.15, 0.05, 0.25]
+        # (yaw, roll, pitch). At pitch 0.25 and yaw 0.15 a reach across the bed tipped the standing G1 to a 10-16 deg
+        # body tilt before it stepped, and it fell when the step began (measured, loop sheet trials)
+        self.waist_lo = [-0.1, -0.05, -0.05]
+        self.waist_hi = [0.1, 0.05, 0.15]
         self.policy_target = self.default.copy()
         self.reset_policy = True
         self.last_action = np.zeros(29)

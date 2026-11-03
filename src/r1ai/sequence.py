@@ -9,8 +9,11 @@
     ]
 
 Every step goes through the bridge's normal command path (speed caps, fresh-state and tilt checks,
-STOP precedence). A STOP from anywhere aborts the running sequence. Moves wait for their own
-duration before the next step starts. Sequences are validated completely before the first step runs.
+STOP precedence). A STOP from anywhere aborts the running sequence at once, also in the middle of a
+step: a step's robot call runs in a thread of its own, so a gesture the robot acknowledges only when it
+has finished (several seconds) never holds the stop. The sequence reports "stopped" right away and starts
+no further step; the bridge's own STOP ends what the robot was doing. Moves wait for their own duration
+before the next step starts. Sequences are validated completely before the first step runs.
 """
 
 from __future__ import annotations
@@ -23,6 +26,7 @@ from typing import Any, Callable, Dict, List, Optional
 MAX_STEPS = 100
 MAX_WAIT_S = 30.0
 SETTLE_S = 0.4  # pause after a move, so the robot is still before the next step
+POLL_S = 0.02  # how often a step's wait looks at the stop
 
 
 class SequenceError(ValueError):
@@ -68,12 +72,16 @@ def validate(steps: Any, gestures: List[str]) -> List[Dict[str, Any]]:
 
 
 class SequenceRunner:
-    """One sequence at a time, in a background thread. `cancelled` is checked between and during steps."""
+    """One sequence at a time, in a background thread. A stop (`cancel`) is checked before each step and
+    during each step, including while the robot call of a move or gesture is still running.
+
+    `start(steps, since)` hands `since` (the bridge's stop count when the sequence was started) to every move
+    and gesture call, so the bridge can drop a call that would otherwise slip out after a stop."""
 
     def __init__(
         self,
-        move: Callable[[Dict[str, float]], float],  # runs a move, returns its duration in seconds
-        gesture: Callable[[str], None],
+        move: Callable[[Dict[str, float], Any], float],  # runs a move, returns its duration in seconds
+        gesture: Callable[[str, Any], None],
         stop: Callable[[], None],
         gesture_time_s: float = 4.0,
     ) -> None:
@@ -82,59 +90,102 @@ class SequenceRunner:
         self._lock = threading.Lock()
         self._cancel = threading.Event()
         self._thread: Optional[threading.Thread] = None
+        self._run_id = 0  # a run left behind by a stop never writes over a newer run's status
         self._status: Dict[str, Any] = {"running": False, "step": 0, "total": 0, "error": None, "done": False}
 
     def status(self) -> Dict[str, Any]:
         with self._lock:
             return dict(self._status)
 
-    def start(self, steps: List[Dict[str, Any]]) -> None:
+    def start(self, steps: List[Dict[str, Any]], since: Any = None) -> None:
         with self._lock:
             if self._status["running"]:
                 raise SequenceError("a sequence is already running; stop it first")
-            self._cancel.clear()
+            self._cancel = threading.Event()  # a fresh one: a run left behind keeps seeing its own stop
+            self._run_id += 1
             self._status = {"running": True, "step": 0, "total": len(steps), "error": None, "done": False, "current": None}
-        self._thread = threading.Thread(target=self._run, args=(steps,), name="sequence", daemon=True)
+            run = (self._run_id, self._cancel)
+        self._thread = threading.Thread(target=self._run, args=(steps, since, run), name="sequence", daemon=True)
         self._thread.start()
 
     def cancel(self) -> None:
-        self._cancel.set()
+        """Stop the running sequence. Its status says so at once; its thread leaves within POLL_S and starts no
+        further step."""
+        with self._lock:
+            self._cancel.set()
+            if self._status["running"]:
+                self._status.update(running=False, done=False, error="stopped", current=None)
 
-    def _sleep(self, seconds: float) -> bool:
-        """Sleep unless cancelled. Returns False when cancelled."""
-        return not self._cancel.wait(seconds)
+    @staticmethod
+    def _call(cancel: threading.Event, fn: Callable[..., Any], *args: Any) -> "tuple[bool, Any]":
+        """Run one robot call in a thread of its own and wait for it, unless a stop comes first.
+        Returns (stopped, result); a call that raised raises here. A call left behind by a stop finishes
+        on its own: the bridge already sent the robot its STOP, and nothing waits for the call any more."""
+        box: Dict[str, Any] = {}
+        done = threading.Event()
 
-    def _run(self, steps: List[Dict[str, Any]]) -> None:
+        def target() -> None:
+            try:
+                box["value"] = fn(*args)
+            except BaseException as e:  # handed to the sequence below
+                box["error"] = e
+            finally:
+                done.set()
+
+        threading.Thread(target=target, name="sequence-step", daemon=True).start()
+        while not done.wait(POLL_S):
+            if cancel.is_set():
+                return True, None
+        if cancel.is_set():
+            return True, None
+        if "error" in box:
+            raise box["error"]
+        return False, box.get("value")
+
+    def _run(self, steps: List[Dict[str, Any]], since: Any, run: "tuple[int, threading.Event]") -> None:
+        run_id, cancel = run
+
+        def sleep(seconds: float) -> bool:  # False when stopped
+            return not cancel.wait(seconds)
+
+        def update(**kw: Any) -> None:  # only this run's status, and nothing once a stop has ended it
+            with self._lock:
+                if self._run_id == run_id and (self._status["running"] or not kw.get("running", True)):
+                    self._status.update(**kw)
+
         error = None
+        step_no = 0
         try:
             for i, step in enumerate(steps):
-                if self._cancel.is_set():
+                if cancel.is_set():
                     error = "stopped"
                     break
-                with self._lock:
-                    self._status.update(step=i + 1, current=step)
+                step_no = i + 1
+                update(step=step_no, current=step)
                 kind, arg = next(iter(step.items()))
                 if kind == "move":
-                    duration = self._move(arg)
-                    if not self._sleep(duration + SETTLE_S):
+                    stopped, duration = self._call(cancel, self._move, arg, since)
+                    if stopped or not sleep(duration + SETTLE_S):
                         error = "stopped"
                         break
                 elif kind == "gesture":
-                    self._gesture(arg)
-                    if not self._sleep(self.gesture_time_s):
+                    stopped, _ = self._call(cancel, self._gesture, arg, since)
+                    if stopped or not sleep(self.gesture_time_s):
                         error = "stopped"
                         break
                 elif kind == "wait":
-                    if not self._sleep(arg):
+                    if not sleep(arg):
                         error = "stopped"
                         break
                 elif kind == "stop":
                     self._stop()
         except Exception as e:  # a refused step (tipped over, no state, robot said no) ends the sequence
-            error = "step %d failed: %s" % (self._status.get("step", 0), getattr(e, "detail", None) or e)
-            try:
-                self._stop()
-            except Exception:
-                pass
-        with self._lock:
-            self._status.update(running=False, done=error is None, error=error, current=None)
+            error = "stopped" if cancel.is_set() else "step %d failed: %s" % (step_no, getattr(e, "detail", None) or e)
+            if not cancel.is_set():
+                try:
+                    self._stop()
+                except Exception:
+                    pass
+        if cancel.is_set():
+            error = "stopped"
+        update(running=False, done=error is None, error=error, current=None)

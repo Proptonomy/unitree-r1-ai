@@ -28,7 +28,7 @@ import numpy as np
 import bags
 
 CACHE = Path(os.environ.get("R1AI_HOUSEHOLD_CACHE", Path.home() / ".cache/r1ai/household")) / "linen"
-VERSION = 19          # bump when prepare() changes how a start state is made (it is part of the cache key)
+VERSION = 20          # bump when prepare() changes how a start state is made (it is part of the cache key)
 
 
 @dataclass(frozen=True)
@@ -125,7 +125,10 @@ def _side_model(kind: str, spec: Spec, support: dict):
     xml = [f"""<mujoco><option timestep="0.004" integrator="implicitfast" solver="CG" jacobian="sparse" iterations="30"
  cone="elliptic"/><worldbody><geom type="plane" size="6 6 .1"/>
 <geom name="support" type="box" size="{sx} {sy} {sz}" pos="{cxy[0]} {cxy[1]} {sz}" friction="0.9 0.01 0.001"
- priority="2"/>
+ priority="2"/>""" + (f"""
+<geom name="frame" type="box" size="{sx + 0.04} {sy + 0.04} 0.15" pos="{cxy[0]} {cxy[1]} 0.15"/>
+<geom name="headboard" type="box" size="{sx + 0.06} 0.03 0.55" pos="{cxy[0]} {cxy[1] + sy + 0.06} 0.55"/>
+<geom name="wall" type="box" size="4 0.05 1.2" pos="{cxy[0]} {support['wall_y'] + 0.05} 1.2"/>""" if "wall_y" in support else "") + """
 <body name="pin" mocap="true" pos="0 0 2"/><body name="pull" mocap="true" pos="0 0 2"/>"""]
     if kind == "cover":
         for k, c in zip(support.get("ids", DUVETS), support["places"]):
@@ -165,7 +168,7 @@ def prepare(kind: str, layout, spec: Spec = S) -> dict:
     top = layout.mattress_top
     # the support is the mattress plus the sheet lying on it (the cloth's thickness): without it the bags' bottom
     # layers start inside the sheet in the full scene and get pushed out (measured)
-    support = {"half": [bw / 2, bl / 2, (top + SHEET_T) / 2], "center": [cx, cy]}
+    support = {"half": [bw / 2, bl / 2, (top + SHEET_T) / 2], "center": [cx, cy], "wall_y": layout.room[1]}
     if kind == "cover":
         support["places"] = [list(p) for p in cover_places(layout)]
     else:

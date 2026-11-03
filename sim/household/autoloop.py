@@ -58,6 +58,7 @@ class Arm:
         self.key = f"{task}:{robot}"
         self.space = task_params(task)
         self.results: list[dict] = []
+        self.extra: list = []      # arms whose results are parents too (a full task learns from its skill trial)
 
     def defaults(self) -> dict:
         return {k: v[0] for k, v in self.space.items()}
@@ -88,7 +89,7 @@ class Arm:
     def next_params(self, code: str = "") -> dict:
         if not self.space:
             return {}
-        done = [r for r in self.results if r.get("score") is not None]
+        done = [r for x in [self] + self.extra for r in x.results if r.get("score") is not None]
         same = [r for r in done if r.get("code") == code]
         if len(same) >= 3:          # parents from runs on the current code (physics and scoring change between)
             done = same
@@ -161,6 +162,14 @@ def main():
             by_key[x] = Arm(*x.split(":"))
         rotation.append(by_key[x])
     arms = list(by_key.values())
+    try:
+        import trials
+        for trial, full in trials.BASE.items():
+            for arm in arms:
+                if arm.task == full and f"{trial}:{arm.robot}" in by_key:
+                    arm.extra.append(by_key[f"{trial}:{arm.robot}"])
+    except Exception as e:  # noqa: BLE001
+        print(f"no trial families: {e}", flush=True)
     # resume: results of earlier loops count for the same arms
     res_path = OUT / "results.jsonl"
     if res_path.exists():

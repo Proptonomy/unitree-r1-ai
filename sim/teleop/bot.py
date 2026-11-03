@@ -410,6 +410,7 @@ async def main_async(a):
                 await asyncio.sleep(1.0)
                 b.say("saved", eid)
             await asyncio.sleep(1.0)
+    print("BATCH DONE", flush=True)          # trials.py waits for this line
 
 
 def main():

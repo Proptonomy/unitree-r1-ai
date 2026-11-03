@@ -28,7 +28,7 @@ import numpy as np
 import bags
 
 CACHE = Path(os.environ.get("R1AI_HOUSEHOLD_CACHE", Path.home() / ".cache/r1ai/household")) / "linen"
-VERSION = 15          # bump when prepare() changes how a start state is made (it is part of the cache key)
+VERSION = 17          # bump when prepare() changes how a start state is made (it is part of the cache key)
 
 
 @dataclass(frozen=True)
@@ -122,7 +122,8 @@ def _side_model(kind: str, spec: Spec, support: dict):
     cxy = support["center"]
     xml = [f"""<mujoco><option timestep="0.004" integrator="implicitfast" solver="CG" jacobian="sparse" iterations="30"
  cone="elliptic"/><worldbody><geom type="plane" size="6 6 .1"/>
-<geom name="support" type="box" size="{sx} {sy} {sz}" pos="{cxy[0]} {cxy[1]} {sz}" friction="0.9 0.01 0.001"/>
+<geom name="support" type="box" size="{sx} {sy} {sz}" pos="{cxy[0]} {cxy[1]} {sz}" friction="0.9 0.01 0.001"
+ priority="2"/>
 <body name="pin" mocap="true" pos="0 0 2"/><body name="pull" mocap="true" pos="0 0 2"/>"""]
     if kind == "cover":
         for k, c in zip(support.get("ids", DUVETS), support["places"]):
@@ -244,7 +245,9 @@ def _prepare_side(kind: str, layout, spec: Spec, support: dict) -> dict:
                     d.eq_active[e] = 0
             steps(2.0)
             d.eq_active[:] = 0
-            steps(0.3)
+            # then free: with the cover slipping easily over the duvet (bags.BAG_FRICTION) the stack kept moving for
+            # about 10 s after 0.3 s of this (0.18 m, coverage -0.07: measured), so let it come to rest first
+            steps(8.0)
     else:
         # the case fully on, the pillow held still: push the opening back toward the closed end along the bed (kept
         # level: lifting it let the bottom layer ride up over the pillow), until `case_started` is still covered

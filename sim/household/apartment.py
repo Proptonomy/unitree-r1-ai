@@ -209,8 +209,10 @@ def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: f
     top = layout.mattress_top
     bed = wb.add_body(name="bed", pos=[cx, cy, 0])
     box("bed_frame", (0, 0, 0.15), (bw / 2 + 0.04, bl / 2 + 0.04, 0.15), "frame", bed)
+    # priority 2: the mattress's friction is the one used for anything on it (a cover's low 0.35, bags.py, is for
+    # cover on duvet; on the mattress it let the covers slide off the bed with their duvets: measured 0.7 m)
     box("mattress", (0, 0, (top + 0.3) / 2), (bw / 2, bl / 2, (top - 0.3) / 2), "mattress", bed,
-        solref=[0.02, 0.8], friction=[0.9, 0.01, 0.001])
+        solref=[0.02, 0.8], friction=[0.9, 0.01, 0.001], priority=2)
     box("headboard", (0, bl / 2 + 0.06, 0.55), (bw / 2 + 0.06, 0.03, 0.55), "frame", bed)
     # laundry basket: an open box the robot drops the old sheet into
     bx, by = layout.basket

@@ -14,6 +14,11 @@
   - over Wi-Fi the bridge streams joystick messages only for that duration, then centres the sticks;
     a new command or stop replaces the stream at once;
   - mode changes only with `--allow-modes`; never exposed to the MCP server unless `R1AI_ALLOW_MODES=1`;
+  - the one exception, after a STOP the bridge handled (`/api/stop`, `r1ai.stop_restore`, off with `--no-restore-on-stop`):
+    the arm service's `Release` if a gesture/taught motion/arm action it sent may still be playing, and the FSM a routine
+    it started from (Lock or a walking FSM, recorded at the start; on the AIR the stop's own Lock is that request); only
+    from locomotion, stance or that routine, never from seated, lying, damped, zero torque, tilted or an unknown FSM, and
+    never from the MCP mode tools; STOP itself never waits for it;
   - built-in routines (`/api/perform`: dances, kung fu) only with `--allow-performances`, only from stance, and
     never in the MCP server; their FSM ids must match unitree_webrtc_connect's table (never guessed);
   - the R1 arm_sdk weight is `LowCmd.mode_pr` (0..100). Slot 29 is head pitch on the R1, unlike the G1;

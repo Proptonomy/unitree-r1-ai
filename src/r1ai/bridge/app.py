@@ -38,6 +38,7 @@ from ..performances import CLEAR_RADIUS_M, PERFORMANCES
 from ..performances import MIN_BATTERY_PCT as PERF_MIN_BATTERY_PCT
 from ..pilot import FAR_STEP_M, REAL_MAX_STEP_M, PilotRunner
 from ..sequence import SequenceError, SequenceRunner
+from ..stop_restore import StopRestore
 from ..sequence import validate as validate_sequence
 from ..sysload import SysLoad
 
@@ -54,6 +55,7 @@ TURN_TOLERANCE_DEG = 6.0
 TURN_MAX_CORRECTION_DEG = 45.0  # a bigger miss means something else is wrong (mode, blocked): report, don't chase it
 TURN_SETTLE_S = 0.4
 TURN_READING_WAIT_S = 3.5
+ROUTINE_EXIT_S = 3.0  # after a STOP mid-routine, how long the restore waits to see the robot leave it
 LOW_BATTERY_PILOT = 10  # percent: below this the AI pilot doesn't start or keep walking  # a walk request that waited longer than this (behind a slow call) is dropped
 # Browser libraries and models for the viewer's object detection, cached by scripts/fetch_web_models.sh so the
 # viewer works at events with bad internet. The page tries /vendor/ first and falls back to the CDN.
@@ -229,6 +231,7 @@ def create_app(
     pilot_settle_s: float = 0.5,
     allow_performances: bool = False,
     build_3d: bool = False,
+    restore_on_stop: bool = True,
 ) -> FastAPI:
     limits = limits or Limits()
     web_cache = web_cache or WEB_CACHE
@@ -292,6 +295,14 @@ def create_app(
     def fallen(st: Dict[str, object]) -> bool:
         rpy = st.get("rpy") or [0.0, 0.0, 0.0]
         return abs(rpy[0]) > limits.max_tilt or abs(rpy[1]) > limits.max_tilt  # type: ignore[index]
+
+    # After a STOP the bridge handled: arms back to neutral, the FSM back from a routine it started (r1ai.stop_restore)
+    restore = StopRestore(restore_on_stop, limits.max_tilt)
+
+    def robot_state() -> Dict[str, object]:
+        st = dict(backend.state())
+        st["fallen"] = fallen(st)
+        return st
 
     def check_can_move(st: Dict[str, object], what: str) -> None:
         if not st.get("connected", False):
@@ -389,6 +400,7 @@ def create_app(
             "arms": arms.status(),
             "last_walk": dict(last_walk),
             "stops": stops[0],  # changes on every STOP (last_walk survives one), for followers like sim/mujoco-web
+            "stop_restore": restore.last,  # what the last STOP brought back (arms, FSM), or why it didn't
             "limits": limits.as_dict(),
             "allow_modes": allow_modes,
             "camera": camera is not None,
@@ -512,7 +524,46 @@ def create_app(
             code = backend.stop()
         if code != 0:
             raise HTTPException(502, "robot did not confirm the stop (code %s); use the remote / e-stop" % code)
-        return {"code": code}
+        # the stop is done; bringing the robot back (arms neutral, the FSM from before our routine) runs after it,
+        # in the background, so this answer never waits for it
+        plan = restore.plan(robot_state())
+        restore.last = dict(plan, stop=stops[0], state="planned" if (plan["arms"] or plan["fsm"] is not None) else "nothing to do")
+        if plan["arms"] or plan["fsm"] is not None:
+            threading.Thread(target=restore_after_stop, args=(plan, stops[0], walks[0]), name="stop-restore", daemon=True).start()
+        return {"code": code, "restore": restore.last}
+
+    def restore_after_stop(plan: Dict[str, object], stop_no: int, walks_no: int) -> None:
+        out = dict(plan, stop=stop_no)
+        newer = lambda: stops[0] != stop_no or walks[0] != walks_no  # noqa: E731 - a stop or a walk since this stop
+        codes = []
+        try:
+            if plan["fsm"] is not None:
+                if getattr(backend, "stop_ends_routines", False):
+                    # its stop() already asked for Lock, the FSM routines start from: one SET_FSM_ID per stop, so
+                    # here only check that the robot left the routine
+                    t_end = time.monotonic() + ROUTINE_EXIT_S
+                    while time.monotonic() < t_end and not newer() and backend.state().get("mode") == "performing":
+                        time.sleep(0.1)
+                    left = backend.state().get("mode") != "performing"
+                    out["fsm_code"], out["fsm_sent_by"] = (0 if left else None), "stop"
+                    if not left and not newer():
+                        out["reason"] = "still in the routine %.0f s after the stop's Lock; use the remote (L2 + B)" % ROUTINE_EXIT_S
+                        codes.append(None)
+                else:
+                    with cmd_lock:  # a motion command: only if nothing newer came since this stop
+                        if newer():
+                            out["reason"] = "a newer command came before the FSM was restored"
+                        elif backend.state().get("mode") == "performing":
+                            out["fsm_code"] = backend.restore_fsm(int(plan["fsm"]))  # type: ignore[arg-type]
+                            codes.append(out["fsm_code"])
+            if plan["arms"]:  # like a gesture: outside cmd_lock, a STOP never waits behind it
+                out["arms_code"] = backend.release_arms()
+                codes.append(out["arms_code"])
+            out["state"] = ("done" if all(c == 0 for c in codes) else "unconfirmed" if all(c in (0, -2) for c in codes)
+                            else "refused")
+        except Exception as e:  # report, never raise: the stop itself already happened
+            out["state"], out["reason"] = "failed", str(e)
+        restore.last = out
 
     @app.post("/api/gesture", dependencies=[Depends(auth)])
     def gesture(req: NameReq) -> Dict[str, object]:
@@ -531,7 +582,9 @@ def create_app(
         with cmd_lock:
             if stops[0] != stop_seen:
                 raise HTTPException(409, "dropped: a stop arrived while this gesture was waiting")
-            check_can_move(backend.state(), "gesture")
+            st = robot_state()
+            check_can_move(st, "gesture")
+            restore.note("arms", st)
         # Not under cmd_lock: some gestures are only acknowledged after they finish, and a STOP
         # must never wait behind that.
         code = backend.gesture(req.name)
@@ -875,7 +928,9 @@ done
         with cmd_lock:
             if stops[0] != stop_seen:
                 raise HTTPException(409, "dropped: a stop arrived while this was waiting")
-            check_can_move(backend.state(), "run an arm action")
+            st = robot_state()
+            check_can_move(st, "run an arm action")
+            restore.note("arms", st)
         try:
             code = backend.unitree_arm_action(req.name)
         except ValueError as e:
@@ -917,11 +972,13 @@ done
         with cmd_lock:
             if stops[0] != stop_seen:
                 raise HTTPException(409, "dropped: a stop arrived while this was waiting")
-            check_can_move(backend.state(), "play a taught motion")
+            st = robot_state()
+            check_can_move(st, "play a taught motion")
         # outside cmd_lock, like gestures: it may answer only when finished, and a STOP must not wait behind it
         lengths = {a.get("name"): a.get("time") for g in (data if isinstance(data, list) else []) if isinstance(g, list)
                    for a in g if isinstance(a, dict)}
         seconds = lengths.get(req.name)
+        restore.note("arms", st, busy_s=(float(seconds) if isinstance(seconds, (int, float)) else 60.0) + 1.0)
         code = backend.play_taught(req.name, float(seconds) if isinstance(seconds, (int, float)) else 60.0)
         if code not in (0, -2):
             raise HTTPException(409, "robot refused the taught motion (code %s)" % code)
@@ -962,6 +1019,7 @@ done
             pct = (st.get("battery") or {}).get("percent")
             if isinstance(pct, (int, float)) and pct < PERF_MIN_BATTERY_PCT:
                 raise HTTPException(409, "battery %s%%: routines need %d%% or more" % (pct, PERF_MIN_BATTERY_PCT))
+            restore.note("routine", dict(st, fallen=fallen(st)))
             code = backend.perform(req.name)
         if code != 0:
             raise HTTPException(409, "robot refused the routine (code %s): %s" % (code, backend.refusal(code) or "unknown code"))

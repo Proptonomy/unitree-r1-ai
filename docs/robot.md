@@ -40,6 +40,29 @@ and the head camera (1280x720, fisheye) come through.
 - Joint state arrives about once a second over Wi-Fi, so "fresh" means under 2.5 s there.
 - The arm SDK is not implemented on the AIR (GET_ARM_SDK_STATUS -> 3203): arms only via built-in gestures.
 
+## What STOP does (the viewer's STOP, Space, gamepad B, the MCP `stop` tool: all `POST /api/stop`)
+
+1. At once: centres the sticks, ends the AI pilot, a sequence (also in the middle of a gesture step), a task, a
+   taught motion and the arm stream, drops walks still queued, and mid-routine asks the robot for Lock (stand still).
+   The answer comes back right away; nothing below holds it.
+2. Then, in the background (`r1ai.stop_restore`, on by default, `--no-restore-on-stop` turns it off), only what the
+   bridge itself started since the last stop:
+   - **arms to neutral**: the arm service's `Release` action (ARM_ACTION 99, what already ends a held handshake), if
+     a gesture, taught motion or arm action it sent may still be playing (sent less than ~13 s, or its length, ago);
+   - **back to the FSM a routine started from** (always Lock/stance: routines start only there). On the AIR the
+     stop's own Lock in step 1 is that request; the restore sends no second one and checks for 3 s that the robot
+     left the routine, and says so if it didn't (then use the remote's `L2 + B`).
+3. It never stands the robot up or changes its mode from a state the bridge didn't cause: seated (SitDown still
+   reports FSM 830 over WebRTC; the knees and hips tell), lying, damped, zero torque, tilted past `max_tilt`, no
+   fresh state, or a starting FSM it doesn't know. Then STOP only stops.
+
+`GET /api/state` → `stop_restore` says what the last STOP did: `arms`, `fsm`, `state` (`done`, `unconfirmed`,
+`refused`, `failed`, `nothing to do`) and `reason` when it restored nothing.
+
+**Not measured on the AIR yet:** whether `Release` cuts a gesture short or waits for it, whether Lock is accepted
+in the middle of a routine (the remote's emergency stop is the way out if not), and `Release` while walking (the
+bridge avoids it: only within a gesture's length of sending one).
+
 ## Before the AI pilot walks it: `scripts/robot.sh walk-check`
 
 With the bridge running and the remote in hand, `scripts/robot.sh walk-check` goes through the numbers the

@@ -643,6 +643,8 @@ class R1AirSim(Backend):
             self._noise = {"fwd": fwd, "lat": lat, "turn": turn, "kick": kick}
         return 0  # the stick stream is fire-and-forget: the real backend can't tell whether the robot walks
 
+    stop_ends_routines = True  # like the real bridge: stop() goes to Lock mid-routine
+
     def stop(self) -> int:
         with self._lock:
             self._stick.update(lx=0.0, ly=0.0, rx=0.0, until=0.0)
@@ -705,6 +707,25 @@ class R1AirSim(Backend):
             self._sleep(dur)
             return 0
         self._sleep(pr.ack_rtt_s)
+        return 0
+
+    def release_arms(self) -> int:
+        """Like the arm service's Release: a gesture or taught motion ends and the arms go back to neutral."""
+        self._sleep(self.profile.ack_rtt_s)
+        with self._lock:
+            self._gesture = None
+            self._taught = None
+            self._next_packet = min(self._next_packet, self.clock())
+        return 0
+
+    def restore_fsm(self, fsm_id: int) -> int:
+        modes = {v: k for k, v in MODE_FSM.items() if k in ("stance", "locomotion")}
+        if fsm_id not in modes:
+            raise ValueError("FSM %r is not one a stop may restore" % fsm_id)
+        self._sleep(self.profile.ack_rtt_s)
+        with self._lock:
+            self._performance, self.mode = None, modes[fsm_id]
+            self._next_packet = min(self._next_packet, self.clock())
         return 0
 
     def set_mode(self, name: str) -> int:

@@ -61,6 +61,7 @@ class Backend:
     name = "base"
     gestures: List[str] = GESTURES  # what gesture() accepts on this backend
     performances: List[str] = []  # built-in whole-body routines perform() accepts (r1ai.performances)
+    stop_ends_routines = False  # stop() itself asks for Lock mid-routine (then a STOP's restore sends no 2nd FSM)
 
     def walk(self, vx: float, vy: float, wz: float, duration: float) -> int:
         """Velocity command; the robot stops by itself after `duration` seconds. Returns an SDK code (0 = ok)."""
@@ -82,6 +83,15 @@ class Backend:
     def state(self) -> Dict[str, object]:
         """At least: mode (str or None), fsm_id, rpy [roll, pitch, yaw], joints {name: q}."""
         raise NotImplementedError
+
+    # After a STOP (r1ai.stop_restore): both return the robot's answer code, -1 when the backend can't.
+    def release_arms(self) -> int:
+        """The arms back to the robot's neutral pose through its own arm service (never ReleaseMode)."""
+        return -1
+
+    def restore_fsm(self, fsm_id: int) -> int:
+        """Back to Lock (stance) or a walking FSM (stop_restore.HOME_FSMS) after a routine; nothing else."""
+        return -1
 
     def read_arm_q(self) -> Dict[str, float]:
         """Measured positions of the ARM_SDK_JOINTS."""

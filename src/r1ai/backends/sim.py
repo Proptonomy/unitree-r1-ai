@@ -131,6 +131,19 @@ class SimRobot(Backend):
             self._gesture, self._gesture_t0 = name, time.monotonic()
         return 0
 
+    def release_arms(self) -> int:
+        with self._lock:
+            self._gesture = None
+        return 0
+
+    def restore_fsm(self, fsm_id: int) -> int:
+        modes = {MODES["stance"]: "stance", MODES["locomotion"]: "locomotion"}
+        if fsm_id not in modes:
+            raise ValueError("FSM %r is not one a stop may restore" % fsm_id)
+        with self._lock:
+            self.mode = modes[fsm_id]
+        return 0
+
     def set_mode(self, name: str) -> int:
         if name == "zero_torque":
             raise ValueError("zero_torque is not allowed from software: the robot would collapse")

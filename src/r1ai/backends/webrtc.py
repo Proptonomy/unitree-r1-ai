@@ -547,6 +547,8 @@ class UnitreeR1WebRTC(Backend):
         except Exception:
             return -1
 
+    stop_ends_routines = True  # stop() asks for Lock mid-routine
+
     def stop(self) -> int:
         try:
             self._run(self._set_sticks(0.0, 0.0, 0.0, 0.0))
@@ -624,6 +626,19 @@ class UnitreeR1WebRTC(Backend):
             return code
         except (asyncio.TimeoutError, TimeoutError, concurrent.futures.TimeoutError):
             return -1
+
+    def release_arms(self) -> int:
+        """The arm service's Release action (ARM_ACTION 99): what already ends a held handshake after HOLD_S."""
+        if "Release" not in self._actions:
+            return -1
+        return self._call("ARM_REQUEST", "SET_ARM_TASK", {"data": self._actions["Release"]}, timeout=GESTURE_TIMEOUT, timeout_code=UNCONFIRMED)
+
+    def restore_fsm(self, fsm_id: int) -> int:
+        from ..stop_restore import HOME_FSMS
+
+        if fsm_id not in HOME_FSMS or self._fsm.get(HOME_FSMS[fsm_id]) != fsm_id:
+            raise ValueError("FSM %r is not one a stop may restore" % fsm_id)
+        return self._call("SPORT_MOD", "SET_FSM_ID", {"data": fsm_id})
 
     def set_mode(self, name: str) -> int:
         if name not in MODE_FSM_NAMES:

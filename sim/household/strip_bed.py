@@ -149,6 +149,18 @@ def linen_inside(sim: Sim, kind: str, k: int) -> float:
                     L.S.duvet_size[1] / 2)
 
 
+def on_bed(sim: Sim, what: str) -> float:
+    """Share of a pillow (body) or duvet (cloth) lying on the mattress: they stay on the bed (or a chair) when their
+    linen comes off, never on the floor (housekeeping SOPs, docs/bed-stripping-research.md)."""
+    lay = sim.layout
+    cx, cy = lay.bed_center
+    bw, bl = lay.bed_size
+    P = sim.body_pos(what)[None, :] if what.startswith("pillow") else sim.cloth_xyz(what)
+    on = (np.abs(P[:, 0] - cx) < bw / 2 + 0.05) & (np.abs(P[:, 1] - cy) < bl / 2 + 0.05) & \
+         (P[:, 2] > lay.mattress_top - 0.02)
+    return round(float(on.mean()), 3)
+
+
 def to_basket(sim: Sim, cloth: str, result: dict):
     """Gather a piece of old linen and put it in the laundry basket: a fistful in each hand, walk to the basket (the
     robot passes through cloth, so it can turn with it), hands over the basket, let go."""
@@ -290,6 +302,8 @@ def run(opts: dict, summary: str | None) -> dict:
     for k in (1, 2):
         result.setdefault(f"case{k}_inside", linen_inside(sim, "case", k))
         result.setdefault(f"duvet{k}_inside", linen_inside(sim, "cover", k))
+        result[f"pillow{k}_on_bed"] = on_bed(sim, f"pillow{k}")
+        result[f"duvet{k}_on_bed"] = on_bed(sim, f"duvet{k}")
     # how much of the old linen (by vertices) is inside the laundry basket
     n = {c: len(sim.cloth_xyz(c)) for c in LINEN}
     result["linen_in_basket"] = round(sum(sim.cloth_in_basket(c) * n[c] for c in LINEN) / sum(n.values()), 3)

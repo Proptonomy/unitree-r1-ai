@@ -272,7 +272,21 @@ class IsaacPillow:
             # selected: without a selection the robot had no joints and no rigid bodies (measured)
             rob.GetVariantSets().GetVariantSet("Physics").SetVariantSelection("physx")
             self._robot_tune(stage, S.P(self.params, "robot_collide"), S.P(self.params, "robot_iters"))
-            UsdPhysics.FilteredPairsAPI.Apply(prim).CreateFilteredPairsRel().AddTarget("/World/h2")
+            rel = UsdPhysics.FilteredPairsAPI.Apply(prim).CreateFilteredPairsRel()
+            if self.cfg.get("task") == "pillow_off" and S.P(self.params, "off_mode") == "reach_in" \
+                    and S.P(self.params, "arm_in_cloth"):
+                # every link but the right hand's and forearm's: those open the case from inside
+                from pxr import Usd
+                keep = ("right_wrist", "right_hand", "right_thumb", "right_index", "right_middle", "right_ring",
+                        "right_pinky")
+                n = 0
+                for link in Usd.PrimRange(rob):
+                    if link.HasAPI(UsdPhysics.RigidBodyAPI) and not any(k in link.GetName() for k in keep):
+                        rel.AddTarget(link.GetPath())
+                        n += 1
+                print(f"case filtered against {n} robot links", file=sys.stderr, flush=True)
+            else:
+                rel.AddTarget("/World/h2")
         omni.timeline.get_timeline_interface().play()
         APP.update()
         from isaacsim.core.experimental.prims import Articulation, DeformablePrim, RigidPrim
@@ -567,6 +581,44 @@ def _finish(sim, result: dict) -> dict:
     return sim.close(**result)
 
 
+def _stroke_reach_in(sim: IsaacPillow, result: dict):
+    """pillow_off, reach_in: the left hand takes both layers of the case near its closed end; the right goes to the
+    opening at the height of the pillow's top, slides in along it, takes the pillow as deep inside as it reaches and
+    draws it out toward the foot, the left holding the case (and drawing it a little toward the head)."""
+    S = sim.S
+    P = lambda k: S.P(sim.params, k)
+    half = S.PILLOW_HALF
+    by = sim.offset[1]
+    p = sim.body_pos()
+    C = sim.cloth_xyz()
+    closed = C[sim.case["closed"]].mean(axis=0)
+    opening = C[sim.case["top_edge"]].mean(axis=0)
+    top = p[2] + half[2]
+    take = np.array([closed[0], min(closed[1] - P("take_in"), by + 0.5), C[:, 2].max() + 0.01])
+    sim.reach_over({"left": take}, 1.0, clear=0.05)
+    n = sim.grab("left", radius=P("grip_r"), max_pts=int(P("max_pts")), groups=sim.case["layers"])
+    result.setdefault("pinched", []).append(n)
+    entry = np.array([p[0], max(opening[1] - 0.12, by - 0.55), top + 0.03])
+    deep = np.array([p[0], min(opening[1] + P("reach_in"), p[1] + half[1] - 0.08, by + 0.15), top + 0.025])
+    sim.caption = "the right hand goes into the case along the pillow"
+    lp = sim.grasp_point("left")                  # the left hand stays where it holds the case
+    here = sim.grasp_point("right")
+    z = max(here[2], entry[2]) + 0.06
+    sim.reach({"right": np.array([here[0], here[1], z]), "left": lp}, 0.4)
+    sim.reach({"right": np.array([entry[0], entry[1], z]), "left": lp}, 0.6)
+    sim.reach({"right": entry, "left": lp}, 0.4)
+    sim.reach({"right": deep, "left": lp}, 1.2)
+    result.setdefault("hand_in_m", []).append(round(float(deep[1] - opening[1]), 3))
+    sim.grip("pillow1", "right")
+    sim.caption = f"pull the pillow out ({inside(sim):.0%} still in)"
+    out_y = max(deep[1] - P("pull_out"), by - 0.55)
+    sim.reach({"right": np.array([deep[0], out_y, top + 0.05]),
+               "left": sim.grasp_point("left") + np.array([0.0, P("hold_case"), 0.0])}, 2.0)
+    sim.grip("pillow1", "right", on=False)
+    sim.release("left")
+    _withdraw(sim)
+
+
 def run_off(cfg: dict) -> dict:
     """pillow_scenes.run_off: the left (head-side) hand takes both layers of the case near its closed end and draws
     it toward the head, the right holds the pillow near the opening and draws it toward the foot."""
@@ -581,6 +633,10 @@ def run_off(cfg: dict) -> dict:
     for _ in range(int(P("strokes"))):
         if inside(sim) <= 0.08:
             break
+        if P("off_mode") == "reach_in":
+            _stroke_reach_in(sim, result)
+            result.setdefault("case_after_stroke", []).append(inside(sim))
+            continue
         sim.caption = f"hold the pillow, draw the case off ({inside(sim):.0%} still on)"
         by = sim.offset[1]
         p = sim.body_pos()

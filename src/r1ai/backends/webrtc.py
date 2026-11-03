@@ -687,6 +687,8 @@ class UnitreeR1WebRTC(Backend):
         if odom is not None:
             out["odom"] = odom
         out["ssh_ready"] = self.ssh_ready
+        if getattr(self, "_ssh_odom", None) is not None:
+            out["ssh_odom"] = self._ssh_odom.status()
         return out
 
     def _probe_ssh(self) -> bool:
@@ -703,11 +705,23 @@ class UnitreeR1WebRTC(Backend):
             if r.returncode == 0:
                 self.ssh_ready = True
                 self.rooted = True
+                self._start_ssh_odom()
                 return True
         except Exception:
             pass
         self.ssh_ready = False
         return False
+
+    def _start_ssh_odom(self) -> None:
+        """The robot's odometry over ssh (ssh_odom.py): the AIR's WebRTC never forwards rt/lf/odommodestate, so without
+        this the map and the planner run on dead reckoning. R1AI_SSH_ODOM=0 turns it off."""
+        if getattr(self, "_ssh_odom", None) is not None or os.environ.get("R1AI_SSH_ODOM", "1") == "0":
+            return
+        from ..ssh_odom import SshOdom
+
+        self._ssh_odom = SshOdom(lambda: self._robot_ip if self.ssh_ready else None,
+                                 lambda data: self._take_odom(ODOM_LF_TOPIC, data))
+        self._ssh_odom.start()
 
     def set_rooted(self, on: bool) -> bool:
         self.rooted = bool(on)
@@ -812,6 +826,8 @@ class UnitreeR1WebRTC(Backend):
             return self._frame
 
     def close(self) -> None:
+        if getattr(self, "_ssh_odom", None) is not None:
+            self._ssh_odom.shutdown()
         try:
             self.stop()
             self._run(self._conn.disconnect(), timeout=3.0)

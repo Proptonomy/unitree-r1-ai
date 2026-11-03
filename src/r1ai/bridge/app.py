@@ -1137,7 +1137,9 @@ done
             from ..vision import SceneAnalyzer
 
             is_real_analyzer = isinstance(analyzer, SceneAnalyzer)
-            if body.stop_when.strip() and engine != "jev":
+            roam_asked = body.mode == "roam" or body.goal.strip().lower() in ("walk around", "roam", "explore", "wander")
+            # explore checks its stop condition with the scene analyzer itself (roam_look), so it needs no Jev
+            if body.stop_when.strip() and engine != "jev" and not (roam_asked and is_real_analyzer):
                 raise ValueError("stop_when needs the Jev engine (fast yes/no answers)")
             scan = body.scan
             max_steps = body.max_steps
@@ -1207,6 +1209,7 @@ done
                 max_steps = max(max_steps, 80)
                 max_forward_m = max(max_forward_m, 30.0)
                 roam_state: List[Optional[Tuple[float, float]]] = [None]
+                roam_looks = [0]
 
                 def roam_look(goal, history, stop_when=""):
                     t0 = time.time()
@@ -1217,6 +1220,20 @@ done
                     roam_state[0] = new_fr
                     active_goal_xy[0] = new_fr
                     memory.planned_path = analysis.get("planned_path") or []
+                    # "explore until <x>": the depth map picks where to go; on the first and every 2nd look after it the
+                    # scene analyzer is asked whether <x> is in view, and a yes ends the run (pilot: P_STOP_WHEN)
+                    roam_looks[0] += 1
+                    if stop_when and (roam_looks[0] - 1) % 2 == 0:
+                        try:
+                            seen = analyzer.pilot_step(stop_when, [])["analysis"]
+                            analysis["stop_check"] = {"target": stop_when, "visible": bool(seen.get("goal_visible")),
+                                                      "bearing": seen.get("goal_bearing"), "distance_m": seen.get("goal_distance_m"),
+                                                      "summary": seen.get("summary")}
+                            if seen.get("goal_visible"):
+                                analysis["probabilities"] = {"stop_when": 0.9}
+                                analysis["goal_bearing"] = seen.get("goal_bearing")
+                        except Exception as e:  # a failed check never ends the walk; the next one may answer
+                            analysis["stop_check"] = {"target": stop_when, "error": "%s: %s" % (type(e).__name__, e)}
                     return {"analysis": analysis, "model": "depth-roam-5-10s", "at": time.strftime("%H:%M:%S"), "seconds": round(time.time() - t0, 3)}
 
                 look = roam_look

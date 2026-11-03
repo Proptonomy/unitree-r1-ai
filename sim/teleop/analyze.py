@@ -42,7 +42,10 @@ def _who(ops) -> str:
 
 
 def _centre(flat) -> np.ndarray:
-    return np.asarray(flat, float).reshape(-1, 3).mean(axis=0)
+    a = np.asarray(flat, float).ravel()
+    if a.size == 7:                 # a rigid body's pose (x y z qw qx qy qz): the pillow
+        return a[:3]
+    return a.reshape(-1, 3).mean(axis=0)
 
 
 def holds(rows: list, side: str) -> list:
@@ -90,8 +93,72 @@ def analyze(ep: Path) -> dict:
                         f"{inner}_net_m": round(float(np.linalg.norm((i[-1] - i[0])[:2])), 2),
                         "relative_slide_m": round(rel, 2),
                         "dragged_share": round(i_path / o_path, 2) if o_path > 0.05 else None}
+    # grip forces against each hold's limit (rows record forces since 96d209e)
+    gf = {s: [((r.get("forces") or {}).get(s) or {}).get("grip") for r in rows] for s in HANDS}
+    rep["grip_force_max"] = {s: max([v for v in gf[s] if v is not None], default=None) for s in HANDS}
+    # the bot's strokes: the score after each one, from its events
+    ev = (rep["note"] or {}).get("events") or []
+    sv = [e["inside"] for e in ev if e.get("inside") is not None and str(e.get("msg", "")).startswith(("stroke", "push"))]
+    rep["stroke_scores"] = sv
+    rep["stroke_gains"] = [round(b - a, 3) for a, b in zip([rep["inside"]["start"]] + sv[:-1], sv)]
     rep["diagnosis"] = diagnose(rep, outer, inner)
+    rep["good"], rep["improve"] = good_and_improve(rep, outer, inner)
     return rep
+
+
+def good_and_improve(rep: dict, outer: str, inner: str) -> tuple[list, list]:
+    """What worked (to keep) and what to change in the next version, from the same numbers as the diagnosis."""
+    good, imp, task = [], [], rep["task"]
+    on = task.endswith("_on")
+    kinds = {s: [k for h in rep["holds"][s] for k in h["kinds"]] for s in HANDS}
+    gain = (rep["inside"]["best"] - rep["inside"]["start"]) * (1 if on else -1)
+    if rep["success"]:
+        good.append(f"reached the goal at {rep['first_success_t']} s: keep this strategy and its settings")
+    elif gain >= 0.2:
+        good.append(f"real progress: the {outer} moved {gain:.0%} of the way ({rep['inside']['start']:.2f} → best {rep['inside']['best']:.2f})")
+    if rep["on_bed_min"] >= 0.85:
+        good.append(f"the {inner} stayed on the bed (≥ {rep['on_bed_min']:.0%})")
+    if not any(h["end"] == "slip" for s in HANDS for h in rep["holds"][s]):
+        good.append("no grip slipped")
+    long = [(s, h) for s in HANDS for h in rep["holds"][s] if h["t1"] - h["t0"] > 0.5 * rep["duration_s"]]
+    for s, h in long:
+        good.append(f"the {s} hand kept its {'/'.join(h['kinds']) or '?'} hold for {h['t1'] - h['t0']:.0f} s")
+    g = rep["stroke_gains"]
+    if g:
+        best = int(np.argmax(np.array(g) * (1 if on else -1)))
+        good.append(f"best stroke: #{best + 1} ({g[best]:+.2f}); median per stroke {np.median(g):+.3f}")
+    # what to change
+    pulls = [h for s in HANDS for h in rep["holds"][s] if "hem" in h["kinds"]]
+    if pulls and np.median([h["pts"] for h in pulls]) < 3:
+        imp.append(f"the opening grips caught only {np.median([h['pts'] for h in pulls]):.0f} points (median): end the "
+                   f"approach 2 cm past the edge, level, inside the mouth (the honest win pinches 2-6, median 4)")
+    wrong = [k for s in HANDS for k in kinds[s] if k in ("cover", "case")]
+    if on and pulls and wrong:
+        imp.append(f"{len(wrong)} pull grip(s) caught the {outer}'s body instead of its opening: aim at the edge point "
+                   f"(the opening's points), from the foot side at the edge's height")
+    if "stack" in kinds["right"] and on:
+        imp.append(f"a pulling grip caught {outer} + {inner} together (stack): approach lower, at the edge, not on top")
+    if task == "case_on" and any(h["pts"] >= 5 for h in pulls):
+        imp.append("the opening hold took both layers: lift only the top layer (mode top, Alt+grip) so the bottom stays "
+                   "flat and the pillow slides in over it")
+    m = rep.get("moved") or {}
+    if m.get("dragged_share") is not None and m["dragged_share"] > 0.6 and task != "case_on":
+        imp.append(f"the {inner} came along with the {outer} ({m['dragged_share']:.0%}): hold the {inner} closer to "
+                   f"where it's pulled, or with more points; if it persists, the cloth is too grippy (physics)")
+    if rep["on_bed_min"] < 0.85:
+        imp.append(f"the {inner} left the bed: shorter pulls, or hold it nearer the bed's centre")
+    fmax = [v for v in rep["grip_force_max"].values() if v is not None]
+    lim = 60 if task.startswith("case") else 40          # a pillow weld slides at 60 N, a fist on cloth at 40 N
+    if fmax and max(fmax) > 0.9 * lim:
+        imp.append(f"a grip pulled near its limit ({max(fmax):.0f} N of {lim}): pull slower or with a second hand")
+    if g and not rep["success"]:
+        last = g[-min(4, len(g)):]
+        if abs(np.mean(last)) < 0.01:
+            imp.append(f"progress stalled over the last {len(last)} strokes ({np.mean(last):+.3f} each): change the "
+                       f"stroke (side, length, re-grip point) rather than repeat it")
+    if not g and not rep["success"]:
+        imp.append("no per-stroke data: record the bot's events (bot.py --save) to see where it stalls")
+    return good, imp
 
 
 def diagnose(rep: dict, outer: str, inner: str) -> list:
@@ -100,7 +167,8 @@ def diagnose(rep: dict, outer: str, inner: str) -> list:
     allk = kinds["left"] + kinds["right"]
     if not any(rep["holds"][s] for s in HANDS):
         d.append("no grip ever caught anything")
-    if inner in ("duvet", "pillow") and inner not in allk:
+    # (cover_on holds the duvet through a stack on purpose; removal and stuffing need the bare inner piece)
+    if inner in ("duvet", "pillow") and inner not in allk and task != "cover_on":
         d.append(f"never held the bare {inner} (only {sorted(set(allk)) or 'nothing'}): it was free to slide with the {outer}")
     if "stack" in allk:
         n = allk.count("stack")
@@ -109,7 +177,8 @@ def diagnose(rep: dict, outer: str, inner: str) -> list:
     if slips:
         d.append(f"{len(slips)} hold(s) slipped out while the hand was still closed: the cloth pulled harder than the grip's limit")
     m = rep.get("moved") or {}
-    if m.get("dragged_share") is not None and m["dragged_share"] > 0.6:
+    stuffing = task == "case_on"          # there the pillow is meant to move (into the case)
+    if m.get("dragged_share") is not None and m["dragged_share"] > 0.6 and not stuffing:
         d.append(f"the {inner} was dragged along: it travelled {m['dragged_share']:.0%} as far as the {outer} "
                  f"(it should stay put while the {outer} slides); relative slide only {m['relative_slide_m']} m")
     if rep["on_bed_min"] < 0.8:
@@ -135,7 +204,9 @@ def to_md(reps: list) -> str:
                    f"({r['inside']['best']}) | {r['on_bed_min']} | {m.get('dragged_share', '–')} | {r['step_reached']} | "
                    f"{'✓' if r['success'] else '✗'} |")
     for r in reps:
-        out += ["", f"## {r['id']}", "", *[f"- {x}" for x in r["diagnosis"]]]
+        out += ["", f"## {r['id']}", "", "**What happened**", *[f"- {x}" for x in r["diagnosis"]]]
+        out += ["", "**What went well**", *([f"- {x}" for x in r["good"]] or ["- nothing yet"])]
+        out += ["", "**Improve next version**", *([f"- {x}" for x in r["improve"]] or ["- (none found)"]), ""]
         for s in HANDS:
             hs = r["holds"][s]
             if hs:
@@ -147,9 +218,15 @@ def to_md(reps: list) -> str:
     # across episodes: what keeps going wrong
     if len(reps) > 1:
         from collections import Counter
-        c = Counter(x.split(":")[0].split("(")[0].strip() for r in reps for x in r["diagnosis"] if not x.startswith("success"))
+        import re
+        key = lambda x: re.sub(r"\b\d+(\.\d+)?\b", "#", x.split(":")[0].split("(")[0]).strip()
+        c = Counter(key(x) for r in reps for x in r["diagnosis"] if not x.startswith("success"))
         out += ["", "## Across episodes", "", f"- {sum(r['success'] for r in reps)}/{len(reps)} succeeded"]
         out += [f"- {n}×: {k}" for k, n in c.most_common(8)]
+        ci = Counter(key(x) for r in reps for x in r["improve"])
+        out += ["", "**Top improvements for the next version**"] + [f"- {n}×: {k}" for k, n in ci.most_common(6)]
+        best = max(reps, key=lambda r: (r["success"], (r["inside"]["best"] - r["inside"]["start"]) * (1 if r["task"].endswith("_on") else -1)))
+        out += ["", f"**Best episode**: {best['id']} ({best['inside']['start']} → best {best['inside']['best']})"]
     return "\n".join(out) + "\n"
 
 

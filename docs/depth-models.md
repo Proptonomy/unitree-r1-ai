@@ -791,3 +791,6 @@ on the same rectified frame, all models loaded together and timed in 40 interlea
   from the traced model, or rewriting the rotary embedding as precomputed constants for the fixed input.
 - Rust can't speed up the networks (GPU math); it already took the map update from 20 to 4.8 ms (native/r1map). The
   live pipeline around the network costs ~20 ms a keyframe (rectify ~10 ms, points, fuse).
+- **DA3 Small at 336 is both faster and at least as accurate**: wall error 5.6 % mean over 0.96-3 m (7.5 / 3.0 / 4.5 /
+  4.9 / 7.9 %; 504 gave 7.1 %), shape 2.7 %, 43 ms network (63 at 504). On five captures the gap is within noise; it
+  is not worse. The live pick is DA3 Small 336.

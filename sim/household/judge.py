@@ -38,8 +38,10 @@ CHECKS = {
 }
 
 PROMPT = """You are checking a robot simulation of changing a bed. The images show the same bed from above and from the
-side after the robot finished. Colours: the mattress and the bottom sheet are white/off-white; the duvet is cream white;
-the NEW duvet cover and the NEW pillowcases are BLUE; pillows are white boxes.
+side after the robot finished. Colours: the bare mattress is off-white; an OLD bottom sheet is GREY; the NEW bottom
+sheet, the NEW duvet covers and the NEW pillowcases are BLUE; duvets are cream white; pillows are white boxes. Not every
+item is in every scene (a task may show only the mattress and a sheet). "sheet_on_mattress" means a grey or blue sheet
+lies on and covers most of the mattress top (a bare off-white mattress is false).
 Be strict. A duvet is "in its cover" ONLY if no cream-white duvet is visible beyond the blue cover's open end (a small
 sliver under 5 cm at most); any visible patch of cream duvet at the foot end means in_cover is false, and estimate the
 share inside from how much of the duvet's length is blue. A pillow is "in its case" ONLY if it is entirely blue, with

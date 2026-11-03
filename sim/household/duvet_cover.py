@@ -29,24 +29,57 @@ import linen as L
 from sim import Fell, Sim, cli
 
 PARAMS = {
-    "strategy": ("hold_near", ["hold_near", "sweep"]),
+    "strategy": ("hold_near", ["hold_near", "sweep", "step_sweep"]),   # step_sweep: no hold, side-step while pulling
     "stroke": (0.4, (0.2, 0.6)),          # m the opening is swept toward the foot per stroke
     "grip_r": (0.4, (0.15, 0.5)),         # m around the hand whose opening points it grips
-    "max_pts": (10, (4, 16)),             # opening points gripped at most
+    "max_pts": (10, (4, 20)),             # opening points gripped at most
     "standoff": (0.3, (0.15, 0.45)),      # m from the bed edge to the robot's base
-    "grip_inset": (0.15, (0.05, 0.3)),    # m in from the bed edge where the pull hand grips the opening
+    "grip_inset": (0.15, (0.05, 0.5)),    # m in from the bed edge where the pull hand grips the opening
     "hold_inset": (0.12, (0.05, 0.3)),    # m in from the duvet's near edge where the other hand holds it
     "hold_ahead": (0.15, (0.05, 0.35)),   # m head-ward of the opening for the hold
     "hold_r": (0.22, (0.1, 0.35)),        # m around the hold hand whose duvet points it holds (grid ~0.2 m)
     "stand_dy": (0.0, (-0.25, 0.25)),     # m the robot stands head-ward (+) of the opening
     "lift": (0.05, (0.0, 0.2)),           # m the pull hand rises during the stroke (real G1: 0.15, docs/unitree-bed-dataset.md)
     "max_strokes": (10, (4, 16)),
+    # slide the duvet (in its cover) out toward the robot's edge first, so one fist reaches the whole opening, and
+    # back afterwards: from one side only, the far half of the opening never moves and the cover stalls near 45 %
+    # (bench, docs/household-sim.md); the robot cannot reach a single duvet's far side (0.6 m+ from its base)
+    "shift_out": (0.25, (0.0, 0.4)),      # m the duvet is slid toward the robot before the strokes
+    "shift_grip_r": (0.3, (0.15, 0.45)),
 }
 GOAL = 0.95
 
 
 def P(sim: Sim, name: str):
     return sim.params.get(name, PARAMS[name][0])
+
+
+def slide(sim: Sim, k: int, sign: int, x_side: float, yaw: float, dist: float, result: dict):
+    """Slide duvet k with its cover sideways by `dist` (+ = toward the robot's side of the bed): both hands take a
+    fistful of duvet and cover at two places along it, pull (or push) across the bed, let go; twice along the duvet."""
+    if abs(dist) < 0.02:
+        return
+    names = (f"duvet{k}", f"cover{k}")
+    D = sim.cloth_xyz(f"duvet{k}")
+    y0, y1 = float(D[:, 1].min()), float(D[:, 1].max())
+    near_x = (D[:, 0].max() if sign > 0 else D[:, 0].min()) - sign * 0.15
+    moved = []
+    for yc in (y0 + 0.3 * (y1 - y0), y0 + 0.7 * (y1 - y0)):
+        sim.caption = f"duvet {k}: slide it {'out to' if dist > 0 else 'back from'} the edge"
+        sim.walk_to(x_side, yc, heading=yaw, tol=0.06)
+        goals = {"left": np.array([near_x, yc - sign * 0.2, sim.layout.mattress_top + 0.08]),
+                 "right": np.array([near_x, yc + sign * 0.2, sim.layout.mattress_top + 0.08])}
+        sim.reach_over(goals, 1.2, waist=True, clear=0.04)
+        got = {h: sim.grab(h, cloths=names, radius=P(sim, "shift_grip_r"), max_pts=8) for h in goals}
+        c0 = sim.cloth_xyz(f"duvet{k}").mean(axis=0)
+        if any(got.values()):
+            sim.reach({h: sim.grasp_point(h) + np.array([sign * dist, 0.0, 0.03]) for h in goals if got[h]}, 1.5,
+                      waist=True)
+        for h in goals:
+            sim.release(h)
+        sim.arms_home(0.8)
+        moved.append(round(float(sim.cloth_xyz(f"duvet{k}").mean(axis=0)[0] - c0[0]) * sign, 3))
+    result.setdefault(f"duvet{k}_slid", []).append(moved)
 
 
 def run(opts: dict, summary: str | None) -> dict:
@@ -80,6 +113,7 @@ def run(opts: dict, summary: str | None) -> dict:
             pull_hand = "left" if side == "right" else "right"     # toward the foot when facing the bed
             hold_hand = "right" if side == "right" else "left"     # toward the head
             edge_x = cx + sign * bw / 2
+            slide(sim, k, sign, x_side, yaw, P(sim, "shift_out"), result)
             best, stale = inside(k), 0
             for stroke in range(int(P(sim, "max_strokes"))):
                 if inside(k) >= GOAL or stale >= 3:
@@ -101,9 +135,20 @@ def run(opts: dict, summary: str | None) -> dict:
                 sim.reach_over({pull_hand: g}, 1.4, waist=True, clear=0.04)
                 got = sim.grab(pull_hand, cloths=(f"cover{k}",), verts={f"cover{k}": op}, radius=P(sim, "grip_r"),
                                max_pts=int(P(sim, "max_pts")))
+                g0 = sim.grasp_point(pull_hand).copy()
+                o0 = float(np.median(opening(k)[:, 1]))
+                c0 = sim.cloth_xyz(f"duvet{k}").mean(axis=0)
                 if got:
-                    sim.reach({pull_hand: sim.grasp_point(pull_hand)
-                               + np.array([0.0, -P(sim, "stroke"), P(sim, "lift")])}, 1.5, waist=True)
+                    delta = np.array([0.0, -P(sim, "stroke"), P(sim, "lift")])
+                    if P(sim, "strategy") == "step_sweep":
+                        sim.carry_stroke([pull_hand], delta, sec=max(1.5, P(sim, "stroke") / 0.25))
+                    else:
+                        sim.reach({pull_hand: g0 + delta}, 1.5, waist=True)
+                # per stroke: how far the hand, the opening and the duvet actually went along the bed (m, + = head)
+                result.setdefault(f"duvet{k}_stroke_moves", []).append(
+                    [got, round(float(sim.grasp_point(pull_hand)[1] - g0[1]), 3),
+                     round(float(np.median(opening(k)[:, 1])) - o0, 3),
+                     round(float(sim.cloth_xyz(f"duvet{k}").mean(axis=0)[1] - c0[1]), 3)])
                 sim.release(pull_hand)
                 if held:
                     sim.release(hold_hand)
@@ -113,6 +158,7 @@ def run(opts: dict, summary: str | None) -> dict:
                 result.setdefault(f"duvet{k}_held", []).append(held)
                 stale = 0 if now > best + 0.01 else stale + 1
                 best = max(best, now)
+            slide(sim, k, sign, x_side, yaw, -P(sim, "shift_out"), result)
             if k == 2:   # round the foot of the bed to the other side
                 sim.caption = "walk round the foot of the bed"
                 here = sim.r.base_pos(sim.d)

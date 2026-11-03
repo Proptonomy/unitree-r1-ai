@@ -169,6 +169,7 @@ def edge_pass(sim: Sim, fold: dict, side_of_bed: str, result: dict, strokes: int
 def run(opts: dict, summary: str | None) -> dict:
     lay = opts.get("layout", A.L)
     sim = Sim(**{"start": lay.start, **opts}, tools=())
+    sim.tint("sheet", (0.45, 0.62, 0.86, 1.0))         # the fresh sheet: blue
     result = {"task": "make_bed", "robot": sim.robot, "params": {k: P(sim, k) for k in PARAMS}}
     try:
         # the pillow waits on the chest of drawers while the sheet goes on

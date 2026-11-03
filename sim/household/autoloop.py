@@ -160,6 +160,18 @@ def main():
             if r.get("arm") in by_key:
                 by_key[r["arm"]].results.append(r)
     running: dict[str, dict] = {}        # run id -> {host, arm, params, started}
+    try:     # a restarted loop adopts the runs the backend still has going (and those it finished meanwhile)
+        seen = {r["id"] for arm in arms for r in arm.results}
+        for info in api(a.server, "/api/runs"):
+            s = info.get("settings", {})
+            key = f"{s.get('task')}:{s.get('robot')}"
+            if key in by_key and info["id"] not in seen and s.get("params") is not None and s.get("start") == "room" \
+                    and info["started"] > time.time() - 7200:
+                running[info["id"]] = {"host": s.get("host", "local"), "arm": key, "params": s.get("params") or {},
+                                       "started": info["started"]}
+        print(f"adopted {len(running)} runs", flush=True)
+    except Exception as e:  # noqa: BLE001
+        print(f"could not adopt runs: {e}", flush=True)
     synced: dict[str, str] = {}
     host_errors = {h: 0 for h in slots}
     paused_until = {h: 0.0 for h in slots}

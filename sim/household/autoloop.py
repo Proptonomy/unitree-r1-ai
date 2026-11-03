@@ -195,7 +195,7 @@ def main():
         print(f"could not adopt runs: {e}", flush=True)
     synced: dict[str, str] = {}
     host_errors = {h: 0 for h in slots}
-    host_down = {h: False for h in slots}     # after a pause, one probe run at a time until one succeeds
+    host_down = {h: h != "local" for h in slots}   # one probe run at a time until one succeeds (remote: checked first)
     paused_until = {h: 0.0 for h in slots}
     started_total = 0
     t0 = time.time()

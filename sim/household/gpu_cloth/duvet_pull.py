@@ -24,6 +24,7 @@ import dataclasses
 import json
 import os
 import sys
+import time
 
 import mujoco
 import numpy as np
@@ -50,7 +51,8 @@ def build(spec, with_cover=True, support_mu=None):
     cx, cy = lay.bed_center
     bw, bl = lay.bed_size
     top = lay.mattress_top
-    place = [cx, cy, top + L.SHEET_T + 0.06]
+    # high enough that the cover's bottom layer starts clear of the mattress (as sim/teleop/scene._support)
+    place = [cx, cy, top + L.SHEET_T + max(0.06, spec.cover_gap + spec.cover_radius + 0.015, spec.duvet_radius + 0.02)]
     support = {"half": [bw / 2, bl / 2, (top + L.SHEET_T) / 2], "center": [cx, cy], "places": [place], "ids": [1]}
     if with_cover:
         s = L._side_model("cover", spec, support)
@@ -117,11 +119,13 @@ class Run:
         ax = np.asarray(axis)
         n = int(round(dist / SPEED / m.opt.timestep))
         out = []
+        t0 = time.perf_counter()
         for k in range(1, n + 1):
             d.mocap_pos[i] = p0 + ax * SPEED * m.opt.timestep * k
             mujoco.mj_step(m, d)
             if k % 5 == 0:
-                out.append((SPEED * m.opt.timestep * k, abs(float(self.eq_force(eqs) @ ax))))
+                out.append((SPEED * m.opt.timestep * k, abs(float(self.eq_force(eqs) @ ax)), d.ncon, d.nefc))
+        self.rt = n * m.opt.timestep / (time.perf_counter() - t0)
         return np.array(out)
 
     def squeeze(self):
@@ -147,10 +151,14 @@ class Run:
         return {k: round(float(v), 2) for k, v in out.items()}
 
 
-def summary(trace, lo, hi):
+def summary(trace, lo, hi, run=None):
     x, f = trace[:, 0], trace[:, 1]
     sel = (x >= lo) & (x <= hi)
-    return {"median_n": round(float(np.median(f[sel])), 2), "peak_n": round(float(f.max()), 2)}
+    out = {"median_n": round(float(np.median(f[sel])), 2), "peak_n": round(float(f.max()), 2),
+           "ncon_mean": int(trace[:, 2].mean()), "nefc_mean": int(trace[:, 3].mean())}
+    if run is not None:
+        out["x_realtime"] = round(run.rt, 2)
+    return out
 
 
 def held_row(spec):
@@ -179,31 +187,33 @@ def case(n, spec, a):
     nx = spec.cover_count[0]
     all_duvet = range(len(r.verts("duvet1")))
     if n == 5:
+        t0 = time.perf_counter()
         r.steps(1.0)
-        return {"case": "squeeze", **r.squeeze()}
+        rt = 1.0 / (time.perf_counter() - t0)
+        return {"case": "squeeze", **r.squeeze(), "ncon": int(d.ncon), "nefc": int(d.nefc), "x_realtime": round(rt, 2)}
     if n == 1:
         r.attach("pin", "duvet1", held_row(spec))
         eqs = r.attach("pull", "cover1", bags.opening(spec.cover_count))
-        return {"case": "cover_on", **summary(r.pull(eqs, 0.4), 0.1, 0.35)}
+        return {"case": "cover_on", **summary(r.pull(eqs, 0.4), 0.1, 0.35, r)}
     if n == 6:
         r.attach("pin", "duvet1", all_duvet)
         eqs = r.attach("pull", "cover1", bags.closed_end(spec.cover_count))
-        return {"case": "cover_off", **summary(r.pull(eqs, 0.6, (0.0, 1.0, 0.0)), 0.1, 0.5)}
+        return {"case": "cover_off", **summary(r.pull(eqs, 0.6, (0.0, 1.0, 0.0)), 0.1, 0.5, r)}
     if n == 7:
         r.attach("pin", "duvet1", all_duvet)
         eqs = r.attach("pull", "cover1", bags.opening(spec.cover_count))
-        return {"case": "jam", **summary(r.pull(eqs, 0.3), 0.1, 0.25)}
+        return {"case": "jam", **summary(r.pull(eqs, 0.3), 0.1, 0.25, r)}
     if n == 2:
         r.attach("pin", "cover1", bags.closed_end(spec.cover_count))
         eqs = r.attach("pull", "duvet1", foot_row(spec))
-        return {"case": "duvet_out", **summary(r.pull(eqs, 0.6), 0.1, 0.5)}
+        return {"case": "duvet_out", **summary(r.pull(eqs, 0.6), 0.1, 0.5, r)}
     if n == 3:
         eqs = r.attach("pull", "duvet1", foot_row(spec))
-        return {"case": "free_duvet", **summary(r.pull(eqs, 0.6), 0.1, 0.5)}
+        return {"case": "free_duvet", **summary(r.pull(eqs, 0.6), 0.1, 0.5, r)}
     if n == 4:
         r.attach("pin", "duvet1", held_row(spec))
         eqs = r.attach("pull", "cover1", bags.opening(spec.cover_count)[:nx])
-        return {"case": "top_layer", **summary(r.pull(eqs, 0.3), 0.1, 0.25)}
+        return {"case": "top_layer", **summary(r.pull(eqs, 0.3), 0.1, 0.25, r)}
 
 
 def main():

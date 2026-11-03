@@ -254,3 +254,20 @@ duvet 8.8 N and cover 4.9 N (top layer 2.45 N); for NORDIC, 10.8 N and 6.4 N.
 - **Still 3-10x after the fixes: cover_on and top_layer.** Both start from linen.prepare's bunched, started cover.
   The likely causes are the bunch's folds and CPU MuJoCo's duplicate contacts (on the pillowcase, CPU was 2x a
   single-contact GPU run after the edge fix). Neither is a parameter in linen.Spec.
+
+**NORDIC v24 (e5cbb16) as committed, with contact counts.** Medians in N, then the mean contact count during the
+pull (for squeeze: at rest, fully on). Cover start height as in sim/teleop/scene._support.
+
+| variant | squeeze | cover_on | cover_off | duvet_out | free_duvet | top_layer |
+|---|---|---|---|---|---|---|
+| v24 as committed | 43 / 2524 | 31 / 1356 | 21 / 1969 | 12 / 1995 | 8.7 / 223 | 13 / 1209 |
+| sheet friction 0.4 | 39 / 2427 | 33 / 1482 | 15 / 2037 | 9.6 / 2001 | 3.9 / 265 | 15 / 1515 |
+| + cover 1.60 x 2.10 | 20 / 3313 | 23 / 860 | 10 / 2728 | 6.5 / 2674 | 3.9 / 265 | 8.1 / 886 |
+| + cover 1.60 x 2.10 and duvet grid 5 x 9 (was 7 x 11) | 20 / 2428 | 22 / 785 | 9.7 / 2141 | 6.4 / 2164 | 3.9 / 145 | 9.8 / 878 |
+
+- **Contact count and the fixes:** the roomier cover raises the contact count (+31 % fully on, 0.25 -> 0.18x real time
+  at rest) because more of the cover lies on the duvet. The sheet friction does not change the count.
+- **What dominates the count:** duvet-cover contacts, about 70 %, one per (vertex, element) pair on CPU.
+- **Keeping today's speed:** the duvet grid at 5 x 9 keeps today's count with the roomy cover's physics.
+- **For speed:** cover 9 x 11 + duvet 5 x 9 cut the count to 1648 (0.41x real time at rest), but the coarse cover
+  squeezes again (32 N).

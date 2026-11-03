@@ -86,22 +86,9 @@ def _scene(opts, apart):
 
 
 def inside(sim) -> float:
-    """Share of the pillow's length the case encloses: the pillow cut into slices along its own length axis, a slice
-    counts when the case has cloth both above and below the pillow there (within its width). Measured in the pillow's
-    frame, so a case that turns on the bed is still seen. (bags.covered, which compares the case's opening and closed
-    end along the bed, read 97 % for a pillow on the floor beside the case and 4 % for a case turned 90 degrees
-    still wrapped round the pillow: both measured.)"""
-    m, d = sim.m, sim.d
-    b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
-    R = d.xmat[b].reshape(3, 3)
-    hx, hy, hz = L.S.pillow_half
-    Q = (sim.cloth_xyz("case1") - d.xpos[b]) @ R           # case points in the pillow's frame
-    Q = Q[np.abs(Q[:, 0]) < hx + 0.04]
-    s = np.linspace(-hy + 0.04, hy - 0.04, 12)
-    near = np.abs(Q[:, 1][None, :] - s[:, None]) < 0.07     # (slice, point): the grid is ~0.1 m along the case
-    up = (near & (Q[:, 2] > hz - 0.04)[None, :]).any(axis=1)
-    down = (near & (Q[:, 2] < -hz + 0.04)[None, :]).any(axis=1)
-    return round(float((up & down).mean()), 3)
+    """Share of the pillow's length the case encloses (bags.enclosed: in the pillow's own frame)."""
+    b = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
+    return bags.enclosed(sim.cloth_xyz("case1"), sim.d.xpos[b], sim.d.xmat[b], L.S.pillow_half)
 
 
 def on_bed(sim) -> bool:

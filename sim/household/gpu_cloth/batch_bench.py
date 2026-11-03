@@ -593,7 +593,7 @@ def main():
         rlog = PB.demo_off(ref, pull=float(pulls[0]))
         dC = np.linalg.norm(ref.case_xyz(1) - b.case_xyz(1)[0], axis=1).mean()
         print(json.dumps({"vs_bench": {"bench": rlog,
-                                       "batch_bench_world0": [round(float(x), 3) for x in log["inside_lengthwise"][:, 0]],
+                                       "batch_bench_world0": [round(float(x), 3) for x in log["inside"][:, 0]],
                                        "case_vertex_cm": round(100 * float(dC), 4)}}), flush=True)
 
 

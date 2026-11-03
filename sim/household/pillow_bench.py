@@ -172,6 +172,13 @@ class Bench:
         return self.d.flexvert_xpos[a:a + self.m.flex_vertnum[f]].copy()
 
     def inside(self, k: int) -> float:
+        """Share of the pillow's length the case encloses (bags.enclosed, in the pillow's own frame)."""
+        b = self.m.body(f"pillow{k}").id
+        return bags.enclosed(self.case_xyz(k), self.d.xpos[b], self.d.xmat[b], L.S.pillow_half)
+
+    def inside_lengthwise(self, k: int) -> float:
+        """The old measure (opening and closed end along the bed's y): fooled by a pillow beside the case or a case
+        that turns; kept because gpu_cloth/batch_bench.py --vs-bench compares against it."""
         return L.inside(self.m, self.d, f"case{k}", L.S.case_count, self.pillow(k), 0.0, L.S.pillow_half[1])
 
     def on_bed(self, k: int) -> bool:

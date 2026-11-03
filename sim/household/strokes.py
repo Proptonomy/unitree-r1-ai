@@ -7,6 +7,8 @@ Two sources (data/):
   - hotel_linen_human.json: wrist strokes of hotel housekeepers (docs/hotel-linen-research.md), body frame, 10 Hz.
     Only the clean ones are used: at least 8 samples in the stroke, no jump over 0.3 m in 0.1 s (cutaways and
     tracking losses), mostly horizontal. Four of the 13 pass: T7, G5, V2, V4.
+  - unitree_stroke_fit.json ("g1_fit"): the mean shape per kind over all 1,361 pinches in three of Unitree's datasets,
+    with the main ways strokes differ and p10/p50/p90 of length, lift, speed, two-hand spacing (fit_strokes.py).
 
 A stroke's shape is the grasp point's path from where it gripped, in a frame aligned with the pull: `along` (the
 horizontal direction from grip to release), `lat` (horizontal, perpendicular, pointing the way the robot faces; for a
@@ -30,13 +32,13 @@ import numpy as np
 DATA = Path(__file__).parent / "data"
 TAU = np.linspace(0.0, 1.0, 41)
 KINDS = ("stand_pull", "step_pull", "bimanual_pull", "pull_to_robot")
-ARM = {"g1_rec": 0.53, "human": 0.474}      # reach of the recorded arm (G1 measured as sim.REACH; human arm length)
+ARM = {"g1_rec": 0.53, "g1_fit": 0.53, "human": 0.474}      # reach of the recorded arm (G1 measured as sim.REACH; human arm length)
 MAX_EXCURSION = 0.3                         # m: sideways / vertical excursions are capped at this after scaling
 
 # the loop's knobs, merged into each task's PARAMS. line = the old straight min-jerk stroke (unchanged default).
 # stroke_rec: which kind of recorded stroke; auto = the kind the task's own stroke is (one hand / two / stepping)
 PARAMS = {
-    "stroke_shape": ("line", ["line", "g1_rec", "human"]),
+    "stroke_shape": ("line", ["line", "g1_rec", "g1_fit", "human"]),
     "stroke_rec": ("auto", ["auto", *KINDS]),
 }
 
@@ -146,6 +148,12 @@ def library() -> tuple[Shape, ...]:
 @lru_cache(maxsize=16)
 def shape(family: str, kind: str) -> Shape:
     """The mean shape of a family's strokes of this kind (all of the family's when it has none of that kind)."""
+    if family == "g1_fit":
+        fit = json.loads((DATA / "unitree_stroke_fit.json").read_text())["kinds"]
+        k = fit.get(kind) or fit["stand_pull"]
+        p = {n: v[1] for n, v in k["p10_p50_p90"].items()}
+        return Shape(f"g1_fit:{kind}:mean{k['n']}", family, kind, np.array(k["mean"]["a"]), np.array(k["mean"]["lat"]),
+                     np.array(k["mean"]["up"]), p["length"], p["dur"], kind == "bimanual_pull", p["spacing"])
     fam = [s for s in library() if s.family == family]
     if not fam:
         raise ValueError(f"no recorded strokes for {family!r}")
@@ -183,7 +191,7 @@ def pull(sim, hands, delta, sec: float, step: bool = False, waist: bool | None =
     the straight line, so the task then does what it always did."""
     kind = kind or ("bimanual_pull" if len(hands) > 1 else "step_pull" if step else "stand_pull")
     sh = chosen(sim, kind)
-    if sh is None:
+    if sh is None or float(np.linalg.norm(np.asarray(delta, float)[:2])) < 0.02:
         return False
     follow(sim, list(hands), delta, sec, sh, step=step, waist=waist)
     return True

@@ -23,6 +23,7 @@ TURN_MIN, TURN_MAX, TURN_CREEP = 0.6, 0.8, 0.1   # measured: see g1.TURN_CMD_MAX
 FALL_TILT = np.radians(50)   # lying across a bed keeps the pelvis above FALL_Z: measured in strip_bed
 
 
+REACH = {"g1": 0.53, "r1": 0.60}   # m, shoulder to grasp point with the arm straight (measured)
 TOOL_SLIP_N = 40.0      # a held tool (pillow, sponge) is let go above this force at the hand
 
 
@@ -98,6 +99,9 @@ class Sim:
         self.events: list[dict] = []
         self.grip_R: dict[str, tuple] = {}
         self.tool_held: dict[str, str] = {}      # side -> tool held (force-limited, TOOL_SLIP_N)
+        self._shoulder = {side: mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, f"{side}_shoulder_pitch_link")
+                          for side in ("left", "right")}
+        self._shoulder = {k: v for k, v in self._shoulder.items() if v >= 0}
         self.on_tick: list = []          # callables run after every policy step (task-side measurements)
         self.wall0 = time.time()
         self.min_z = 9.0
@@ -310,6 +314,8 @@ class Sim:
         walking policy while the arms move, so a plan made once at the start misses by 0.4 m: measured)."""
         start = {side: self.grasp_point(side) for side in goals}
         goals = {side: np.asarray(g, dtype=float) for side, g in goals.items()}
+        if walk is None:          # (a carried stroke walks the shoulder along with the goal)
+            goals = self._reachable(goals, waist)
         n = max(1, int(round(sec / self.r.step_dt)))
         m = int(round(settle / self.r.step_dt))
         for k in range(1, n + m + 1):
@@ -334,6 +340,28 @@ class Sim:
         err = {side: float(np.linalg.norm(self.grasp_point(side) - goals[side])) for side in goals}
         self.event("reached", err_m={k: round(v, 3) for k, v in err.items()})
         return err
+
+    def _reachable(self, goals: dict, waist: bool) -> dict:
+        """Targets beyond the arm's reach are pulled in to the reachable shell around the shoulder: chasing them, the
+        arm stretched out with the waist bent and the G1 fell over (most G1 falls in the loop's first 50 runs came
+        right after a reach that ended 0.4-1.0 m short). Measured straight-arm reach from the shoulder: G1 0.53 m,
+        R1 0.60 m; the waist adds a little."""
+        out = {}
+        for side, g in goals.items():
+            b = self._shoulder.get(side)
+            if b is None:
+                out[side] = g
+                continue
+            s = self.d.xpos[b]
+            v = g - s
+            dist = float(np.linalg.norm(v))
+            lim = REACH[self.robot] * 0.95 + (0.06 if waist else 0.0)
+            if dist > lim:
+                out[side] = s + v * (lim / dist)
+                self.event("reach limited", side=side, short_m=round(dist - lim, 3))
+            else:
+                out[side] = g
+        return out
 
     def reach_over(self, goals: dict, sec: float = 2.0, clear: float = 0.08, **kw):
         """Up, across, down: lift each hand above the higher of where it is and the goal, move over, then descend.

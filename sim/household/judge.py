@@ -152,15 +152,37 @@ def judged_pass(task: str, j: dict) -> bool | None:
     return None
 
 
-def rate(task: str, summary: dict, images: list[bytes] | None) -> dict:
+def rate(task: str, summary: dict, images: list[bytes] | None, mode: str = "always") -> dict:
+    """mode: always | pass (ask the vision judge only when the measured checks pass: a judge call costs a minute
+    and money, and a run that fails its own measurements fails anyway) | never."""
     checks = measured(task, summary)
-    j = ask(images) if images and task in ("duvet_cover", "pillowcase", "make_bed", "strip_bed", "change_bed") else None
+    ask_it = mode == "always" or (mode == "pass" and checks and all(c["pass"] for c in checks))
+    j = ask(images) if ask_it and images and task in ("duvet_cover", "pillowcase", "make_bed", "strip_bed",
+                                                      "change_bed") else None
     jp = judged_pass(task, j) if j else None
     failed = [c["check"] for c in checks if not c["pass"]]
     if jp is False:
         failed.append("the judge does not see it done")
     passed = bool(checks) and not failed and jp is not False
-    return {"pass": passed, "task": task, "checks": checks, "judge": j, "judge_pass": jp, "failed": failed}
+    return {"pass": passed, "score": score(task, summary), "task": task, "checks": checks, "judge": j, "judge_pass": jp, "failed": failed}
+
+
+def score(task: str, summary: dict) -> float:
+    """One number 0..1 per run for the feedback loop (higher is better): the mean of each measured check's progress
+    toward its bar (capped at 1), times 0.5 if the robot fell."""
+    parts = []
+    for _, key, bar, how in CHECKS.get(task, []):
+        v = summary.get(key)
+        if key == "fell" or v is None:
+            continue
+        if how == ">=":
+            parts.append(min(1.0, float(v) / bar) if bar else float(bool(v)))
+        elif how == "<=":
+            parts.append(1.0 if float(v) <= bar else max(0.0, 1.0 - (float(v) - bar)))
+        else:
+            parts.append(1.0 if v == bar else 0.0)
+    s = sum(parts) / len(parts) if parts else 0.0
+    return round(s * (0.5 if summary.get("fell") else 1.0), 4)
 
 
 def calibrate():

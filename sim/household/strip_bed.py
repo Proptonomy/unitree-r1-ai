@@ -40,7 +40,7 @@ def foot_points(sim: Sim, xs=(-0.25, 0.25)) -> dict:
 
 
 def run(opts: dict, summary: str | None) -> dict:
-    sim = Sim(**opts, start=opts.get("layout", A.L).start)
+    sim = Sim(**{"start": opts.get("layout", A.L).start, **opts})
     cx, cy = sim.layout.bed_center
     foot = cy - sim.layout.bed_size[1] / 2
     result = {"task": "strip_bed", "robot": sim.robot}
@@ -50,8 +50,7 @@ def run(opts: dict, summary: str | None) -> dict:
         result["sheet_on_bed_start"] = sim.cloth_on_bed()
 
         sim.caption = "walk to the bedroom"
-        for wx, wy in sim.layout.route_bed:
-            sim.walk_to(wx, wy, tol=0.15)
+        sim.walk_route(sim.layout.route_bed)
         sim.caption = "walk to the foot of the bed"
         sim.walk_to(cx, foot - 0.30, heading=np.pi / 2)
 

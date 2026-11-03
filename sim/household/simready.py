@@ -649,11 +649,58 @@ def attach(spec, item: str, pos=(0.0, 0.0, 0.0), yaw: float = 0.0, name: str | N
     import mujoco
 
     child = mujoco.MjSpec.from_file(str(to_mjcf(item)))
+    if os.environ.get("R1AI_LITE_VISUAL", "1") != "0":
+        for mesh in child.meshes:
+            if mesh.file and Path(mesh.file).name.startswith("v"):     # visual meshes v<n>.obj (collision: c<n>)
+                mesh.file = str(_lite_obj(Path(mesh.file)))
+            elif mesh.file and Path(mesh.file).name.startswith("c"):
+                mesh.file = str(_lite_obj(Path(mesh.file), hull=True))
     name = name or body_name(item)
     frame = spec.worldbody.add_frame(pos=list(pos), quat=[math.cos(yaw / 2), 0, 0, math.sin(yaw / 2)])
     body = frame.attach_body(child.body(body_name(item)), name + "/", "")
     body.name = name
     return body
+
+
+LITE_FACES = 4000
+
+
+def _lite_obj(path: Path, max_faces: int = LITE_FACES, hull: bool = False) -> Path:
+    """A decimated copy of a visual mesh (cached next to it as <name>.lite.obj). The full SimReady meshes are 4.6 M
+    vertices for the apartment, a 1 GB model and 2.7-4.5 GB per worker (measured); the browser only ever gets them
+    decimated to 6000 faces (stream.py), and physics never sees them (visual geoms do not collide)."""
+    out = path.with_name(path.stem + (".hull.obj" if hull else ".lite.obj"))
+    if out.exists() and out.stat().st_mtime >= path.stat().st_mtime:
+        return out
+    V, F = [], []
+    with open(path) as f:
+        for line in f:
+            if line.startswith("v "):
+                V.append([float(x) for x in line.split()[1:4]])
+            elif line.startswith("f "):
+                idx = [int(x.split("/")[0]) for x in line.split()[1:]]
+                F.extend([idx[0], idx[i], idx[i + 1]] for i in range(1, len(idx) - 1))
+    V = np.asarray(V, dtype=np.float32)
+    F = np.asarray(F, dtype=np.int64) - 1
+    if hull:     # collision: MuJoCo collides with the mesh's convex hull, so the hull alone is the same shape
+        from scipy.spatial import ConvexHull
+        try:
+            h = ConvexHull(V.astype(np.float64))
+            keep = np.unique(h.simplices)
+            remap = -np.ones(len(V), dtype=np.int64)
+            remap[keep] = np.arange(len(keep))
+            V, F = V[keep], remap[h.simplices]
+        except Exception:  # noqa: BLE001 - a flat or degenerate piece: keep it as it is
+            pass
+    elif len(F) > max_faces:
+        import fast_simplification
+        V, F = fast_simplification.simplify(V, F.astype(np.int32), target_reduction=1 - max_faces / len(F))
+    tmp = out.with_name(out.name + f".{os.getpid()}.tmp")
+    with open(tmp, "w") as f:
+        f.write("".join(f"v {a:.5f} {b:.5f} {c:.5f}\n" for a, b, c in V))
+        f.write("".join(f"f {a + 1} {b + 1} {c + 1}\n" for a, b, c in F))
+    os.replace(tmp, out)                     # atomic: parallel workers may make the same file
+    return out
 
 
 # ---- preview, checks, CLI ------------------------------------------------------------------------------------------

@@ -20,9 +20,9 @@ from sim import Fell, Sim, cli
 
 CELL = 0.05
 PARAMS = {   # the feedback loop's knobs (autoloop.py): default, range
-    "standoff": (0.25, (0.12, 0.45)),     # m from the bed edge to the robot's base
+    "standoff": (0.1, (0.04, 0.4)),       # m from the bed edge to the robot's base (G1 reach at mattress height ~0.45)
     "outer_inset": (0.06, (0.0, 0.2)),    # m in from the bed edge for the outer hand's grip
-    "inner_inset": (0.30, (0.15, 0.5)),   # m in from the bed edge for the inner hand's grip
+    "inner_inset": (0.22, (0.1, 0.45)),   # m in from the bed edge for the inner hand's grip (0.3 was out of reach)
     "grip_dy": (0.08, (0.0, 0.2)),        # m the two grips sit apart along the bed
     "grip_r": (0.35, (0.15, 0.5)),
     "max_pts": (6, (2, 12)),

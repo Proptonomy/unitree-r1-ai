@@ -188,11 +188,13 @@ def make_app(hub: Hub) -> FastAPI:
         return {"ok": True, "next": want + 1}
 
     @app.post("/api/take/{take}/file")
-    async def file(take: str, cam: str, name: str, request: Request):
+    async def file(take: str, cam: str, name: str, request: Request, append: int = 0):
+        """A camera's pose rows (appended in batches while it records) or its details (at the end)."""
         d, cam, name = hub.take_dir(take), SAFE.sub("_", cam), SAFE.sub("_", name)
         if name not in ("pose.jsonl", "json"):
             raise HTTPException(400, "name: pose.jsonl or json")
-        (d / f"{cam}.{name}").write_bytes(await request.body())
+        with open(d / f"{cam}.{name}", "ab" if append and name == "pose.jsonl" else "wb") as f:
+            f.write(await request.body())
         return {"ok": True}
 
     @app.post("/api/take/{take}/meta")

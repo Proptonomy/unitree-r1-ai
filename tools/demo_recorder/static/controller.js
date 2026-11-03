@@ -12,7 +12,7 @@ let take = null, takeT0 = 0, lastTake = null, info = null;
 const mine = document.createElement("div");
 mine.className = "tile local";
 tiles.appendChild(mine);
-const mac = new Camera(mine, { preview: false, facing: "user", defaultName: "mac", defaultRole: "side" });
+const mac = new Camera(mine, { preview: false, facing: "user", defaultName: "mac", defaultRole: "side", storeKey: "rec.mac." });
 
 // ---- the controller's link ----
 const link = new Link(onMessage);

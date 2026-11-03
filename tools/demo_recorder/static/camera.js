@@ -12,12 +12,15 @@ const QUALITY = {
 const MIMES = ["video/mp4;codecs=avc1.640028", "video/mp4;codecs=avc1", "video/mp4", "video/webm;codecs=vp9", "video/webm;codecs=vp8", "video/webm"];
 export const ROLES = { robot: "robot view (behind your shoulder)", side: "side view (across the bed)", top: "top view", other: "other" };
 const POSE_HZ = 15;
-const store = (k, v) => { try { if (v === undefined) return localStorage.getItem(k); localStorage.setItem(k, v); } catch { return null; } };
+const storage = (prefix) => (k, v) => {
+  try { if (v === undefined) return localStorage.getItem(prefix + k); localStorage.setItem(prefix + k, v); } catch { return null; }
+};
 
 export class Camera {
   /** root: element to build in; opts: {preview: send previews to the controller, onState} */
   constructor(root, opts = {}) {
     this.root = root; this.opts = opts;
+    const store = this.store = storage(opts.storeKey ?? "rec.");
     this.name = store("rec.name") || (opts.defaultName ?? `cam-${Math.random().toString(36).slice(2, 5)}`);
     this.role = store("rec.role") || opts.defaultRole || "side";
     this.quality = store("rec.quality") || "1080p30";
@@ -27,6 +30,7 @@ export class Camera {
     this.link = new Link((m) => this.onMessage(m));
     this.link.setHello({ type: "hello", kind: "cam", name: this.name, role: this.role });
     setInterval(() => this.tickStats(), 1000);
+    addEventListener("beforeunload", (e) => { if (["armed", "rec", "finishing"].includes(this.state)) e.preventDefault(); });
     if (opts.preview !== false) setInterval(() => this.sendPreview(), 400);
   }
 
@@ -49,10 +53,10 @@ export class Camera {
                 role: q(".role"), device: q(".device"), quality: q(".quality") };
     this.el.name.value = this.name; this.el.role.value = this.role; this.el.quality.value = this.quality;
     this.el.start.onclick = () => this.startCamera();
-    this.el.name.onchange = () => { this.name = this.el.name.value.trim() || this.name; store("rec.name", this.name); this.hello(); };
-    this.el.role.onchange = () => { this.role = this.el.role.value; store("rec.role", this.role); this.hello(); };
+    this.el.name.onchange = () => { this.name = this.el.name.value.trim() || this.name; this.store("rec.name", this.name); this.hello(); };
+    this.el.role.onchange = () => { this.role = this.el.role.value; this.store("rec.role", this.role); this.hello(); };
     this.el.device.onchange = () => this.startCamera();
-    this.el.quality.onchange = () => { this.quality = this.el.quality.value; store("rec.quality", this.quality); this.startCamera(); };
+    this.el.quality.onchange = () => { this.quality = this.el.quality.value; this.store("rec.quality", this.quality); this.startCamera(); };
   }
   hello() { this.link.setHello({ type: "hello", kind: "cam", name: this.name, role: this.role }); }
 
@@ -159,18 +163,30 @@ export class Camera {
     if (!this.stream) { this.setState("error", "take started but the camera is off"); return; }
     if ((this.recorder && this.recorder.state === "recording") || this.pending) return;
     this.take = m.take; this.sent = 0; this.rows = []; this.seq = 0; this.queue = Promise.resolve(); this.failed = 0;
+    this.poseSent = false; this.poseRows = 0; this.poseLost = false;
     this.mime = MIMES.find((t) => window.MediaRecorder?.isTypeSupported?.(t)) || "";
     this.ext = this.mime.includes("mp4") ? "mp4" : "webm";
     const s = this.stream.getVideoTracks()[0].getSettings();
     this.recorder = new MediaRecorder(this.stream, { ...(this.mime ? { mimeType: this.mime } : {}),
       videoBitsPerSecond: (s.height || 1080) >= 1000 ? 12e6 : 8e6 });
-    this.recorder.ondataavailable = (e) => { if (e.data.size) this.upload(e.data, this.seq++); };
+    this.recorder.ondataavailable = (e) => { if (e.data.size) this.upload(e.data, this.seq++); this.flushPose(); };
     this.recorder.onstart = () => { this.recStart = this.link.server(); this.recT0 = performance.now(); this.setState("rec"); };
     this.recorder.onstop = () => this.afterStop();
     this.setState("armed");
     this.startAt = m.at;
     const wait = this.link.local(m.at) - performance.now();
     this.pending = setTimeout(() => { this.pending = null; this.recorder.start(1000); }, Math.max(0, Math.min(wait, 5000)));
+  }
+
+  flushPose(final = false) {
+    const rows = this.rows.splice(0), take = this.take, cam = encodeURIComponent(this.name), first = !this.poseSent;
+    this.poseRows = (this.poseRows || 0) + rows.length;
+    if (!rows.length && !final) return this.queue;
+    this.poseSent = true;
+    const body = rows.map((r) => JSON.stringify(r)).join("\n") + (rows.length ? "\n" : "");
+    this.queue = this.queue.then(() => fetch(`/api/take/${take}/file?cam=${cam}&name=pose.jsonl&append=${first ? 0 : 1}`,
+                                             { method: "POST", body }).catch(() => { this.poseLost = true; }));
+    return this.queue;
   }
 
   upload(blob, seq) {
@@ -199,7 +215,7 @@ export class Camera {
 
   async afterStop() {
     this.setState("finishing");
-    await this.queue;
+    await this.flushPose(true);
     const take = this.take, cam = encodeURIComponent(this.name);
     const s = this.stream.getVideoTracks()[0].getSettings();
     const info = { name: this.name, role: this.role, file: `${this.name}.${this.ext}`, mime: this.mime,
@@ -208,12 +224,10 @@ export class Camera {
                    start_lag_ms: this.startAt ? Math.round(this.recStart - this.startAt) : null,
                    clock: { offset_ms: this.link.offset, rtt_ms: this.link.rtt }, pieces: this.seq, pieces_lost: this.failed,
                    pose: { model: "MediaPipe tasks-vision 0.10.14: hand_landmarker float16, pose_landmarker_lite", hz: POSE_HZ,
-                           rows: this.rows.length, note: "hand 'side' is MediaPipe's handedness, named as in a mirror" },
+                           rows: this.poseRows, upload_failed: !!this.poseLost, note: "hand 'side' is MediaPipe's handedness, named as in a mirror" },
                    user_agent: navigator.userAgent };
-    const jsonl = this.rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
-    const post = (name, body) => fetch(`/api/take/${take}/file?cam=${cam}&name=${name}`, { method: "POST", body });
     try {
-      await post("pose.jsonl", jsonl); await post("json", JSON.stringify(info, null, 1));
+      await fetch(`/api/take/${take}/file?cam=${cam}&name=json`, { method: "POST", body: JSON.stringify(info, null, 1) });
       const lag = info.start_lag_ms;
       this.setState("saved", `${(this.sent / 1e6).toFixed(1)} MB${this.failed ? `, ${this.failed} pieces lost` : ""}` +
                              (lag > 500 ? `, started ${(lag / 1000).toFixed(1)} s late` : ""));

@@ -20,8 +20,8 @@ from g1 import MOTORS
 GRASP_OFFSET = [0.15, 0.0, 0.0]   # in the wrist_yaw_link frame: between the thumb and the two fingers
 PINCH_R = 0.10      # about half the cloth grid spacing (apartment.Layout.sheet_count)
 PINCH_MAX = 3
-SLIP_N = 15.0     # N per pinched point before it slips out (cloth pulls need under 12 N: bench)
-FIST_N = 30.0     # N for a whole fistful: at 60 the G1 leaned into the pull and fell when the grip let go (measured)
+SLIP_N = 20.0     # N per pinched point before the cloth slides in the fingers (cloth pulls need under 12 N: bench)
+FIST_N = 40.0     # N for a whole fistful before it slides in the hand
 
 
 def add_grasp_sites(spec: mujoco.MjSpec, prefix: str = ""):
@@ -116,35 +116,39 @@ class Pinch:
         return len(got)
 
     def slip(self, d, limit: float = SLIP_N) -> list[tuple[str, float]]:
-        """Let go of pinched vertices pulled harder than `limit` newtons, as cloth slips out of real fingers.
-        Without it a snag (cloth caught under something) pulls on the hand with no limit."""
+        """Cloth pulled harder than the grip holds slides through the fingers: an overloaded point is re-anchored
+        where it now is relative to the hand (tension drops to what the grip holds, the grip stays), and is let go
+        only once it has slid more than 0.5 m from the hand. Letting go at once on overload dropped the tension the
+        robot was leaning into and both robots fell right after (measured: G1 at 60 N, R1 strip_bed at 16 N)."""
         out = []
         for side, held in self.held.items():
             if not held:
                 continue
-            if self.hand_limit.get(side):
-                tot = np.zeros(3)
-                for e in held:
-                    rows = np.nonzero((d.efc_type == mujoco.mjtConstraint.mjCNSTR_EQUALITY) & (d.efc_id == e))[0]
-                    if len(rows) == 3:
-                        tot += d.efc_force[rows]
-                f = float(np.linalg.norm(tot))
-                if f > self.hand_limit[side]:
-                    for e in held:
-                        d.eq_active[e] = 0
-                    self.held[side] = []
-                    out.append((side, f))
-                continue
-            keep = []
+            forces = {}
             for e in held:
                 rows = np.nonzero((d.efc_type == mujoco.mjtConstraint.mjCNSTR_EQUALITY) & (d.efc_id == e))[0]
-                f = float(np.linalg.norm(d.efc_force[rows])) if len(rows) else 0.0
-                if f > limit:
-                    d.eq_active[e] = 0
-                    out.append((side, f))
-                else:
-                    keep.append(e)
+                forces[e] = d.efc_force[rows] if len(rows) == 3 else np.zeros(3)
+            if self.hand_limit.get(side):
+                f = float(np.linalg.norm(sum(forces.values())))
+                over = list(held) if f > self.hand_limit[side] else []
+            else:
+                over = [e for e in held if float(np.linalg.norm(forces[e])) > limit]
+                f = max((float(np.linalg.norm(forces[e])) for e in over), default=0.0)
+            if not over:
+                continue
+            gp = d.site_xpos[self.site[side]]
+            keep = []
+            for e in held:
+                if e in over:
+                    b = int(self.m.eq_obj2id[e])
+                    off = gp - d.xpos[b]
+                    if np.linalg.norm(off) > 0.5:
+                        d.eq_active[e] = 0
+                        continue
+                    self.m.eq_data[e, 3:6] = off
+                keep.append(e)
             self.held[side] = keep
+            out.append((side, f))
         return out
 
     def open(self, d, side: str):

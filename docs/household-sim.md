@@ -4,6 +4,7 @@ The goal, as given: *simulate a humanoid robot changing bed sheets, duvet cover,
 simulator and the manufacturer's SDK, to establish how a humanoid robot will function in a real apartment, walking
 around changing bed sheets, cleaning floor, kitchen.* Robots: Unitree R1 with hands, Unitree G1 with hands, maybe
 others. Where to find robots, models and assets: docs/humanoid-sim-resources.md.
+How professionals strip a bed (pillow out of its case, duvet out of its cover, sheet off, linen to the basket), the success criteria and robot recipes: docs/bed-stripping-research.md.
 
 ## Status, night of 2026-11-03 (updated by the overnight session)
 

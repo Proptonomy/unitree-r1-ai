@@ -11,3 +11,4 @@ Every bot batch run by sim/teleop/trials.py, newest last. Each report says what 
 | [20261103-1950](20261103-1950-case_on_started.md) | case_on_started | 4 | 3/4 (scoring artefact: area coverage 0.18-0.72, see report) | 1.0 | – | v2: lay the opening down (0.14 m over the mattress) before letting go; stop once >= 0.9 |
 | [20261104-0124](20261104-0124-case_off.md) | case_off | 2 | 0/2 | 0.5 | – | FOAM: the demonstrations' memory-foam pillow (rounded, 32x50x11 cm, squashy for hands) in a fine self-colliding 40x60 case; the old recipe unchanged |
 | [20261104-0137](20261104-0137-case_off.md) | case_off | 4 | 4/4 | 0.0 | – | seam_out 0.08: the left hand takes the closed end 8 cm past the seam (only seam points, no stack) |
+| [20261104-0143](20261104-0143-case_off.md) | case_off | 4 | 0/4 | 0.5 | – | VERSION 9: hands held to a standing G1's reach (long side, 45 deg bend), pillow 2 cm from that edge, area score in success |

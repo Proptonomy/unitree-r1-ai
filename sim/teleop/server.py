@@ -145,8 +145,8 @@ class Game:
 
     # ---- episode lifecycle (physics thread only) -----------------------------------------------------------------
     def reset(self, task: str, seed: int | None):
-        if S.kind_of(task) != self.sc.kind:
-            # the duvet <-> the pillow: another model, so a new scene for the pages
+        if task not in self.sc.TASKS:
+            # another model (the duvet <-> the pillow, one case <-> two in a swap): a new scene for the pages
             self.sc = S.make_scene(task, threads=self.threads, edges=self.edges, iterations=self.iterations)
             self.scene_msg = None
         if seed is None:

@@ -627,7 +627,6 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
         # case's opening (or its own entering end, if that is further back), that end lifted R lift_end so it rides
         # over the bottom layer's edge instead of shoving the case along the bed (v1: the case slid 19 cm ahead of a
         # 26 cm push), then carried R stroke in under the lifted top layer
-        lead_end = p + ax * PILLOW_HALF[1]                       # the pillow's end toward the case
         s_open = float(np.dot(op - p, ax[:2].tolist() + [0]))    # the opening along the axis, from the pillow's centre
         at_s = min(PILLOW_HALF[1] - 0.04, s_open - R["lead"])
         at = p + ax * max(at_s, -PILLOW_HALF[1] + 0.04) + Z * (PILLOW_HALF[2] - 0.01)

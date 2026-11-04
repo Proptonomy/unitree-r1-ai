@@ -25,7 +25,7 @@ L = S.L
 def cameras(sc) -> dict:
     st = sc.stance() if hasattr(sc, "stance") else np.array([*sc.place()[:2], 0.8])
     look = np.array([sc.place()[0] + 0.1, sc.place()[1], S.L.SHEET_T + sc.lay.mattress_top])
-    eye = {"robot": st + [-0.05, 0.0, 0.92], "side": look + [0.0, -1.3, 0.55], "top": look + [0.01, 0.0, 1.3]}
+    eye = {"robot": st + [-0.05, 0.0, 0.92], "side": look + [0.0, -1.7, 0.85], "top": look + [0.01, 0.0, 1.3]}
     return {k: (e, look) for k, e in eye.items()}
 
 

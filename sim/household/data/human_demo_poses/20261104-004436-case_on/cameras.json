@@ -1,0 +1,56 @@
+{
+ "cam-j07": {
+  "name": "cam-j07",
+  "role": "side",
+  "file": "cam-j07.mp4",
+  "mime": "video/mp4;codecs=avc1.640028",
+  "width": 1080,
+  "height": 1920,
+  "frame_rate": 30,
+  "device": "back camera",
+  "quality": "1080p30",
+  "rec_start_ms": 1793749478143.132,
+  "rec_stop_ms": 1793749612483.0151,
+  "start_lag_ms": 22,
+  "clock": {
+   "offset_ms": 1793749461535.0151,
+   "rtt_ms": 7.999999999985448
+  },
+  "pieces": 129,
+  "pieces_lost": 0,
+  "pose": {
+   "model": "MediaPipe tasks-vision 0.10.14: hand_landmarker float16, pose_landmarker_lite",
+   "hz": 15,
+   "rows": 1784,
+   "upload_failed": false,
+   "note": "hand 'side' is MediaPipe's handedness, named as in a mirror"
+  }
+ },
+ "mac": {
+  "name": "mac",
+  "role": "side",
+  "file": "mac.mp4",
+  "mime": "video/mp4;codecs=avc1.640028",
+  "width": 1920,
+  "height": 1080,
+  "frame_rate": 30,
+  "device": "default camera",
+  "quality": "1080p30",
+  "rec_start_ms": 1793749478226.971,
+  "rec_stop_ms": 1793749612472.227,
+  "start_lag_ms": 106,
+  "clock": {
+   "offset_ms": 1793749459640.727,
+   "rtt_ms": 0.699999988079071
+  },
+  "pieces": 40,
+  "pieces_lost": 0,
+  "pose": {
+   "model": "MediaPipe tasks-vision 0.10.14: hand_landmarker float16, pose_landmarker_lite",
+   "hz": 15,
+   "rows": 1848,
+   "upload_failed": false,
+   "note": "hand 'side' is MediaPipe's handedness, named as in a mirror"
+  }
+ }
+}

@@ -290,7 +290,8 @@ _, _, CTOP, CBOT = bags.bag_points((1.0, 1.0), SC.CASE_SPEC.case_count, 0.01)
 CASE_OPEN_TOP = [int(CTOP[i, 0]) for i in range(SC.CASE_SPEC.case_count[0])]
 CASE_CLOSED = bags.closed_end(SC.CASE_SPEC.case_count)
 PILLOW_HALF = np.asarray(SC.CASE_SPEC.pillow_half)
-Q = {"mouth": 0.12, "push": 0.2, "regrip": 0.12, "strokes": 8, "reach": 0.25, "pull_out": 0.45, "pitch": 45, "apart_s": 3.0}
+Q = {"mouth": 0.12, "push": 0.2, "regrip": 0.12, "strokes": 8, "reach": 0.25, "pull_out": 0.45, "pitch": 45, "apart_s": 3.0,
+     "seam_out": 0.08}
 
 
 def _case(b: Bot):
@@ -344,7 +345,7 @@ async def case_off(b: Bot) -> bool:
     hands move apart together, 0.45 m each over 3 s, and let go: one stroke."""
     C, op, cl, ax = _case(b)
     z = np.array([0, 0, 1.0])
-    take = cl + 0.03 * ax + 0.01 * z
+    take = cl + Q["seam_out"] * ax + 0.01 * z       # past the seam: nearer points than the seam's would be over the pillow
     await b.move({"left": take + 0.12 * z}, lift=C[:, 2].max() + 0.15)
     await b.move_for({"left": take}, 0.5)
     h = await b.grip("left")

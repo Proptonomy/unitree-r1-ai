@@ -482,7 +482,7 @@ R = {"stroke": 0.10, "guard": 0.8, "lift_to": 0.78, "shake": 0.03, "lay": 0.14, 
      "push_in": 0.06, "mouth": 0.10, "mouth0": 0.10, "lead": 0.12, "lift_end": 0.03, "carry": 1.0, "carry_h": 0.08,
      "hang_at": 0.0, "hang_to": 0.72, "pin_in": 0.13, "step_side": -0.09, "follow": 0.0,
      "carry_tilt": 4.0, "adapt": 1.0, "gap": 0.14, "clear": 0.015, "mouth_max": 0.20,
-     "unslide": 1.0}
+     "unslide": 1.0, "tilt_max": 10.0}
 Z = np.array([0, 0, 1.0])
 
 
@@ -496,6 +496,18 @@ def _case_named(b: Bot, name: str):
 def _yaw_of(q) -> float:
     w, x, y, z = q
     return float(np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))
+
+
+def reachable(b: Bot, side: str, grasp, margin: float = 0.02) -> bool:
+    """Can that hand put its grasp point here? Its shoulder, bent the most toward the bed, within an arm's length of
+    the wrist (the fingers ~0.10 m past it). Without a stance in the frame (no robot): yes."""
+    st = b.frame.get("stance")
+    if not st:
+        return True
+    lean = np.radians(SC.ROBOT["lean_max_deg"])
+    sh = np.asarray(st) + [SC.ROBOT["torso"] * np.sin(lean), (1 if side == "left" else -1) * SC.ROBOT["shoulder_dy"],
+                           SC.ROBOT["torso"] * np.cos(lean)]
+    return float(np.linalg.norm(np.asarray(grasp) - sh)) <= SC.ROBOT["arm"] + 0.10 - margin
 
 
 def depth(b: Bot, case: str) -> float:
@@ -635,6 +647,7 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
     its top layer (mode top) and lifts a mouth; the other takes the pillow near its far end and pushes it in 10 cm a
     stroke while the mouth hand draws the case a few cm over it; both let go, the mouth is laid down and re-taken
     where it now is, again. Grips are checked (top-layer hem for the mouth, the pillow for the pusher)."""
+    tilt, depths = R["carry_tilt"], []
     for k in range(int(R["strokes"])):
         C, op, cl, ax = _case_named(b, case)
         p = b.body_pos("pillow1")
@@ -677,14 +690,18 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
         if R["carry"]:
             # v4: the pillow carried level, held near its far end and lifted carry_h clear of the bed, so it drags
             # neither the bed nor the case's bottom layer (pillow-on-case and case-on-bed friction are both 0.5: a
-            # pillow pushed along the bed takes the bottom layer, and the case, with it)
+            # pillow pushed along the bed takes the bottom layer, and the case, with it). As far back as the pushing
+            # hand reaches (in the swap, after the side-step, the far end was 0.45 m to its side: no grip at all)
             at_s = -PILLOW_HALF[1] + R["push_in"]
+            while at_s < s_open - R["lead"] and not reachable(b, push_side, p + ax * at_s + Z * PILLOW_HALF[2]):
+                at_s += 0.03
         at = p + ax * max(at_s, -PILLOW_HALF[1] + 0.04) + Z * (PILLOW_HALF[2] - 0.01)
-        if R["carry"]:                                       # fingers toward the leading end, tilted up a little:
-            b.tgt[push_side]["yaw"] = float(np.arctan2(ax[1], ax[0]))   # the held pillow's free end droops otherwise
         hp = await take(b, push_side, at, ("pillow",), mode="duvet", tries=2, step=-0.03 * ax)
         if R["carry"]:
-            b.tgt[push_side]["pitch"] = -np.radians(R["carry_tilt"])
+            # the leading end tilted up a little (the held pillow's free end droops otherwise): fingers stay along +y
+            # (turned toward the leading end, the swap's left wrist went 10 cm further out than its reach), so the
+            # pitch's sign follows which way the leading end points: fingers up if they point at it, down if not
+            b.tgt[push_side]["pitch"] = -np.radians(tilt) * (1.0 if ax[1] >= 0 else -1.0)
         lift = R["carry_h"] if R["carry"] else R["lift_end"]
         if R["adapt"] and R["carry"] and lip_bot is not None and p is not None:
             under = p[2] - PILLOW_HALF[2]                        # the pillow's underside now
@@ -704,6 +721,12 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
             b.say(f"  the case slid {slid:.3f} m: pulled back")
         await b.move_for({push_side: b.tgt[push_side]["grasp"] - b.carry_lift * Z}, 0.3)
         sc = b.score()
+        depths.append(depth(b, case))
+        if R["adapt"] and len(depths) >= 3 and depths[-1] - depths[-3] < 0.02 and tilt < R["tilt_max"]:
+            # stalled: the pillow's front catches the bottom layer inside the case; lift it more (4 deg: 4 of 6
+            # starts, 8 deg: 5 of 7, neither all: the start decides, so the bot does)
+            tilt = min(R["tilt_max"], tilt + 2.0)
+            b.say(f"  depth stalled ({depths[-3]:.3f} -> {depths[-1]:.3f}): tilt {tilt:.0f} deg")
         b.say(f"stroke {k + 1}: mouth {h.get('holding')} {h.get('cover_points')}, push {hp.get('holding')}, {why}, "
               f"depth {depth(b, case):.3f} m, inside {sc.get('inside'):.2f} area {sc.get('area')}"
               + (f", gap {lip_top - lip_bot:.3f} carry {b.carry_lift:.3f}" if lip_top is not None else ""))

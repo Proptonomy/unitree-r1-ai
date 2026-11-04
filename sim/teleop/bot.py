@@ -479,10 +479,12 @@ async def case_on_started(b: Bot) -> bool:
 # The put-on that works (localbot, 2026-11-04 03:00: 9 strokes, inside 0.92, area 0.92): the pillow carried level 5 cm
 # clear of the bed from near its far end, a 10 cm mouth from the start, no draw (drawing the opening back folded the
 # top layer over the pillow). hang (the person's upright step) is kept for a later version, off by default.
+# carry_tilt 8 (was 4): in random rooms (put-on alone, 12 rooms, PC 2026-11-04) 4 deg 5/12, 8 deg 9/12, 6 cm strokes
+# 1/12, a 14 cm mouth 2/12; the more tilted pillow's leading end goes under the top layer instead of over it.
 R = {"stroke": 0.10, "guard": 0.8, "lift_to": 0.78, "shake": 0.03, "lay": 0.14, "strokes": 16, "draw": 0.0,
      "push_in": 0.06, "mouth": 0.10, "mouth0": 0.10, "lead": 0.12, "lift_end": 0.03, "carry": 1.0, "carry_h": 0.08,
      "hang_at": 0.0, "hang_to": 0.72, "pin_in": 0.13, "step_side": -0.09, "follow": 0.0,
-     "carry_tilt": 4.0, "adapt": 1.0, "gap": 0.14, "clear": 0.015, "mouth_max": 0.20,
+     "carry_tilt": 8.0, "adapt": 1.0, "gap": 0.14, "clear": 0.015, "mouth_max": 0.20,
      "unslide": 1.0, "tilt_max": 10.0, "step_on_reach": 0.10, "keep_in": 0.04,
      "steer": 0.0}   # steer (the leading end's height corrected every 2 cm): tried, worse (seeds 4 6 10 failed), off
 Z = np.array([0, 0, 1.0])

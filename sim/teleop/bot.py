@@ -632,9 +632,13 @@ async def lift_out(b: Bot, case: str = "case1") -> bool:
         sc = b.score()
         b.say(f"lift {k + 1}: {why}, old case {sc.get('old_inside', sc.get('inside')):.2f}")
         if why == "force":
-            for s in hands:                                  # re-grip a little lower on the case: less leverage
-                await b.grip(s, False)
-            break
+            # the grip near its limit: hold here and shake, so the pillow slides instead of the grip (letting go
+            # dropped the case back over the pillow, 0.83 on, in swap seed 1)
+            for _ in range(3):
+                await b.move_for({s: b.tgt[s]["grasp"] - R["shake"] * Z for s in hands}, 0.15)
+                await b.move_for({s: b.tgt[s]["grasp"] + R["shake"] * Z for s in hands}, 0.15)
+            await b.wait(0.5)
+            continue
         if all(b.tgt[s]["grasp"][2] >= top - 0.01 for s in hands):
             break
     for _ in range(4):                                       # shake: down-up 3 cm
@@ -665,7 +669,7 @@ async def drop_aside(b: Bot, case: str = "case1"):
             return True
         side = "left" if np.median(C[:, 1]) >= np.mean([b.frame["wrists"][s]["pos"][1] for s in HANDS]) else "right"
         near = C[np.argmin(C[:, 0])]                    # its point nearest the robot
-        h = await take(b, side, near + 0.02 * Z, ("case", "hem", "stack"), mode="auto", tries=2)
+        h = await take(b, side, near + 0.02 * Z, ("case", "hem"), mode="auto", tries=2)   # never with the pillow
         b.say(f"old case still on the bed ({np.median(C[:, 0]):.2f} m): {side} took {h.get('holding')}, dragging it off")
         if not h.get("holding"):
             await b.grip(side, False)
@@ -926,8 +930,12 @@ async def step_to(b: Bot, dy: float):
 async def case_swap(b: Bot) -> bool:
     """The whole job: the old case off by lifting it (the pillow slides out), dropped beside the robot; the pillow put
     back in line with the new case's opening if it landed elsewhere; then the new case on in short strokes."""
-    await lift_out(b, "case1")
-    await drop_aside(b)
+    for attempt in range(2):
+        await lift_out(b, "case1")
+        await drop_aside(b)
+        if (b.score().get("old_inside") or 0) <= 0.1:
+            break
+        b.say(f"the old case is still on ({b.score().get('old_inside')}): again")
     C, op, cl, ax = _case_named(b, "case2")
     # step along the bed so the new opening is where case_on's is from the robot (0.21 m to the side of the stance
     # centre, on the mouth hand's side): from the swap's start stance it was 0.31 m, beyond the mouth hand's reach

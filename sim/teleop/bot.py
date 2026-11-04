@@ -790,10 +790,13 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
             # measured, not assumed: open the mouth until its gap takes the pillow (R gap), then carry the pillow so
             # its underside clears the bottom layer's lip by R clear (a fixed 8 cm carry went over the top layer at
             # one start and a 5 cm one caught the lip at another)
-            for _ in range(4):
+            # the gap as the pillow is thick, 3 cm to spare (a fixed 14 cm, for the 11 cm foam pillow, sent the 15 cm
+            # fluffy one over the top layer: inside 1.0 by its outline, 0.2 of its area covered)
+            gap = max(R["gap"], 2 * PILLOW_HALF[2] + 0.03)
+            for _ in range(6):
                 Cn = b.cloth(case)
                 lip_top, lip_bot = float(np.median(Cn[CASE_OPEN_TOP, 2])), float(np.median(Cn[CASE_OPEN_BOT, 2]))
-                if lip_top - lip_bot >= R["gap"] or b.tgt[mouth_side]["grasp"][2] >= BED_TOP + R["mouth_max"] + PILLOW_HALF[2]:
+                if lip_top - lip_bot >= gap or b.tgt[mouth_side]["grasp"][2] >= BED_TOP + R["mouth_max"] + PILLOW_HALF[2]:
                     break
                 await b.move_for({mouth_side: b.tgt[mouth_side]["grasp"] + 0.02 * Z}, 0.2)
         # v2 (as the person: the hand carrying the pillow in holds its entering end): the pillow taken R lead behind the

@@ -38,7 +38,7 @@ $i = 0
 foreach ($v in VARIANTS) {
   $port = BASEPORT + $i
   $set = if ($v) { "--set $v" } else { "" }
-  $bot = "cmd.exe /c `"set R1AI_HOUSEHOLD_CACHE=C:/r1ai/cache/household&& set PYTHONUNBUFFERED=1&& cd /d C:\r1ai\repo\sim\teleop&& C:\r1ai\repo\sim\household\.venv\Scripts\python.exe bot.py --url ws://127.0.0.1:$port/ws --task TASK --strategy STRAT --episodes EPS --save $set > C:\r1ai\sweep\STAMP\bot$i.log 2>&1`""
+  $bot = "cmd.exe /c `"set R1AI_HOUSEHOLD_CACHE=C:/r1ai/cache/household&& set PYTHONUNBUFFERED=1&& cd /d C:\r1ai\repo\sim\teleop&& C:\r1ai\repo\sim\household\.venv\Scripts\python.exe bot.py --url ws://127.0.0.1:$port/ws --task TASK --strategy STRAT --episodes EPS --seed 1 --save $set > C:\r1ai\sweep\STAMP\bot$i.log 2>&1`""
   Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $bot } | Out-Null
   $i++
 }

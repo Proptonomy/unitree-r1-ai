@@ -216,9 +216,9 @@ class Bot:
         await self.wait(0.3)
         return self.hand(side)
 
-    async def reset(self, task: str):
+    async def reset(self, task: str, seed: int | None = None):
         old = (self.status or {}).get("id")
-        await self.send({"type": "reset", "task": task})
+        await self.send({"type": "reset", "task": task, **({"seed": seed} if seed is not None else {})})
         t0 = time.time()
         while time.time() - t0 < 30:          # wait for the new episode (the old status also says "not running")
             await asyncio.sleep(0.2)
@@ -970,7 +970,7 @@ def _settings(strategy: str) -> dict:
 async def main_async(a):
     async with Bot(a.url) as b:
         for ep in range(a.episodes):
-            await b.reset(a.task)
+            await b.reset(a.task, None if a.seed is None else a.seed + ep)
             b.events = []
             eid = b.status.get("id")
             b.say(f"episode {ep + 1}: {a.task} ({a.strategy})")
@@ -994,6 +994,8 @@ def main():
     ap.add_argument("--task", default="cover_off", choices=sorted(SC.TASKS))
     ap.add_argument("--strategy", default=None, choices=sorted(STRATEGIES), help="default: the task's own")
     ap.add_argument("--episodes", type=int, default=1)
+    ap.add_argument("--seed", type=int, default=None, help="episode i starts from seed + i (default: a new random room"
+                    " every episode; 0 is the prepared start). Variants compared side by side need the same seeds")
     ap.add_argument("--save", action="store_true", help="save every episode (tags bot + ok/fail), with the bot's notes")
     ap.add_argument("--set", nargs="*", default=[], help="strategy settings, e.g. mouth=0.35 hold_in=0.0")
     a = ap.parse_args()

@@ -145,7 +145,6 @@ class Game:
         self.edges, self.threads, self.iterations = edges, threads, iterations
         self.sc = S.make_scene(task, threads=threads, edges=edges, iterations=iterations)
         self.hv = S.HandViz()
-        self.seeds = {t: 0 for t in S.TASKS}
         self.robot = None             # the robot's side-step target (bots and pages may send it)
         self.scene_msg = None
         self.reset(task, 0)
@@ -157,9 +156,8 @@ class Game:
             self.sc = S.make_scene(task, threads=self.threads, edges=self.edges, iterations=self.iterations)
             self.scene_msg = None
         if seed is None:
-            seed = self.seeds[task]
+            seed = S.fresh_seed()        # every new episode a new room (S.WORLD); 0 is the prepared start
         self.sc.reset(task, seed)
-        self.seeds[task] = seed + 1
         self.home = self.sc.home()
         self.action = {s: dict(self.home[s]) for s in S.HANDS}
         self.hv.close = {s: 0.0 for s in S.HANDS}
@@ -194,6 +192,7 @@ class Game:
         end = self.rows[-1]["score"]
         meta = {"episode_id": self.id, "task": sc.task, "task_text": S.TASKS[sc.task], "seed": sc.seed,
                 "start_state": sc.start_text() + (f"; moved by seed {sc.seed}" if sc.seed else ""),
+                **({"world": sc.world} if hasattr(sc, "world") else {}),
                 "end_reason": reason, **({"end_detail": detail} if detail else {}),
                 "grip_rule": S.GRIP_RULE, "edges": sc.edges, "threads": sc.threads, "hz": S.HZ, "timestep": S.DT,
                 "frames": len(self.rows), "duration_s": round(self.rows[-1]["t"], 3),

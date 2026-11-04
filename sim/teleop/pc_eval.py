@@ -30,7 +30,10 @@ New-Item -ItemType Directory -Force C:/r1ai/pc_eval/STAMP | Out-Null
 $seeds = @(SEEDS)
 $running = @()
 foreach ($s in $seeds) {
-  while ((Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'localbot[.]py.*STAMP' }).Count -ge PARALLEL * 2) { Start-Sleep 5 }
+  # a slot per job, counted by its cmd wrapper: its command line always has the stamp (the log path); python's has it
+  # only with --record (with --no-record the count stayed 0 and all 300 demo jobs started at once: 130 processes,
+  # the PC out of memory)
+  while (@(Get-CimInstance Win32_Process -Filter "Name='cmd.exe'" | Where-Object { $_.CommandLine -match 'localbot[.]py.*STAMP' }).Count -ge PARALLEL) { Start-Sleep 5 }
   $cmd = "cmd.exe /c `"set R1AI_HOUSEHOLD_CACHE=C:/r1ai/cache/household&& set PYTHONUNBUFFERED=1&& ENVSET cd /d C:\r1ai\repo\sim\teleop&& C:\r1ai\repo\sim\household\.venv\Scripts\python.exe localbot.py --task TASK --strategy STRAT --seed $s --threads THREADS RECORD SET EXTRA > C:\r1ai\pc_eval\STAMP\s$s.log 2>&1`""
   Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd } | Out-Null
   Start-Sleep 3

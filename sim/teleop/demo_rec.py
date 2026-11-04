@@ -100,6 +100,7 @@ class DemoRecorder:
 
     def save(self, path: Path, meta: dict):
         path.parent.mkdir(parents=True, exist_ok=True)
+        meta = {**meta, "stance0": [float(v) for v in self.sc.stance0()]}
         np.savez_compressed(path, images=np.asarray(self.images, np.uint8), state=np.asarray(self.states),
                             action=np.asarray(self.actions), t=np.asarray(self.t, np.float32),
                             meta=json.dumps({**meta, "state_names": state_names(), "action_names": action_names(),

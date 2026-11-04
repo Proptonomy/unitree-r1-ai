@@ -486,7 +486,7 @@ R = {"stroke": 0.10, "guard": 0.8, "lift_to": 0.78, "shake": 0.03, "lay": 0.14, 
      "hang_at": 0.0, "hang_to": 0.72, "pin_in": 0.13, "step_side": -0.09, "follow": 0.0,
      "carry_tilt": 8.0, "adapt": 1.0, "gap": 0.14, "clear": 0.015, "mouth_max": 0.20,
      "unslide": 1.0, "tilt_max": 10.0, "step_on_reach": 0.10, "keep_in": 0.04,
-     "steer": 0.0, "mouth_yaw": 0.0}   # steer (the leading end's height corrected every 2 cm): tried, worse (seeds 4 6 10 failed), off
+     "steer": 0.0, "mouth_yaw": 0.0, "press": 0.0, "press_lead": 0.04}   # steer (the leading end's height corrected every 2 cm): tried, worse (seeds 4 6 10 failed), off
 Z = np.array([0, 0, 1.0])
 
 
@@ -813,11 +813,19 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
             at_s = -PILLOW_HALF[1] + R["push_in"]
             while at_s < s_open - R["lead"] and not reachable(b, push_side, p + ax * at_s + Z * PILLOW_HALF[2]):
                 at_s += 0.03
+        press = R["press"] > 0
+        if press:
+            # the user's way for a fluffy pillow: the hand takes the pillow's entering end right behind the opening,
+            # next to the hand holding the case, presses it down a little and goes into the case with it, fingers
+            # first (the hand between the pillow and the top layer, which slides over it instead of being dragged)
+            at_s = s_open - R["press_lead"]
         at = p + ax * max(at_s, -PILLOW_HALF[1] + 0.04) + Z * (PILLOW_HALF[2] - 0.01)
-        if R["carry"]:                                       # fingers along the case's axis, on the +y side
+        if press:                                            # fingers into the case
+            b.tgt[push_side]["yaw"] = float(np.arctan2(ax[1], ax[0]))
+        elif R["carry"]:                                     # fingers along the case's axis, on the +y side
             b.tgt[push_side]["yaw"] = float(np.arctan2(ax[1], ax[0]) if ax[1] >= 0 else np.arctan2(-ax[1], -ax[0]))
         hp = await take(b, push_side, at, ("pillow",), mode="duvet", tries=2, step=-0.03 * ax)
-        if R["carry"]:
+        if R["carry"] and not press:
             # the leading end tilted up a little (the held pillow's free end droops otherwise): fingers stay along +y
             # (turned toward the leading end, the swap's left wrist went 10 cm further out than its reach), so the
             # pitch's sign follows which way the leading end points: fingers up if they point at it, down if not
@@ -828,6 +836,8 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
             lift = float(np.clip(lip_bot + 0.012 + R["clear"] - under, 0.02, 0.10))
             if lip_top is not None:                              # and its top under the top layer's lip
                 lift = float(min(lift, max(0.02, lip_top - 0.01 - (p[2] + PILLOW_HALF[2]))))
+        if press:
+            lift = -R["press"]                                   # pressed down, not lifted
         b.carry_lift = lift
         await b.move_for({push_side: b.tgt[push_side]["grasp"] + lift * Z}, 0.3)
         cl0 = b.cloth(case)[CASE_CLOSED].mean(axis=0)

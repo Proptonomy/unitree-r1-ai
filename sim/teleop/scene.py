@@ -204,7 +204,7 @@ ROBOT = {"name": "g1", "pelvis_z": 0.79, "torso": 0.292, "shoulder_dy": 0.10, "a
          # self-collision (kinematic: MuJoCo doesn't collide two mocap bodies): the wrists at least hand_gap apart, and
          # an arm whose links would touch the other arm's is moved out to its own side (the user saw both hands in
          # one place and the arms through each other)
-         "hand_gap": 0.14}
+         "hand_gap": 0.0}   # 0: off (0.14 before the hands had shapes; it stopped the put-on's last strokes)
 # The robot may side-step along the bed's edge (as a person does between taking the old case off and putting the new
 # one on): action["robot"] = {"dy": m}, at most step_max from where it started, at step_speed m/s.
 

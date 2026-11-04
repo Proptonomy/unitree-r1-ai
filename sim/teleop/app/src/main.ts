@@ -54,7 +54,13 @@ const act = {
   save: () => { cmd("save"); $("done").classList.add("hidden"); },
   discard: () => { cmd("discard"); $("done").classList.add("hidden"); },
   view: () => toast(`View: ${nextView()}`),
-  task: () => { S.task = S.task === "cover_on" ? "cover_off" : "cover_on"; cmd("reset"); renderChips(); },
+  // every task the server has, in a fixed order (the duvet, then the pillow ones up to the whole swap)
+  task: () => {
+    const order = ["cover_on", "cover_off", "case_off", "case_on", "case_on_started", "case_swap"];
+    const have = order.filter((t) => !Object.keys(S.tasks).length || t in S.tasks);
+    S.task = have[(have.indexOf(S.task) + 1) % have.length] ?? "cover_on";
+    cmd("reset"); renderChips(); toast(`Task: ${S.tasks[S.task] ?? S.task}`);
+  },
 };
 async function setSource(src: Source) {
   if (src === S.src && (src !== "webcam" || $("cam").style.display === "block")) return;

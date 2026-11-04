@@ -119,9 +119,10 @@ FOAM = Spec(pillow_half=(0.16, 0.25, 0.055), pillow_mass=0.9, pillow_round=0.03,
 # round against the case's 0.80 (FOAM: 0.86), so it has to be squeezed in rather than slid; much softer (it gives
 # where the case presses: a wider, softer contact) and lighter (0.7 kg), rounder.
 # Its contact wins over the case's (priority 4 > 3): with the case's stiff one, as FOAM has, the case could not press
-# into it at all and it went in like a block 22 % too big (the case bunched up at its end).
+# into it at all and it went in like a block 22 % too big (the case bunched up at its end). Winning also on the
+# mattress, a very soft contact (0.3 s, 18 cm) sank it 7 cm into the bed: firm enough to rest, a few cm of give.
 FLUFFY = replace(FOAM, pillow_half=(0.17, 0.26, 0.075), pillow_mass=0.7, pillow_round=0.05,
-                 pillow_solref=(0.3, 1.2), pillow_solimp=(0.5, 0.95, 0.18), pillow_priority=4)
+                 pillow_solref=(0.06, 1.0), pillow_solimp=(0.6, 0.95, 0.05), pillow_priority=4)
 # (measured with sim/teleop/cloth_bench.py, 2026-11-03: the fully-on cover settles flat, duvet top 0.667 m against
 # 0.643 lying flat, still; a scripted player with honest grips (cover + duvet held together at the head end, the
 # opening's edge pulled 0.3 m a stroke, its two sides taking turns) puts it on, 0.41 -> 0.92 in 10 strokes. Stiffer

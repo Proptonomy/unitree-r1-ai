@@ -14,6 +14,13 @@ inside the case, MediaPipe had that hand 4 times; on the phone overall it found 
 (the Mac's side view: 80-92 %). A model reading the frames places an occluded hand from its forearm, the bulge in
 the fabric and the moving pillow corner, and says what it holds. The positions are coarse (about 0.1 of the image).
 
+The offline tracker (`tools/video_collect/track_hands.py`, WiLoR on the 4070; `<cam>.wilor.npz` per episode) finds a
+hand in 98-100 % of the Mac's frames and 55-94 % of the phone's (both hands: 8-44 %). Checked against the labels at
+the 16 inside-the-case keyframes: where the fingers are just under the case edge it agrees to 0.02-0.05 of the image
+(5 of 6); with the hand fully inside it misses it (3) or reports something 0.13-0.33 away, once the other hand. Two
+labels were wrong the other way (a hand marked inside that was visible at the mouth) and are corrected. So the
+labels carry what the hand holds and where it is when hidden, the tracker the finger detail when it can see it.
+
 ## What the person does (all three put-ons)
 
 | Phase | Seconds (02 / 04 / 06) | Hands |

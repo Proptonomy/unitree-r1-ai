@@ -90,6 +90,8 @@ def episode_row(sc: S.Scene, action: dict, applied: dict, src: str, inp, score: 
             **({"step": step} if step is not None else {}),
             **({"forces": {s: {"grip": h["grip_force"], "press": h["press_force"]} for s, h in hands.items()}}
                if hands else {}),
+            **({"reach": {s: h["reach"] for s, h in hands.items()}} if hands and all("reach" in h for h in hands.values())
+               else {}),
             "action": {s: {"pos": a["pos"], "quat": a["quat"], "grip": a["grip"], "mode": a["mode"]}
                        for s, a in action.items()},
             "wrist": applied, "held": sc.held(), "grip_kind": dict(sc.grip_kind), "score": score, **sc.obs(),
@@ -196,6 +198,7 @@ class Game:
                 "wall_s": round(time.time() - self.wall0, 2) if self.wall0 else None,
                 "versions": {"teleop": S.VERSION, "linen": S.L.VERSION, "mujoco": mujoco.__version__},
                 "limits": {"max_speed": S.MAX_SPEED, "max_turn": S.MAX_TURN, "clear": S.CLEAR, "grip_r": S.GRIP_R,
+                           **({"robot": S.ROBOT, "stance": sc.stance().round(3).tolist()} if hasattr(sc, "stance") else {}),
                            "grip_pts": S.GRIP_PTS, "palm_half": S.PALM_HALF, "palm_pos": S.PALM_POS},
                 "cloth": sc.cloth_settings(),
                 "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"),

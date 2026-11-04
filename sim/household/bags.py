@@ -127,3 +127,18 @@ def inside_share(P: np.ndarray, center, size_xy, yaw: float, half_len: float) ->
     y = -np.sin(yaw) * d[:, 0] + np.cos(yaw) * d[:, 1]   # along the bag's own +y (opening -> closed end)
     edge = float(np.median(y))                       # the opening's position along the object (object frame)
     return float(np.clip((half_len - edge) / (2 * half_len), 0.0, 1.0))
+
+
+def area_enclosed(P: np.ndarray, center, R, half, nx: int = 5, ny: int = 12) -> float:
+    """The stricter cover measure: the share of a grid of nx x ny cells over the inner box's top (in its frame) that
+    have bag points both above and below them. enclosed() counts a slice along the length when any point is above
+    and below anywhere across the width, so a case pulled sideways read 100 % with 6 cm of the pillow's width bare
+    (docs/teleop-trials/20261103-1950-case_on_started.md)."""
+    hx, hy, hz = half
+    Q = (np.asarray(P) - np.asarray(center)) @ np.asarray(R).reshape(3, 3)
+    ok = 0
+    for x in np.linspace(-hx + 0.03, hx - 0.03, nx):
+        for y in np.linspace(-hy + 0.04, hy - 0.04, ny):
+            n = (np.abs(Q[:, 0] - x) < 0.07) & (np.abs(Q[:, 1] - y) < 0.07)
+            ok += bool((n & (Q[:, 2] > hz - 0.04)).any() and (n & (Q[:, 2] < -hz + 0.04)).any())
+    return round(ok / (nx * ny), 3)

@@ -176,6 +176,8 @@ function renderHand(fr: Frame, s: Side) {
     <div class="layers">${layers || "&nbsp;"}</div>
     ${meter("grip", gf, gq, gCls)}${meter("press", pf, pf == null ? 0 : Math.min(1, pf / 40), pf != null && pf > 30 ? "warn" : "")}
     ${meter("height", 100 * h, Math.max(0, Math.min(1, h / 0.6)), "", "cm")}
+    ${sh?.reach ? meter("reach", 100 * sh.reach.out, Math.min(1, sh.reach.out), sh.reach.out > 0.99 ? "bad" : sh.reach.out > 0.9 ? "warn" : "", "%") : ""}
+    ${sh?.reach && sh.reach.out > 0.99 ? `<div class="slip">at the robot's full reach (bent ${sh.reach.lean_deg.toFixed(0)}°)</div>` : ""}
     ${gCls === "bad" ? `<div class="slip">grip at its limit: it will slip</div>` : ""}
     ${t.grip && !n ? `<div class="miss">closed on nothing: let go (Space), move the dot onto the ${S.task.startsWith("case") ? "pillow or case" : "cover or duvet"} and grip again</div>` : ""}
     <div class="claimRow">${claimBtn}</div>`;

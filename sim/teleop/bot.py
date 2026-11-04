@@ -286,10 +286,10 @@ async def cover_off(b: Bot) -> bool:
 
 
 # ---- pillows: the case is a bag like the cover (bags.bag_points with linen.S.case_count) -------------------------
-_, _, CTOP, CBOT = bags.bag_points((1.0, 1.0), L.S.case_count, 0.01)
-CASE_OPEN_TOP = [int(CTOP[i, 0]) for i in range(L.S.case_count[0])]
-CASE_CLOSED = bags.closed_end(L.S.case_count)
-PILLOW_HALF = np.asarray(L.S.pillow_half)
+_, _, CTOP, CBOT = bags.bag_points((1.0, 1.0), SC.CASE_SPEC.case_count, 0.01)
+CASE_OPEN_TOP = [int(CTOP[i, 0]) for i in range(SC.CASE_SPEC.case_count[0])]
+CASE_CLOSED = bags.closed_end(SC.CASE_SPEC.case_count)
+PILLOW_HALF = np.asarray(SC.CASE_SPEC.pillow_half)
 Q = {"mouth": 0.12, "push": 0.2, "regrip": 0.12, "strokes": 8, "reach": 0.25, "pull_out": 0.45, "pitch": 45, "apart_s": 3.0}
 
 

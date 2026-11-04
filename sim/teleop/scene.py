@@ -46,14 +46,15 @@ TASKS = {"case_off": "take the pillow out of its case", "case_on": "put the case
 # the bag's share of what is inside it (>= for _on, <= for _off): the cover's share of the duvet's length
 # (bags.covered), the case's of the pillow's (bags.enclosed, in the pillow's frame)
 SUCCESS = {"cover_on": 0.9, "cover_off": 0.1, "case_on": 0.9, "case_off": 0.1, "case_on_started": 0.9}
-STARTED_DRAG = 0.55   # case_on_started: m the fully-on case is drawn toward the head (leaves ~25 % of the pillow in)
+STARTED_DRAG = 0.786  # case_on_started: the fully-on case is drawn this share of the pillow's length toward the head
+                      # (0.55 m of linen.S's 0.70 m pillow left ~42 % in; a fixed 0.55 m pulled FOAM's case clean off)
 
 
 def putting_on(task: str) -> bool:
     return "_on" in task
 ON_BED = 0.8                                       # and at least this share of the duvet (the pillow: all) on the bed
 CACHE = L.CACHE.parent / "teleop"
-VERSION = 7           # bump when the scene or the start states change (part of the start-state cache key)
+VERSION = 8           # bump when the scene or the start states change (part of the start-state cache key)
 
 PALM_HALF = (0.05, 0.012, 0.042)    # wrist frame: along the hand, palm normal, across (Dex5 palm ~0.1 x 0.085 m)
 PALM_POS = (0.085, 0.03, 0.0)       # palm box centre in the wrist frame (y sign flips to the palm side per hand)
@@ -167,7 +168,9 @@ SPEC = L.NORDIC
 # cotton on pillow ticking ~0.4-0.6). At 0.8 the case clung to the pillow: a hand on the closed end slid at its 40 N
 # limit and the case came along (inside 1.0 after a 0.4 m pull); at 0.5 one stroke with the hands moving 0.45 m apart
 # takes the pillow out (inside 0.0, on the bed). A roomier case (0.60 m) did worse (sim/teleop/case_bench.py)
-CASE_SPEC = dataclasses.replace(L.S, case_friction=0.5)
+CASE_SPEC = dataclasses.replace(L.FOAM, case_friction=0.5)
+# (since VERSION 8: linen.FOAM, the pillow and case of the human demonstrations, docs/human-demos.md: a rounded foam
+# pillow and a fine, self-colliding case the pillow cannot pass through; it was linen.S's box and 6 x 8 case)
 
 
 def _support(lay, spec):
@@ -822,7 +825,7 @@ class CaseScene(Scene):
 
     def _key(self, name: str) -> Path:
         key = hashlib.sha1(json.dumps([VERSION, L.VERSION, CASE_SPEC.__dict__, self.place(), self.edges, L.CASE_FRICTION,
-                                       bags.EDGE_SOLREF, CASE_GAP], sort_keys=True,
+                                       bags.EDGE_SOLREF, CASE_GAP, STARTED_DRAG], sort_keys=True,
                                       default=list).encode()).hexdigest()[:16]
         return CACHE / f"{name}-{key}.json"
 
@@ -914,7 +917,7 @@ class CaseScene(Scene):
         for k in range(1, steps + 1):
             u = k / steps
             u = 10 * u ** 3 - 15 * u ** 4 + 6 * u ** 5
-            self.d.mocap_pos[i] = p0 + [0, STARTED_DRAG * u, 0]
+            self.d.mocap_pos[i] = p0 + [0, STARTED_DRAG * 2 * self.spec.pillow_half[1] * u, 0]
             mujoco.mj_step(self.m, self.d)
             self.d.qpos[qa:qa + 7], self.d.qvel[va:va + 6] = q0, 0
         self.pinch.open(self.d, side)
@@ -927,8 +930,8 @@ class CaseScene(Scene):
 
     def start_text(self) -> str:
         return {"case_off": "the pillow in its case, fully on, settled 3 s",
-                "case_on_started": f"the case started over the pillow's head-ward end (drawn {STARTED_DRAG} m back "
-                                   "from fully on, about a quarter on)",
+                "case_on_started": f"the case started over the pillow's head-ward end (drawn back from fully on "
+                                   f"by {STARTED_DRAG:.0%} of the pillow's length, about 40 % on)",
                 "case_on": f"the bare pillow, its case lying flat {CASE_GAP} m beyond the pillow's head-ward end, "
                            "the opening toward it"}.get(self.task, self.task)
 

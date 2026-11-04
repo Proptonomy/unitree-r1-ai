@@ -481,7 +481,7 @@ async def case_on_started(b: Bot) -> bool:
 R = {"stroke": 0.10, "guard": 0.8, "lift_to": 0.78, "shake": 0.03, "lay": 0.14, "strokes": 16, "draw": 0.0,
      "push_in": 0.06, "mouth": 0.10, "mouth0": 0.10, "lead": 0.12, "lift_end": 0.03, "carry": 1.0, "carry_h": 0.08,
      "hang_at": 0.0, "hang_to": 0.72, "pin_in": 0.13, "step_side": -0.09, "follow": 0.0,
-     "carry_tilt": 4.0}
+     "carry_tilt": 4.0, "adapt": 1.0, "gap": 0.14, "clear": 0.015, "mouth_max": 0.20}
 Z = np.array([0, 0, 1.0])
 
 
@@ -656,6 +656,17 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
         # layer too, through the short side seams, and the pillow went under it)
         mh = R["mouth0"] if b.score().get("inside", 0) < 0.15 else R["mouth"]
         await b.move_for({mouth_side: np.array([*b.tgt[mouth_side]["grasp"][:2], BED_TOP + mh + PILLOW_HALF[2]])}, 0.5)
+        lip_top = lip_bot = None
+        if R["adapt"]:
+            # measured, not assumed: open the mouth until its gap takes the pillow (R gap), then carry the pillow so
+            # its underside clears the bottom layer's lip by R clear (a fixed 8 cm carry went over the top layer at
+            # one start and a 5 cm one caught the lip at another)
+            for _ in range(4):
+                Cn = b.cloth(case)
+                lip_top, lip_bot = float(np.median(Cn[CASE_OPEN_TOP, 2])), float(np.median(Cn[CASE_OPEN_BOT, 2]))
+                if lip_top - lip_bot >= R["gap"] or b.tgt[mouth_side]["grasp"][2] >= BED_TOP + R["mouth_max"] + PILLOW_HALF[2]:
+                    break
+                await b.move_for({mouth_side: b.tgt[mouth_side]["grasp"] + 0.02 * Z}, 0.2)
         # v2 (as the person: the hand carrying the pillow in holds its entering end): the pillow taken R lead behind the
         # case's opening (or its own entering end, if that is further back), that end lifted R lift_end so it rides
         # over the bottom layer's edge instead of shoving the case along the bed (v1: the case slid 19 cm ahead of a
@@ -673,13 +684,21 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
         hp = await take(b, push_side, at, ("pillow",), mode="duvet", tries=2, step=-0.03 * ax)
         if R["carry"]:
             b.tgt[push_side]["pitch"] = -np.radians(R["carry_tilt"])
-        await b.move_for({push_side: b.tgt[push_side]["grasp"] + (R["carry_h"] if R["carry"] else R["lift_end"]) * Z}, 0.3)
+        lift = R["carry_h"] if R["carry"] else R["lift_end"]
+        if R["adapt"] and R["carry"] and lip_bot is not None and p is not None:
+            under = p[2] - PILLOW_HALF[2]                        # the pillow's underside now
+            lift = float(np.clip(lip_bot + 0.012 + R["clear"] - under, 0.02, 0.10))
+            if lip_top is not None:                              # and its top under the top layer's lip
+                lift = float(min(lift, max(0.02, lip_top - 0.01 - (p[2] + PILLOW_HALF[2]))))
+        b.carry_lift = lift
+        await b.move_for({push_side: b.tgt[push_side]["grasp"] + lift * Z}, 0.3)
         why = await stroke(b, {push_side: b.tgt[push_side]["grasp"] + R["stroke"] * ax,
                                mouth_side: b.tgt[mouth_side]["grasp"] - R["draw"] * ax})
-        await b.move_for({push_side: b.tgt[push_side]["grasp"] - (R["carry_h"] if R["carry"] else R["lift_end"]) * Z}, 0.3)
+        await b.move_for({push_side: b.tgt[push_side]["grasp"] - b.carry_lift * Z}, 0.3)
         sc = b.score()
         b.say(f"stroke {k + 1}: mouth {h.get('holding')} {h.get('cover_points')}, push {hp.get('holding')}, {why}, "
-              f"depth {depth(b, case):.3f} m, inside {sc.get('inside'):.2f} area {sc.get('area')}")
+              f"depth {depth(b, case):.3f} m, inside {sc.get('inside'):.2f} area {sc.get('area')}"
+              + (f", gap {lip_top - lip_bot:.3f} carry {b.carry_lift:.3f}" if lip_top is not None else ""))
         await b.grip(push_side, False)
         b.tgt[push_side]["pitch"], b.tgt[push_side]["yaw"] = 0.0, np.pi / 2
         await b.move_for({push_side: b.tgt[push_side]["grasp"] + 0.12 * Z}, 0.3)

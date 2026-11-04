@@ -138,6 +138,13 @@ class Bot:
         k = 7 * names.index(name)
         return np.asarray(self.frame["b"][k:k + 3])
 
+    def body_quat(self, name: str) -> np.ndarray | None:
+        names = getattr(self, "bodies", [])
+        if name not in names:
+            return None
+        k = 7 * names.index(name)
+        return np.asarray(self.frame["b"][k + 3:k + 7])
+
     def hand(self, side: str) -> dict:
         return (self.frame.get("hands") or {}).get(side, {})
 
@@ -460,10 +467,226 @@ async def case_on_started(b: Bot) -> bool:
     return bool(b.score().get("success"))
 
 
-STRATEGIES = {"case_on_started": case_on_started, "cover_on": cover_on, "cover_off": cover_off, "case_on": case_on, "case_off": case_off}
+# ---- the robot's way (scene VERSION 9+: hands within a standing G1's reach) ------------------------------------
+# From the person's videos (docs/human-demos.md): strokes of 8-24 cm with a fresh grip between them, not one long
+# pull; the grip detector (the hand's holding kind and its grip force against the limit) decides whether a grip is the
+# one wanted and when a stroke stops.
+R = {"stroke": 0.10, "guard": 0.8, "lift_to": 0.78, "shake": 0.03, "lay": 0.14, "strokes": 24, "draw": 0.04,
+     "push_in": 0.06, "mouth": 0.12}
+Z = np.array([0, 0, 1.0])
+
+
+def _case_named(b: Bot, name: str):
+    C = b.cloth(name)
+    op, cl = C[CASE_OPEN_TOP].mean(axis=0), C[CASE_CLOSED].mean(axis=0)
+    ax = (cl - op)[:2] / np.linalg.norm((cl - op)[:2])
+    return C, op, cl, np.r_[ax, 0.0]
+
+
+def _yaw_of(q) -> float:
+    w, x, y, z = q
+    return float(np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))
+
+
+async def take(b: Bot, side: str, at, want: tuple, mode: str = "auto", tries: int = 3, step=None) -> dict:
+    """Come down on `at` and close; the grip detector says what the hand holds. Not one of `want`: let go, lift, move
+    `step` (default: 3 cm further up) and try again."""
+    step = np.zeros(3) if step is None else np.asarray(step, float)
+    at = np.asarray(at, float)
+    h = {}
+    for k in range(tries):
+        await b.move({side: at + 0.10 * Z}, lift=at[2] + 0.12)
+        await b.move_for({side: at}, 0.4)
+        h = await b.grip(side, mode=mode)
+        if h.get("holding") in want:
+            return h
+        b.say(f"{side} got {h.get('holding') or 'nothing'} at {np.round(at, 3)}, wanted {'/'.join(want)}: again")
+        await b.grip(side, False)
+        at = at + (step if step.any() else 0.0) + (0.03 * Z if not step.any() else 0.0)
+    return h
+
+
+async def stroke(b: Bot, goals: dict, step: float | None = None, sec_per_10cm: float = 0.5) -> str:
+    """Move the hands toward their goals in short steps (R stroke); stop early when a held grip pulls more than R guard
+    of its limit (it would slip) or a hand is at its reach. Returns 'done', 'force' or 'reach'."""
+    step = R["stroke"] if step is None else step
+    start = {s: np.asarray(b.tgt[s]["grasp"], float) for s in goals}
+    dist = max(float(np.linalg.norm(np.asarray(g) - start[s])) for s, g in goals.items())
+    n = max(1, int(np.ceil(dist / step)))
+    for k in range(1, n + 1):
+        await b.move_for({s: start[s] + (np.asarray(g) - start[s]) * k / n for s, g in goals.items()},
+                         sec_per_10cm * min(step, dist) / 0.10)
+        for s in goals:
+            h = b.hand(s)
+            if h.get("grip_limit") and (h.get("grip_force") or 0) > R["guard"] * h["grip_limit"]:
+                return "force"
+            if (h.get("reach") or {}).get("out", 0) > 0.995:
+                return "reach"
+    return "done"
+
+
+async def lift_out(b: Bot, case: str = "case1") -> bool:
+    """The user's way to take a case off: take the case by its closed end and lift it, so the pillow slides out of the
+    opening by its own weight; a little shake helps. Case-only grips (no stack: the pillow must stay free)."""
+    C, op, cl, ax = _case_named(b, case)
+    side = "left" if ax[1] > 0 else "right"            # the hand on the closed end's side (left is +y)
+    other = "right" if side == "left" else "left"
+    across = np.array([ax[1], -ax[0], 0.0])
+    at = cl + Q["seam_out"] * ax + 0.01 * Z
+    h = await take(b, side, at, ("case",), step=0.03 * ax)
+    b.say(f"{side} on the closed end: {h.get('holding')} {h.get('cover_points')}")
+    if h.get("holding") != "case":
+        return False
+    # the other hand on the closed end too, toward the robot (the near corner), if it gets a case-only grip
+    near = cl + Q["seam_out"] * ax - across * 0.12 + 0.01 * Z
+    h2 = await take(b, other, near, ("case",), tries=2, step=0.03 * ax)
+    both = h2.get("holding") == "case"
+    if not both:
+        await b.grip(other, False)
+        await b.move({other: b.tgt[other]["grasp"] + 0.12 * Z})
+    hands = [side, other] if both else [side]
+    # up in 10 cm steps, toward the robot a little (more reach up there), until the pillow is out
+    top = BED_TOP + R["lift_to"]
+    for k in range(12):
+        goals = {s: np.array([b.tgt[s]["grasp"][0] - 0.02, b.tgt[s]["grasp"][1], min(top, b.tgt[s]["grasp"][2] + R["stroke"])])
+                 for s in hands}
+        why = await stroke(b, goals)
+        sc = b.score()
+        b.say(f"lift {k + 1}: {why}, old case {sc.get('old_inside', sc.get('inside')):.2f}")
+        if why == "force":
+            for s in hands:                                  # re-grip a little lower on the case: less leverage
+                await b.grip(s, False)
+            break
+        if all(b.tgt[s]["grasp"][2] >= top - 0.01 for s in hands):
+            break
+    for _ in range(4):                                       # shake: down-up 3 cm
+        await b.move_for({s: b.tgt[s]["grasp"] - R["shake"] * Z for s in hands}, 0.15)
+        await b.move_for({s: b.tgt[s]["grasp"] + R["shake"] * Z for s in hands}, 0.15)
+    await b.wait(1.0)
+    sc = b.score()
+    b.say(f"lifted: old case {sc.get('old_inside', sc.get('inside')):.2f}, area {sc.get('old_area', sc.get('area'))}")
+    return True
+
+
+async def drop_aside(b: Bot):
+    """Put the held (old) case off the bed, beside the robot (it falls to the floor), and open the hands."""
+    holding = [s for s in HANDS if b.hand(s).get("holding")]
+    for s in holding:
+        sg = 1 if s == "left" else -1
+        await b.move({s: np.array([0.72, b.tgt[s]["grasp"][1] + sg * 0.15, BED_TOP + 0.45])})
+        await b.grip(s, False)
+    await b.wait(0.8)
+
+
+async def place_pillow(b: Bot, target, yaw: float, side: str = "right") -> bool:
+    """Pick the pillow up (welded to one hand) and put it down at `target` (its centre, x y), its long axis at `yaw`
+    (the user's tip: a pillow out of reach of the next stroke is picked up and moved)."""
+    p, q = b.body_pos("pillow1"), b.body_quat("pillow1")
+    if p is None:
+        return False
+    h = await take(b, side, p + (PILLOW_HALF[2] - 0.01) * Z, ("pillow",), mode="duvet", tries=2)
+    if h.get("holding") != "pillow":
+        await b.grip(side, False)
+        return False
+    dyaw = (yaw - (_yaw_of(q) + np.pi / 2)) % np.pi        # its long axis is its local y
+    dyaw = dyaw - np.pi if dyaw > np.pi / 2 else dyaw
+    up = b.tgt[side]["grasp"] + 0.06 * Z
+    await b.move_for({side: up}, 0.5)
+    y0 = b.tgt[side]["yaw"]
+    off = b.tgt[side]["grasp"][:2] - p[:2]
+    c, s_ = np.cos(dyaw), np.sin(dyaw)
+    dest = np.array([*(np.asarray(target[:2]) + [c * off[0] - s_ * off[1], s_ * off[0] + c * off[1]]), up[2]])
+    n = 20
+    for k in range(1, n + 1):
+        b.tgt[side]["yaw"] = y0 + dyaw * k / n
+        await b.move_for({side: up + (dest - up) * k / n}, 0.05)
+    await b.move_for({side: dest - 0.05 * Z}, 0.5)
+    await b.grip(side, False)
+    b.tgt[side]["yaw"] = y0
+    await b.move_for({side: b.tgt[side]["grasp"] + 0.12 * Z}, 0.4)
+    b.say(f"pillow placed at {np.round(b.body_pos('pillow1'), 3)} (asked {np.round(target, 3)})")
+    return True
+
+
+async def stuff_strokes(b: Bot, case: str) -> bool:
+    """Put `case` on the bare pillow in short strokes, as the person does: the hand nearer the case's opening pinches
+    its top layer (mode top) and lifts a mouth; the other takes the pillow near its far end and pushes it in 10 cm a
+    stroke while the mouth hand draws the case a few cm over it; both let go, the mouth is laid down and re-taken
+    where it now is, again. Grips are checked (top-layer hem for the mouth, the pillow for the pusher)."""
+    for k in range(int(R["strokes"])):
+        C, op, cl, ax = _case_named(b, case)
+        p = b.body_pos("pillow1")
+        mouth_side = "left" if ax[1] > 0 else "right"        # the case lies past the pillow toward +y: left is nearer
+        push_side = "right" if mouth_side == "left" else "left"
+        mid = C[CASE_OPEN_TOP].mean(axis=0)
+        h = await take(b, mouth_side, mid + 0.025 * Z, ("hem",), mode="top", tries=2, step=-0.02 * ax)
+        if h.get("holding") != "hem":
+            b.say("could not pinch the opening's top layer"); await b.grip(mouth_side, False)
+        await b.move_for({mouth_side: np.array([*b.tgt[mouth_side]["grasp"][:2], BED_TOP + R["mouth"] + PILLOW_HALF[2]])}, 0.5)
+        far = p - ax * (PILLOW_HALF[1] - R["push_in"]) + Z * (PILLOW_HALF[2] - 0.01)
+        hp = await take(b, push_side, far, ("pillow",), mode="duvet", tries=2, step=0.03 * ax)
+        why = await stroke(b, {push_side: b.tgt[push_side]["grasp"] + R["stroke"] * ax,
+                               mouth_side: b.tgt[mouth_side]["grasp"] - R["draw"] * ax})
+        sc = b.score()
+        b.say(f"stroke {k + 1}: mouth {h.get('holding')} {h.get('cover_points')}, push {hp.get('holding')}, {why}, "
+              f"inside {sc.get('inside'):.2f} area {sc.get('area')}")
+        await b.grip(push_side, False)
+        await b.move_for({push_side: b.tgt[push_side]["grasp"] + 0.12 * Z}, 0.3)
+        await b.move_for({mouth_side: np.array([*b.tgt[mouth_side]["grasp"][:2], BED_TOP + R["lay"]])}, 0.5)
+        await b.grip(mouth_side, False)
+        await b.move_for({mouth_side: b.tgt[mouth_side]["grasp"] + 0.10 * Z}, 0.3)
+        await b.wait(0.3)
+        sc = b.score()
+        if sc.get("success") or (sc.get("inside", 0) >= 0.95 and (sc.get("area") or 0) >= 0.8):
+            break
+        # the pillow pushed past the pusher's reach: pick it up and bring it back, with the case on it as it is
+        p = b.body_pos("pillow1")
+        if p is not None and (b.hand(push_side).get("reach") or {}).get("out", 0) > 0.95:
+            b.say("pillow at the edge of reach")
+    await b.wait(1.0)
+    b.say("done:", "SUCCESS" if b.score().get("success") else "not yet")
+    return bool(b.score().get("success"))
+
+
+async def case_off_lift(b: Bot) -> bool:
+    await lift_out(b, "case1")
+    await drop_aside(b)
+    await b.wait(1.0)
+    b.say("done:", "SUCCESS" if b.score().get("success") else "not yet")
+    return bool(b.score().get("success"))
+
+
+async def case_on_strokes(b: Bot) -> bool:
+    return await stuff_strokes(b, "case1")
+
+
+async def case_swap(b: Bot) -> bool:
+    """The whole job: the old case off by lifting it (the pillow slides out), dropped beside the robot; the pillow put
+    back in line with the new case's opening if it landed elsewhere; then the new case on in short strokes."""
+    await lift_out(b, "case1")
+    await drop_aside(b)
+    C, op, cl, ax = _case_named(b, "case2")
+    target = op - ax * (PILLOW_HALF[1] + 0.03)              # the pillow's end 3 cm short of the new opening
+    p = b.body_pos("pillow1")
+    b.say(f"old case off: {b.score().get('old_inside')}; pillow at {np.round(p, 3) if p is not None else '?'}")
+    if p is None or np.linalg.norm(p[:2] - target[:2]) > 0.06 or p[2] > BED_TOP + PILLOW_HALF[2] + 0.04:
+        await place_pillow(b, target, float(np.arctan2(ax[1], ax[0])), side="left" if ax[1] < 0 else "right")
+    return await stuff_strokes(b, "case2")
+
+
+STRATEGIES = {"case_on_started": case_on_started, "cover_on": cover_on, "cover_off": cover_off, "case_on": case_on,
+              "case_off": case_off, "case_off_lift": case_off_lift, "case_on_strokes": case_on_strokes,
+              "case_swap": case_swap}
+TASK_OF = {"case_off_lift": "case_off", "case_on_strokes": "case_on"}   # strategies for another task
 
 
 LOGS = HERE.parent / "household" / "data" / "teleop" / "bot_logs"
+
+
+def _settings(strategy: str) -> dict:
+    if strategy in ("case_off_lift", "case_on_strokes", "case_swap"):
+        return R
+    return S_ON if strategy == "case_on_started" else Q if strategy.startswith("case") else C_ON if strategy == "cover_on" else P
 
 
 async def main_async(a):
@@ -472,10 +695,10 @@ async def main_async(a):
             await b.reset(a.task)
             b.events = []
             eid = b.status.get("id")
-            b.say(f"episode {ep + 1}: {a.task}")
-            ok = await STRATEGIES[a.task](b)
-            settings = dict(S_ON if a.task == "case_on_started" else Q if a.task.startswith("case") else C_ON if a.task == "cover_on" else P)
-            note = {"bot": "bot.py", "strategy": a.task, "settings": settings, "success": ok, "events": b.events[-40:]}
+            b.say(f"episode {ep + 1}: {a.task} ({a.strategy})")
+            ok = await STRATEGIES[a.strategy](b)
+            settings = dict(_settings(a.strategy))
+            note = {"bot": "bot.py", "strategy": a.strategy, "settings": settings, "success": ok, "events": b.events[-60:]}
             # every episode, not only the successes: the failures are what the analysis learns from (analyze.py)
             LOGS.mkdir(parents=True, exist_ok=True)
             (LOGS / f"{eid}.json").write_text(json.dumps(note, indent=1))
@@ -490,14 +713,16 @@ async def main_async(a):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--url", default="ws://127.0.0.1:8799/ws")
-    ap.add_argument("--task", default="cover_off", choices=sorted(STRATEGIES))
+    ap.add_argument("--task", default="cover_off", choices=sorted(SC.TASKS))
+    ap.add_argument("--strategy", default=None, choices=sorted(STRATEGIES), help="default: the task's own")
     ap.add_argument("--episodes", type=int, default=1)
     ap.add_argument("--save", action="store_true", help="save every episode (tags bot + ok/fail), with the bot's notes")
     ap.add_argument("--set", nargs="*", default=[], help="strategy settings, e.g. mouth=0.35 hold_in=0.0")
     a = ap.parse_args()
+    a.strategy = a.strategy or a.task
     for kv in a.set:
         k, v = kv.split("=")
-        (S_ON if a.task == "case_on_started" else Q if a.task.startswith("case") else C_ON if a.task == "cover_on" else P)[k] = float(v)
+        _settings(a.strategy)[k] = float(v)
     if ":8797" in a.url:
         sys.exit("not on :8797: that's the game people play on; use the demo server")
     asyncio.run(main_async(a))

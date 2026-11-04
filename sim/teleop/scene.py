@@ -42,10 +42,12 @@ DT = 0.004
 # the pillow tasks first: the smaller warm-up before the duvet (T cycles in this order)
 TASKS = {"case_off": "take the pillow out of its case", "case_on": "put the case on the pillow",
          "case_on_started": "finish putting the case on (the pillow's end already in)",
-         "cover_on": "put the cover on the duvet", "cover_off": "take the cover off the duvet"}
+         "cover_on": "put the cover on the duvet", "cover_off": "take the cover off the duvet",
+         "case_swap": "take the old case off the pillow and put the new one on"}
 # the bag's share of what is inside it (>= for _on, <= for _off): the cover's share of the duvet's length
 # (bags.covered), the case's of the pillow's (bags.enclosed, in the pillow's frame)
-SUCCESS = {"cover_on": 0.9, "cover_off": 0.1, "case_on": 0.9, "case_off": 0.1, "case_on_started": 0.9}
+SUCCESS = {"cover_on": 0.9, "cover_off": 0.1, "case_on": 0.9, "case_off": 0.1, "case_on_started": 0.9,
+           "case_swap": 0.9}      # case_swap: the new case's share; the old one must be off (<= case_off's)
 # the pillow tasks also need bags.area_enclosed (cells over the pillow with case above and below): >= 0.8 on, <= 0.1
 # off (since VERSION 9; the slice score alone passed a case pulled sideways)
 CASE_AREA = (0.8, 0.1)
@@ -54,7 +56,8 @@ STARTED_DRAG = 0.786  # case_on_started: the fully-on case is drawn this share o
 
 
 def putting_on(task: str) -> bool:
-    return "_on" in task
+    """Is the score's bag going on? (case_swap's score follows the new case.)"""
+    return "_on" in task or task == "case_swap"
 ON_BED = 0.8                                       # and at least this share of the duvet (the pillow: all) on the bed
 CACHE = L.CACHE.parent / "teleop"
 VERSION = 9           # bump when the scene or the start states change (part of the start-state cache key)
@@ -113,7 +116,13 @@ STEPS = {
                 ("open_mouth", "Open the mouth: lift the opening's top layer"),
                 ("pull_over", "Pull the case over the pillow"),
                 ("covered", "Case on 90 % of the pillow, the pillow on the bed"),
-                ("save", "Save the episode (Enter)")]}
+                ("save", "Save the episode (Enter)")],
+    "case_swap": [("hold_case_end", "Hold the old case near its closed end"),
+                  ("old_off", "Take the old case off: the pillow bare"),
+                  ("take_opening", "Take the new case's opening"),
+                  ("pull_over", "Work the new case onto the pillow"),
+                  ("covered", "New case on 90 % of the pillow, the pillow on the bed"),
+                  ("save", "Save the episode (Enter)")]}
 PILLOW_REACH = 0.06   # m from the grasp point to the pillow's surface: the fingers can take it
 TIP_REACH = 0.03      # ... or from the open hand's straight fingertips (the far end of the finger box), which touch
                       # the pillow first when the hand comes at it fingers first (a pitched hand into the opening)
@@ -740,7 +749,7 @@ class Scene:
             pts = self.held_points(s)
             inner = sum(c == self.inner for c, _ in pts) + int(self.welded.get(s, False))
             out[s] = {"holding": self.grip_kind[s] if (pts or self.welded.get(s)) else "",
-                      "cover_points": sum(c == self.bag for c, _ in pts), "duvet_points": inner,
+                      "cover_points": sum(c != self.inner for c, _ in pts), "duvet_points": inner,
                       "grip": int(self.grip[s]),
                       "height": round(float(self.d.site_xpos[self.pinch.site[s]][2] - self.lay.mattress_top), 3),
                       **({"reach": r} if (r := self.reach(s)) else {}), **self.forces(s)}
@@ -772,9 +781,9 @@ class Scene:
         return {"grip_force": round(grip, 1), "press_force": round(press, 1),
                 "grip_limit": None if lim is None else round(float(lim), 1)}
 
-    def mouth(self) -> float:
+    def mouth(self, bag: str | None = None) -> float:
         """The opening's height: median z of its top layer minus its bottom layer's (m)."""
-        C = self.cloth(self.bag)
+        C = self.cloth(bag or self.bag)
         return float(np.median(C[self.hem_top, 2]) - np.median(C[self.hem_bot, 2]))
 
     def update_steps(self, score: dict) -> dict:
@@ -1098,7 +1107,7 @@ class CaseScene(Scene):
         b = self.m.body("pillow1").id
         R = self.d.xmat[b].reshape(3, 3)
         hx, hy, _ = self.spec.pillow_half
-        loc = (self.cloth("case1")[pts] - self.d.xpos[b]) @ R
+        loc = (self.cloth(self.bag)[pts] - self.d.xpos[b]) @ R
         return bool(((np.abs(loc[:, 0]) <= hx + 0.03) & (np.abs(loc[:, 1]) <= hy + 0.03) & (loc[:, 2] > 0)).any())
 
     def grab(self, side: str, mode: str = "auto") -> str:
@@ -1112,19 +1121,22 @@ class CaseScene(Scene):
         p = self.d.site_xpos[self.pinch.site[side]].copy()
         eye = self.d.geom_xpos[self.palm[side]].copy()
         eyes = [eye] + ([p] if self.clear_between(eye, p) else [])
-        C = self.cloth("case1")
+        # the case the hand acts on: the nearest one (a swap has the old and the new case)
+        self.bag = min(self.cloths, key=lambda c: float(np.linalg.norm(self.cloth(c) - p, axis=1).min()))
+        bag = self.bag
+        C = self.cloth(bag)
         dc = np.linalg.norm(C - p, axis=1)
         cc = [int(k) for k in np.argsort(dc) if dc[k] <= GRIP_R["hem"]]
-        vis_c = np.any([self.visible(e, "case1", cc) for e in eyes], axis=0) if cc else []
+        vis_c = np.any([self.visible(e, bag, cc) for e in eyes], axis=0) if cc else []
         if cc and len(eyes) == 1:
             hem = np.array([k in self.hem for k in cc])
-            vis_c = vis_c | (hem & self.visible(p, "case1", cc))
+            vis_c = vis_c | (hem & self.visible(p, bag, cc))
         vc = [k for k, ok in zip(cc, vis_c) if ok]
         near = [k for k in vc if dc[k] <= GRIP_R["cover"]]
         if mode == "top":
             hem = self.hem_points(p, vc, near, "top")
             self.pinch.open(self.d, side)
-            return "hem" if hem and self._pin(side, [("case1", k) for k in hem]) else ""
+            return "hem" if hem and self._pin(side, [(bag, k) for k in hem]) else ""
         q, dp = self._pillow_point(p)
         pillow_ok = dp <= PILLOW_REACH and any(self.seg_clear(e, q) for e in eyes)
         if not pillow_ok:
@@ -1141,11 +1153,11 @@ class CaseScene(Scene):
             return "pillow" if self._weld(side) else ""
         if mode != "duvet" and any(k in self.hem for k in near):
             hem = self.hem_points(p, vc, near, mode)
-            return "hem" if self._pin(side, [("case1", k) for k in hem]) else ""
+            return "hem" if self._pin(side, [(bag, k) for k in hem]) else ""
         pts = near[:GRIP_PTS["cover"]]
         if not pts:
             return ""
-        self._pin(side, [("case1", k) for k in pts])
+        self._pin(side, [(bag, k) for k in pts])
         if self._over_pillow(pts):
             self._weld(side)
             self.pinch.hand_limit[side] = STACK_SLIP_N
@@ -1229,12 +1241,116 @@ class CaseScene(Scene):
                 "case_verts": int(self.m.flex_vertnum[fc])}
 
 
+SWAP_GAP = 0.05   # case_swap: the new case lies flat this far past the pillow's -y end (where the old case's mouth is)
+SWAP_SHIFT = 0.35  # case_swap: the pillow this much further toward the head (at CaseScene's place the new case hung
+                   # over the bed's foot: the pillow is 0.55 m from it)
+
+
+class SwapScene(CaseScene):
+    """case_swap, the whole job in one episode: the pillow in its old case (case1, fully on, its opening at -y as in
+    case_off) and a new case (case2) lying flat SWAP_GAP past the pillow's -y end, its opening turned toward the
+    pillow. Take the old case off (toward +y, within the robot's reach), out of the way, and put the new one on.
+    Score: the new case's enclosure and area (as case_on), and the old case's (must be <= case_off's) as old_*."""
+
+    cloths = ("case1", "case2")
+    TASKS = ("case_swap",)
+
+    def _model_spec(self):
+        self.spec = CASE_SPEC
+        cx, cy = self.lay.bed_center
+        bw, bl = self.lay.bed_size
+        sup = {"half": [bw / 2, bl / 2, (self.lay.mattress_top + L.SHEET_T) / 2], "center": [cx, cy],
+               "wall_y": self.lay.room[1], "places": [self.place()], "spare_cases": [self.spare_place()]}
+        return L._side_model("case", self.spec, sup)
+
+    def place(self) -> list:
+        """The pillow SWAP_SHIFT further toward the head than CaseScene's, so the new case past its -y end lies on
+        the bed (the robot's stance follows the pillow)."""
+        p = super().place()
+        return [p[0], round(p[1] + SWAP_SHIFT, 4), p[2]]
+
+    def spare_place(self) -> list:
+        px, py, pz = self.place()
+        return [px, round(py - self.spec.pillow_half[1] - SWAP_GAP - self.spec.case_size[1] / 2, 4), pz]
+
+    def _key(self, name: str) -> Path:
+        return super()._key(name).with_name(f"swap-{super()._key(name).name}")
+
+    def start_state(self, task: str, seed: int) -> dict:
+        path = self._key("case_swap")
+        if path.exists():
+            return json.loads(path.read_text())
+        st = CaseScene._off_state(self)                       # the old case on the pillow, as case_off
+        size, count, _ = self._bag_dims()
+        P, _, _, _ = bags.bag_points(size, count, 0.012)       # the new case flat, its opening (-y) turned to +y
+        P = P * [-1, -1, 1] + [*self.spare_place()[:2], self.lay.mattress_top + L.SHEET_T + 0.02]
+        mujoco.mj_resetData(self.m, self.d)
+        self._constraints()
+        self._park()
+        L.apply(self.m, self.d, {**st, "case2": P.tolist()})
+        out = self._settled(2.0)
+        CACHE.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(out))
+        return out
+
+    def _settled(self, secs: float) -> dict:
+        out = super()._settled(secs)
+        out["case2"] = self.cloth("case2").round(5).tolist()
+        return out
+
+    def reset(self, task: str | None = None, seed: int = 0):
+        super().reset(task, seed)
+        self.bag = "case2"
+        self.mouth0 = self.mouth("case2")
+
+    def score(self) -> dict:
+        b = self.m.body("pillow1").id
+        args = (self.d.xpos[b], self.d.xmat[b], self.spec.pillow_half)
+        new, old = self.cloth("case2"), self.cloth("case1")
+        inside, area = bags.enclosed(new, *args), bags.area_enclosed(new, *args)
+        old_in, old_area = bags.enclosed(old, *args), bags.area_enclosed(old, *args)
+        cx, cy = self.lay.bed_center
+        bw, bl = self.lay.bed_size
+        pp = self.d.xpos[b]
+        on = abs(pp[0] - cx) < bw / 2 + 0.05 and abs(pp[1] - cy) < bl / 2 + 0.05 and pp[2] > self.lay.mattress_top
+        ok = (inside >= SUCCESS["case_swap"] and area >= CASE_AREA[0] and old_in <= SUCCESS["case_off"]
+              and old_area <= CASE_AREA[1])
+        return {"inside": round(float(inside), 3), "area": area, "old_inside": round(float(old_in), 3),
+                "old_area": old_area, "on_bed": 1.0 if on else 0.0, "success": bool(ok and on)}
+
+    def success_rule(self) -> dict:
+        return {"inside": f">= {SUCCESS['case_swap']} (the new case)", "area": f">= {CASE_AREA[0]} (the new case)",
+                "old_inside": f"<= {SUCCESS['case_off']}", "old_area": f"<= {CASE_AREA[1]}",
+                "on_bed": "the pillow on the mattress"}
+
+    def obs(self) -> dict:
+        return {**super().obs(), "case2": self.cloth("case2").round(4).ravel().tolist()}
+
+    def update_steps(self, score: dict) -> dict:
+        kinds = {s: self.grip_kind[s] for s in HANDS if self.pinch.held[s] or self.welded.get(s)}
+        d = self.done
+        for s in HANDS:
+            if any(c == "case1" and self.cover_row[k] >= self.cover_rows - CLOSED_ROWS for c, k in self.held_points(s)):
+                d["hold_case_end"] = True
+            if kinds.get(s) == "hem" and any(c == "case2" for c, _ in self.held_points(s)):
+                d["take_opening"] = True
+        if score["old_inside"] <= SUCCESS["case_off"] and score["old_area"] <= CASE_AREA[1]:
+            d["old_off"] = True
+        if score["inside"] >= self.start_score["inside"] + LOSS:
+            d["pull_over"] = True
+        d["covered"] = bool(score["success"])
+        steps = [{"id": k, "label": lab, "done": bool(d.get(k, False))} for k, lab in STEPS[self.task]]
+        cur = next((i for i, st in enumerate(steps) if not st["done"]), len(steps) - 1)
+        return {"steps": steps, "step": cur}
+
+
 def kind_of(task: str) -> str:
     return "case" if task.startswith("case") else "cover"
 
 
 def make_scene(task: str, threads: int = 0, edges: bool = True, iterations: int | None = None) -> Scene:
-    return (CaseScene if kind_of(task) == "case" else Scene)(threads=threads, edges=edges, iterations=iterations)
+    cls = SwapScene if task == "case_swap" else CaseScene if kind_of(task) == "case" else Scene
+    return cls(threads=threads, edges=edges, iterations=iterations)
 
 
 class HandViz:

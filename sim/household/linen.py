@@ -253,7 +253,8 @@ def _side_model(kind: str, spec: Spec, support: dict):
         built = support["places"]
         for k, c in enumerate(built):
             add_pillow(s, spec, f"pillow{k + 1}", c)
-        s = _with_flex(s, [case_xml(spec, f"case{k + 1}", c) for k, c in enumerate(built)])
+        spare = support.get("spare_cases", [])             # cases with no pillow (a new case for a swap)
+        s = _with_flex(s, [case_xml(spec, f"case{k + 1}", c) for k, c in enumerate(list(built) + list(spare))])
     return s
 
 

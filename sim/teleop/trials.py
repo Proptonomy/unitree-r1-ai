@@ -70,16 +70,27 @@ def ps(script: str, timeout: int = 300) -> str:
 
 
 def sync():
-    """The committed code (HEAD) to the PC: never another agent's half-done working tree."""
+    """The committed code (HEAD) to the PC: never another agent's half-done working tree. Only the files changed since
+    the commit the PC last got (C:/r1ai/repo/.synced): the link is relayed and a full copy took minutes."""
     out = Path(tempfile.mkdtemp())
+    git = lambda *a: subprocess.run(["git", *a], cwd=REPO, capture_output=True, text=True).stdout.strip()
+    sha = git("rev-parse", "HEAD")
+    last = subprocess.run(SSH + ["powershell -NoProfile -Command Get-Content C:/r1ai/repo/.synced"], capture_output=True,
+                          text=True, timeout=60).stdout.strip()
+    changed = None
+    if last and subprocess.run(["git", "cat-file", "-e", last], cwd=REPO).returncode == 0:
+        changed = set(git("diff", "--name-only", last, "HEAD").split())
     for sub in ("household", "teleop"):
         (out / sub).mkdir()
-        files = subprocess.run(["git", "ls-files", f"sim/{sub}/*.py"], cwd=REPO, capture_output=True, text=True).stdout.split()
+        files = git("ls-files", f"sim/{sub}/*.py").split()
+        files = [f for f in files if changed is None or f in changed]
         for f in files:
             (out / sub / Path(f).name).write_bytes(subprocess.run(["git", "show", f"HEAD:{f}"], cwd=REPO, capture_output=True).stdout)
-        subprocess.run(SCP + [*map(str, (out / sub).glob("*.py")), f"gpu4070:C:/r1ai/repo/sim/{sub}/"], check=True, timeout=600)
-    head = subprocess.run(["git", "log", "--oneline", "-1"], cwd=REPO, capture_output=True, text=True).stdout.strip()
-    print("synced", head)
+        if files:
+            subprocess.run(SCP + [*map(str, (out / sub).glob("*.py")), f"gpu4070:C:/r1ai/repo/sim/{sub}/"], check=True, timeout=600)
+    subprocess.run(SSH + [f"powershell -NoProfile -Command Set-Content C:/r1ai/repo/.synced {sha}"], timeout=60)
+    head = git("log", "--oneline", "-1")
+    print("synced", head, f"({'all' if changed is None else len([c for c in changed if c.startswith('sim/')])} files)")
     return head
 
 

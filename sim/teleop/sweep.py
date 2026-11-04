@@ -29,7 +29,7 @@ $i = 0
 foreach ($v in VARIANTS) {
   $port = BASEPORT + $i
   $d = "C:/r1ai/sweep/STAMP/v$i"
-  $srv = "cmd.exe /c `"set R1AI_HOUSEHOLD_CACHE=C:/r1ai/cache/household&& set PYTHONUNBUFFERED=1&& cd /d C:\r1ai\repo&& C:\r1ai\repo\sim\household\.venv\Scripts\python.exe sim\teleop\server.py --port $port --threads 4 --data $d --tag sweep > C:\r1ai\sweep\STAMP\srv$i.log 2>&1`""
+  $srv = "cmd.exe /c `"set R1AI_HOUSEHOLD_CACHE=C:/r1ai/cache/household&& set PYTHONUNBUFFERED=1&& cd /d C:\r1ai\repo&& C:\r1ai\repo\sim\household\.venv\Scripts\python.exe sim\teleop\server.py --port $port --threads THREADS --data $d --tag sweep > C:\r1ai\sweep\STAMP\srv$i.log 2>&1`""
   Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $srv } | Out-Null
   $i++
 }
@@ -67,6 +67,8 @@ def main():
     ap.add_argument("--episodes", type=int, default=2)
     ap.add_argument("--variants", nargs="+", required=True, help='each "k=v k=v" (an empty string: the defaults)')
     ap.add_argument("--base-port", type=int, default=8801)
+    ap.add_argument("--threads", type=int, default=1, help="MuJoCo threads per server (4 servers x 4 threads + bots ran"
+                    " each at 0.025x real time on the 10-core PC, ten times slower than one server alone)")
     ap.add_argument("--sync", action="store_true")
     ap.add_argument("--note", default="")
     ap.add_argument("--timeout", type=int, default=7200)
@@ -77,7 +79,8 @@ def main():
     strat = a.strategy or a.task
     vs = "@(" + ", ".join(f'"{v}"' for v in a.variants) + ")"
     print(T.ps(START.replace("STAMP", stamp).replace("VARIANTS", vs).replace("BASEPORT", str(a.base_port))
-               .replace("TASK", a.task).replace("STRAT", strat).replace("EPS", str(a.episodes)), 200).strip())
+               .replace("TASK", a.task).replace("STRAT", strat).replace("EPS", str(a.episodes))
+               .replace("THREADS", str(a.threads)), 200).strip())
     t0, ls = time.time(), []
     while time.time() - t0 < a.timeout:
         time.sleep(30)

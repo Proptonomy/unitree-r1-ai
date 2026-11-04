@@ -60,7 +60,7 @@ def putting_on(task: str) -> bool:
     return "_on" in task or task == "case_swap"
 ON_BED = 0.8                                       # and at least this share of the duvet (the pillow: all) on the bed
 CACHE = L.CACHE.parent / "teleop"
-VERSION = 11          # bump when the scene or the start states change (part of the start-state cache key)
+VERSION = 12          # bump when the scene or the start states change (part of the start-state cache key)
 
 PALM_HALF = (0.05, 0.012, 0.042)    # wrist frame: along the hand, palm normal, across (Dex5 palm ~0.1 x 0.085 m)
 PALM_POS = (0.085, 0.03, 0.0)       # palm box centre in the wrist frame (y sign flips to the palm side per hand)
@@ -199,7 +199,11 @@ ROBOT = {"name": "g1", "pelvis_z": 0.79, "torso": 0.292, "shoulder_dy": 0.10, "a
          # forearm + wrist (household model, measured), capsule radii as its links; the elbow solved each tick from
          # the shoulder and the wrist, outward and down where it can; over the bed it stays elbow_clear above the
          # mattress, and a wrist that would need it lower is held higher (the height limit)
-         "upper": 0.202, "fore": 0.185, "r_upper": 0.045, "r_fore": 0.04, "r_torso": 0.10, "elbow_clear": 0.05}
+         "upper": 0.202, "fore": 0.185, "r_upper": 0.045, "r_fore": 0.04, "r_torso": 0.10, "elbow_clear": 0.05,
+         # self-collision (kinematic: MuJoCo doesn't collide two mocap bodies): the wrists at least hand_gap apart, and
+         # an arm whose links would touch the other arm's is moved out to its own side (the user saw both hands in
+         # one place and the arms through each other)
+         "hand_gap": 0.14}
 # The robot may side-step along the bed's edge (as a person does between taking the old case off and putting the new
 # one on): action["robot"] = {"dy": m}, at most step_max from where it started, at step_speed m/s.
 
@@ -830,6 +834,37 @@ class Scene:
         return self.k / HZ
 
 
+# What a start seed changes in the pillow tasks (seed 0: everything as prepared), so that no two runs see the same room:
+# where the robot stands (its pelvis this much further from the bed or along it), where the pillow and its case lie
+# (moved and turned together; a pillow 2 cm from the edge only moves in a little), where the spare case lies and how
+# it is turned (on its own; spare_y: + further from the pillow), and the pillow's weight and the cases' friction. Each is uniform in its range.
+WORLD = {"edge": (-0.04, 0.06), "stance_y": (-0.08, 0.08),
+         "stack_x": (-0.01, 0.10), "stack_y": (-0.08, 0.08), "stack_deg": (-8.0, 8.0),
+         "spare_x": (-0.03, 0.08), "spare_y": (-0.02, 0.08), "spare_deg": (-12.0, 12.0),
+         "pillow_mass": (0.8, 1.25), "case_friction": (0.8, 1.2)}
+WORLD0 = {k: (1.0 if k in ("pillow_mass", "case_friction") else 0.0) for k in WORLD}
+
+
+def fresh_seed() -> int:
+    """A new start seed for a run that names none (1..999999: never 0, the prepared start)."""
+    return int(np.random.default_rng().integers(1, 1_000_000))
+
+
+def draw_world(seed: int) -> dict:
+    """The randomised world for a start seed (WORLD0 for seed 0)."""
+    if not seed:
+        return dict(WORLD0)
+    r = np.random.default_rng(seed)
+    return {k: round(float(r.uniform(lo, hi)), 4) for k, (lo, hi) in WORLD.items()}
+
+
+def _turn(P, c, deg: float, shift) -> np.ndarray:
+    """Points P turned deg about the vertical through c, then moved by shift (x, y)."""
+    a = np.radians(deg)
+    R = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+    return (np.asarray(P, float) - c) @ R.T + c + [shift[0], shift[1], 0]
+
+
 class CaseScene(Scene):
     """The pillow tasks: one pillow (rigid, 0.6 kg) and its case (linen.S's case, a bag on bags.bag_points) on the
     mattress, the same frame, headboard and wall, and the same hands. The pillow is held by welding it to the hand
@@ -909,7 +944,9 @@ class CaseScene(Scene):
     def stance0(self) -> np.ndarray:
         cx, cy = self.lay.bed_center
         bw, _ = self.lay.bed_size
-        return np.array([cx - bw / 2 - ROBOT["pelvis_from_edge"], self.place()[1] + 0.07, ROBOT["pelvis_z"]])
+        w = getattr(self, "world", WORLD0)
+        return np.array([cx - bw / 2 - ROBOT["pelvis_from_edge"] - w["edge"], self.place()[1] + 0.07 + w["stance_y"],
+                         ROBOT["pelvis_z"]])
 
     def tick(self, action: dict) -> dict:
         """As Scene.tick, and action["robot"]["dy"]: where the robot side-steps to (limited, at a walking pace)."""
@@ -986,18 +1023,51 @@ class CaseScene(Scene):
                 mujoco.mju_quatZ2Vec(qq, (b - a) / (np.linalg.norm(b - a) or 1.0))
                 self.d.mocap_pos[j], self.d.mocap_quat[j] = a, qq
 
+    def _arm(self, side: str, W: np.ndarray) -> list[tuple[np.ndarray, np.ndarray, float]]:
+        """The arm's two links for wrist W at the current lean: [(start, end, radius)]."""
+        th = np.radians(getattr(self, "lean", 0.0))
+        S = self.stance() + [0, (1 if side == "left" else -1) * ROBOT["shoulder_dy"], 0] + \
+            ROBOT["torso"] * np.array([np.sin(th), 0.0, np.cos(th)])
+        E, _ = self._elbow(side, S, W)
+        return [(S, E, ROBOT["r_upper"]), (E, W, ROBOT["r_fore"])]
+
     def limit(self, side: str, pos, quat) -> tuple[np.ndarray, np.ndarray]:
-        """As Scene.limit, and the height limit: a wrist whose arm would go through the mattress (no elbow keeps
-        clear of it) is held higher, a centimetre at a time, up to 15 cm."""
+        """As Scene.limit, and the robot's own body: the height limit (a wrist whose arm would go through the mattress,
+        no elbow keeping clear of it, is held higher, a centimetre at a time, up to 15 cm) and self-collision (the
+        wrists kept hand_gap apart; an arm that would touch the other is moved out to its own side, 1 cm at a time)."""
         p, q = super().limit(side, pos, quat)
         if not hasattr(self, "lean"):
             return p, q
+        other = "right" if side == "left" else "left"
+        po = self.d.mocap_pos[self.mocap[other]].copy()
+        d = p - po
+        n = float(np.linalg.norm(d))
+        if n < ROBOT["hand_gap"]:
+            u = d / n if n > 1e-6 else np.array([0.0, 1.0 if side == "left" else -1.0, 0.0])
+            p = po + u * ROBOT["hand_gap"]
+        out = np.array([0.0, 1.0 if side == "left" else -1.0, 0.0])     # this arm's own side
+        theirs = self._arm(other, po)
+        for _ in range(12):
+            mine = self._arm(side, p)
+            gap = min(_seg_dist(a0, a1, b0, b1) - (ra + rb) for a0, a1, ra in mine for b0, b1, rb in theirs)
+            if gap >= 0:
+                break
+            p = p + 0.01 * out
         for _ in range(15):
             S, _, _ = self._nearest_shoulder(side, p)
             _, ok = self._elbow(side, S, p)
             if ok:
                 break
             p = p + [0, 0, 0.01]
+        p = self.clamp_reach(side, p)
+        # the reach clamp can pull the hand back in, through the other arm: then this hand stays where it is (as an arm
+        # stopped by the other one), unless that is worse
+        mine, now = self._arm(side, p), self.d.mocap_pos[self.mocap[side]].copy()
+        gap = min(_seg_dist(a0, a1, b0, b1) - (ra + rb) for a0, a1, ra in mine for b0, b1, rb in theirs)
+        if gap < 0:
+            was = min(_seg_dist(a0, a1, b0, b1) - (ra + rb) for a0, a1, ra in self._arm(side, now) for b0, b1, rb in theirs)
+            if was > gap:
+                p = now
         return p, q
 
     def shoulders(self, side: str) -> np.ndarray:
@@ -1064,26 +1134,47 @@ class CaseScene(Scene):
         return out
 
     def start_state(self, task: str, seed: int) -> dict:
-        if task != "case_on_started":
-            return super().start_state(task, seed)
-        st = self._started_state()
+        st = {"case_off": self._off_state, "case_on": self._on_state, "case_on_started": self._started_state}[task]()
         return self._jitter(st, seed) if seed else st
 
+    def spare(self) -> str | None:
+        """The case lying flat beside the pillow (moved and turned on its own by the seed): case_on's, the swap's new."""
+        return "case1" if self.task == "case_on" else None
+
     def _jitter(self, st: dict, seed: int) -> dict:
-        r = np.random.default_rng(seed)
-        dx, dy = r.uniform(-0.06, 0.06, 2)
-        a = np.radians(r.uniform(-4, 4))
+        """The start state in self.world (draw_world): the pillow and the case(s) moved and turned together about
+        place(), then the spare case on its own about its centre."""
+        w = self.world
         c = np.asarray(self.place(), float)
-        R = np.array([[np.cos(a), -np.sin(a), 0], [np.sin(a), np.cos(a), 0], [0, 0, 1]])
+        a = np.radians(w["stack_deg"])
         out = {}
         for k, v in st.items():
             if k in self.cloths:
-                out[k] = ((np.asarray(v) - c) @ R.T + c + [dx, dy, 0]).tolist()
-            else:
+                P = _turn(v, c, w["stack_deg"], (w["stack_x"], w["stack_y"]))
+                if k == self.spare():            # spare_y along the bed, away from the pillow
+                    away = np.sign(P[:, 1].mean() - c[1] - w["stack_y"]) or 1.0
+                    P = _turn(P, P.mean(axis=0), w["spare_deg"], (w["spare_x"], away * w["spare_y"]))
+                out[k] = P.tolist()
+            else:                       # a rigid body: [pos, quat]
                 qz = np.zeros(4)
                 mujoco.mju_mulQuat(qz, np.array([np.cos(a / 2), 0, 0, np.sin(a / 2)]), np.asarray(v[1], float))
-                out[k] = [((np.asarray(v[0]) - c) @ R.T + c + [dx, dy, 0]).tolist(), qz.tolist()]
+                out[k] = [_turn([v[0]], c, w["stack_deg"], (w["stack_x"], w["stack_y"]))[0].tolist(), qz.tolist()]
         return out
+
+    def reset(self, task: str | None = None, seed: int = 0):
+        """As Scene.reset, in the world the seed draws (draw_world): the robot's stance, where the pillow and cases
+        lie, the pillow's mass and the cases' friction (seed 0: as prepared)."""
+        self.world = draw_world(seed)
+        if not hasattr(self, "_nominal"):
+            b = self.m.body("pillow1").id
+            self._nominal = {"mass": float(self.m.body_mass[b]), "inertia": self.m.body_inertia[b].copy(),
+                             "friction": {c: float(self.m.flex_friction[self._flex[c]][0]) for c in self.cloths}}
+        b = self.m.body("pillow1").id
+        self.m.body_mass[b] = self._nominal["mass"] * self.world["pillow_mass"]
+        self.m.body_inertia[b] = self._nominal["inertia"] * self.world["pillow_mass"]
+        for c, f in self._nominal["friction"].items():
+            self.m.flex_friction[self._flex[c]][0] = f * self.world["case_friction"]
+        super().reset(task, seed)
 
     def _started_state(self) -> dict:
         """case_on_started: the case started over the pillow's head-ward end, as linen's started cases for the robots
@@ -1351,6 +1442,30 @@ class CaseScene(Scene):
                 "case_verts": int(self.m.flex_vertnum[fc])}
 
 
+def _seg_dist(p0, p1, q0, q1) -> float:
+    """The least distance between segments p0-p1 and q0-q1."""
+    d1, d2, r = p1 - p0, q1 - q0, p0 - q0
+    a, e, f = float(d1 @ d1), float(d2 @ d2), float(d2 @ r)
+    if a < 1e-12 and e < 1e-12:
+        return float(np.linalg.norm(r))
+    if a < 1e-12:
+        s, t = 0.0, float(np.clip(f / e, 0, 1))
+    else:
+        c = float(d1 @ r)
+        if e < 1e-12:
+            s, t = float(np.clip(-c / a, 0, 1)), 0.0
+        else:
+            b = float(d1 @ d2)
+            den = a * e - b * b
+            s = float(np.clip((b * f - c * e) / den, 0, 1)) if den > 1e-12 else 0.0
+            t = (b * s + f) / e
+            if t < 0:
+                s, t = float(np.clip(-c / a, 0, 1)), 0.0
+            elif t > 1:
+                s, t = float(np.clip((b - c) / a, 0, 1)), 1.0
+    return float(np.linalg.norm((p0 + d1 * s) - (q0 + d2 * t)))
+
+
 SWAP_GAP = 0.05   # case_swap: the new case lies flat this far past the pillow's -y end (where the old case's mouth is)
 SWAP_SHIFT = 0.35  # case_swap: the pillow this much further toward the head (at CaseScene's place the new case hung
                    # over the bed's foot: the pillow is 0.55 m from it)
@@ -1383,12 +1498,11 @@ class SwapScene(CaseScene):
         """Centred on the pillow: halfway between the old case's closed end (+y) and the new case's opening (-y),
         ~0.3 m each way (CaseScene's +0.07 left the new opening 0.29 m to the side of the right shoulder at bed
         height, out of its reach: the first swap took the old case off and then could not grip the new one)."""
-        st = super().stance0()
-        return np.array([st[0], self.place()[1] + getattr(self, "stance_dy", 0.0), st[2]])
+        return self.stance0() + [0, getattr(self, "stance_dy", 0.0), 0]
 
     def stance0(self) -> np.ndarray:
         st = super().stance0()
-        return np.array([st[0], self.place()[1], st[2]])
+        return np.array([st[0], self.place()[1] + getattr(self, "world", WORLD0)["stance_y"], st[2]])
 
     def spare_place(self) -> list:
         px, py, pz = self.place()
@@ -1399,7 +1513,10 @@ class SwapScene(CaseScene):
 
     def start_state(self, task: str, seed: int) -> dict:
         st = self._swap_state()
-        return self._jitter(st, seed) if seed else st        # moved like case_on_started's (seed 0: as prepared)
+        return self._jitter(st, seed) if seed else st        # CaseScene._jitter, case2 the spare (seed 0: as prepared)
+
+    def spare(self) -> str | None:
+        return "case2"
 
     def _swap_state(self) -> dict:
         path = self._key("case_swap")

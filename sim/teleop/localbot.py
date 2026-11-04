@@ -92,7 +92,8 @@ def main():
     ap.add_argument("--strategy")
     ap.add_argument("--set", nargs="*", default=[])
     ap.add_argument("--threads", type=int, default=2)
-    ap.add_argument("--seed", type=int, default=0, help="the start state moved by this seed (0: as prepared)")
+    ap.add_argument("--seed", type=int, default=None, help="the start seed: the room it draws (scene.WORLD: the robot's"
+                    " stance, the pillow and cases, mass, friction); 0: as prepared; default: a new random one")
     ap.add_argument("--watch", action="store_true")
     ap.add_argument("--record", help="write the episode here (episode.jsonl + meta.json) for render_episode.py")
     a = ap.parse_args()
@@ -103,8 +104,9 @@ def main():
 
     async def run():
         b = LocalBot(a.task, a.threads, a.watch, a.record)
-        b.seed = a.seed
+        b.seed = S.fresh_seed() if a.seed is None else a.seed
         await b.reset(a.task)
+        print(f"seed {b.seed}: world {getattr(b.sc, 'world', {})}", flush=True)
         t0 = time.time()
         b.say(f"local episode: {a.task} ({strat})")
         ok = await B.STRATEGIES[strat](b)
@@ -115,7 +117,8 @@ def main():
             with open(d / "episode.jsonl", "w") as f:
                 for r in b.rows:
                     f.write(json.dumps(r, separators=(",", ":")) + "\n")
-            (d / "meta.json").write_text(json.dumps({"episode_id": d.name, "task": a.task, "seed": a.seed, "strategy": strat,
+            (d / "meta.json").write_text(json.dumps({"episode_id": d.name, "task": a.task, "seed": b.seed, "strategy": strat,
+                                                     "world": getattr(b.sc, "world", None),
                                                      "settings": dict(B._settings(strat)), "events": b.events}, indent=1))
             print("recorded", d)
     asyncio.run(run())

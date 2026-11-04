@@ -1269,6 +1269,13 @@ class SwapScene(CaseScene):
         p = super().place()
         return [p[0], round(p[1] + SWAP_SHIFT, 4), p[2]]
 
+    def stance(self) -> np.ndarray:
+        """Centred on the pillow: halfway between the old case's closed end (+y) and the new case's opening (-y),
+        ~0.3 m each way (CaseScene's +0.07 left the new opening 0.29 m to the side of the right shoulder at bed
+        height, out of its reach: the first swap took the old case off and then could not grip the new one)."""
+        st = super().stance()
+        return np.array([st[0], self.place()[1], st[2]])
+
     def spare_place(self) -> list:
         px, py, pz = self.place()
         return [px, round(py - self.spec.pillow_half[1] - SWAP_GAP - self.spec.case_size[1] / 2, 4), pz]

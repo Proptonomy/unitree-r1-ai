@@ -13,3 +13,4 @@ Every bot batch run by sim/teleop/trials.py, newest last. Each report says what 
 | [20261104-0137](20261104-0137-case_off.md) | case_off | 4 | 4/4 | 0.0 | – | seam_out 0.08: the left hand takes the closed end 8 cm past the seam (only seam points, no stack) |
 | [20261104-0143](20261104-0143-case_off.md) | case_off | 4 | 0/4 | 0.5 | – | VERSION 9: hands held to a standing G1's reach (long side, 45 deg bend), pillow 2 cm from that edge, area score in success |
 | [20261104-0152](20261104-0152-case_off_lift.md) | case_off (case_off_lift) | 4 | 4/4 | 0.0 | – | the user's gravity take-off: the closed end lifted in 10 cm steps (grip-checked), the pillow slides out; shake; drop the case beside the robot |
+| [20261104-0220](20261104-0220-case_swap.md) | case_swap | 1 | 0/1 | 0.083 | strokes=6 | first full swap: lift the old case off, drop it beside the robot, place the pillow at the new opening, 6 stuffing strokes (v3) |

@@ -33,6 +33,7 @@ class LocalBot(B.Bot):
         self.bodies = ["pillow1"] if "pillow1" in [self.sc.m.body(i).name for i in range(self.sc.m.nbody)] else []
         self.action = None
         self.demo = None
+        self.direct = None
 
     def _frame(self):
         sc = self.sc
@@ -54,6 +55,24 @@ class LocalBot(B.Bot):
             self.tgt[s].update(grip=0, mode="auto", yaw=np.pi / 2, roll=0.0, pitch=0.0)
 
     async def tick(self):
+        if self.direct is not None:                     # a learned policy's command: wrist poses, grips, steps
+            a = np.asarray(self.direct, float)
+            hands = {}
+            for k, s in enumerate(S.HANDS):
+                o = 8 * k
+                q = a[o + 3:o + 7] / (np.linalg.norm(a[o + 3:o + 7]) or 1.0)
+                hands[s] = {"pos": [float(v) for v in a[o:o + 3]], "quat": [float(v) for v in q],
+                            "grip": int(a[o + 7] > 0.5), "mode": "auto"}
+            self.robot_dy, self.robot_dx = float(a[16]), float(a[17])
+            robot = {"dy": self.robot_dy, "dx": self.robot_dx}
+            applied = self.sc.tick({**hands, "robot": robot})
+            self._frame()
+            if self.demo is not None:
+                self.demo.record(hands, robot)
+            if self.record:
+                self.rows.append({"k": self.sc.k, "t": round(self.sc.t, 4), "action": hands, "wrist": applied,
+                                  "score": self.frame["score"], **self.sc.obs()})
+            return
         hands = {}
         for s in S.HANDS:
             t = self.tgt[s]
@@ -92,6 +111,30 @@ def state(sc) -> str:
     return " ; ".join(out)
 
 
+async def run_policy(b: LocalBot, path: str, limit: float, execute: int = 5) -> bool:
+    """The learned policy in the loop: every `execute` samples (0.5 s) it sees the head camera and the robot's state,
+    predicts the next second of commands, and the first half is carried out (3 physics ticks each). Stops at success
+    (held 2 s) or at `limit` seconds."""
+    import demo_rec
+    import policy_bc
+    rec = b.demo or demo_rec.DemoRecorder(b.sc)
+    runner = policy_bc.Runner(path, rec, {"state_names": demo_rec.state_names(),
+                                          "stance0": [float(v) for v in b.sc.stance0()]})
+    ok_since = None
+    while b.sc.t < limit:
+        for a in runner.chunk()[:execute]:
+            for _ in range(demo_rec.DEMO_EVERY):
+                b.direct = a
+                await b.tick()
+        ok = bool(b.sc.score().get("success"))
+        ok_since = (ok_since or b.sc.t) if ok else None
+        if ok_since is not None and b.sc.t - ok_since >= 2.0:
+            break
+    b.direct = None
+    b.say("policy done:", "SUCCESS" if b.sc.score().get("success") else "not yet")
+    return bool(b.sc.score().get("success"))
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--task", required=True)
@@ -101,6 +144,8 @@ def main():
     ap.add_argument("--seed", type=int, default=None, help="the start seed: the room it draws (scene.WORLD: the robot's"
                     " stance, the pillow and cases, mass, friction); 0: as prepared; default: a new random one")
     ap.add_argument("--watch", action="store_true")
+    ap.add_argument("--policy", help="drive the robot with this trained policy (policy_bc.py) instead of a script")
+    ap.add_argument("--limit", type=float, default=60.0, help="with --policy: seconds of simulated time")
     ap.add_argument("--demo", help="save the episode as a demonstration (demo_rec.py: head camera, state, action) in"
                     " this folder, as s<seed>.npz")
     ap.add_argument("--record", help="write the episode here (episode.jsonl + meta.json) for render_episode.py")
@@ -120,7 +165,10 @@ def main():
         print(f"seed {b.seed}: world {getattr(b.sc, 'world', {})}", flush=True)
         t0 = time.time()
         b.say(f"local episode: {a.task} ({strat})")
-        ok = await B.STRATEGIES[strat](b)
+        if a.policy:
+            ok = await run_policy(b, a.policy, a.limit)
+        else:
+            ok = await B.STRATEGIES[strat](b)
         if b.demo is not None:
             out = Path(a.demo) / f"s{b.seed}.npz"
             b.demo.save(out, {"task": a.task, "strategy": strat, "seed": b.seed, "world": getattr(b.sc, "world", None),

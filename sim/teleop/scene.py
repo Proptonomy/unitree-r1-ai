@@ -60,7 +60,7 @@ def putting_on(task: str) -> bool:
     return "_on" in task or task == "case_swap"
 ON_BED = 0.8                                       # and at least this share of the duvet (the pillow: all) on the bed
 CACHE = L.CACHE.parent / "teleop"
-VERSION = 9           # bump when the scene or the start states change (part of the start-state cache key)
+VERSION = 10          # bump when the scene or the start states change (part of the start-state cache key)
 
 PALM_HALF = (0.05, 0.012, 0.042)    # wrist frame: along the hand, palm normal, across (Dex5 palm ~0.1 x 0.085 m)
 PALM_POS = (0.085, 0.03, 0.0)       # palm box centre in the wrist frame (y sign flips to the palm side per hand)
@@ -194,7 +194,9 @@ CASE_SPEC = dataclasses.replace(L.FOAM, case_friction=0.5)
 # back onto it. The hands are the teleop game's (their wrist is the G1's wrist_yaw_link), the fingers reach ~0.1 m
 # further. Standing upright the G1's wrists get no lower than 0.70 m, so the 0.55 m mattress needs the bend.
 ROBOT = {"name": "g1", "pelvis_z": 0.79, "torso": 0.292, "shoulder_dy": 0.10, "arm": 0.387, "lean_max_deg": 45.0,
-         "pelvis_from_edge": 0.10}
+         "pelvis_from_edge": 0.10, "step_max": 0.40, "step_speed": 0.25}
+# The robot may side-step along the bed's edge (as a person does between taking the old case off and putting the new
+# one on): action["robot"] = {"dy": m}, at most step_max from where it started, at step_speed m/s.
 
 
 def _support(lay, spec):
@@ -379,6 +381,9 @@ class Scene:
             self.palm_contact(side, True)
         self.welded = {side: False for side in HANDS}
         self.ball = {side: False for side in HANDS}
+        if hasattr(self, "stance_dy"):
+            self.stance_dy = 0.0
+            self.d.mocap_pos[self.m.body("robot").mocapid[0]] = self.stance()
         self._park()
         L.apply(self.m, self.d, st)
         self.grip = {side: 0.0 for side in HANDS}
@@ -866,15 +871,16 @@ class CaseScene(Scene):
     def _robot_marker(self, s):
         """The robot drawn where it stands, without collisions: a torso capsule, the shoulders, and its reach at the
         pillow's height (a thin disc per arm)."""
+        self.stance_dy = 0.0
         st = self.stance()
         g = dict(contype=0, conaffinity=0, group=1)
-        s.worldbody.add_geom(name="robot_torso", type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[0.09, 0, 0],
-                             fromto=list(st - [0, 0, 0.35]) + list(st + [0, 0, ROBOT["torso"] - 0.05]),
-                             rgba=[0.55, 0.57, 0.62, 0.35], **g)
+        body = s.worldbody.add_body(name="robot", mocap=True, pos=list(st))     # moves when the robot side-steps
+        body.add_geom(name="robot_torso", type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[0.09, 0, 0],
+                      fromto=[0, 0, -0.35, 0, 0, ROBOT["torso"] - 0.05], rgba=[0.55, 0.57, 0.62, 0.35], **g)
         for side in HANDS:
-            sh = self.shoulders(side)[0]
-            s.worldbody.add_geom(name=f"robot_{side}_shoulder", type=mujoco.mjtGeom.mjGEOM_SPHERE, size=[0.05, 0, 0],
-                                 pos=list(sh), rgba=[0.55, 0.57, 0.62, 0.45], **g)
+            sh = self.shoulders(side)[0] - st
+            body.add_geom(name=f"robot_{side}_shoulder", type=mujoco.mjtGeom.mjGEOM_SPHERE, size=[0.05, 0, 0],
+                          pos=list(sh), rgba=[0.55, 0.57, 0.62, 0.45], **g)
 
     def place(self) -> list:
         """The pillow: 2 cm in from the bed's long side (-x), where the robot stands, its length along the bed."""
@@ -886,10 +892,27 @@ class CaseScene(Scene):
     # ---- the robot's reach (ROBOT) ------------------------------------------------------------------------------
     def stance(self) -> np.ndarray:
         """The robot's pelvis (x, y, z): at the bed's -x side, facing +x, level with the middle of the pillow tasks'
-        reach (between the pillow and a case laid past its end)."""
+        reach (between the pillow and a case laid past its end), plus its side-step along the bed (stance_dy)."""
+        return self.stance0() + [0, getattr(self, "stance_dy", 0.0), 0]
+
+    def stance0(self) -> np.ndarray:
         cx, cy = self.lay.bed_center
         bw, _ = self.lay.bed_size
         return np.array([cx - bw / 2 - ROBOT["pelvis_from_edge"], self.place()[1] + 0.07, ROBOT["pelvis_z"]])
+
+    def tick(self, action: dict) -> dict:
+        """As Scene.tick, and action["robot"]["dy"]: where the robot side-steps to (limited, at a walking pace)."""
+        r = action.get("robot") if isinstance(action.get("robot"), dict) else None
+        if r is not None:
+            try:
+                goal = float(np.clip(float(r.get("dy", 0.0)), -ROBOT["step_max"], ROBOT["step_max"]))
+            except (TypeError, ValueError):
+                goal = self.stance_dy
+            if np.isfinite(goal):
+                v = ROBOT["step_speed"] / HZ
+                self.stance_dy += float(np.clip(goal - self.stance_dy, -v, v))
+                self.d.mocap_pos[self.m.body("robot").mocapid[0]] = self.stance()
+        return super().tick(action)
 
     def shoulders(self, side: str) -> np.ndarray:
         """Where the shoulder can be: (n, 3), upright to LEAN_MAX bent toward the bed (+x)."""
@@ -1196,7 +1219,8 @@ class CaseScene(Scene):
     def obs(self) -> dict:
         b = self.m.body("pillow1").id
         return {"case": self.cloth("case1").round(4).ravel().tolist(),
-                "pillow": np.concatenate([self.d.xpos[b], self.d.xquat[b]]).round(5).tolist()}
+                "pillow": np.concatenate([self.d.xpos[b], self.d.xquat[b]]).round(5).tolist(),
+                "stance_dy": round(float(self.stance_dy), 4)}
 
     def update_steps(self, score: dict) -> dict:
         kinds = [self.grip_kind[s] for s in HANDS if self.pinch.held[s] or self.welded.get(s)]
@@ -1273,7 +1297,11 @@ class SwapScene(CaseScene):
         """Centred on the pillow: halfway between the old case's closed end (+y) and the new case's opening (-y),
         ~0.3 m each way (CaseScene's +0.07 left the new opening 0.29 m to the side of the right shoulder at bed
         height, out of its reach: the first swap took the old case off and then could not grip the new one)."""
-        st = super().stance()
+        st = super().stance0()
+        return np.array([st[0], self.place()[1] + getattr(self, "stance_dy", 0.0), st[2]])
+
+    def stance0(self) -> np.ndarray:
+        st = super().stance0()
         return np.array([st[0], self.place()[1], st[2]])
 
     def spare_place(self) -> list:

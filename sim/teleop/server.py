@@ -140,6 +140,7 @@ class Game:
         self.sc = S.make_scene(task, threads=threads, edges=edges, iterations=iterations)
         self.hv = S.HandViz()
         self.seeds = {t: 0 for t in S.TASKS}
+        self.robot = None             # the robot's side-step target (bots and pages may send it)
         self.scene_msg = None
         self.reset(task, 0)
 
@@ -236,6 +237,8 @@ class Game:
                         "score": score, "held": sc.held(), "grip_kind": dict(sc.grip_kind), "wrists": sc.wrists(),
                         "rtf": round(rtf, 2), "ack": ack, "acks": dict(self.acks),
                         "hands": sc.hand_state(), **self.checklist,
+                        **({"stance": sc.stance().round(4).tolist(), "stance_dy": round(float(sc.stance_dy), 4)}
+                           if hasattr(sc, "stance_dy") else {}),
                         "rec": {"rows": len(self.rows), "running": self.running, "first_success": self.first_success}}
         self.broadcast(self.last_frame)
 
@@ -303,7 +306,7 @@ class Game:
             elif lag < -0.25:
                 self.wall0 -= lag + 0.25        # don't race to catch up after a stall: run in slow motion instead
             t0 = time.time()
-            applied = self.sc.tick(self.action)
+            applied = self.sc.tick({**self.action, **({"robot": self.robot} if self.robot else {})})
             score = self.sc.score()
             if score["success"] and self.first_success is None:
                 self.first_success = round(self.sc.t, 3)
@@ -406,6 +409,9 @@ async def main_async(port: int, open_page: bool, edges: bool, threads: int, lan:
                     continue
                 if m.get("type") == "action":
                     hands = m.get("hands") if isinstance(m.get("hands"), dict) else {}
+                    if isinstance(m.get("robot"), dict):           # a side-step along the bed (CaseScene)
+                        with game.lock:
+                            game.robot = {"dy": m["robot"].get("dy", 0.0)}
                     seq = int(m.get("seq", 0)) if isinstance(m.get("seq"), int) else 0
                     src = str(m.get("src", "keyboard"))[:16]
                     with game.lock:

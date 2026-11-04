@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import time
 from pathlib import Path
 
@@ -120,6 +121,7 @@ def main():
                     f.write(json.dumps(r, separators=(",", ":")) + "\n")
             (d / "meta.json").write_text(json.dumps({"episode_id": d.name, "task": a.task, "seed": b.seed, "strategy": strat,
                                                      "world": getattr(b.sc, "world", None),
+                                                     "pillow": os.environ.get("R1AI_PILLOW", "foam"),
                                                      "settings": dict(B._settings(strat)), "events": b.events}, indent=1))
             print("recorded", d)
     asyncio.run(run())

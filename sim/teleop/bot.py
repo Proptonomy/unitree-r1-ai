@@ -569,11 +569,30 @@ def depth(b: Bot, case: str) -> float:
     return float(np.dot((p + ax * PILLOW_HALF[1] - lip)[:2], ax[:2]))
 
 
+async def clear_other(b: Bot, side: str, at, near: float = 0.25):
+    """The other hand, if it holds nothing and is within `near` of where this one is going, out of the way first: up
+    and to its own side (as the person's free hand). With the hands colliding, a free hand left where it worked pushed
+    the reaching one aside and it closed on nothing: the opening's re-pinch failed in 17 of 24 random rooms and the
+    pillow's pick-up in 11 (20261104-2109; 9 and 3 with the hands passing through each other)."""
+    other = "right" if side == "left" else "left"
+    if b.tgt[other]["grip"]:
+        return
+    g = np.asarray(b.tgt[other]["grasp"], float)
+    at = np.asarray(at, float)
+    if np.linalg.norm((g - at)[:2]) >= near:
+        return
+    out = np.array([0.0, 1.0 if other == "left" else -1.0, 0.0])
+    away = g + out * (near - float(np.dot((g - at)[:2], out[:2]))) + 0.10 * Z
+    away[2] = max(away[2], at[2] + 0.12)
+    await b.move({other: away})
+
+
 async def take(b: Bot, side: str, at, want: tuple, mode: str = "auto", tries: int = 3, step=None) -> dict:
     """Come down on `at` and close; the grip detector says what the hand holds. Not one of `want`: let go, lift, move
     `step` (default: 3 cm further up) and try again."""
     step = np.zeros(3) if step is None else np.asarray(step, float)
     at = np.asarray(at, float)
+    await clear_other(b, side, at)
     h = {}
     for k in range(tries):
         await b.move({side: at + 0.10 * Z}, lift=at[2] + 0.12)

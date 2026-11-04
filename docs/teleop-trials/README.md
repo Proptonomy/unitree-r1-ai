@@ -30,3 +30,4 @@ Every bot batch run by sim/teleop/trials.py, newest last. Each report says what 
 | [20261104-1609](20261104-1609-eval-case_on.md) | case_on (case_on_strokes) eval | 12 | 5/12 | – | – | put-on in random rooms: defaults |
 | [20261104-1626](20261104-1626-eval-case_on.md) | case_on (case_on_strokes) eval | 12 | 1/12 | – | stroke=0.06 | put-on in random rooms: stroke=0.06 |
 | [20261104-1926](20261104-1926-eval-case_on.md) | case_on (case_on_strokes) eval | 12 | 2/12 | – | mouth=0.14 | put-on in random rooms: mouth=0.14 |
+| [20261104-1938](20261104-1938-eval-case_on.md) | case_on (case_on_strokes) eval | 12 | 9/12 | – | carry_tilt=8 | put-on in random rooms: carry_tilt=8 |

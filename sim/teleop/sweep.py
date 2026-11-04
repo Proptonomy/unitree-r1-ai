@@ -29,7 +29,7 @@ $i = 0
 foreach ($v in VARIANTS) {
   $port = BASEPORT + $i
   $d = "C:/r1ai/sweep/STAMP/v$i"
-  $srv = "cmd.exe /c `"set R1AI_HOUSEHOLD_CACHE=C:/r1ai/cache/household&& set PYTHONUNBUFFERED=1&& cd /d C:\r1ai\repo&& C:\r1ai\repo\sim\household\.venv\Scripts\python.exe sim\teleop\server.py --port $port --threads THREADS --data $d --tag sweep > C:\r1ai\sweep\STAMP\srv$i.log 2>&1`""
+  $srv = "cmd.exe /c `"set R1AI_HOUSEHOLD_CACHE=C:/r1ai/cache/household&& set PYTHONUNBUFFERED=1&& set R1AI_TELEOP_LOCKSTEP=1&& cd /d C:\r1ai\repo&& C:\r1ai\repo\sim\household\.venv\Scripts\python.exe sim\teleop\server.py --port $port --threads THREADS --data $d --tag sweep > C:\r1ai\sweep\STAMP\srv$i.log 2>&1`""
   Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $srv } | Out-Null
   $i++
 }

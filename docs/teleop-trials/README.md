@@ -26,3 +26,4 @@ Every bot batch run by sim/teleop/trials.py, newest last. Each report says what 
 | [20261104-1320](20261104-1320-eval-case_swap.md) | case_swap (case_swap) eval | 12 | 9/12 | – | – | same 12 rooms as 20261104-1218, after the frozen-hand fix + keep_in + step_on_reach 0.10 |
 | [20261104-1353](20261104-1353-eval-case_swap.md) | case_swap (case_swap) eval | 12 | 7/12 | – | – | 12 fresh random rooms (never tuned on) after the step-toward-bed + keep_in fixes |
 | [20261104-1432](20261104-1432-eval-case_swap.md) | case_swap (case_swap) eval | 24 | 14/24 | – | – | 13-24 again after the drop fix (was 7/12), 25-36 fresh |
+| [20261104-1527](20261104-1527-eval-case_swap.md) | case_swap (case_swap) eval | 24 | 15/24 | – | – | same 24 rooms as 20261104-1432 (14/24), after the mid-lift second grip and the new case laid on the bed (VERSION 13) |

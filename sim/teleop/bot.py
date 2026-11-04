@@ -472,7 +472,7 @@ async def case_on_started(b: Bot) -> bool:
 # pull; the grip detector (the hand's holding kind and its grip force against the limit) decides whether a grip is the
 # one wanted and when a stroke stops.
 R = {"stroke": 0.10, "guard": 0.8, "lift_to": 0.78, "shake": 0.03, "lay": 0.14, "strokes": 24, "draw": 0.06,
-     "push_in": 0.06, "mouth": 0.10, "mouth0": 0.06, "lead": 0.12, "lift_end": 0.03}
+     "push_in": 0.06, "mouth": 0.10, "mouth0": 0.06, "lead": 0.12, "lift_end": 0.03, "carry": 0.0, "carry_h": 0.05}
 Z = np.array([0, 0, 1.0])
 
 
@@ -632,12 +632,17 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
         # 26 cm push), then carried R stroke in under the lifted top layer
         s_open = float(np.dot(op - p, ax[:2].tolist() + [0]))    # the opening along the axis, from the pillow's centre
         at_s = min(PILLOW_HALF[1] - 0.04, s_open - R["lead"])
+        if R["carry"]:
+            # v4: the pillow carried level, held near its far end and lifted carry_h clear of the bed, so it drags
+            # neither the bed nor the case's bottom layer (pillow-on-case and case-on-bed friction are both 0.5: a
+            # pillow pushed along the bed takes the bottom layer, and the case, with it)
+            at_s = -PILLOW_HALF[1] + R["push_in"]
         at = p + ax * max(at_s, -PILLOW_HALF[1] + 0.04) + Z * (PILLOW_HALF[2] - 0.01)
         hp = await take(b, push_side, at, ("pillow",), mode="duvet", tries=2, step=-0.03 * ax)
-        await b.move_for({push_side: b.tgt[push_side]["grasp"] + R["lift_end"] * Z}, 0.3)
+        await b.move_for({push_side: b.tgt[push_side]["grasp"] + (R["carry_h"] if R["carry"] else R["lift_end"]) * Z}, 0.3)
         why = await stroke(b, {push_side: b.tgt[push_side]["grasp"] + R["stroke"] * ax,
                                mouth_side: b.tgt[mouth_side]["grasp"] - R["draw"] * ax})
-        await b.move_for({push_side: b.tgt[push_side]["grasp"] - R["lift_end"] * Z}, 0.3)
+        await b.move_for({push_side: b.tgt[push_side]["grasp"] - (R["carry_h"] if R["carry"] else R["lift_end"]) * Z}, 0.3)
         sc = b.score()
         b.say(f"stroke {k + 1}: mouth {h.get('holding')} {h.get('cover_points')}, push {hp.get('holding')}, {why}, "
               f"inside {sc.get('inside'):.2f} area {sc.get('area')}")

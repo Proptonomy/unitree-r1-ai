@@ -35,3 +35,6 @@ Every bot batch run by sim/teleop/trials.py, newest last. Each report says what 
 | [20261104-2118](20261104-2118-eval-cover_on.md) | cover_on (cover_on) eval | 4 | 0/4 | – | – | duvet baseline in random starts: the existing cover_on bot |
 | [20261104-2109](20261104-2109-eval-case_swap.md) | case_swap (case_swap) eval | 24 | 4/24 | – | – | hand collision (two-capsule hands) + mouth fingers into the bed + tilt 8; same 24 rooms as 20261104-1527 (15/24, no hand collision) |
 | [20261104-2311](20261104-2311-eval-case_swap.md) | case_swap (case_swap) eval | 24 | 6/24 | – | – | realistic hands, no wrist-gap rule; same 24 rooms (4/24 at 20261104-2226) |
+| [20261105-0000](20261105-0000-eval-case_on.md) | case_on (case_on_strokes) eval | 12 | 7/12 | – | stroke=0.14 | put-on alone, realistic hands: stroke=0.14 |
+| [20261104-2358](20261104-2358-eval-case_on.md) | case_on (case_on_strokes) eval | 12 | 6/12 | – | – | put-on alone, realistic hands: defaults |
+| [20261104-2359](20261104-2359-eval-case_on.md) | case_on (case_on_strokes) eval | 12 | 6/12 | – | draw=0.03 | put-on alone, realistic hands: draw=0.03 |

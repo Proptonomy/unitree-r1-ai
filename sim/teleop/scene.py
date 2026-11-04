@@ -194,7 +194,7 @@ CASE_SPEC = dataclasses.replace(L.FOAM, case_friction=0.5)
 # back onto it. The hands are the teleop game's (their wrist is the G1's wrist_yaw_link), the fingers reach ~0.1 m
 # further. Standing upright the G1's wrists get no lower than 0.70 m, so the 0.55 m mattress needs the bend.
 ROBOT = {"name": "g1", "pelvis_z": 0.79, "torso": 0.292, "shoulder_dy": 0.10, "arm": 0.387, "lean_max_deg": 45.0,
-         "pelvis_from_edge": 0.10, "step_max": 0.40, "step_speed": 0.25,
+         "pelvis_from_edge": 0.10, "step_max": 0.80, "step_speed": 0.25,
          # the arms as bodies that collide with the cloth and the pillow (scene VERSION 11): the G1's upper arm and
          # forearm + wrist (household model, measured), capsule radii as its links; the elbow solved each tick from
          # the shoulder and the wrist, outward and down where it can; over the bed it stays elbow_clear above the
@@ -484,6 +484,9 @@ class Scene:
             a = action.get(side) or {}
             p, q = self.limit(side, a.get("pos", p0[side]), a.get("quat", q0[side]))
             applied[side] = (p, q)
+            # the next hand's limit sees this one where it goes (CaseScene keeps the arms apart: checked against where
+            # it was, they crossed in 16 of 1786 frames); the steps below move both from p0 anyway
+            d.mocap_pos[self.mocap[side]] = p
         n = int(round((self.k + 1) / HZ / DT)) - int(round(self.k / HZ / DT))
         for j in range(1, n + 1):
             u = j / n
@@ -1023,9 +1026,9 @@ class CaseScene(Scene):
                 mujoco.mju_quatZ2Vec(qq, (b - a) / (np.linalg.norm(b - a) or 1.0))
                 self.d.mocap_pos[j], self.d.mocap_quat[j] = a, qq
 
-    def _arm(self, side: str, W: np.ndarray) -> list[tuple[np.ndarray, np.ndarray, float]]:
-        """The arm's two links for wrist W at the current lean: [(start, end, radius)]."""
-        th = np.radians(getattr(self, "lean", 0.0))
+    def _arm(self, side: str, W: np.ndarray, lean: float | None = None) -> list[tuple[np.ndarray, np.ndarray, float]]:
+        """The arm's two links for wrist W at this lean (default: the current one): [(start, end, radius)]."""
+        th = np.radians(getattr(self, "lean", 0.0) if lean is None else lean)
         S = self.stance() + [0, (1 if side == "left" else -1) * ROBOT["shoulder_dy"], 0] + \
             ROBOT["torso"] * np.array([np.sin(th), 0.0, np.cos(th)])
         E, _ = self._elbow(side, S, W)
@@ -1046,11 +1049,15 @@ class CaseScene(Scene):
             u = d / n if n > 1e-6 else np.array([0.0, 1.0 if side == "left" else -1.0, 0.0])
             p = po + u * ROBOT["hand_gap"]
         out = np.array([0.0, 1.0 if side == "left" else -1.0, 0.0])     # this arm's own side
-        theirs = self._arm(other, po)
+
+        def arms_gap(w):
+            # both arms at the lean pose_robot will give them with this wrist (the further hand sets it for both:
+            # checked at the old lean, the shoulders then moved and the elbows crossed, 3.5 cm deep in random rooms)
+            lean = max(self._lean_needed(side, w), self._lean_needed(other, po))
+            return min(_seg_dist(a0, a1, b0, b1) - (ra + rb) for a0, a1, ra in self._arm(side, w, lean)
+                       for b0, b1, rb in self._arm(other, po, lean))
         for _ in range(12):
-            mine = self._arm(side, p)
-            gap = min(_seg_dist(a0, a1, b0, b1) - (ra + rb) for a0, a1, ra in mine for b0, b1, rb in theirs)
-            if gap >= 0:
+            if arms_gap(p) >= 0:
                 break
             p = p + 0.01 * out
         for _ in range(15):
@@ -1061,13 +1068,11 @@ class CaseScene(Scene):
             p = p + [0, 0, 0.01]
         p = self.clamp_reach(side, p)
         # the reach clamp can pull the hand back in, through the other arm: then this hand stays where it is (as an arm
-        # stopped by the other one), unless that is worse
-        mine, now = self._arm(side, p), self.d.mocap_pos[self.mocap[side]].copy()
-        gap = min(_seg_dist(a0, a1, b0, b1) - (ra + rb) for a0, a1, ra in mine for b0, b1, rb in theirs)
-        if gap < 0:
-            was = min(_seg_dist(a0, a1, b0, b1) - (ra + rb) for a0, a1, ra in self._arm(side, now) for b0, b1, rb in theirs)
-            if was > gap:
-                p = now
+        # stopped by the other one), if it is clear there (kept when already crossed, it never got out: the right
+        # hand stuck 50 cm from its target, 3.5 cm through the left arm, after a side-step)
+        now = self.d.mocap_pos[self.mocap[side]].copy()
+        if arms_gap(p) < 0 and arms_gap(now) >= 0:
+            p = now
         return p, q
 
     def shoulders(self, side: str) -> np.ndarray:

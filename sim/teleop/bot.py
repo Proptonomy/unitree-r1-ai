@@ -482,7 +482,7 @@ R = {"stroke": 0.10, "guard": 0.8, "lift_to": 0.78, "shake": 0.03, "lay": 0.14, 
      "push_in": 0.06, "mouth": 0.10, "mouth0": 0.10, "lead": 0.12, "lift_end": 0.03, "carry": 1.0, "carry_h": 0.08,
      "hang_at": 0.0, "hang_to": 0.72, "pin_in": 0.13, "step_side": -0.09, "follow": 0.0,
      "carry_tilt": 4.0, "adapt": 1.0, "gap": 0.14, "clear": 0.015, "mouth_max": 0.20,
-     "unslide": 1.0, "tilt_max": 10.0, "step_on_reach": 0.0,
+     "unslide": 1.0, "tilt_max": 10.0, "step_on_reach": 0.10, "keep_in": 0.04,
      "steer": 0.0}   # steer (the leading end's height corrected every 2 cm): tried, worse (seeds 4 6 10 failed), off
 Z = np.array([0, 0, 1.0])
 
@@ -785,8 +785,16 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
         if R["carry"] and R["steer"]:
             why = await carry_steered(b, push_side, case, ax, R["stroke"])
         else:
-            why = await stroke(b, {push_side: b.tgt[push_side]["grasp"] + R["stroke"] * ax,
-                                   mouth_side: b.tgt[mouth_side]["grasp"] - R["draw"] * ax})
+            # keep the pillow on the bed: the pushes go along the case, and a case lying turned walked the pillow
+            # toward the robot until it fell over the edge (random rooms, seed 91037: 11 cm in 13 strokes, its near
+            # side 6 cm over the edge). Each stroke takes the whole bundle back in by up to keep_in, both hands alike
+            ext = PILLOW_HALF[0] * abs(ax[1]) + PILLOW_HALF[1] * abs(ax[0])     # the pillow's half-width across x
+            inward = float(np.clip(BED_EDGE_X + 0.02 + ext - p[0], 0.0, R["keep_in"])) * np.array([1.0, 0.0, 0.0])
+            if inward[0] > 0.005:
+                b.say(f"  {inward[0]:.3f} m back in from the bed's edge")
+            why = await stroke(b, {push_side: b.tgt[push_side]["grasp"] + R["stroke"] * ax + inward,
+                                   mouth_side: b.tgt[mouth_side]["grasp"] - R["draw"] * ax
+                                   + (inward if h.get("holding") == "hem" else 0.0)})
         if why == "reach" and R["step_on_reach"] and b.frame.get("stance") is not None:
             # the work has moved past the hands' reach (the pillow and the case go along the bed as it fills): step
             # after it, a little at a time (seed 4: stuck at full reach from stroke 4, depth 0.14)
@@ -920,11 +928,21 @@ async def case_on_strokes(b: Bot) -> bool:
 
 
 async def step_to(b: Bot, dy: float):
-    """Side-step along the bed to dy (from the start stance), the hands staying where they are in the room."""
-    dy = float(np.clip(dy, -SC.ROBOT["step_max"], SC.ROBOT["step_max"]))
-    b.robot_dy = dy
-    await b.wait(abs(dy - float(b.frame.get("stance_dy", 0.0))) / SC.ROBOT["step_speed"] + 0.3)
-    b.say(f"stepped to {b.frame.get('stance_dy', 0.0):+.2f} m (asked {dy:+.2f})")
+    """Side-step along the bed to dy (from the start stance), 5 cm at a time. A hand holding something stays where it
+    is in the room; a free hand comes along with the body (left in the room, both ended up 50-75 cm to one side after a
+    40 cm step and the right arm had to cross the left to reach there)."""
+    asked, dy = dy, float(np.clip(dy, -SC.ROBOT["step_max"], SC.ROBOT["step_max"]))
+    now = float(b.frame.get("stance_dy", 0.0))
+    n = max(1, int(np.ceil(abs(dy - now) / 0.05)))
+    for k in range(1, n + 1):
+        inc = (dy - now) / n
+        b.robot_dy = now + inc * k
+        for s in SC.HANDS:
+            if not b.tgt[s]["grip"]:
+                b.tgt[s]["grasp"] = np.asarray(b.tgt[s]["grasp"], float) + [0, inc, 0]
+        await b.wait(abs(inc) / SC.ROBOT["step_speed"])
+    await b.wait(0.3)
+    b.say(f"stepped to {b.frame.get('stance_dy', 0.0):+.2f} m (asked {asked:+.2f})")
 
 
 async def case_swap(b: Bot) -> bool:

@@ -68,6 +68,7 @@ PALM_POS = (0.085, 0.03, 0.0)       # palm box centre in the wrist frame (y sign
 # open (closed, they curl to the grasp point and hold through the pinch)
 FINGERS_HALF = (0.045, 0.008, 0.04)
 FINGERS_POS = (0.18, 0.026, 0.0)
+HAND_R = 0.045                       # the hand as one capsule for self-collision (palm 0.084 across, 0.024 thick)
 MAX_SPEED = 1.5       # m/s a wrist target may move (a jump of the mouse or the webcam is spread over ticks)
 MAX_TURN = 6.0        # rad/s
 CLEAR = 0.012         # m the palm's lowest corner stays above the mattress (the cloth lies on it)
@@ -1038,13 +1039,23 @@ class CaseScene(Scene):
                 mujoco.mju_quatZ2Vec(qq, (b - a) / (np.linalg.norm(b - a) or 1.0))
                 self.d.mocap_pos[j], self.d.mocap_quat[j] = a, qq
 
-    def _arm(self, side: str, W: np.ndarray, lean: float | None = None) -> list[tuple[np.ndarray, np.ndarray, float]]:
-        """The arm's two links for wrist W at this lean (default: the current one): [(start, end, radius)]."""
+    def _arm(self, side: str, W: np.ndarray, lean: float | None = None,
+             quat=None) -> list[tuple[np.ndarray, np.ndarray, float]]:
+        """The arm's two links for wrist W at this lean (default: the current one), and with the hand's orientation
+        the hand too (palm and fingers as one capsule, wrist to fingertips): [(start, end, radius)]."""
         th = np.radians(getattr(self, "lean", 0.0) if lean is None else lean)
         S = self.stance() + [0, (1 if side == "left" else -1) * ROBOT["shoulder_dy"], 0] + \
             ROBOT["torso"] * np.array([np.sin(th), 0.0, np.cos(th)])
         E, _ = self._elbow(side, S, W)
-        return [(S, E, ROBOT["r_upper"]), (E, W, ROBOT["r_fore"])]
+        links = [(S, E, ROBOT["r_upper"]), (E, W, ROBOT["r_fore"])]
+        if quat is not None:
+            R = _quat_mat(np.asarray(quat, float))
+            sg = -1.0 if side == "left" else 1.0
+            a = W + R @ np.array([PALM_POS[0] - PALM_HALF[0], sg * PALM_POS[1], 0.0])
+            # to the fingertips: ended a radius short, its round end missed the finger box's corners by 1.5 cm
+            b = W + R @ np.array([FINGERS_POS[0] + FINGERS_HALF[0], sg * FINGERS_POS[1], 0.0])
+            links.append((a, b, HAND_R))
+        return links
 
     def limit(self, side: str, pos, quat) -> tuple[np.ndarray, np.ndarray]:
         """As Scene.limit, and the robot's own body: the height limit (a wrist whose arm would go through the mattress,
@@ -1062,13 +1073,16 @@ class CaseScene(Scene):
             p = po + u * ROBOT["hand_gap"]
         out = np.array([0.0, 1.0 if side == "left" else -1.0, 0.0])     # this arm's own side
 
+        qo = self.d.mocap_quat[self.mocap[other]].copy()
+
         def arms_gap(w):
-            # both arms at the lean pose_robot will give them with this wrist (the further hand sets it for both:
-            # checked at the old lean, the shoulders then moved and the elbows crossed, 3.5 cm deep in random rooms)
+            # both arms and hands at the lean pose_robot will give them with this wrist (the further hand sets it for
+            # both: checked at the old lean, the shoulders then moved and the elbows crossed, 3.5 cm deep in random
+            # rooms). The hands count too: arms alone, a forearm lay through the other hand in 694 of 1853 frames
             lean = max(self._lean_needed(side, w), self._lean_needed(other, po))
-            return min(_seg_dist(a0, a1, b0, b1) - (ra + rb) for a0, a1, ra in self._arm(side, w, lean)
-                       for b0, b1, rb in self._arm(other, po, lean))
-        for _ in range(12):
+            return min(_seg_dist(a0, a1, b0, b1) - (ra + rb) for a0, a1, ra in self._arm(side, w, lean, q)
+                       for b0, b1, rb in self._arm(other, po, lean, qo))
+        for _ in range(20):
             if arms_gap(p) >= 0:
                 break
             p = p + 0.01 * out

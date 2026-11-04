@@ -660,9 +660,15 @@ async def drop_aside(b: Bot, case: str = "case1"):
     that it is off (its middle past the bed's edge) and, if not, take it again by its point nearest the robot and drag
     it off (seed 3 of the swap: the dropped case lay across the bed by the pillow, and the put-on took it)."""
     holding = [s for s in HANDS if b.hand(s).get("holding")]
+    # where to drop and drag to: behind the bed's edge, as far as the robot's own position allows (fixed in the room at
+    # x 0.66 / 0.62, 14 / 18 cm behind the prepared pelvis, a robot that had stepped up to the bed could not reach back
+    # there and the case landed on the bed's edge: 8 of 12 random rooms, 20261104-1353)
+    st = b.frame.get("stance")
+    px = float(st[0]) if st else 0.80
+    drop_x, drag_x = max(BED_EDGE_X - 0.24, px - 0.10), max(BED_EDGE_X - 0.28, px - 0.12)
     for s in holding:
         sg = 1 if s == "left" else -1
-        await b.move({s: np.array([0.66, b.tgt[s]["grasp"][1] + sg * 0.15, BED_TOP + 0.40])})
+        await b.move({s: np.array([drop_x, b.tgt[s]["grasp"][1] + sg * 0.15, BED_TOP + 0.40])})
         await b.grip(s, False)
     await b.wait(0.8)
     for k in range(3):
@@ -676,7 +682,7 @@ async def drop_aside(b: Bot, case: str = "case1"):
         if not h.get("holding"):
             await b.grip(side, False)
             continue
-        await stroke(b, {side: np.array([0.62, b.tgt[side]["grasp"][1], BED_TOP + 0.30])})
+        await stroke(b, {side: np.array([drag_x, b.tgt[side]["grasp"][1], BED_TOP + 0.30])})
         await b.grip(side, False)
         await b.wait(0.8)
     return bool(np.median(b.cloth(case)[:, 0]) < BED_EDGE_X - 0.05)

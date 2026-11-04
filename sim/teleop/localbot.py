@@ -26,7 +26,7 @@ import bags
 class LocalBot(B.Bot):
     def __init__(self, task: str, threads: int = 2, watch: bool = False, record: str | None = None):
         super().__init__("local://", "localbot")
-        self.rows, self.record = [], record
+        self.rows, self.record, self.seed = [], record, 0
         self.sc = S.make_scene(task, threads=threads)
         self.task, self.watch = task, watch
         self.bodies = ["pillow1"] if "pillow1" in [self.sc.m.body(i).name for i in range(self.sc.m.nbody)] else []
@@ -39,10 +39,11 @@ class LocalBot(B.Bot):
             i = sc.m.body("pillow1").id
             b = list(sc.d.xpos[i]) + list(sc.d.xquat[i])
         self.frame = {"t": sc.t, "f": {c: sc.cloth(c).ravel().tolist() for c in sc.cloths}, "b": b,
-                      "wrists": sc.wrists(), "hands": sc.hand_state(), "score": sc.score(), "acks": {}}
+                      "wrists": sc.wrists(), "hands": sc.hand_state(), "score": sc.score(), "acks": {},
+                      **({"stance": sc.stance().tolist(), "stance_dy": float(sc.stance_dy)} if hasattr(sc, "stance_dy") else {})}
 
     async def reset(self, task: str):
-        self.sc.reset(task, 0)
+        self.sc.reset(task, self.seed)
         self.status = {"id": f"local-{task}", "task": task, "running": False}
         self._frame()
         self.sync()
@@ -56,7 +57,7 @@ class LocalBot(B.Bot):
             q = B.hand_quat(s, t["yaw"], t["roll"], t.get("pitch", 0.0))
             wrist = np.asarray(t["grasp"]) - B.rotate(q, B.dex5.GRASP[s])
             hands[s] = {"pos": [float(v) for v in wrist], "quat": [float(v) for v in q], "grip": t["grip"], "mode": t["mode"]}
-        applied = self.sc.tick(hands)
+        applied = self.sc.tick({**hands, "robot": {"dy": self.robot_dy}})
         self._frame()
         if self.record:
             self.rows.append({"k": self.sc.k, "t": round(self.sc.t, 4), "action": hands, "wrist": applied,
@@ -91,6 +92,7 @@ def main():
     ap.add_argument("--strategy")
     ap.add_argument("--set", nargs="*", default=[])
     ap.add_argument("--threads", type=int, default=2)
+    ap.add_argument("--seed", type=int, default=0, help="the start state moved by this seed (0: as prepared)")
     ap.add_argument("--watch", action="store_true")
     ap.add_argument("--record", help="write the episode here (episode.jsonl + meta.json) for render_episode.py")
     a = ap.parse_args()
@@ -101,6 +103,7 @@ def main():
 
     async def run():
         b = LocalBot(a.task, a.threads, a.watch, a.record)
+        b.seed = a.seed
         await b.reset(a.task)
         t0 = time.time()
         b.say(f"local episode: {a.task} ({strat})")
@@ -112,7 +115,7 @@ def main():
             with open(d / "episode.jsonl", "w") as f:
                 for r in b.rows:
                     f.write(json.dumps(r, separators=(",", ":")) + "\n")
-            (d / "meta.json").write_text(json.dumps({"episode_id": d.name, "task": a.task, "seed": 0, "strategy": strat,
+            (d / "meta.json").write_text(json.dumps({"episode_id": d.name, "task": a.task, "seed": a.seed, "strategy": strat,
                                                      "settings": dict(B._settings(strat)), "events": b.events}, indent=1))
             print("recorded", d)
     asyncio.run(run())

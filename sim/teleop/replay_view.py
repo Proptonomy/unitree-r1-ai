@@ -31,7 +31,7 @@ def build(ep: Path, every: int = 1) -> dict:
     msg, moving = S.scene_message(sc, hv)
     msg["kind"] = sc.kind
     scene_bodies = msg["bodies"][:len(moving[0])]
-    assert scene_bodies in ([], ["pillow1"]), f"replay_view poses only the pillow, not {scene_bodies}"
+    assert set(scene_bodies) <= {"pillow1", "robot"}, f"replay_view poses the pillow and the robot, not {scene_bodies}"
     keys = {c: c.rstrip("0123456789") for c in sc.cloths}       # cloth name -> its recorded key (case1 -> case)
     top = sc.lay.mattress_top
     frames, first_success = [], None
@@ -42,7 +42,12 @@ def build(ep: Path, every: int = 1) -> dict:
             first_success = r["t"]
         if i % every and i != len(rows) - 1:
             continue
-        b = list(np.round(r["pillow"], 4)) if scene_bodies else []
+        b = []
+        for nm in scene_bodies:
+            if nm == "pillow1":
+                b += list(np.round(r["pillow"], 4))
+            else:                                   # the robot's outline, side-stepped as recorded
+                b += [float(v) for v in sc.stance0() + [0, r.get("stance_dy", 0.0), 0]] + [1.0, 0.0, 0.0, 0.0]
         b += np.round(np.concatenate([hv.d.xpos[moving[1]], hv.d.xquat[moving[1]]], axis=1).ravel(), 4).tolist()
         hands = {}
         for s in S.HANDS:

@@ -92,6 +92,7 @@ class Bot:
         self.seq = 0
         self.events: list = []
         self.tgt = {s: {"grasp": None, "yaw": np.pi / 2, "roll": 0.0, "pitch": 0.0, "grip": 0, "mode": "auto"} for s in HANDS}
+        self.robot_dy = 0.0           # the robot's side-step along the bed (pillow scenes)
 
     # ---- connection ----------------------------------------------------------------------------------------------
     async def __aenter__(self):
@@ -165,7 +166,8 @@ class Bot:
             wrist = np.asarray(t["grasp"]) - rotate(q, dex5.GRASP[s])
             hands[s] = {"pos": [float(v) for v in wrist], "quat": [float(v) for v in q], "grip": t["grip"], "mode": t["mode"]}
         self.seq += 1
-        await self.send({"type": "action", "seq": self.seq, "src": "script", "hands": hands})
+        await self.send({"type": "action", "seq": self.seq, "src": "script", "hands": hands,
+                         "robot": {"dy": self.robot_dy}})
         # paced by the simulation, not the wall clock: wait for the frame that applied this action (when the server
         # runs slower than real time, wall-clock pacing made every motion 2-3x faster in sim time, measured on the PC)
         t0 = time.time()
@@ -224,6 +226,7 @@ class Bot:
             if s.get("id") != old and s.get("task") == task and not s.get("running"):
                 break
         await asyncio.sleep(0.5)
+        self.robot_dy = 0.0
         self.sync()
         for s in HANDS:
             self.tgt[s].update(grip=0, mode="auto", yaw=np.pi / 2, roll=0.0, pitch=0.0)
@@ -476,8 +479,9 @@ async def case_on_started(b: Bot) -> bool:
 # clear of the bed from near its far end, a 10 cm mouth from the start, no draw (drawing the opening back folded the
 # top layer over the pillow). hang (the person's upright step) is kept for a later version, off by default.
 R = {"stroke": 0.10, "guard": 0.8, "lift_to": 0.78, "shake": 0.03, "lay": 0.14, "strokes": 16, "draw": 0.0,
-     "push_in": 0.06, "mouth": 0.10, "mouth0": 0.10, "lead": 0.12, "lift_end": 0.03, "carry": 1.0, "carry_h": 0.05,
-     "hang_at": 0.0, "hang_to": 0.72, "pin_in": 0.13}
+     "push_in": 0.06, "mouth": 0.10, "mouth0": 0.10, "lead": 0.12, "lift_end": 0.03, "carry": 1.0, "carry_h": 0.08,
+     "hang_at": 0.0, "hang_to": 0.72, "pin_in": 0.13, "step_side": -0.09, "follow": 0.0,
+     "carry_tilt": 4.0}
 Z = np.array([0, 0, 1.0])
 
 
@@ -636,6 +640,15 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
         mouth_side = "left" if ax[1] > 0 else "right"        # the case lies past the pillow toward +y: left is nearer
         push_side = "right" if mouth_side == "left" else "left"
         mid = C[CASE_OPEN_TOP].mean(axis=0)
+        if R["follow"] and b.frame.get("stance"):
+            # step along the bed so the robot stands between the two hands' work (the opening, and the pillow's end
+            # the pusher takes): at a fixed stance the hands sat at full reach 55-70 % of the time when the start was
+            # moved 6 cm (PC batch 20261104-0255: 1/4)
+            far_end = p - ax * (PILLOW_HALF[1] - R["push_in"])
+            st, dy0 = b.frame["stance"], b.frame.get("stance_dy", 0.0)
+            want = 0.5 * (mid[1] + far_end[1]) - (st[1] - dy0)
+            if abs(want - dy0) > 0.03:
+                await step_to(b, want)
         h = await take(b, mouth_side, mid + 0.025 * Z, ("hem",), mode="top", tries=2, step=-0.02 * ax)
         if h.get("holding") != "hem":
             b.say("could not pinch the opening's top layer"); await b.grip(mouth_side, False)
@@ -655,7 +668,11 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
             # pillow pushed along the bed takes the bottom layer, and the case, with it)
             at_s = -PILLOW_HALF[1] + R["push_in"]
         at = p + ax * max(at_s, -PILLOW_HALF[1] + 0.04) + Z * (PILLOW_HALF[2] - 0.01)
+        if R["carry"]:                                       # fingers toward the leading end, tilted up a little:
+            b.tgt[push_side]["yaw"] = float(np.arctan2(ax[1], ax[0]))   # the held pillow's free end droops otherwise
         hp = await take(b, push_side, at, ("pillow",), mode="duvet", tries=2, step=-0.03 * ax)
+        if R["carry"]:
+            b.tgt[push_side]["pitch"] = -np.radians(R["carry_tilt"])
         await b.move_for({push_side: b.tgt[push_side]["grasp"] + (R["carry_h"] if R["carry"] else R["lift_end"]) * Z}, 0.3)
         why = await stroke(b, {push_side: b.tgt[push_side]["grasp"] + R["stroke"] * ax,
                                mouth_side: b.tgt[mouth_side]["grasp"] - R["draw"] * ax})
@@ -664,6 +681,7 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
         b.say(f"stroke {k + 1}: mouth {h.get('holding')} {h.get('cover_points')}, push {hp.get('holding')}, {why}, "
               f"depth {depth(b, case):.3f} m, inside {sc.get('inside'):.2f} area {sc.get('area')}")
         await b.grip(push_side, False)
+        b.tgt[push_side]["pitch"], b.tgt[push_side]["yaw"] = 0.0, np.pi / 2
         await b.move_for({push_side: b.tgt[push_side]["grasp"] + 0.12 * Z}, 0.3)
         await b.move_for({mouth_side: np.array([*b.tgt[mouth_side]["grasp"][:2], BED_TOP + R["lay"]])}, 0.5)
         await b.grip(mouth_side, False)
@@ -762,11 +780,25 @@ async def case_on_strokes(b: Bot) -> bool:
     return await stuff_strokes(b, "case1")
 
 
+async def step_to(b: Bot, dy: float):
+    """Side-step along the bed to dy (from the start stance), the hands staying where they are in the room."""
+    dy = float(np.clip(dy, -SC.ROBOT["step_max"], SC.ROBOT["step_max"]))
+    b.robot_dy = dy
+    await b.wait(abs(dy - float(b.frame.get("stance_dy", 0.0))) / SC.ROBOT["step_speed"] + 0.3)
+    b.say(f"stepped to {b.frame.get('stance_dy', 0.0):+.2f} m (asked {dy:+.2f})")
+
+
 async def case_swap(b: Bot) -> bool:
     """The whole job: the old case off by lifting it (the pillow slides out), dropped beside the robot; the pillow put
     back in line with the new case's opening if it landed elsewhere; then the new case on in short strokes."""
     await lift_out(b, "case1")
     await drop_aside(b)
+    C, op, cl, ax = _case_named(b, "case2")
+    # step along the bed so the new opening is where case_on's is from the robot (0.21 m to the side of the stance
+    # centre, on the mouth hand's side): from the swap's start stance it was 0.31 m, beyond the mouth hand's reach
+    st, dy0 = b.frame.get("stance"), b.frame.get("stance_dy", 0.0)
+    if st:
+        await step_to(b, float(op[1] - R["step_side"] * ax[1] - (st[1] - dy0)))
     C, op, cl, ax = _case_named(b, "case2")
     target = op - ax * (PILLOW_HALF[1] + 0.03)              # the pillow's end 3 cm short of the new opening
     p = b.body_pos("pillow1")

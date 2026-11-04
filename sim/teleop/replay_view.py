@@ -14,6 +14,7 @@ import argparse
 import json
 from pathlib import Path
 
+import mujoco
 import numpy as np
 
 import scene as S
@@ -31,7 +32,7 @@ def build(ep: Path, every: int = 1) -> dict:
     msg, moving = S.scene_message(sc, hv)
     msg["kind"] = sc.kind
     scene_bodies = msg["bodies"][:len(moving[0])]
-    assert set(scene_bodies) <= {"pillow1", "robot"}, f"replay_view poses the pillow and the robot, not {scene_bodies}"
+    assert all(n == "pillow1" or n.startswith("robot") for n in scene_bodies), f"can't pose {scene_bodies}"
     keys = {c: c.rstrip("0123456789") for c in sc.cloths}       # cloth name -> its recorded key (case1 -> case)
     top = sc.lay.mattress_top
     frames, first_success = [], None
@@ -43,11 +44,18 @@ def build(ep: Path, every: int = 1) -> dict:
         if i % every and i != len(rows) - 1:
             continue
         b = []
+        if any(n.startswith("robot") for n in scene_bodies):   # the robot's torso and arms from the recorded wrists
+            for s in S.HANDS:
+                sc.d.mocap_pos[sc.mocap[s]] = r["wrist"][s]["pos"]
+            sc.stance_dy = float(r.get("stance_dy", 0.0))
+            sc.pose_robot()
+            mujoco.mj_kinematics(sc.m, sc.d)
         for nm in scene_bodies:
             if nm == "pillow1":
                 b += list(np.round(r["pillow"], 4))
-            else:                                   # the robot's outline, side-stepped as recorded
-                b += [float(v) for v in sc.stance0() + [0, r.get("stance_dy", 0.0), 0]] + [1.0, 0.0, 0.0, 0.0]
+            else:
+                k = sc.m.body(nm).id
+                b += np.round(np.concatenate([sc.d.xpos[k], sc.d.xquat[k]]), 4).tolist()
         b += np.round(np.concatenate([hv.d.xpos[moving[1]], hv.d.xquat[moving[1]]], axis=1).ravel(), 4).tolist()
         hands = {}
         for s in S.HANDS:

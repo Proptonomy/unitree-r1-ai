@@ -31,7 +31,7 @@ $seeds = @(SEEDS)
 $running = @()
 foreach ($s in $seeds) {
   while ((Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'localbot[.]py.*STAMP' }).Count -ge PARALLEL * 2) { Start-Sleep 5 }
-  $cmd = "cmd.exe /c `"set R1AI_HOUSEHOLD_CACHE=C:/r1ai/cache/household&& set PYTHONUNBUFFERED=1&& cd /d C:\r1ai\repo\sim\teleop&& C:\r1ai\repo\sim\household\.venv\Scripts\python.exe localbot.py --task TASK --strategy STRAT --seed $s --threads THREADS --record C:/r1ai/pc_eval/STAMP/s$s SET > C:\r1ai\pc_eval\STAMP\s$s.log 2>&1`""
+  $cmd = "cmd.exe /c `"set R1AI_HOUSEHOLD_CACHE=C:/r1ai/cache/household&& set PYTHONUNBUFFERED=1&& ENVSET cd /d C:\r1ai\repo\sim\teleop&& C:\r1ai\repo\sim\household\.venv\Scripts\python.exe localbot.py --task TASK --strategy STRAT --seed $s --threads THREADS --record C:/r1ai/pc_eval/STAMP/s$s SET > C:\r1ai\pc_eval\STAMP\s$s.log 2>&1`""
   Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd } | Out-Null
   Start-Sleep 3
 }
@@ -57,6 +57,7 @@ def main():
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--sync", action="store_true")
     ap.add_argument("--note", default="")
+    ap.add_argument("--env", nargs="*", default=[], help="K=V for the runs, e.g. R1AI_PILLOW=fluffy")
     ap.add_argument("--timeout", type=int, default=10800)
     a = ap.parse_args()
     head = T.sync() if a.sync else subprocess.run(["git", "log", "--oneline", "-1"], cwd=T.REPO, capture_output=True,
@@ -68,7 +69,7 @@ def main():
     # the launcher runs detached: it waits for free slots itself (a slot: the cmd wrapper and python)
     script = (START.replace("STAMP", stamp).replace("SEEDS", ",".join(map(str, seeds))).replace("TASK", a.task)
               .replace("STRAT", strat).replace("THREADS", str(a.threads)).replace("PARALLEL", str(a.parallel))
-              .replace("SET", sets))
+              .replace("ENVSET ", "".join(f"set {kv}&& " for kv in a.env)).replace("SET", sets))
     with tempfile.NamedTemporaryFile("w", suffix=".ps1", delete=False) as f:
         f.write(script)
     subprocess.run(T.SCP + [f.name, f"gpu4070:C:/r1ai/pc_eval_{stamp}.ps1"], check=True, timeout=120)
@@ -101,7 +102,7 @@ def main():
         print("fetch failed:", e)
     ok = sum(1 for v in done.values() if v.startswith("SUCCESS"))
     lines = [f"# PC evaluation {stamp}: {a.task} ({strat})", "", f"- code: `{head}`",
-             f"- settings: {' '.join(a.set) or 'defaults'}", f"- start seeds: {a.seeds} (in-process, localbot.py)",
+             f"- settings: {' '.join(a.set) or 'defaults'}", *([f"- environment: {' '.join(a.env)}"] if a.env else []), f"- start seeds: {a.seeds} (in-process, localbot.py)",
              *([f"- tries: {a.note}"] if a.note else []), f"- **{ok}/{len(seeds)} succeeded**", "",
              "| seed | result |", "|---|---|"]
     for s in seeds:

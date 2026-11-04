@@ -19,7 +19,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 
 import mujoco
@@ -115,6 +115,11 @@ FOAM = Spec(pillow_half=(0.16, 0.25, 0.055), pillow_mass=0.9, pillow_round=0.03,
             pillow_solref=(0.15, 1.5), pillow_solimp=(0.7, 0.95, 0.12), pillow_priority=2, pillow_friction=0.5, case_priority=3,
             case_size=(0.40, 0.60), case_count=(11, 16), case_gap=0.07, case_mass=0.08,
             case_radius=0.012, case_solref=0.008, case_selfcollide="auto")
+# A fluffy (fibre) pillow, overstuffed for its case as real ones are: 0.34 x 0.52 x 0.15 m, its cross-section 0.98 m
+# round against the case's 0.80 (FOAM: 0.86), so it has to be squeezed in rather than slid; much softer (it gives
+# where the case presses: a wider, softer contact) and lighter (0.7 kg), rounder.
+FLUFFY = replace(FOAM, pillow_half=(0.17, 0.26, 0.075), pillow_mass=0.7, pillow_round=0.05,
+                 pillow_solref=(0.3, 1.2), pillow_solimp=(0.5, 0.95, 0.18))
 # (measured with sim/teleop/cloth_bench.py, 2026-11-03: the fully-on cover settles flat, duvet top 0.667 m against
 # 0.643 lying flat, still; a scripted player with honest grips (cover + duvet held together at the head end, the
 # opening's edge pulled 0.3 m a stroke, its two sides taking turns) puts it on, 0.41 -> 0.92 in 10 strokes. Stiffer

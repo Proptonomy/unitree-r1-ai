@@ -305,6 +305,27 @@ The winning stroke, from the start state:
 Why it wins here and not on case_on: the bottom layer already lies under the pillow's end, so the push no longer
 shoves its hem along the bed, and the pillow's weight holds it while the top layer is drawn back.
 
+## The robot's pillow tasks (2026-11-04, scene VERSION 10)
+
+The pillow tasks now play as the robot would: the human demonstrations' pillow and case (`linen.FOAM`: a rounded
+memory-foam pillow, ~32 x 50 x 11 cm, 0.9 kg, soft to a pressing hand; a fine, self-colliding 40 x 60 cm case it can't
+pass through), and hands held to a standing **G1's reach** (`scene.ROBOT`: at the bed's long side facing across it,
+pelvis 0.79 m, shoulders 0.29 m above and 0.20 m apart, 0.39 m shoulder to wrist, bending up to 45 deg). The robot can
+**side-step** along the bed (`action["robot"] = {"dy": m}`, at most 0.40 m, 0.25 m/s). Success also needs the
+**area** score (cells over the pillow with case above and below, >= 0.8 on), since the slice score passed a case
+pulled sideways. The page shows a reach meter per hand.
+
+| task | what | best so far |
+|---|---|---|
+| `case_off` | take the case off | **4/4** on the PC (bot `case_off_lift`: the closed end lifted in 10 cm steps, the pillow slides out by its own weight, the user's method) |
+| `case_on` | put the case on (it lies past the pillow's end) | bot `case_on_strokes`: 10 cm strokes, the pillow carried level, the opening and the carry measured each stroke; 4 of 6 starts locally, the PC sweep 20261104-0519 compares variants |
+| `case_swap` | old case off, new case on, one episode | **succeeds locally in 54 s** (videos `sim/household/data/teleop/videos/case_swap-local4-*.mp4`); on the PC not yet with the fixed bot |
+
+Tools: `localbot.py` (a strategy in-process, `--watch` prints the layers after every step, `--record` writes an
+episode), `render_episode.py` (an episode to an mp4: robot, side or top view), `sweep.py` (several variants side by side
+on the PC, one MuJoCo thread per server). The night's log, with every batch and what it taught:
+[teleop-trials/night-20261104.md](teleop-trials/night-20261104.md).
+
 ## Every episode is kept
 
 An episode that has started is written to disk however it ends, so attempts can be analysed. `meta.json`

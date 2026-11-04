@@ -295,6 +295,7 @@ async def cover_off(b: Bot) -> bool:
 # ---- pillows: the case is a bag like the cover (bags.bag_points with linen.S.case_count) -------------------------
 _, _, CTOP, CBOT = bags.bag_points((1.0, 1.0), SC.CASE_SPEC.case_count, 0.01)
 CASE_OPEN_TOP = [int(CTOP[i, 0]) for i in range(SC.CASE_SPEC.case_count[0])]
+CASE_OPEN_BOT = [int(CBOT[i, 0]) for i in range(SC.CASE_SPEC.case_count[0])]
 CASE_CLOSED = bags.closed_end(SC.CASE_SPEC.case_count)
 PILLOW_HALF = np.asarray(SC.CASE_SPEC.pillow_half)
 Q = {"mouth": 0.12, "push": 0.2, "regrip": 0.12, "strokes": 8, "reach": 0.25, "pull_out": 0.45, "pitch": 45, "apart_s": 3.0,
@@ -471,8 +472,12 @@ async def case_on_started(b: Bot) -> bool:
 # From the person's videos (docs/human-demos.md): strokes of 8-24 cm with a fresh grip between them, not one long
 # pull; the grip detector (the hand's holding kind and its grip force against the limit) decides whether a grip is the
 # one wanted and when a stroke stops.
-R = {"stroke": 0.10, "guard": 0.8, "lift_to": 0.78, "shake": 0.03, "lay": 0.14, "strokes": 24, "draw": 0.06,
-     "push_in": 0.06, "mouth": 0.10, "mouth0": 0.06, "lead": 0.12, "lift_end": 0.03, "carry": 0.0, "carry_h": 0.05}
+# The put-on that works (localbot, 2026-11-04 03:00: 9 strokes, inside 0.92, area 0.92): the pillow carried level 5 cm
+# clear of the bed from near its far end, a 10 cm mouth from the start, no draw (drawing the opening back folded the
+# top layer over the pillow). hang (the person's upright step) is kept for a later version, off by default.
+R = {"stroke": 0.10, "guard": 0.8, "lift_to": 0.78, "shake": 0.03, "lay": 0.14, "strokes": 16, "draw": 0.0,
+     "push_in": 0.06, "mouth": 0.10, "mouth0": 0.10, "lead": 0.12, "lift_end": 0.03, "carry": 1.0, "carry_h": 0.05,
+     "hang_at": 0.0, "hang_to": 0.72, "pin_in": 0.13}
 Z = np.array([0, 0, 1.0])
 
 
@@ -486,6 +491,18 @@ def _case_named(b: Bot, name: str):
 def _yaw_of(q) -> float:
     w, x, y, z = q
     return float(np.arctan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))
+
+
+def depth(b: Bot, case: str) -> float:
+    """How far the pillow's leading end is past the case's opening, measured on the bottom layer's edge (m; < 0: not
+    in). The control signal for the put-on: the slice score read 0.67 for a pillow a quarter in, under a top layer
+    folded back over it."""
+    C, op, cl, ax = _case_named(b, case)
+    p = b.body_pos("pillow1")
+    if p is None:
+        return -1.0
+    lip = np.median(C[CASE_OPEN_BOT], axis=0)
+    return float(np.dot((p + ax * PILLOW_HALF[1] - lip)[:2], ax[:2]))
 
 
 async def take(b: Bot, side: str, at, want: tuple, mode: str = "auto", tries: int = 3, step=None) -> dict:
@@ -645,7 +662,7 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
         await b.move_for({push_side: b.tgt[push_side]["grasp"] - (R["carry_h"] if R["carry"] else R["lift_end"]) * Z}, 0.3)
         sc = b.score()
         b.say(f"stroke {k + 1}: mouth {h.get('holding')} {h.get('cover_points')}, push {hp.get('holding')}, {why}, "
-              f"inside {sc.get('inside'):.2f} area {sc.get('area')}")
+              f"depth {depth(b, case):.3f} m, inside {sc.get('inside'):.2f} area {sc.get('area')}")
         await b.grip(push_side, False)
         await b.move_for({push_side: b.tgt[push_side]["grasp"] + 0.12 * Z}, 0.3)
         await b.move_for({mouth_side: np.array([*b.tgt[mouth_side]["grasp"][:2], BED_TOP + R["lay"]])}, 0.5)
@@ -655,6 +672,10 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
         sc = b.score()
         if sc.get("success") or (sc.get("inside", 0) >= 0.95 and (sc.get("area") or 0) >= 0.8):
             break
+        if R["hang_at"] and depth(b, case) >= R["hang_at"]:
+            await hang(b, case)                              # the rest by the pillow's own weight
+            if b.score().get("success"):
+                break
         # the pillow pushed past the pusher's reach: pick it up and bring it back, with the case on it as it is
         p = b.body_pos("pillow1")
         if p is not None and (b.hand(push_side).get("reach") or {}).get("out", 0) > 0.95:
@@ -662,6 +683,71 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
     await b.wait(1.0)
     b.say("done:", "SUCCESS" if b.score().get("success") else "not yet")
     return bool(b.score().get("success"))
+
+
+async def hang(b: Bot, case: str) -> bool:
+    """The person's lift-and-shake / upright step, in order so the hands don't fight: one hand pinches the case
+    together with the pillow R pin_in past the opening (a stack grip; mode duvet, or the opening's edge is taken
+    instead) and lifts alone, its fingers turning down so the bundle hangs upright, closed end down; then the other
+    takes the opening (case only), the pinching hand lets go and the pillow, held only by the case, slides down into
+    it by its own weight; a shake; laid down away from the robot. (Lifting by the opening alone peeled the case off
+    the lying pillow: 0.58 -> 0.)"""
+    C, op, cl, ax = _case_named(b, case)
+    near = "left" if ax[1] > 0 else "right"             # the hand on the case's side
+    far = "right" if near == "left" else "left"
+    p = b.body_pos("pillow1")
+    lip = np.median(C[CASE_OPEN_TOP], axis=0)
+    pin = lip + R["pin_in"] * ax
+    pin[2] = (p[2] + PILLOW_HALF[2] + 0.012) if p is not None else pin[2]
+    b.tgt[near]["yaw"] = float(np.arctan2(ax[1], ax[0]))  # fingers toward the closed end: pitching them down hangs it
+    hs = await take(b, near, pin, ("stack",), mode="duvet", tries=3, step=0.03 * ax)
+    b.say(f"hang: {near} {hs.get('holding')} at depth {depth(b, case):.3f}")
+    if hs.get("holding") != "stack":
+        await b.grip(near, False)
+        b.tgt[near]["yaw"] = np.pi / 2
+        return False
+    top = BED_TOP + R["hang_to"]
+    n = 8
+    for k in range(1, n + 1):
+        b.tgt[near]["pitch"] = np.radians(80) * k / n
+        g = b.tgt[near]["grasp"]
+        why = await stroke(b, {near: np.array([g[0] - 0.02, g[1], g[2] + (top - g[2]) / (n - k + 1)])},
+                           sec_per_10cm=0.8)
+        if why == "force":
+            b.say(f"lift {k}: grip near its limit, slower")
+    await b.wait(0.5)
+    sc = b.score()
+    b.say(f"upright: inside {sc.get('inside'):.2f} area {sc.get('area')}, depth {depth(b, case):.3f}")
+    C, op, cl, ax2 = _case_named(b, case)
+    mouth = np.median(C[CASE_OPEN_TOP + CASE_OPEN_BOT], axis=0)
+    hh = await take(b, far, mouth + 0.01 * Z, ("hem",), mode="auto", tries=2, step=0.02 * Z)
+    b.say(f"{far} on the opening: {hh.get('holding')}")
+    if hh.get("holding") == "hem":
+        await b.grip(near, False)                        # the pillow, held only by the case now, slides down into it
+        await b.wait(1.5)
+        for _ in range(4):
+            await b.move_for({far: b.tgt[far]["grasp"] - R["shake"] * Z}, 0.15)
+            await b.move_for({far: b.tgt[far]["grasp"] + R["shake"] * Z}, 0.15)
+        await b.wait(1.0)
+        b.tgt[near]["pitch"] = 0.0
+        await b.move_for({near: b.tgt[near]["grasp"] + 0.05 * Z}, 0.3)
+        sc = b.score()
+        b.say(f"pillow let go in the hanging case: inside {sc.get('inside'):.2f} area {sc.get('area')}")
+        hands = [far]
+    else:
+        hands = [near]
+    # down until the closed end is on the bed, then over: the opening laid away from the robot (+x), low
+    await stroke(b, {s: np.array([*b.tgt[s]["grasp"][:2], BED_TOP + 0.45]) for s in hands})
+    await stroke(b, {s: b.tgt[s]["grasp"] + np.array([0.18, 0, -0.25]) for s in hands})
+    for s in HANDS:
+        await b.grip(s, False)
+        b.tgt[s]["pitch"], b.tgt[s]["yaw"] = 0.0, np.pi / 2
+    for s in HANDS:
+        await b.move_for({s: b.tgt[s]["grasp"] + 0.12 * Z}, 0.3)
+    await b.wait(1.0)
+    sc = b.score()
+    b.say(f"laid down: inside {sc.get('inside'):.2f} area {sc.get('area')} on_bed {sc.get('on_bed')}")
+    return True
 
 
 async def case_off_lift(b: Bot) -> bool:

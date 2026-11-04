@@ -1,0 +1,122 @@
+"""Run a bot.py strategy in this process against the scene itself (no game server, no page): for developing a strategy
+with the state at hand after every step, or on a machine without the demo server.
+
+    sim/household/.venv/bin/python sim/teleop/localbot.py --task case_on --strategy case_on_strokes [--set k=v ...]
+        [--threads 2] [--watch]
+
+--watch prints, after every line the bot says, where the case's opening layers and the pillow are. The episode is
+not recorded (use the server for data).
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import time
+from pathlib import Path
+
+import numpy as np
+
+import bot as B
+import scene as S
+import bags
+
+
+class LocalBot(B.Bot):
+    def __init__(self, task: str, threads: int = 2, watch: bool = False, record: str | None = None):
+        super().__init__("local://", "localbot")
+        self.rows, self.record = [], record
+        self.sc = S.make_scene(task, threads=threads)
+        self.task, self.watch = task, watch
+        self.bodies = ["pillow1"] if "pillow1" in [self.sc.m.body(i).name for i in range(self.sc.m.nbody)] else []
+        self.action = None
+
+    def _frame(self):
+        sc = self.sc
+        b = []
+        if self.bodies:
+            i = sc.m.body("pillow1").id
+            b = list(sc.d.xpos[i]) + list(sc.d.xquat[i])
+        self.frame = {"t": sc.t, "f": {c: sc.cloth(c).ravel().tolist() for c in sc.cloths}, "b": b,
+                      "wrists": sc.wrists(), "hands": sc.hand_state(), "score": sc.score(), "acks": {}}
+
+    async def reset(self, task: str):
+        self.sc.reset(task, 0)
+        self.status = {"id": f"local-{task}", "task": task, "running": False}
+        self._frame()
+        self.sync()
+        for s in S.HANDS:
+            self.tgt[s].update(grip=0, mode="auto", yaw=np.pi / 2, roll=0.0, pitch=0.0)
+
+    async def tick(self):
+        hands = {}
+        for s in S.HANDS:
+            t = self.tgt[s]
+            q = B.hand_quat(s, t["yaw"], t["roll"], t.get("pitch", 0.0))
+            wrist = np.asarray(t["grasp"]) - B.rotate(q, B.dex5.GRASP[s])
+            hands[s] = {"pos": [float(v) for v in wrist], "quat": [float(v) for v in q], "grip": t["grip"], "mode": t["mode"]}
+        applied = self.sc.tick(hands)
+        self._frame()
+        if self.record:
+            self.rows.append({"k": self.sc.k, "t": round(self.sc.t, 4), "action": hands, "wrist": applied,
+                              "score": self.frame["score"], **self.sc.obs()})
+
+    def say(self, *a):
+        super().say(*a)
+        if self.watch:
+            print("      " + state(self.sc), flush=True)
+
+
+_, _, TOP, BOT = bags.bag_points((1.0, 1.0), S.CASE_SPEC.case_count, 0.01)
+OT = [int(TOP[i, 0]) for i in range(S.CASE_SPEC.case_count[0])]
+OB = [int(BOT[i, 0]) for i in range(S.CASE_SPEC.case_count[0])]
+
+
+def state(sc) -> str:
+    out = []
+    if "pillow1" in [sc.m.body(i).name for i in range(sc.m.nbody)]:
+        b = sc.m.body("pillow1").id
+        out.append(f"pillow {np.round(sc.d.xpos[b], 3).tolist()}")
+    for c in sc.cloths:
+        C = sc.cloth(c)
+        out.append(f"{c}: opening top z {np.median(C[OT, 2]):.3f} y {np.median(C[OT, 1]):.3f} | bottom z "
+                   f"{np.median(C[OB, 2]):.3f} y {np.median(C[OB, 1]):.3f} | closed y {C[bags.closed_end(S.CASE_SPEC.case_count), 1].mean():.3f}")
+    return " ; ".join(out)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--task", required=True)
+    ap.add_argument("--strategy")
+    ap.add_argument("--set", nargs="*", default=[])
+    ap.add_argument("--threads", type=int, default=2)
+    ap.add_argument("--watch", action="store_true")
+    ap.add_argument("--record", help="write the episode here (episode.jsonl + meta.json) for render_episode.py")
+    a = ap.parse_args()
+    strat = a.strategy or a.task
+    for kv in a.set:
+        k, v = kv.split("=")
+        B._settings(strat)[k] = float(v)
+
+    async def run():
+        b = LocalBot(a.task, a.threads, a.watch, a.record)
+        await b.reset(a.task)
+        t0 = time.time()
+        b.say(f"local episode: {a.task} ({strat})")
+        ok = await B.STRATEGIES[strat](b)
+        print(f"{'SUCCESS' if ok else 'not yet'}: {b.sc.t:.1f} s simulated in {time.time() - t0:.0f} s, score {b.sc.score()}")
+        if a.record:
+            d = Path(a.record)
+            d.mkdir(parents=True, exist_ok=True)
+            with open(d / "episode.jsonl", "w") as f:
+                for r in b.rows:
+                    f.write(json.dumps(r, separators=(",", ":")) + "\n")
+            (d / "meta.json").write_text(json.dumps({"episode_id": d.name, "task": a.task, "seed": 0, "strategy": strat,
+                                                     "settings": dict(B._settings(strat)), "events": b.events}, indent=1))
+            print("recorded", d)
+    asyncio.run(run())
+
+
+if __name__ == "__main__":
+    main()

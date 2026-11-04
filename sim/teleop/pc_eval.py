@@ -31,7 +31,7 @@ $seeds = @(SEEDS)
 $running = @()
 foreach ($s in $seeds) {
   while ((Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'localbot[.]py.*STAMP' }).Count -ge PARALLEL * 2) { Start-Sleep 5 }
-  $cmd = "cmd.exe /c `"set R1AI_HOUSEHOLD_CACHE=C:/r1ai/cache/household&& set PYTHONUNBUFFERED=1&& ENVSET cd /d C:\r1ai\repo\sim\teleop&& C:\r1ai\repo\sim\household\.venv\Scripts\python.exe localbot.py --task TASK --strategy STRAT --seed $s --threads THREADS --record C:/r1ai/pc_eval/STAMP/s$s SET > C:\r1ai\pc_eval\STAMP\s$s.log 2>&1`""
+  $cmd = "cmd.exe /c `"set R1AI_HOUSEHOLD_CACHE=C:/r1ai/cache/household&& set PYTHONUNBUFFERED=1&& ENVSET cd /d C:\r1ai\repo\sim\teleop&& C:\r1ai\repo\sim\household\.venv\Scripts\python.exe localbot.py --task TASK --strategy STRAT --seed $s --threads THREADS RECORD SET EXTRA > C:\r1ai\pc_eval\STAMP\s$s.log 2>&1`""
   Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd } | Out-Null
   Start-Sleep 3
 }
@@ -58,6 +58,10 @@ def main():
     ap.add_argument("--sync", action="store_true")
     ap.add_argument("--note", default="")
     ap.add_argument("--env", nargs="*", default=[], help="K=V for the runs, e.g. R1AI_PILLOW=fluffy")
+    ap.add_argument("--extra", default="", help="more localbot.py arguments, e.g. '--demo C:/r1ai/demos/takeoff'")
+    ap.add_argument("--no-record", action="store_true", help="no replay recordings (the demos carry what training needs)")
+    ap.add_argument("--detach", action="store_true", help="launch and return (no polling, no fetch): for big"
+                    " batches such as demo generation; watch with the stamp's logs on the PC")
     ap.add_argument("--timeout", type=int, default=10800)
     a = ap.parse_args()
     head = T.sync() if a.sync else subprocess.run(["git", "log", "--oneline", "-1"], cwd=T.REPO, capture_output=True,
@@ -69,13 +73,17 @@ def main():
     # the launcher runs detached: it waits for free slots itself (a slot: the cmd wrapper and python)
     script = (START.replace("STAMP", stamp).replace("SEEDS", ",".join(map(str, seeds))).replace("TASK", a.task)
               .replace("STRAT", strat).replace("THREADS", str(a.threads)).replace("PARALLEL", str(a.parallel))
-              .replace("ENVSET ", "".join(f"set {kv}&& " for kv in a.env)).replace("SET", sets))
+              .replace("ENVSET ", "".join(f"set {kv}&& " for kv in a.env)).replace(" EXTRA", (" " + a.extra) if a.extra else "")
+              .replace("RECORD", "" if a.no_record else "--record C:/r1ai/pc_eval/STAMP/s$s")
+              .replace("SET", sets))
     with tempfile.NamedTemporaryFile("w", suffix=".ps1", delete=False) as f:
         f.write(script)
     subprocess.run(T.SCP + [f.name, f"gpu4070:C:/r1ai/pc_eval_{stamp}.ps1"], check=True, timeout=120)
     launch = (f"Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{{ CommandLine = "
               f"'powershell -NoProfile -ExecutionPolicy Bypass -File C:/r1ai/pc_eval_{stamp}.ps1' }} | Out-Null; 'launched'")
     print(T.ps(launch).strip(), stamp, f"{len(seeds)} seeds")
+    if a.detach:
+        return
     t0, done = time.time(), {}
     while time.time() - t0 < a.timeout and len(done) < len(seeds):
         time.sleep(60)

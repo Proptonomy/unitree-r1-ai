@@ -1312,6 +1312,10 @@ class SwapScene(CaseScene):
         return super()._key(name).with_name(f"swap-{super()._key(name).name}")
 
     def start_state(self, task: str, seed: int) -> dict:
+        st = self._swap_state()
+        return self._jitter(st, seed) if seed else st        # moved like case_on_started's (seed 0: as prepared)
+
+    def _swap_state(self) -> dict:
         path = self._key("case_swap")
         if path.exists():
             return json.loads(path.read_text())

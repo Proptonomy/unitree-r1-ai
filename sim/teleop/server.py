@@ -127,6 +127,12 @@ class Game:
         self.broadcast = broadcast
         self.data = Path(data)
         self.tags = list(tags or [])         # added to every episode this server records (e.g. "bot")
+        # lockstep (R1AI_TELEOP_LOCKSTEP=1, the bots' demo server): one tick per new action, no real-time pacing, so
+        # a scripted episode runs as it does in localbot.py (paced by the wall clock, a bot slower than real time got
+        # each action held for several ticks: the same swap took 37 s to its side-step on the PC and 18 s locally,
+        # and failed there while it succeeded locally)
+        self.lockstep = os.environ.get("R1AI_TELEOP_LOCKSTEP") == "1"
+        self.applied_seq = 0
         self.cmds: queue.Queue = queue.Queue()
         self.stopped = threading.Event()
         self.lock = threading.Lock()
@@ -298,9 +304,17 @@ class Game:
                 else:
                     time.sleep(1 / 60)
                     continue
-            # real time: wait until the wall clock catches up with the next tick; behind, run flat out (slow motion)
-            due = self.wall0 + self.sc.k / S.HZ
-            lag = due - time.time()
+            if self.lockstep:
+                seq = max((v["seq"] for v in latest.values()), default=0) if latest else 0
+                if seq <= self.applied_seq:
+                    time.sleep(0.001)
+                    continue
+                self.applied_seq = seq
+                lag = 0.0
+            else:
+                # real time: wait until the wall clock catches up with the next tick; behind, run flat out (slow motion)
+                due = self.wall0 + self.sc.k / S.HZ
+                lag = due - time.time()
             if lag > 0:
                 time.sleep(lag)
             elif lag < -0.25:

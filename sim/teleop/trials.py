@@ -45,7 +45,7 @@ for ($i = 0; $i -lt 24; $i++) {
 Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'teleop.server[.]py --port 8799' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 Start-Sleep 2
 New-Item -ItemType Directory -Force C:/r1ai/teleop_bot | Out-Null
-$cmd = 'cmd.exe /c "set R1AI_HOUSEHOLD_CACHE=C:/r1ai/cache/household&& set PYTHONUNBUFFERED=1&& cd /d C:\r1ai\repo&& C:\r1ai\repo\sim\household\.venv\Scripts\python.exe sim\teleop\server.py --port 8799 --threads 4 --data C:/r1ai/teleop_bot --tag bot --watch-hz 10 > C:\r1ai\teleop8799.log 2> C:\r1ai\teleop8799.err"'
+$cmd = 'cmd.exe /c "set R1AI_HOUSEHOLD_CACHE=C:/r1ai/cache/household&& set PYTHONUNBUFFERED=1&& set R1AI_TELEOP_LOCKSTEP=1&& cd /d C:\r1ai\repo&& C:\r1ai\repo\sim\household\.venv\Scripts\python.exe sim\teleop\server.py --port 8799 --threads 4 --data C:/r1ai/teleop_bot --tag bot --watch-hz 10 > C:\r1ai\teleop8799.log 2> C:\r1ai\teleop8799.err"'
 Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd } | Out-Null
 Start-Sleep 45
 Get-Content C:/r1ai/teleop8799.log -Tail 2

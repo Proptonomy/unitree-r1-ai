@@ -68,7 +68,7 @@ PALM_POS = (0.085, 0.03, 0.0)       # palm box centre in the wrist frame (y sign
 # open (closed, they curl to the grasp point and hold through the pinch)
 FINGERS_HALF = (0.045, 0.008, 0.04)
 FINGERS_POS = (0.18, 0.026, 0.0)
-HAND_R = 0.045                       # the hand as one capsule for self-collision (palm 0.084 across, 0.024 thick)
+HAND_R = 0.016                       # the hand's two edge capsules for self-collision (palm 0.084 across, 0.024 thick)
 MAX_SPEED = 1.5       # m/s a wrist target may move (a jump of the mouse or the webcam is spread over ticks)
 MAX_TURN = 6.0        # rad/s
 CLEAR = 0.012         # m the palm's lowest corner stays above the mattress (the cloth lies on it)
@@ -1049,12 +1049,16 @@ class CaseScene(Scene):
         E, _ = self._elbow(side, S, W)
         links = [(S, E, ROBOT["r_upper"]), (E, W, ROBOT["r_fore"])]
         if quat is not None:
+            # the hand (palm and fingers, 0.19 long, 0.084 wide, 0.024 thick) as two thin capsules along its long
+            # edges: one capsule wide enough for its width was 4 cm too thick and held hands working close together
+            # apart (the put-on's strokes gained 0-3 cm each, 0/12 random rooms)
             R = _quat_mat(np.asarray(quat, float))
             sg = -1.0 if side == "left" else 1.0
-            a = W + R @ np.array([PALM_POS[0] - PALM_HALF[0], sg * PALM_POS[1], 0.0])
-            # to the fingertips: ended a radius short, its round end missed the finger box's corners by 1.5 cm
-            b = W + R @ np.array([FINGERS_POS[0] + FINGERS_HALF[0], sg * FINGERS_POS[1], 0.0])
-            links.append((a, b, HAND_R))
+            for e in (-1.0, 1.0):
+                a = W + R @ np.array([PALM_POS[0] - PALM_HALF[0], sg * PALM_POS[1], e * (PALM_HALF[2] - HAND_R)])
+                b = W + R @ np.array([FINGERS_POS[0] + FINGERS_HALF[0], sg * FINGERS_POS[1],
+                                      e * (PALM_HALF[2] - HAND_R)])
+                links.append((a, b, HAND_R))
         return links
 
     def limit(self, side: str, pos, quat) -> tuple[np.ndarray, np.ndarray]:

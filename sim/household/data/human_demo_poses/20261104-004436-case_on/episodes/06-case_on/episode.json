@@ -1,0 +1,50 @@
+{
+ "episode": "06-case_on",
+ "task": "case_on",
+ "take": "004436-case_on",
+ "ref_camera": "mac",
+ "ref_video_s": [
+  107.0,
+  132.0
+ ],
+ "server_ms": [
+  1793749585226.971,
+  1793749610226.971
+ ],
+ "duration_s": 25.0,
+ "outcome": "success",
+ "note": "one take, three off/on cycles; outcomes read off the video by Claude, check them",
+ "cameras": {
+  "cam-j07": {
+   "video": "cam-j07.mp4",
+   "role": "side",
+   "video_t0_s": 107.084,
+   "pose_rows": 335,
+   "hand_rows": 198,
+   "wilor": {
+    "frames": 750,
+    "left": 0.591,
+    "right": 0.787,
+    "both": 0.44,
+    "any": 0.937,
+    "detector_any": 0.935
+   }
+  },
+  "mac": {
+   "video": "mac.mp4",
+   "role": "side",
+   "video_t0_s": 107.0,
+   "pose_rows": 343,
+   "hand_rows": 284,
+   "wilor": {
+    "frames": 748,
+    "left": 0.852,
+    "right": 0.975,
+    "both": 0.841,
+    "any": 0.985,
+    "detector_any": 0.952
+   }
+  }
+ },
+ "source": "human demonstration (tools/demo_recorder), not robot data"
+}

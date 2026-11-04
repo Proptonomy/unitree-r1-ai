@@ -1,0 +1,86 @@
+{
+ "take": "004436-case_on",
+ "task": "case_on",
+ "task_text": "put the pillowcase on (case flat on the bed beside the pillow)",
+ "start_state": "",
+ "start_at_ms": 1793749478121.2007,
+ "created": "2026-11-04T00:44:36+0100",
+ "cameras": [
+  {
+   "id": "c4",
+   "name": "mac",
+   "role": "side"
+  },
+  {
+   "id": "c6",
+   "name": "cam-j07",
+   "role": "side"
+  }
+ ],
+ "outcome": null,
+ "note": "",
+ "stop_at_ms": 1793749612766.7678,
+ "duration_s": 134.65,
+ "episodes": [
+  {
+   "episode": "01-case_off",
+   "task": "case_off",
+   "ref_video_s": [
+    3.0,
+    23.0
+   ],
+   "duration_s": 20.0,
+   "outcome": "success"
+  },
+  {
+   "episode": "02-case_on",
+   "task": "case_on",
+   "ref_video_s": [
+    23.0,
+    58.0
+   ],
+   "duration_s": 35.0,
+   "outcome": "success"
+  },
+  {
+   "episode": "03-case_off",
+   "task": "case_off",
+   "ref_video_s": [
+    58.0,
+    65.0
+   ],
+   "duration_s": 7.0,
+   "outcome": "success"
+  },
+  {
+   "episode": "04-case_on",
+   "task": "case_on",
+   "ref_video_s": [
+    65.0,
+    97.0
+   ],
+   "duration_s": 32.0,
+   "outcome": "success"
+  },
+  {
+   "episode": "05-case_off",
+   "task": "case_off",
+   "ref_video_s": [
+    97.0,
+    107.0
+   ],
+   "duration_s": 10.0,
+   "outcome": "success"
+  },
+  {
+   "episode": "06-case_on",
+   "task": "case_on",
+   "ref_video_s": [
+    107.0,
+    132.0
+   ],
+   "duration_s": 25.0,
+   "outcome": "success"
+  }
+ ]
+}

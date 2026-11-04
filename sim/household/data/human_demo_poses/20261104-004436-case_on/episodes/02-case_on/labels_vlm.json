@@ -1,0 +1,435 @@
+{
+ "camera": "cam-j07",
+ "method": "Claude (Opus 5.5) reading the phone's frames at 2 Hz with a 4x4 grid and MediaPipe's hands drawn; positions are normalised image coordinates (x right, y down) of the phone video, about +-0.1; a hand marked inside_case is placed where its forearm goes under the fabric and the bulge shows",
+ "hand_naming": "the person's own left/right (from the phone above the chest: the left arm enters from the bottom left)",
+ "phases": [
+  {
+   "t": [
+    0.0,
+    1.8
+   ],
+   "phase": "place_pillow",
+   "desc": "right hand moves the pillow"
+  },
+  {
+   "t": [
+    1.8,
+    5.8
+   ],
+   "phase": "spread_case",
+   "desc": "pick the case up, flick it, lay it flat with its mouth at the pillow's end"
+  },
+  {
+   "t": [
+    5.8,
+    7.3
+   ],
+   "phase": "open_mouth",
+   "desc": "left lifts the top layer at the mouth; right brings the pillow end to it"
+  },
+  {
+   "t": [
+    7.3,
+    9.8
+   ],
+   "phase": "insert_end",
+   "desc": "right pushes the pillow end in (fingers under the top layer at 7.0); left pulls the case edge over"
+  },
+  {
+   "t": [
+    9.8,
+    12.8
+   ],
+   "phase": "work_on_flat",
+   "desc": "case worked over the lying pillow; right hand inside the mouth at 11.0"
+  },
+  {
+   "t": [
+    12.8,
+    15.8
+   ],
+   "phase": "lift_shake",
+   "desc": "both hands pinch the case edge with the pillow corner through it (13.0-14.5) and shake"
+  },
+  {
+   "t": [
+    15.8,
+    17.8
+   ],
+   "phase": "pull_over_flat",
+   "desc": "both hands pull the mouth edge over the pillow's near end"
+  },
+  {
+   "t": [
+    17.8,
+    23.8
+   ],
+   "phase": "upright_drop",
+   "desc": "pillow stood on end, right then both hands hold the mouth's edges; the pillow drops in"
+  },
+  {
+   "t": [
+    23.8,
+    32.8
+   ],
+   "phase": "lay_tidy",
+   "desc": "laid flat, near corners squared, pillow turned, the mouth's corner tucked (30.0)"
+  },
+  {
+   "t": [
+    32.8,
+    35.0
+   ],
+   "phase": "done",
+   "desc": "case on, hands away"
+  }
+ ],
+ "keyframes": [
+  {
+   "t": 5.0,
+   "left": {
+    "state": "visible",
+    "xy": [
+     0.02,
+     0.65
+    ],
+    "grip": "case_mouth_edge"
+   },
+   "right": {
+    "state": "visible",
+    "xy": [
+     0.85,
+     0.45
+    ],
+    "grip": "case_mouth_edge"
+   }
+  },
+  {
+   "t": 6.0,
+   "left": {
+    "state": "visible",
+    "xy": [
+     0.1,
+     0.4
+    ],
+    "grip": "case_mouth_top_layer"
+   },
+   "right": {
+    "state": "visible",
+    "xy": [
+     0.7,
+     0.45
+    ],
+    "grip": "pillow_push"
+   }
+  },
+  {
+   "t": 7.0,
+   "left": {
+    "state": "visible",
+    "xy": [
+     0.25,
+     0.5
+    ],
+    "grip": "case_mouth_top_layer"
+   },
+   "right": {
+    "state": "partly_inside_case",
+    "xy": [
+     0.45,
+     0.5
+    ],
+    "grip": "pillow_corner_and_case_edge"
+   }
+  },
+  {
+   "t": 8.0,
+   "left": {
+    "state": "visible",
+    "xy": [
+     0.3,
+     0.65
+    ],
+    "grip": "case_edge"
+   },
+   "right": {
+    "state": "visible",
+    "xy": [
+     0.7,
+     0.45
+    ],
+    "grip": "pillow_push"
+   }
+  },
+  {
+   "t": 9.0,
+   "left": {
+    "state": "visible",
+    "xy": [
+     0.0,
+     0.75
+    ],
+    "grip": "case_mouth_edge"
+   },
+   "right": {
+    "state": "visible",
+    "xy": [
+     0.6,
+     0.5
+    ],
+    "grip": "pillow_push"
+   }
+  },
+  {
+   "t": 10.0,
+   "left": {
+    "state": "visible",
+    "xy": [
+     0.1,
+     0.85
+    ],
+    "grip": "case_mouth_edge"
+   },
+   "right": {
+    "state": "visible",
+    "xy": [
+     0.6,
+     0.85
+    ],
+    "grip": "case_edge_with_pillow_corner"
+   }
+  },
+  {
+   "t": 11.0,
+   "left": {
+    "state": "visible",
+    "xy": [
+     0.1,
+     0.85
+    ],
+    "grip": "case_mouth_edge"
+   },
+   "right": {
+    "state": "inside_case",
+    "xy": [
+     0.6,
+     0.75
+    ],
+    "grip": "pillow_inside"
+   }
+  },
+  {
+   "t": 12.5,
+   "left": {
+    "state": "out_of_frame",
+    "xy": null,
+    "grip": "unknown"
+   },
+   "right": {
+    "state": "visible",
+    "xy": [
+     0.7,
+     0.9
+    ],
+    "grip": "case_edge_with_pillow_corner"
+   }
+  },
+  {
+   "t": 13.0,
+   "left": {
+    "state": "visible",
+    "xy": [
+     0.35,
+     0.85
+    ],
+    "grip": "case_edge_with_pillow_corner"
+   },
+   "right": {
+    "state": "visible",
+    "xy": [
+     0.85,
+     0.75
+    ],
+    "grip": "case_edge_with_pillow_corner"
+   }
+  },
+  {
+   "t": 14.0,
+   "left": {
+    "state": "visible",
+    "xy": [
+     0.4,
+     0.7
+    ],
+    "grip": "case_edge_with_pillow_corner"
+   },
+   "right": {
+    "state": "visible",
+    "xy": [
+     0.6,
+     0.7
+    ],
+    "grip": "case_edge_with_pillow_corner"
+   }
+  },
+  {
+   "t": 16.5,
+   "left": {
+    "state": "visible",
+    "xy": [
+     0.25,
+     0.75
+    ],
+    "grip": "case_mouth_edge"
+   },
+   "right": {
+    "state": "out_of_frame",
+    "xy": null,
+    "grip": "case_mouth_edge"
+   }
+  },
+  {
+   "t": 17.0,
+   "left": {
+    "state": "visible",
+    "xy": [
+     0.1,
+     0.8
+    ],
+    "grip": "case_mouth_edge"
+   },
+   "right": {
+    "state": "visible",
+    "xy": [
+     0.8,
+     0.9
+    ],
+    "grip": "case_mouth_edge"
+   }
+  },
+  {
+   "t": 19.0,
+   "left": {
+    "state": "out_of_frame",
+    "xy": null,
+    "grip": "unknown"
+   },
+   "right": {
+    "state": "visible",
+    "xy": [
+     0.45,
+     0.75
+    ],
+    "grip": "case_mouth_edge"
+   }
+  },
+  {
+   "t": 20.0,
+   "left": {
+    "state": "visible",
+    "xy": [
+     0.05,
+     0.75
+    ],
+    "grip": "case_mouth_edge"
+   },
+   "right": {
+    "state": "visible",
+    "xy": [
+     0.95,
+     0.75
+    ],
+    "grip": "case_mouth_edge"
+   }
+  },
+  {
+   "t": 23.5,
+   "left": {
+    "state": "visible",
+    "xy": [
+     0.05,
+     0.2
+    ],
+    "grip": "case_mouth_edge"
+   },
+   "right": {
+    "state": "out_of_frame",
+    "xy": null,
+    "grip": "unknown"
+   }
+  },
+  {
+   "t": 24.5,
+   "left": {
+    "state": "visible",
+    "xy": [
+     0.02,
+     0.95
+    ],
+    "grip": "case_corner"
+   },
+   "right": {
+    "state": "visible",
+    "xy": [
+     0.8,
+     0.95
+    ],
+    "grip": "case_corner"
+   }
+  },
+  {
+   "t": 26.0,
+   "left": {
+    "state": "visible",
+    "xy": [
+     0.1,
+     0.85
+    ],
+    "grip": "case_corner"
+   },
+   "right": {
+    "state": "visible",
+    "xy": [
+     0.5,
+     0.95
+    ],
+    "grip": "case_corner"
+   }
+  },
+  {
+   "t": 30.0,
+   "left": {
+    "state": "visible",
+    "xy": [
+     0.55,
+     0.95
+    ],
+    "grip": "pillow_through_case"
+   },
+   "right": {
+    "state": "visible",
+    "xy": [
+     0.55,
+     0.45
+    ],
+    "grip": "case_mouth_corner"
+   }
+  },
+  {
+   "t": 31.5,
+   "left": {
+    "state": "out_of_frame",
+    "xy": null,
+    "grip": "unknown"
+   },
+   "right": {
+    "state": "visible",
+    "xy": [
+     0.85,
+     0.85
+    ],
+    "grip": "case_corner"
+   }
+  }
+ ]
+}

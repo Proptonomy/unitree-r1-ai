@@ -116,7 +116,10 @@ export function renderSession() {
     const n = srv ? srv.tasks?.[t]?.saved ?? 0 : session.saved[t] || 0, ok = srv ? srv.tasks?.[t]?.success ?? 0 : session.success[t] || 0;
     return `<div>${label} <span>${n}</span> saved · <span>${n ? Math.round((100 * ok) / n) : 0} %</span> success</div>`;
   };
-  $("sessionBody").innerHTML = row("cover_on", "Cover on") + row("cover_off", "Cover off") + `<div>Recorded <span>${(srv ? Object.values(srv.tasks ?? {}).reduce((a, v) => a + (v.minutes || 0), 0) : session.seconds / 60).toFixed(1)}</span> min today</div>`;
+  const names: Record<string, string> = { cover_on: "Cover on", cover_off: "Cover off", case_off: "Case off", case_on: "Case on",
+    case_on_started: "Case on (started)", case_swap: "Case swap" };
+  const shown = Object.keys(names).filter((t) => t.startsWith("cover") || (srv?.tasks?.[t]?.saved ?? 0) > 0 || t === S.task);
+  $("sessionBody").innerHTML = shown.map((t) => row(t, names[t])).join("") + `<div>Recorded <span>${(srv ? Object.values(srv.tasks ?? {}).reduce((a, v) => a + (v.minutes || 0), 0) : session.seconds / 60).toFixed(1)}</span> min today</div>`;
 }
 
 // ---------- per frame ----------

@@ -472,7 +472,7 @@ async def case_on_started(b: Bot) -> bool:
 # pull; the grip detector (the hand's holding kind and its grip force against the limit) decides whether a grip is the
 # one wanted and when a stroke stops.
 R = {"stroke": 0.10, "guard": 0.8, "lift_to": 0.78, "shake": 0.03, "lay": 0.14, "strokes": 24, "draw": 0.06,
-     "push_in": 0.06, "mouth": 0.15, "lead": 0.12, "lift_end": 0.03}
+     "push_in": 0.06, "mouth": 0.10, "mouth0": 0.06, "lead": 0.12, "lift_end": 0.03}
 Z = np.array([0, 0, 1.0])
 
 
@@ -622,7 +622,10 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
         h = await take(b, mouth_side, mid + 0.025 * Z, ("hem",), mode="top", tries=2, step=-0.02 * ax)
         if h.get("holding") != "hem":
             b.say("could not pinch the opening's top layer"); await b.grip(mouth_side, False)
-        await b.move_for({mouth_side: np.array([*b.tgt[mouth_side]["grasp"][:2], BED_TOP + R["mouth"] + PILLOW_HALF[2]])}, 0.5)
+        # a small mouth until the pillow's end is in and lies on the bottom layer (v2: a 15 cm lift raised the bottom
+        # layer too, through the short side seams, and the pillow went under it)
+        mh = R["mouth0"] if b.score().get("inside", 0) < 0.15 else R["mouth"]
+        await b.move_for({mouth_side: np.array([*b.tgt[mouth_side]["grasp"][:2], BED_TOP + mh + PILLOW_HALF[2]])}, 0.5)
         # v2 (as the person: the hand carrying the pillow in holds its entering end): the pillow taken R lead behind the
         # case's opening (or its own entering end, if that is further back), that end lifted R lift_end so it rides
         # over the bottom layer's edge instead of shoving the case along the bed (v1: the case slid 19 cm ahead of a

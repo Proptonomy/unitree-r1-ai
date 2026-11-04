@@ -67,6 +67,11 @@ def holds(rows: list, side: str) -> list:
     return out
 
 
+def _on(task: str) -> bool:
+    """Is the scored bag going on? (case_swap: the score follows the new case; the old one is old_inside.)"""
+    return "_on" in task or task == "case_swap"
+
+
 def analyze(ep: Path) -> dict:
     meta = json.loads((ep / "meta.json").read_text())
     rows = [json.loads(line) for line in open(ep / "episode.jsonl")]
@@ -78,7 +83,7 @@ def analyze(ep: Path) -> dict:
            "duration_s": round(rows[-1]["t"], 1), "success": bool(meta.get("success")),
            "first_success_t": meta.get("first_success_t"), "operators": meta.get("operators"),
            "inside": {"start": round(float(inside[0]), 3), "end": round(float(inside[-1]), 3),
-                      "best": round(float(inside.max() if ("_on" in task) else inside.min()), 3)},
+                      "best": round(float(inside.max() if _on(task) else inside.min()), 3)},
            "on_bed_min": round(float(on_bed.min()), 3), "step_reached": max((r.get("step") or 0) for r in rows),
            "steps_done": meta.get("steps_done"), "note": meta.get("note") or _sidecar(meta["episode_id"]),
            "holds": {s: holds(rows, s) for s in HANDS}}
@@ -98,7 +103,10 @@ def analyze(ep: Path) -> dict:
     rep["grip_force_max"] = {s: max([v for v in gf[s] if v is not None], default=None) for s in HANDS}
     # the stricter area score (scene VERSION 9+) and the time each hand spent at the robot's full reach
     ar = [r["score"].get("area") for r in rows if r["score"].get("area") is not None]
-    rep["area"] = ({"start": ar[0], "end": ar[-1], "best": max(ar) if ("_on" in task) else min(ar)} if ar else None)
+    rep["area"] = ({"start": ar[0], "end": ar[-1], "best": max(ar) if _on(task) else min(ar)} if ar else None)
+    oi = [r["score"].get("old_inside") for r in rows if r["score"].get("old_inside") is not None]
+    rep["old_case"] = ({"start": oi[0], "end": oi[-1], "best": min(oi),
+                        "area_end": rows[-1]["score"].get("old_area")} if oi else None)
     rc = [r["reach"] for r in rows if r.get("reach")]
     rep["at_reach"] = ({s: round(float(np.mean([x[s]["out"] > 0.99 for x in rc])), 3) for s in HANDS} if rc else None)
     # the bot's strokes: the score after each one, from its events
@@ -114,7 +122,7 @@ def analyze(ep: Path) -> dict:
 def good_and_improve(rep: dict, outer: str, inner: str) -> tuple[list, list]:
     """What worked (to keep) and what to change in the next version, from the same numbers as the diagnosis."""
     good, imp, task = [], [], rep["task"]
-    on = ("_on" in task)
+    on = _on(task)
     kinds = {s: [k for h in rep["holds"][s] for k in h["kinds"]] for s in HANDS}
     gain = (rep["inside"]["best"] - rep["inside"]["start"]) * (1 if on else -1)
     if rep["success"]:
@@ -198,10 +206,14 @@ def diagnose(rep: dict, outer: str, inner: str) -> list:
     if rep["on_bed_min"] < 0.8:
         d.append(f"the {inner} partly left the bed (down to {rep['on_bed_min']:.0%} on it)")
     gain = rep["inside"]["best"] - rep["inside"]["start"]
-    if ("_on" in task) and gain < 0.1:
+    if _on(task) and gain < 0.1:
         d.append(f"the {outer} barely went on ({rep['inside']['start']:.2f} → best {rep['inside']['best']:.2f})")
     if ("_off" in task) and -gain < 0.1:
         d.append(f"the {outer} barely came off ({rep['inside']['start']:.2f} → best {rep['inside']['best']:.2f})")
+    if rep.get("old_case"):
+        o = rep["old_case"]
+        d.append(f"the old case: {o['start']:.2f} → {o['end']:.2f} on (best {o['best']:.2f}, area {o['area_end']})" +
+                 (" — off" if o["end"] <= 0.1 else " — still on: the swap's first half failed"))
     if rep["success"]:
         d.insert(0, f"success at {rep['first_success_t']} s")
     return d
@@ -243,7 +255,7 @@ def to_md(reps: list) -> str:
         out += [f"- {n}×: {k}" for k, n in c.most_common(8)]
         ci = Counter(key(x) for r in reps for x in r["improve"])
         out += ["", "**Top improvements for the next version**"] + [f"- {n}×: {k}" for k, n in ci.most_common(6)]
-        best = max(reps, key=lambda r: (r["success"], (r["inside"]["best"] - r["inside"]["start"]) * (1 if ("_on" in r["task"]) else -1)))
+        best = max(reps, key=lambda r: (r["success"], (r["inside"]["best"] - r["inside"]["start"]) * (1 if _on(r["task"]) else -1)))
         out += ["", f"**Best episode**: {best['id']} ({best['inside']['start']} → best {best['inside']['best']})"]
     return "\n".join(out) + "\n"
 

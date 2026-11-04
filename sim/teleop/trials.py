@@ -53,7 +53,7 @@ Get-Content C:/r1ai/teleop8799.log -Tail 2
 
 START_BOT = r"""
 Get-CimInstance Win32_Process -Filter "Name='python.exe'" | Where-Object { $_.CommandLine -match 'bot[.]py' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
-$cmd = 'cmd.exe /c "set R1AI_HOUSEHOLD_CACHE=C:/r1ai/cache/household&& set PYTHONUNBUFFERED=1&& cd /d C:\r1ai\repo\sim\teleop&& C:\r1ai\repo\sim\household\.venv\Scripts\python.exe bot.py --url ws://127.0.0.1:8799/ws --task TASK --episodes EPS --save SET > C:\r1ai\bot.log 2>&1"'
+$cmd = 'cmd.exe /c "set R1AI_HOUSEHOLD_CACHE=C:/r1ai/cache/household&& set PYTHONUNBUFFERED=1&& cd /d C:\r1ai\repo\sim\teleop&& C:\r1ai\repo\sim\household\.venv\Scripts\python.exe bot.py --url ws://127.0.0.1:8799/ws --task TASK --strategy STRAT --episodes EPS --save SET > C:\r1ai\bot.log 2>&1"'
 Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmd } | Out-Null
 "started"
 """
@@ -100,6 +100,7 @@ def fetch():
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--task", required=True)
+    ap.add_argument("--strategy", default=None, help="the bot's strategy (default: the task's own)")
     ap.add_argument("--episodes", type=int, default=4)
     ap.add_argument("--set", nargs="*", default=[])
     ap.add_argument("--sync", action="store_true")
@@ -115,7 +116,8 @@ def main():
     t_start = a.report_only or time.strftime("%Y-%m-%dT%H:%M:%S")
     if not a.report_only:
         sets = ("--set " + " ".join(a.set)) if a.set else ""
-        print(ps(START_BOT.replace("TASK", a.task).replace("EPS", str(a.episodes)).replace("SET", sets)).strip())
+        print(ps(START_BOT.replace("TASK", a.task).replace("STRAT", a.strategy or a.task).replace("EPS", str(a.episodes))
+                 .replace("SET", sets)).strip())
     t0, log, last = time.time(), "", None
     while time.time() - t0 < a.timeout:
         time.sleep(20)
@@ -135,14 +137,15 @@ def main():
     stamp = time.strftime("%Y%m%d-%H%M")
     REPORTS.mkdir(parents=True, exist_ok=True)
     md = analyze.to_md(reps)
-    head_md = (f"# Trial batch {stamp}: {a.task}\n\n- code: `{head}`\n- settings: {' '.join(a.set) or 'defaults'}\n"
+    head_md = (f"# Trial batch {stamp}: {a.task}" + (f" ({a.strategy})" if a.strategy else "") +
+               f"\n\n- code: `{head}`\n- settings: {' '.join(a.set) or 'defaults'}\n"
                f"- episodes: {len(reps)} (asked {a.episodes})\n" + (f"- tries: {a.note}\n" if a.note else "") +
                ("- **the bot crashed**: see the log tail below\n" if "Traceback" in log else "") + "\n")
     tail = "\n".join(log.strip().splitlines()[-12:])
-    out = REPORTS / f"{stamp}-{a.task}.md"
+    out = REPORTS / f"{stamp}-{a.strategy or a.task}.md"
     out.write_text(head_md + md.replace("# Teleop episodes: what happened", "## Episodes") + f"\n## Bot log (tail)\n\n```\n{tail}\n```\n")
     ok = sum(r["success"] for r in reps)
-    best = max((r["inside"]["best"] for r in reps), default=None) if ("_on" in a.task) else \
+    best = max((r["inside"]["best"] for r in reps), default=None) if ("_on" in a.task or a.task == "case_swap") else \
         min((r["inside"]["best"] for r in reps), default=None)
     idx = REPORTS / "README.md"
     if not idx.exists():
@@ -150,7 +153,7 @@ def main():
                        "what happened, why it failed, what went well and what to change next.\n\n"
                        "| batch | task | episodes | success | best | settings | tries |\n|---|---|---|---|---|---|---|\n")
     with open(idx, "a") as f:
-        f.write(f"| [{stamp}]({out.name}) | {a.task} | {len(reps)} | {ok}/{len(reps)} | {best} | {' '.join(a.set) or '–'} | {a.note or '–'} |\n")
+        f.write(f"| [{stamp}]({out.name}) | {a.task}{' (' + a.strategy + ')' if a.strategy else ''} | {len(reps)} | {ok}/{len(reps)} | {best} | {' '.join(a.set) or '–'} | {a.note or '–'} |\n")
     print(f"report: {out}\n{ok}/{len(reps)} succeeded, best {best}")
 
 

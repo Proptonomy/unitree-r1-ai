@@ -32,6 +32,7 @@ class LocalBot(B.Bot):
         self.task, self.watch = task, watch
         self.bodies = ["pillow1"] if "pillow1" in [self.sc.m.body(i).name for i in range(self.sc.m.nbody)] else []
         self.action = None
+        self.demo = None
 
     def _frame(self):
         sc = self.sc
@@ -59,8 +60,11 @@ class LocalBot(B.Bot):
             q = B.hand_quat(s, t["yaw"], t["roll"], t.get("pitch", 0.0))
             wrist = np.asarray(t["grasp"]) - B.rotate(q, B.dex5.GRASP[s])
             hands[s] = {"pos": [float(v) for v in wrist], "quat": [float(v) for v in q], "grip": t["grip"], "mode": t["mode"]}
-        applied = self.sc.tick({**hands, "robot": {"dy": self.robot_dy, "dx": self.robot_dx}})
+        robot = {"dy": self.robot_dy, "dx": self.robot_dx}
+        applied = self.sc.tick({**hands, "robot": robot})
         self._frame()
+        if self.demo is not None:
+            self.demo.record(hands, robot)
         if self.record:
             self.rows.append({"k": self.sc.k, "t": round(self.sc.t, 4), "action": hands, "wrist": applied,
                               "score": self.frame["score"], **self.sc.obs()})
@@ -97,6 +101,8 @@ def main():
     ap.add_argument("--seed", type=int, default=None, help="the start seed: the room it draws (scene.WORLD: the robot's"
                     " stance, the pillow and cases, mass, friction); 0: as prepared; default: a new random one")
     ap.add_argument("--watch", action="store_true")
+    ap.add_argument("--demo", help="save the episode as a demonstration (demo_rec.py: head camera, state, action) in"
+                    " this folder, as s<seed>.npz")
     ap.add_argument("--record", help="write the episode here (episode.jsonl + meta.json) for render_episode.py")
     a = ap.parse_args()
     strat = a.strategy or a.task
@@ -108,10 +114,19 @@ def main():
         b = LocalBot(a.task, a.threads, a.watch, a.record)
         b.seed = S.fresh_seed() if a.seed is None else a.seed
         await b.reset(a.task)
+        if a.demo:
+            import demo_rec
+            b.demo = demo_rec.DemoRecorder(b.sc)
         print(f"seed {b.seed}: world {getattr(b.sc, 'world', {})}", flush=True)
         t0 = time.time()
         b.say(f"local episode: {a.task} ({strat})")
         ok = await B.STRATEGIES[strat](b)
+        if b.demo is not None:
+            out = Path(a.demo) / f"s{b.seed}.npz"
+            b.demo.save(out, {"task": a.task, "strategy": strat, "seed": b.seed, "world": getattr(b.sc, "world", None),
+                              "pillow": os.environ.get("R1AI_PILLOW", "foam"), "success": bool(ok),
+                              "score": b.sc.score()})
+            print("demo", out, len(b.demo.images), "samples")
         print(f"{'SUCCESS' if ok else 'not yet'}: {b.sc.t:.1f} s simulated in {time.time() - t0:.0f} s, score {b.sc.score()}")
         if a.record:
             d = Path(a.record)

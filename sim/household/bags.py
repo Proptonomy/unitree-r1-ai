@@ -54,7 +54,9 @@ EDGE_SOLREF = 0.008
 
 
 def bag_xml(name, center, size, count, gap, mass, yaw=0.0, rgba=(0.9, 0.92, 1.0, 1.0), radius=0.006,
-            friction=BAG_FRICTION) -> str:
+            friction=BAG_FRICTION, solref=0.01, selfcollide="none", priority=1) -> str:
+    """solref: the contact's time constant (s, >= 2 timesteps); selfcollide: MuJoCo's flex self-collision ("none",
+    "auto", ...), so the bag's two layers cannot pass through each other."""
     P, T, _, _ = bag_points(size, count, gap)
     c, s = np.cos(yaw), np.sin(yaw)
     R = np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
@@ -63,8 +65,8 @@ def bag_xml(name, center, size, count, gap, mass, yaw=0.0, rgba=(0.9, 0.92, 1.0,
     els = " ".join(str(int(v)) for v in T.ravel())
     return f"""<flexcomp name="{name}" type="direct" dim="2" point="{pts}" element="{els}" radius="{radius}"
   mass="{mass}" rgba="{' '.join(str(v) for v in rgba)}">
- <contact condim="3" solref="0.01 1" selfcollide="none" friction="{friction} 0.01 0.001" contype="2" conaffinity="3"
-  priority="1"/>
+ <contact condim="3" solref="{solref} 1" selfcollide="{selfcollide}" friction="{friction} 0.01 0.001" contype="2" conaffinity="3"
+  priority="{priority}"/>
  <edge equality="true" damping="0.02" solref="{EDGE_SOLREF} 1"/>
 </flexcomp>"""
 

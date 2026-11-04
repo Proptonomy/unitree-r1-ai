@@ -49,10 +49,24 @@ class Spec:
     cover_mass: float = 0.5
     pillow_half: tuple = (0.22, 0.35, 0.06)       # x, y (length), z
     pillow_mass: float = 0.6
+    pillow_round: float = 0.0                     # edge radius (m): > 0 makes the pillow a rounded block (a mesh)
+    # a squashy pillow (memory foam) as a soft contact; damping ratio > 1 makes it come back slowly. None: MuJoCo's
+    # stiff default. MuJoCo's soft contacts act on acceleration, so a light cloth point sinks as deep as a heavy hand:
+    # the case keeps its own stiff contact on the pillow (case_priority above pillow_priority) and only the hands
+    # (priority 0) get the pillow's. (Mixing weights instead, solmix 1000 against the hands' 1, did not: a 5 N palm
+    # sank 5.4 cm against 1.6 cm with priority, measured.)
+    pillow_solref: tuple | None = None
+    pillow_solimp: tuple | None = None
+    pillow_priority: int = 0
+    pillow_friction: float = 0.8
     case_size: tuple = (0.54, 0.80)
     case_count: tuple = (6, 8)
     case_gap: float = 0.075
     case_mass: float = 0.12
+    case_radius: float = 0.006                    # the case cloth's contact radius (half its contact thickness)
+    case_solref: float = 0.01                     # its contact time constant (s)
+    case_selfcollide: str = "none"                # "auto": its two layers collide with each other
+    case_priority: int = 1                        # its contact priority (the mattress is 2: its friction wins at 1)
     started: float = 0.42                         # how far the cover is on at the start (share of its length)
     # the duvet's body: its flex radius is half its thickness; its contact (solref, solimp) sets how it gives under a
     # hand or a cover; bend (Young's modulus, Pa, over bend_t m of shell) makes it billow instead of folding like
@@ -86,6 +100,21 @@ NORDIC = Spec(duvet_size=(1.40, 2.00), duvet_count=(5, 9), duvet_mass=1.1,
               cover_size=(1.60, 2.10), cover_count=(13, 11), cover_mass=0.65, cover_gap=0.07, support_friction=0.4,
               duvet_radius=0.04, duvet_solref=(0.04, 1.0), duvet_solimp=(0.2, 0.95, 0.04),
               duvet_priority=2, duvet_friction=0.35)
+# The pillow and case of the first human demonstrations (docs/human-demos.md): a stiff foam pillow with rounded edges,
+# about 32 x 50 x 11 cm and 0.9 kg (sizes estimated from the video with the hand as the scale, +-20 %; replace with
+# measured ones), in a cotton case a little bigger. The case is the fine one from sim/teleop/fine_case.py (2026-11-04):
+# at the old 6 x 8 points (15 cm triangles, no self-collision) the pillow passed between the case's points, its
+# triangles 6 cm into the pillow in every frame of the best bot run; at ~4 cm points, a 1.2 cm contact radius, stiff
+# contact (0.008 s) and self-collision the points stayed within 3 mm, and the rest was the box's sharp edges
+# (rounded here). Memory foam squashes and comes back slowly: a soft, overdamped contact for the hands (the case keeps
+# its stiff one: with the pillow's, the case sank 5 cm into it and a fully-on case read 42 % inside), friction 0.5.
+# The case at priority 3 also takes its own friction (0.5, cotton on cotton) on the mattress instead of the sheet's 0.9. An 8 x 10 cm palm sinks 1.6 / 2.9 / 4.5 cm at
+# 5 / 20 / 50 N (real 11 cm memory foam, ~2-5 kPa at 25 % strain: about 1 / 3 / 5 cm); timeconst 0.2 or a softer
+# solimp let a 50 N palm through the pillow (sweep 2026-11-04).
+FOAM = Spec(pillow_half=(0.16, 0.25, 0.055), pillow_mass=0.9, pillow_round=0.03,
+            pillow_solref=(0.15, 1.5), pillow_solimp=(0.7, 0.95, 0.12), pillow_priority=2, pillow_friction=0.5, case_priority=3,
+            case_size=(0.40, 0.60), case_count=(11, 16), case_gap=0.07, case_mass=0.08,
+            case_radius=0.012, case_solref=0.008, case_selfcollide="auto")
 # (measured with sim/teleop/cloth_bench.py, 2026-11-03: the fully-on cover settles flat, duvet top 0.667 m against
 # 0.643 lying flat, still; a scripted player with honest grips (cover + duvet held together at the head end, the
 # opening's edge pulled 0.3 m a stroke, its two sides taking turns) puts it on, 0.41 -> 0.92 in 10 strokes. Stiffer
@@ -120,17 +149,37 @@ def cover_xml(spec: Spec, center, yaw=0.0, name: str = "cover1", rgba=(0.45, 0.6
 
 def case_xml(spec: Spec, name, center, yaw=0.0) -> str:
     return bags.bag_xml(name, center=center, size=spec.case_size, count=spec.case_count, gap=spec.case_gap,
-                        mass=spec.case_mass, yaw=yaw, rgba=(0.45, 0.62, 0.86, 1.0), radius=0.006,
-                        friction=CASE_FRICTION if spec.case_friction is None else spec.case_friction)
+                        mass=spec.case_mass, yaw=yaw, rgba=(0.45, 0.62, 0.86, 1.0), radius=spec.case_radius,
+                        friction=CASE_FRICTION if spec.case_friction is None else spec.case_friction,
+                        solref=spec.case_solref, selfcollide=spec.case_selfcollide, priority=spec.case_priority)
     # (cases keep 0.8: at the covers' 0.35 a case pushed back to half on sprang back over the rigid pillow to 85-92 %
     # by itself, measured; the pillow-in-case method was measured at 0.8)
+
+
+def rounded_box(half, r: float, n: int = 4) -> np.ndarray:
+    """Points on a box of half sizes `half` whose edges and corners are rounded to radius r (a convex hull of them is
+    the shape: MuJoCo collides meshes by their hull)."""
+    core = np.asarray(half, float) - r
+    a = np.linspace(0, np.pi / 2, n)
+    octant = np.array([[np.cos(t) * np.cos(p), np.sin(t) * np.cos(p), np.sin(p)] for t in a for p in a])
+    pts = [np.sign(c) * (core + r * octant) for c in np.array(np.meshgrid([-1, 1], [-1, 1], [-1, 1])).T.reshape(-1, 3)]
+    return np.unique(np.round(np.concatenate(pts), 6), axis=0)
 
 
 def add_pillow(s: mujoco.MjSpec, spec: Spec, name, pos, yaw=0.0):
     b = s.worldbody.add_body(name=name, pos=list(pos), quat=[np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)])
     b.add_freejoint()
-    b.add_geom(name=name, type=mujoco.mjtGeom.mjGEOM_BOX, size=list(spec.pillow_half), mass=spec.pillow_mass,
-               rgba=[0.97, 0.97, 0.99, 1], friction=[0.8, 0.01, 0.001])
+    common = {"name": name, "mass": spec.pillow_mass, "rgba": [0.97, 0.97, 0.99, 1],
+              "friction": [spec.pillow_friction, 0.01, 0.001], "priority": spec.pillow_priority}
+    if spec.pillow_solref:
+        common["solref"] = list(spec.pillow_solref)
+    if spec.pillow_solimp:
+        common["solimp"] = list(spec.pillow_solimp) + [0.5, 2.0]
+    if spec.pillow_round > 0:
+        s.add_mesh(name=f"{name}_shape", uservert=rounded_box(spec.pillow_half, spec.pillow_round).ravel().tolist())
+        b.add_geom(type=mujoco.mjtGeom.mjGEOM_MESH, meshname=f"{name}_shape", **common)
+    else:
+        b.add_geom(type=mujoco.mjtGeom.mjGEOM_BOX, size=list(spec.pillow_half), **common)
     return b
 
 

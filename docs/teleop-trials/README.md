@@ -22,3 +22,5 @@ Every bot batch run by sim/teleop/trials.py, newest last. Each report says what 
 | [20261104-1105](20261104-1105-eval-case_swap.md) | case_swap (case_swap) eval | 9 | 7/9 | – | – | the whole swap, latest bot, 9 start positions, in-process on the PC |
 | [20261104-1130](20261104-1130-case_swap.md) | case_swap | 4 | 4/4 | 1.0 | – | the whole swap, latest bot (hold+shake on the lift, case-only drag-off, pillow re-placed, lockstep), start positions by seed |
 | [20261104-1132](20261104-1132-eval-case_swap.md) | case_swap (case_swap) eval | 9 | 8/9 | – | – | with the colliding arms and torso and the height limit (scene VERSION 11) |
+| [20261104-1218](20261104-1218-eval-case_swap.md) | case_swap (case_swap) eval | 12 | 3/12 | – | – | randomised rooms (scene.WORLD: stance, pillow+case moved/turned, spare case on its own, mass, friction) + arm-overlap fallback |
+| [20261104-1320](20261104-1320-eval-case_swap.md) | case_swap (case_swap) eval | 12 | 9/12 | – | – | same 12 rooms as 20261104-1218, after the frozen-hand fix + keep_in + step_on_reach 0.10 |

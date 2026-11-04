@@ -646,14 +646,34 @@ async def lift_out(b: Bot, case: str = "case1") -> bool:
     return True
 
 
-async def drop_aside(b: Bot):
-    """Put the held (old) case off the bed, beside the robot (it falls to the floor), and open the hands."""
+BED_EDGE_X = 0.90          # the mattress's edge on the robot's side (CaseScene's layout)
+
+
+async def drop_aside(b: Bot, case: str = "case1"):
+    """Put the held (old) case off the bed, beside the robot (it falls to the floor), and open the hands; then check
+    that it is off (its middle past the bed's edge) and, if not, take it again by its point nearest the robot and drag
+    it off (seed 3 of the swap: the dropped case lay across the bed by the pillow, and the put-on took it)."""
     holding = [s for s in HANDS if b.hand(s).get("holding")]
     for s in holding:
         sg = 1 if s == "left" else -1
-        await b.move({s: np.array([0.72, b.tgt[s]["grasp"][1] + sg * 0.15, BED_TOP + 0.45])})
+        await b.move({s: np.array([0.66, b.tgt[s]["grasp"][1] + sg * 0.15, BED_TOP + 0.40])})
         await b.grip(s, False)
     await b.wait(0.8)
+    for k in range(3):
+        C = b.cloth(case)
+        if np.median(C[:, 0]) < BED_EDGE_X - 0.05:
+            return True
+        side = "left" if np.median(C[:, 1]) >= np.mean([b.frame["wrists"][s]["pos"][1] for s in HANDS]) else "right"
+        near = C[np.argmin(C[:, 0])]                    # its point nearest the robot
+        h = await take(b, side, near + 0.02 * Z, ("case", "hem", "stack"), mode="auto", tries=2)
+        b.say(f"old case still on the bed ({np.median(C[:, 0]):.2f} m): {side} took {h.get('holding')}, dragging it off")
+        if not h.get("holding"):
+            await b.grip(side, False)
+            continue
+        await stroke(b, {side: np.array([0.62, b.tgt[side]["grasp"][1], BED_TOP + 0.30])})
+        await b.grip(side, False)
+        await b.wait(0.8)
+    return bool(np.median(b.cloth(case)[:, 0]) < BED_EDGE_X - 0.05)
 
 
 async def place_pillow(b: Bot, target, yaw: float, side: str = "right") -> bool:
@@ -665,6 +685,7 @@ async def place_pillow(b: Bot, target, yaw: float, side: str = "right") -> bool:
     h = await take(b, side, p + (PILLOW_HALF[2] - 0.01) * Z, ("pillow",), mode="duvet", tries=2)
     if h.get("holding") != "pillow":
         await b.grip(side, False)
+        b.say(f"could not take the pillow to move it (got {h.get('holding') or 'nothing'})")
         return False
     dyaw = (yaw - (_yaw_of(q) + np.pi / 2)) % np.pi        # its long axis is its local y
     dyaw = dyaw - np.pi if dyaw > np.pi / 2 else dyaw
@@ -917,7 +938,8 @@ async def case_swap(b: Bot) -> bool:
     target = op - ax * (PILLOW_HALF[1] + 0.03)              # the pillow's end 3 cm short of the new opening
     p = b.body_pos("pillow1")
     b.say(f"old case off: {b.score().get('old_inside')}; pillow at {np.round(p, 3) if p is not None else '?'}")
-    if p is None or np.linalg.norm(p[:2] - target[:2]) > 0.06 or p[2] > BED_TOP + PILLOW_HALF[2] + 0.04:
+    off_line = abs(float(np.dot((p - target)[:2], [-ax[1], ax[0]]))) if p is not None else 1.0
+    if p is None or np.linalg.norm(p[:2] - target[:2]) > 0.06 or off_line > 0.04 or p[2] > BED_TOP + PILLOW_HALF[2] + 0.04:
         await place_pillow(b, target, float(np.arctan2(ax[1], ax[0])), side="left" if ax[1] < 0 else "right")
     return await stuff_strokes(b, "case2")
 

@@ -60,7 +60,7 @@ def putting_on(task: str) -> bool:
     return "_on" in task or task == "case_swap"
 ON_BED = 0.8                                       # and at least this share of the duvet (the pillow: all) on the bed
 CACHE = L.CACHE.parent / "teleop"
-VERSION = 10          # bump when the scene or the start states change (part of the start-state cache key)
+VERSION = 11          # bump when the scene or the start states change (part of the start-state cache key)
 
 PALM_HALF = (0.05, 0.012, 0.042)    # wrist frame: along the hand, palm normal, across (Dex5 palm ~0.1 x 0.085 m)
 PALM_POS = (0.085, 0.03, 0.0)       # palm box centre in the wrist frame (y sign flips to the palm side per hand)
@@ -194,7 +194,12 @@ CASE_SPEC = dataclasses.replace(L.FOAM, case_friction=0.5)
 # back onto it. The hands are the teleop game's (their wrist is the G1's wrist_yaw_link), the fingers reach ~0.1 m
 # further. Standing upright the G1's wrists get no lower than 0.70 m, so the 0.55 m mattress needs the bend.
 ROBOT = {"name": "g1", "pelvis_z": 0.79, "torso": 0.292, "shoulder_dy": 0.10, "arm": 0.387, "lean_max_deg": 45.0,
-         "pelvis_from_edge": 0.10, "step_max": 0.40, "step_speed": 0.25}
+         "pelvis_from_edge": 0.10, "step_max": 0.40, "step_speed": 0.25,
+         # the arms as bodies that collide with the cloth and the pillow (scene VERSION 11): the G1's upper arm and
+         # forearm + wrist (household model, measured), capsule radii as its links; the elbow solved each tick from
+         # the shoulder and the wrist, outward and down where it can; over the bed it stays elbow_clear above the
+         # mattress, and a wrist that would need it lower is held higher (the height limit)
+         "upper": 0.202, "fore": 0.185, "r_upper": 0.045, "r_fore": 0.04, "r_torso": 0.10, "elbow_clear": 0.05}
 # The robot may side-step along the bed's edge (as a person does between taking the old case off and putting the new
 # one on): action["robot"] = {"dy": m}, at most step_max from where it started, at step_speed m/s.
 
@@ -383,7 +388,6 @@ class Scene:
         self.ball = {side: False for side in HANDS}
         if hasattr(self, "stance_dy"):
             self.stance_dy = 0.0
-            self.d.mocap_pos[self.m.body("robot").mocapid[0]] = self.stance()
         self._park()
         L.apply(self.m, self.d, st)
         self.grip = {side: 0.0 for side in HANDS}
@@ -867,20 +871,27 @@ class CaseScene(Scene):
         st = self.stance()
         for side, sg in (("left", 1), ("right", -1)):
             self.d.mocap_pos[self.mocap[side]] = st + [0.22, sg * 0.18, ROBOT["torso"] - 0.18]
+        self.pose_robot()
 
     def _robot_marker(self, s):
         """The robot drawn where it stands, without collisions: a torso capsule, the shoulders, and its reach at the
         pillow's height (a thin disc per arm)."""
-        self.stance_dy = 0.0
+        self.stance_dy, self.lean = 0.0, 0.0
         st = self.stance()
-        g = dict(contype=0, conaffinity=0, group=1)
-        body = s.worldbody.add_body(name="robot", mocap=True, pos=list(st))     # moves when the robot side-steps
-        body.add_geom(name="robot_torso", type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[0.09, 0, 0],
-                      fromto=[0, 0, -0.35, 0, 0, ROBOT["torso"] - 0.05], rgba=[0.55, 0.57, 0.62, 0.35], **g)
+        # collides with the cloth (contype 2, conaffinity 3) and the pillow (1, 1); not with the bed or the hands (all
+        # static or mocap: MuJoCo skips those pairs)
+        g = dict(contype=1, conaffinity=0)
+        grey = [0.55, 0.57, 0.62, 1.0]
+        body = s.worldbody.add_body(name="robot", mocap=True, pos=list(st))     # the torso: tilts with the lean
+        body.add_geom(name="robot_torso", type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[ROBOT["r_torso"], 0, 0],
+                      fromto=[0, 0, 0, 0, 0, ROBOT["torso"] - 0.04], rgba=[0.55, 0.57, 0.62, 0.35], group=1, **g)
+        body.add_geom(name="robot_legs", type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[0.08, 0, 0],
+                      fromto=[0, 0, -0.75, 0, 0, -0.05], rgba=[0.55, 0.57, 0.62, 0.35], group=1, contype=0, conaffinity=0)
         for side in HANDS:
-            sh = self.shoulders(side)[0] - st
-            body.add_geom(name=f"robot_{side}_shoulder", type=mujoco.mjtGeom.mjGEOM_SPHERE, size=[0.05, 0, 0],
-                          pos=list(sh), rgba=[0.55, 0.57, 0.62, 0.45], **g)
+            for seg, length, r in (("upper", ROBOT["upper"], ROBOT["r_upper"]), ("fore", ROBOT["fore"], ROBOT["r_fore"])):
+                b = s.worldbody.add_body(name=f"robot_{side}_{seg}", mocap=True, pos=list(st))
+                b.add_geom(name=f"robot_{side}_{seg}", type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[r, 0, 0],
+                           fromto=[0, 0, 0, 0, 0, length], rgba=grey, **g)
 
     def place(self) -> list:
         """The pillow: 2 cm in from the bed's long side (-x), where the robot stands, its length along the bed."""
@@ -911,8 +922,83 @@ class CaseScene(Scene):
             if np.isfinite(goal):
                 v = ROBOT["step_speed"] / HZ
                 self.stance_dy += float(np.clip(goal - self.stance_dy, -v, v))
-                self.d.mocap_pos[self.m.body("robot").mocapid[0]] = self.stance()
-        return super().tick(action)
+        out = super().tick(action)
+        self.pose_robot()
+        return out
+
+    # ---- the robot's body: torso and arms, posed from where the wrists are ----------------------------------------
+    def _elbow(self, side: str, S: np.ndarray, W: np.ndarray) -> tuple[np.ndarray, bool]:
+        """The elbow for shoulder S and wrist W (two links; the wrist taken nearer if out of reach), the one nearest
+        to outward and down whose height keeps the arm off the mattress over the bed. ok False: none does."""
+        L1, L2 = ROBOT["upper"], ROBOT["fore"]
+        D = W - S
+        d = float(np.clip(np.linalg.norm(D), abs(L1 - L2) + 1e-3, L1 + L2 - 1e-4))
+        n = D / (np.linalg.norm(D) or 1.0)
+        a = (L1 * L1 - L2 * L2 + d * d) / (2 * d)
+        r = float(np.sqrt(max(L1 * L1 - a * a, 0.0)))
+        C = S + a * n
+        pref = np.array([0.0, 0.6 * (1 if side == "left" else -1), -1.0])
+        u = pref - np.dot(pref, n) * n
+        u = u / (np.linalg.norm(u) or 1.0)
+        v = np.cross(n, u)
+        cx, cy = self.lay.bed_center
+        bw, bl = self.lay.bed_size
+        zmin = self.lay.mattress_top + ROBOT["elbow_clear"]
+        best = None
+        for phi in sorted(np.linspace(-np.pi, np.pi, 25), key=abs):
+            E = C + r * (np.cos(phi) * u + np.sin(phi) * v)
+            over = abs(E[0] - cx) < bw / 2 and abs(E[1] - cy) < bl / 2
+            if not over or E[2] >= zmin:
+                return E, True
+            if best is None or E[2] > best[2]:
+                best = E
+        return best, False
+
+    def _lean_needed(self, side: str, p) -> float:
+        """The least bend (deg) that brings the hand within 95 % of the arm's length (the nearest shoulder position
+        if none does): upright when the hands are close, bent only as far as the reach asks."""
+        S_ = self.shoulders(side)
+        dist = np.linalg.norm(S_ - np.asarray(p, float), axis=1)
+        ok = np.nonzero(dist <= 0.95 * ROBOT["arm"])[0]
+        i = int(ok[0]) if len(ok) else int(np.argmin(dist))
+        return float(np.linspace(0, ROBOT["lean_max_deg"], len(S_))[i])
+
+    def pose_robot(self):
+        """The torso and both arms where the wrists are: the lean the further hand needs (both share it), then each
+        elbow (_elbow). Mocap bodies, so the physics' cloth and pillow collide with them."""
+        if not hasattr(self, "lean"):
+            return
+        W = {s: self.d.mocap_pos[self.mocap[s]].copy() for s in HANDS}
+        self.lean = max(self._lean_needed(s, W[s]) for s in HANDS)
+        th = np.radians(self.lean)
+        st = self.stance()
+        up = np.array([np.sin(th), 0.0, np.cos(th)])
+        q = np.zeros(4)
+        mujoco.mju_quatZ2Vec(q, up)
+        i = self.m.body("robot").mocapid[0]
+        self.d.mocap_pos[i], self.d.mocap_quat[i] = st, q
+        for s in HANDS:
+            S = st + [0, (1 if s == "left" else -1) * ROBOT["shoulder_dy"], 0] + ROBOT["torso"] * up
+            E, _ = self._elbow(s, S, W[s])
+            for seg, a, b in (("upper", S, E), ("fore", E, W[s])):
+                j = self.m.body(f"robot_{s}_{seg}").mocapid[0]
+                qq = np.zeros(4)
+                mujoco.mju_quatZ2Vec(qq, (b - a) / (np.linalg.norm(b - a) or 1.0))
+                self.d.mocap_pos[j], self.d.mocap_quat[j] = a, qq
+
+    def limit(self, side: str, pos, quat) -> tuple[np.ndarray, np.ndarray]:
+        """As Scene.limit, and the height limit: a wrist whose arm would go through the mattress (no elbow keeps
+        clear of it) is held higher, a centimetre at a time, up to 15 cm."""
+        p, q = super().limit(side, pos, quat)
+        if not hasattr(self, "lean"):
+            return p, q
+        for _ in range(15):
+            S, _, _ = self._nearest_shoulder(side, p)
+            _, ok = self._elbow(side, S, p)
+            if ok:
+                break
+            p = p + [0, 0, 0.01]
+        return p, q
 
     def shoulders(self, side: str) -> np.ndarray:
         """Where the shoulder can be: (n, 3), upright to LEAN_MAX bent toward the bed (+x)."""

@@ -481,8 +481,8 @@ async def case_on_started(b: Bot) -> bool:
 R = {"stroke": 0.10, "guard": 0.8, "lift_to": 0.78, "shake": 0.03, "lay": 0.14, "strokes": 16, "draw": 0.0,
      "push_in": 0.06, "mouth": 0.10, "mouth0": 0.10, "lead": 0.12, "lift_end": 0.03, "carry": 1.0, "carry_h": 0.08,
      "hang_at": 0.0, "hang_to": 0.72, "pin_in": 0.13, "step_side": -0.09, "follow": 0.0,
-     "carry_tilt": 4.0, "adapt": 1.0, "gap": 0.14, "clear": 0.015, "mouth_max": 0.20,
-     "unslide": 1.0, "tilt_max": 10.0}
+     "carry_tilt": 8.0, "adapt": 1.0, "gap": 0.14, "clear": 0.015, "mouth_max": 0.20,
+     "unslide": 1.0, "tilt_max": 10.0, "step_on_reach": 0.08}
 Z = np.array([0, 0, 1.0])
 
 
@@ -696,6 +696,8 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
             while at_s < s_open - R["lead"] and not reachable(b, push_side, p + ax * at_s + Z * PILLOW_HALF[2]):
                 at_s += 0.03
         at = p + ax * max(at_s, -PILLOW_HALF[1] + 0.04) + Z * (PILLOW_HALF[2] - 0.01)
+        if R["carry"]:                                       # fingers along the case's axis, on the +y side
+            b.tgt[push_side]["yaw"] = float(np.arctan2(ax[1], ax[0]) if ax[1] >= 0 else np.arctan2(-ax[1], -ax[0]))
         hp = await take(b, push_side, at, ("pillow",), mode="duvet", tries=2, step=-0.03 * ax)
         if R["carry"]:
             # the leading end tilted up a little (the held pillow's free end droops otherwise): fingers stay along +y
@@ -713,6 +715,10 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
         cl0 = b.cloth(case)[CASE_CLOSED].mean(axis=0)
         why = await stroke(b, {push_side: b.tgt[push_side]["grasp"] + R["stroke"] * ax,
                                mouth_side: b.tgt[mouth_side]["grasp"] - R["draw"] * ax})
+        if why == "reach" and R["step_on_reach"] and b.frame.get("stance") is not None:
+            # the work has moved past the hands' reach (the pillow and the case go along the bed as it fills): step
+            # after it, a little at a time (seed 4: stuck at full reach from stroke 4, depth 0.14)
+            await step_to(b, float(b.frame.get("stance_dy", 0.0)) + R["step_on_reach"] * (1 if ax[1] >= 0 else -1))
         slid = float(np.dot((b.cloth(case)[CASE_CLOSED].mean(axis=0) - cl0)[:2], ax[:2]))
         if R["unslide"] and slid > 0.02 and h.get("holding") == "hem":
             # the case went along with the pillow (its closed end moved): with the pillow held still, the mouth hand
@@ -722,6 +728,17 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
         await b.move_for({push_side: b.tgt[push_side]["grasp"] - b.carry_lift * Z}, 0.3)
         sc = b.score()
         depths.append(depth(b, case))
+        if R["adapt"] and depths[-1] > 0.08 and (sc.get("area") or 0) < 0.1 and tilt > 4.0:
+            # over the top layer (deep past the opening, no case under and over it): back out, carry lower
+            b.say(f"  over the top layer (depth {depths[-1]:.3f}, area {sc.get('area')}): back out, tilt 4")
+            hb = await take(b, push_side, b.body_pos("pillow1") + Z * (PILLOW_HALF[2] - 0.01), ("pillow",),
+                            mode="duvet", tries=2)
+            if hb.get("holding") == "pillow":
+                await stroke(b, {push_side: b.tgt[push_side]["grasp"] - (depths[-1] + 0.05) * ax + 0.03 * Z})
+                await b.grip(push_side, False)
+                await b.move_for({push_side: b.tgt[push_side]["grasp"] + 0.10 * Z}, 0.3)
+            tilt, depths = 4.0, []
+            continue
         if R["adapt"] and len(depths) >= 3 and depths[-1] - depths[-3] < 0.02 and tilt < R["tilt_max"]:
             # stalled: the pillow's front catches the bottom layer inside the case; lift it more (4 deg: 4 of 6
             # starts, 8 deg: 5 of 7, neither all: the start decides, so the bot does)

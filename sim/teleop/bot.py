@@ -471,8 +471,8 @@ async def case_on_started(b: Bot) -> bool:
 # From the person's videos (docs/human-demos.md): strokes of 8-24 cm with a fresh grip between them, not one long
 # pull; the grip detector (the hand's holding kind and its grip force against the limit) decides whether a grip is the
 # one wanted and when a stroke stops.
-R = {"stroke": 0.10, "guard": 0.8, "lift_to": 0.78, "shake": 0.03, "lay": 0.14, "strokes": 24, "draw": 0.04,
-     "push_in": 0.06, "mouth": 0.12}
+R = {"stroke": 0.10, "guard": 0.8, "lift_to": 0.78, "shake": 0.03, "lay": 0.14, "strokes": 24, "draw": 0.06,
+     "push_in": 0.06, "mouth": 0.15, "lead": 0.12, "lift_end": 0.03}
 Z = np.array([0, 0, 1.0])
 
 
@@ -623,10 +623,19 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
         if h.get("holding") != "hem":
             b.say("could not pinch the opening's top layer"); await b.grip(mouth_side, False)
         await b.move_for({mouth_side: np.array([*b.tgt[mouth_side]["grasp"][:2], BED_TOP + R["mouth"] + PILLOW_HALF[2]])}, 0.5)
-        far = p - ax * (PILLOW_HALF[1] - R["push_in"]) + Z * (PILLOW_HALF[2] - 0.01)
-        hp = await take(b, push_side, far, ("pillow",), mode="duvet", tries=2, step=0.03 * ax)
+        # v2 (as the person: the hand carrying the pillow in holds its entering end): the pillow taken R lead behind the
+        # case's opening (or its own entering end, if that is further back), that end lifted R lift_end so it rides
+        # over the bottom layer's edge instead of shoving the case along the bed (v1: the case slid 19 cm ahead of a
+        # 26 cm push), then carried R stroke in under the lifted top layer
+        lead_end = p + ax * PILLOW_HALF[1]                       # the pillow's end toward the case
+        s_open = float(np.dot(op - p, ax[:2].tolist() + [0]))    # the opening along the axis, from the pillow's centre
+        at_s = min(PILLOW_HALF[1] - 0.04, s_open - R["lead"])
+        at = p + ax * max(at_s, -PILLOW_HALF[1] + 0.04) + Z * (PILLOW_HALF[2] - 0.01)
+        hp = await take(b, push_side, at, ("pillow",), mode="duvet", tries=2, step=-0.03 * ax)
+        await b.move_for({push_side: b.tgt[push_side]["grasp"] + R["lift_end"] * Z}, 0.3)
         why = await stroke(b, {push_side: b.tgt[push_side]["grasp"] + R["stroke"] * ax,
                                mouth_side: b.tgt[mouth_side]["grasp"] - R["draw"] * ax})
+        await b.move_for({push_side: b.tgt[push_side]["grasp"] - R["lift_end"] * Z}, 0.3)
         sc = b.score()
         b.say(f"stroke {k + 1}: mouth {h.get('holding')} {h.get('cover_points')}, push {hp.get('holding')}, {why}, "
               f"inside {sc.get('inside'):.2f} area {sc.get('area')}")

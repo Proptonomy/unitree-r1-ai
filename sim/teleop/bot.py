@@ -627,6 +627,19 @@ async def lift_out(b: Bot, case: str = "case1") -> bool:
     # up in 10 cm steps, toward the robot a little (more reach up there), until the pillow is out
     top = BED_TOP + R["lift_to"]
     for k in range(12):
+        if not both and k == 2:
+            # the other hand could only get the case with the pillow in it (the case lies tight round the pillow,
+            # and with the pillow against the closed end there is no case-only cloth beside the first hand: one
+            # hand left the pillow half in, 11 of 24 random rooms, 20261104-1432). 20 cm up, the cloth beside the
+            # first hand hangs free: take it there, both hands lift on
+            g = np.asarray(b.tgt[side]["grasp"], float)
+            h2 = await take(b, other, g - across * SC.ROBOT["hand_gap"] - 0.04 * Z, ("case", "hem"), tries=2,
+                            step=-0.02 * Z)
+            if h2.get("holding") in ("case", "hem"):
+                both, hands = True, [side, other]
+                b.say(f"{other} took the lifted case beside {side}")
+            else:
+                await b.grip(other, False)
         goals = {s: np.array([b.tgt[s]["grasp"][0] - 0.02, b.tgt[s]["grasp"][1], min(top, b.tgt[s]["grasp"][2] + R["stroke"])])
                  for s in hands}
         why = await stroke(b, goals)

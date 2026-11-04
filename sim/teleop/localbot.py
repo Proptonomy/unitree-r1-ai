@@ -40,7 +40,8 @@ class LocalBot(B.Bot):
             b = list(sc.d.xpos[i]) + list(sc.d.xquat[i])
         self.frame = {"t": sc.t, "f": {c: sc.cloth(c).ravel().tolist() for c in sc.cloths}, "b": b,
                       "wrists": sc.wrists(), "hands": sc.hand_state(), "score": sc.score(), "acks": {},
-                      **({"stance": sc.stance().tolist(), "stance_dy": float(sc.stance_dy)} if hasattr(sc, "stance_dy") else {})}
+                      **({"stance": sc.stance().tolist(), "stance_dy": float(sc.stance_dy),
+                         "stance_dx": float(sc.stance_dx)} if hasattr(sc, "stance_dy") else {})}
 
     async def reset(self, task: str):
         self.sc.reset(task, self.seed)
@@ -57,7 +58,7 @@ class LocalBot(B.Bot):
             q = B.hand_quat(s, t["yaw"], t["roll"], t.get("pitch", 0.0))
             wrist = np.asarray(t["grasp"]) - B.rotate(q, B.dex5.GRASP[s])
             hands[s] = {"pos": [float(v) for v in wrist], "quat": [float(v) for v in q], "grip": t["grip"], "mode": t["mode"]}
-        applied = self.sc.tick({**hands, "robot": {"dy": self.robot_dy}})
+        applied = self.sc.tick({**hands, "robot": {"dy": self.robot_dy, "dx": self.robot_dx}})
         self._frame()
         if self.record:
             self.rows.append({"k": self.sc.k, "t": round(self.sc.t, 4), "action": hands, "wrist": applied,

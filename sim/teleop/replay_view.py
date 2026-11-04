@@ -48,6 +48,7 @@ def build(ep: Path, every: int = 1) -> dict:
             for s in S.HANDS:
                 sc.d.mocap_pos[sc.mocap[s]] = r["wrist"][s]["pos"]
             sc.stance_dy = float(r.get("stance_dy", 0.0))
+            sc.stance_dx = float(r.get("stance_dx", 0.0))
             sc.pose_robot()
             mujoco.mj_kinematics(sc.m, sc.d)
         for nm in scene_bodies:

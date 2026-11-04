@@ -242,7 +242,8 @@ class Game:
                         "score": score, "held": sc.held(), "grip_kind": dict(sc.grip_kind), "wrists": sc.wrists(),
                         "rtf": round(rtf, 2), "ack": ack, "acks": dict(self.acks),
                         "hands": sc.hand_state(), **self.checklist,
-                        **({"stance": sc.stance().round(4).tolist(), "stance_dy": round(float(sc.stance_dy), 4)}
+                        **({"stance": sc.stance().round(4).tolist(), "stance_dy": round(float(sc.stance_dy), 4),
+                              "stance_dx": round(float(sc.stance_dx), 4)}
                            if hasattr(sc, "stance_dy") else {}),
                         "rec": {"rows": len(self.rows), "running": self.running, "first_success": self.first_success}}
         self.broadcast(self.last_frame)
@@ -422,9 +423,9 @@ async def main_async(port: int, open_page: bool, edges: bool, threads: int, lan:
                     continue
                 if m.get("type") == "action":
                     hands = m.get("hands") if isinstance(m.get("hands"), dict) else {}
-                    if isinstance(m.get("robot"), dict):           # a side-step along the bed (CaseScene)
+                    if isinstance(m.get("robot"), dict):           # a step along / toward the bed (CaseScene)
                         with game.lock:
-                            game.robot = {"dy": m["robot"].get("dy", 0.0)}
+                            game.robot = {k: m["robot"][k] for k in ("dy", "dx") if k in m["robot"]} or {"dy": 0.0}
                     seq = int(m.get("seq", 0)) if isinstance(m.get("seq"), int) else 0
                     src = str(m.get("src", "keyboard"))[:16]
                     with game.lock:

@@ -194,7 +194,7 @@ CASE_SPEC = dataclasses.replace(L.FOAM, case_friction=0.5)
 # back onto it. The hands are the teleop game's (their wrist is the G1's wrist_yaw_link), the fingers reach ~0.1 m
 # further. Standing upright the G1's wrists get no lower than 0.70 m, so the 0.55 m mattress needs the bend.
 ROBOT = {"name": "g1", "pelvis_z": 0.79, "torso": 0.292, "shoulder_dy": 0.10, "arm": 0.387, "lean_max_deg": 45.0,
-         "pelvis_from_edge": 0.10, "step_max": 0.80, "step_speed": 0.25,
+         "pelvis_from_edge": 0.10, "pelvis_min": 0.05, "pelvis_max": 0.25, "step_max": 0.80, "step_speed": 0.25,
          # the arms as bodies that collide with the cloth and the pillow (scene VERSION 11): the G1's upper arm and
          # forearm + wrist (household model, measured), capsule radii as its links; the elbow solved each tick from
          # the shoulder and the wrist, outward and down where it can; over the bed it stays elbow_clear above the
@@ -391,7 +391,7 @@ class Scene:
         self.welded = {side: False for side in HANDS}
         self.ball = {side: False for side in HANDS}
         if hasattr(self, "stance_dy"):
-            self.stance_dy = 0.0
+            self.stance_dy = self.stance_dx = 0.0
         self._park()
         L.apply(self.m, self.d, st)
         self.grip = {side: 0.0 for side in HANDS}
@@ -914,7 +914,7 @@ class CaseScene(Scene):
     def _robot_marker(self, s):
         """The robot drawn where it stands, without collisions: a torso capsule, the shoulders, and its reach at the
         pillow's height (a thin disc per arm)."""
-        self.stance_dy, self.lean = 0.0, 0.0
+        self.stance_dy, self.stance_dx, self.lean = 0.0, 0.0, 0.0
         st = self.stance()
         # collides with the cloth (contype 2, conaffinity 3) and the pillow (1, 1); not with the bed or the hands (all
         # static or mocap: MuJoCo skips those pairs)
@@ -941,8 +941,9 @@ class CaseScene(Scene):
     # ---- the robot's reach (ROBOT) ------------------------------------------------------------------------------
     def stance(self) -> np.ndarray:
         """The robot's pelvis (x, y, z): at the bed's -x side, facing +x, level with the middle of the pillow tasks'
-        reach (between the pillow and a case laid past its end), plus its side-step along the bed (stance_dy)."""
-        return self.stance0() + [0, getattr(self, "stance_dy", 0.0), 0]
+        reach (between the pillow and a case laid past its end), plus its side-step along the bed (stance_dy) and its
+        step toward the bed (stance_dx)."""
+        return self.stance0() + [getattr(self, "stance_dx", 0.0), getattr(self, "stance_dy", 0.0), 0]
 
     def stance0(self) -> np.ndarray:
         cx, cy = self.lay.bed_center
@@ -951,17 +952,28 @@ class CaseScene(Scene):
         return np.array([cx - bw / 2 - ROBOT["pelvis_from_edge"] - w["edge"], self.place()[1] + 0.07 + w["stance_y"],
                          ROBOT["pelvis_z"]])
 
+    def dx_range(self) -> tuple[float, float]:
+        """How far the robot may step toward the bed (+) or back (-) from where it started: its pelvis between
+        pelvis_min and pelvis_max from the bed's edge."""
+        cx, _ = self.lay.bed_center
+        gap = (cx - self.lay.bed_size[0] / 2) - self.stance0()[0]          # pelvis to the bed's edge now
+        return gap - ROBOT["pelvis_max"], gap - ROBOT["pelvis_min"]
+
     def tick(self, action: dict) -> dict:
-        """As Scene.tick, and action["robot"]["dy"]: where the robot side-steps to (limited, at a walking pace)."""
+        """As Scene.tick, and action["robot"] = {"dy": along the bed, "dx": toward it}: where the robot steps to, from
+        where it started (limited, at a walking pace)."""
         r = action.get("robot") if isinstance(action.get("robot"), dict) else None
         if r is not None:
-            try:
-                goal = float(np.clip(float(r.get("dy", 0.0)), -ROBOT["step_max"], ROBOT["step_max"]))
-            except (TypeError, ValueError):
-                goal = self.stance_dy
-            if np.isfinite(goal):
-                v = ROBOT["step_speed"] / HZ
-                self.stance_dy += float(np.clip(goal - self.stance_dy, -v, v))
+            v = ROBOT["step_speed"] / HZ
+            for key, attr, (lo, hi) in (("dy", "stance_dy", (-ROBOT["step_max"], ROBOT["step_max"])),
+                                        ("dx", "stance_dx", self.dx_range())):
+                now = getattr(self, attr)
+                try:
+                    goal = float(np.clip(float(r.get(key, now if key == "dx" else 0.0)), lo, hi))
+                except (TypeError, ValueError):
+                    goal = now
+                if np.isfinite(goal):
+                    setattr(self, attr, now + float(np.clip(goal - now, -v, v)))
         out = super().tick(action)
         self.pose_robot()
         return out
@@ -1402,7 +1414,7 @@ class CaseScene(Scene):
         b = self.m.body("pillow1").id
         return {"case": self.cloth("case1").round(4).ravel().tolist(),
                 "pillow": np.concatenate([self.d.xpos[b], self.d.xquat[b]]).round(5).tolist(),
-                "stance_dy": round(float(self.stance_dy), 4)}
+                "stance_dy": round(float(self.stance_dy), 4), "stance_dx": round(float(self.stance_dx), 4)}
 
     def update_steps(self, score: dict) -> dict:
         kinds = [self.grip_kind[s] for s in HANDS if self.pinch.held[s] or self.welded.get(s)]
@@ -1503,7 +1515,7 @@ class SwapScene(CaseScene):
         """Centred on the pillow: halfway between the old case's closed end (+y) and the new case's opening (-y),
         ~0.3 m each way (CaseScene's +0.07 left the new opening 0.29 m to the side of the right shoulder at bed
         height, out of its reach: the first swap took the old case off and then could not grip the new one)."""
-        return self.stance0() + [0, getattr(self, "stance_dy", 0.0), 0]
+        return self.stance0() + [getattr(self, "stance_dx", 0.0), getattr(self, "stance_dy", 0.0), 0]
 
     def stance0(self) -> np.ndarray:
         st = super().stance0()

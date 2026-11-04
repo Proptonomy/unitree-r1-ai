@@ -93,6 +93,7 @@ class Bot:
         self.events: list = []
         self.tgt = {s: {"grasp": None, "yaw": np.pi / 2, "roll": 0.0, "pitch": 0.0, "grip": 0, "mode": "auto"} for s in HANDS}
         self.robot_dy = 0.0           # the robot's side-step along the bed (pillow scenes)
+        self.robot_dx = 0.0           # and its step toward the bed
 
     # ---- connection ----------------------------------------------------------------------------------------------
     async def __aenter__(self):
@@ -167,7 +168,7 @@ class Bot:
             hands[s] = {"pos": [float(v) for v in wrist], "quat": [float(v) for v in q], "grip": t["grip"], "mode": t["mode"]}
         self.seq += 1
         await self.send({"type": "action", "seq": self.seq, "src": "script", "hands": hands,
-                         "robot": {"dy": self.robot_dy}})
+                         "robot": {"dy": self.robot_dy, "dx": self.robot_dx}})
         # paced by the simulation, not the wall clock: wait for the frame that applied this action (when the server
         # runs slower than real time, wall-clock pacing made every motion 2-3x faster in sim time, measured on the PC)
         t0 = time.time()
@@ -226,7 +227,7 @@ class Bot:
             if s.get("id") != old and s.get("task") == task and not s.get("running"):
                 break
         await asyncio.sleep(0.5)
-        self.robot_dy = 0.0
+        self.robot_dy = self.robot_dx = 0.0
         self.sync()
         for s in HANDS:
             self.tgt[s].update(grip=0, mode="auto", yaw=np.pi / 2, roll=0.0, pitch=0.0)
@@ -651,6 +652,7 @@ async def lift_out(b: Bot, case: str = "case1") -> bool:
 
 
 BED_EDGE_X = 0.90          # the mattress's edge on the robot's side (CaseScene's layout)
+WORK_X = 0.28              # the prepared pillow's centre in front of the pelvis (CaseScene: 1.08 vs 0.80)
 
 
 async def drop_aside(b: Bot, case: str = "case1"):
@@ -789,7 +791,10 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
             # toward the robot until it fell over the edge (random rooms, seed 91037: 11 cm in 13 strokes, its near
             # side 6 cm over the edge). Each stroke takes the whole bundle back in by up to keep_in, both hands alike
             ext = PILLOW_HALF[0] * abs(ax[1]) + PILLOW_HALF[1] * abs(ax[0])     # the pillow's half-width across x
-            inward = float(np.clip(BED_EDGE_X + 0.02 + ext - p[0], 0.0, R["keep_in"])) * np.array([1.0, 0.0, 0.0])
+            # only once its near side is over the edge, and then 1 cm in (from a 2 cm margin, where the prepared
+            # pillow lies, every stroke pulled the opening 4 cm sideways and the case never got past 25 %)
+            over = BED_EDGE_X - (p[0] - ext)
+            inward = float(np.clip(over + 0.01, 0.0, R["keep_in"]) if over > 0 else 0.0) * np.array([1.0, 0.0, 0.0])
             if inward[0] > 0.005:
                 b.say(f"  {inward[0]:.3f} m back in from the bed's edge")
             why = await stroke(b, {push_side: b.tgt[push_side]["grasp"] + R["stroke"] * ax + inward,
@@ -916,6 +921,9 @@ async def hang(b: Bot, case: str) -> bool:
 
 
 async def case_off_lift(b: Bot) -> bool:
+    p = b.body_pos("pillow1")
+    if p is not None:
+        await approach(b, p[0])
     await lift_out(b, "case1")
     await drop_aside(b)
     await b.wait(1.0)
@@ -924,30 +932,54 @@ async def case_off_lift(b: Bot) -> bool:
 
 
 async def case_on_strokes(b: Bot) -> bool:
+    p = b.body_pos("pillow1")
+    if p is not None:
+        await approach(b, p[0])
     return await stuff_strokes(b, "case1")
 
 
-async def step_to(b: Bot, dy: float):
-    """Side-step along the bed to dy (from the start stance), 5 cm at a time. A hand holding something stays where it
-    is in the room; a free hand comes along with the body (left in the room, both ended up 50-75 cm to one side after a
-    40 cm step and the right arm had to cross the left to reach there)."""
-    asked, dy = dy, float(np.clip(dy, -SC.ROBOT["step_max"], SC.ROBOT["step_max"]))
-    now = float(b.frame.get("stance_dy", 0.0))
-    n = max(1, int(np.ceil(abs(dy - now) / 0.05)))
+async def step_to(b: Bot, dy: float | None = None, dx: float | None = None):
+    """Step along the bed to dy and toward it to dx (both from the start stance; None: stay), 5 cm at a time. A hand
+    holding something stays where it is in the room; a free hand comes along with the body (left in the room, both
+    ended up 50-75 cm to one side after a 40 cm step and the right arm had to cross the left to reach there). The scene
+    limits dx (its pelvis 5-25 cm from the bed's edge)."""
+    y0, x0 = float(b.frame.get("stance_dy", 0.0)), float(b.frame.get("stance_dx", 0.0))
+    asked = (dy, dx)
+    dy = y0 if dy is None else float(np.clip(dy, -SC.ROBOT["step_max"], SC.ROBOT["step_max"]))
+    dx = x0 if dx is None else float(dx)
+    n = max(1, int(np.ceil(max(abs(dy - y0), abs(dx - x0)) / 0.05)))
     for k in range(1, n + 1):
-        inc = (dy - now) / n
-        b.robot_dy = now + inc * k
+        iy, ix = (dy - y0) / n, (dx - x0) / n
+        b.robot_dy, b.robot_dx = y0 + iy * k, x0 + ix * k
         for s in SC.HANDS:
             if not b.tgt[s]["grip"]:
-                b.tgt[s]["grasp"] = np.asarray(b.tgt[s]["grasp"], float) + [0, inc, 0]
-        await b.wait(abs(inc) / SC.ROBOT["step_speed"])
+                b.tgt[s]["grasp"] = np.asarray(b.tgt[s]["grasp"], float) + [ix, iy, 0]
+        await b.wait(max(abs(iy), abs(ix)) / SC.ROBOT["step_speed"])
     await b.wait(0.3)
-    b.say(f"stepped to {b.frame.get('stance_dy', 0.0):+.2f} m (asked {asked:+.2f})")
+    got = (b.frame.get("stance_dy", 0.0), b.frame.get("stance_dx", 0.0))
+    b.say(f"stepped to {got[0]:+.2f} m along, {got[1]:+.2f} m toward the bed (asked "
+          f"{'-' if asked[0] is None else f'{asked[0]:+.2f}'}, {'-' if asked[1] is None else f'{asked[1]:+.2f}'})")
+
+
+async def approach(b: Bot, x: float):
+    """Step toward (or back from) the bed so a thing at x across it is as far in front of the pelvis as the prepared
+    pillow is (WORK_X): the room's random stance put the robot 6-16 cm from the bed, and a pillow 50 cm in was out of
+    reach from 15 cm back (random rooms, seed 4)."""
+    st = b.frame.get("stance")
+    if not st:
+        return
+    dx0 = float(b.frame.get("stance_dx", 0.0))
+    want = float(x) - WORK_X - (st[0] - dx0)
+    if abs(want - dx0) > 0.02:
+        await step_to(b, dx=want)
 
 
 async def case_swap(b: Bot) -> bool:
     """The whole job: the old case off by lifting it (the pillow slides out), dropped beside the robot; the pillow put
     back in line with the new case's opening if it landed elsewhere; then the new case on in short strokes."""
+    p = b.body_pos("pillow1")
+    if p is not None:
+        await approach(b, p[0])
     for attempt in range(2):
         await lift_out(b, "case1")
         await drop_aside(b)
@@ -962,6 +994,11 @@ async def case_swap(b: Bot) -> bool:
         await step_to(b, float(op[1] - R["step_side"] * ax[1] - (st[1] - dy0)))
     C, op, cl, ax = _case_named(b, "case2")
     target = op - ax * (PILLOW_HALF[1] + 0.03)              # the pillow's end 3 cm short of the new opening
+    # but its near side 3 cm in from the bed's edge: in line with a new case lying turned by the edge it hung over it,
+    # and the strokes along the case walked it off (random rooms, seed 91037)
+    ext = PILLOW_HALF[0] * abs(ax[1]) + PILLOW_HALF[1] * abs(ax[0])
+    target[0] = max(target[0], BED_EDGE_X + 0.03 + ext)
+    await approach(b, target[0])
     p = b.body_pos("pillow1")
     b.say(f"old case off: {b.score().get('old_inside')}; pillow at {np.round(p, 3) if p is not None else '?'}")
     off_line = abs(float(np.dot((p - target)[:2], [-ax[1], ax[0]]))) if p is not None else 1.0

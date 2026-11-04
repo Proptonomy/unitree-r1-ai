@@ -80,6 +80,7 @@ def main():
             d.mocap_quat[sc.mocap[s]] = row["wrist"][s]["quat"]
         if hasattr(sc, "pose_robot"):                        # the arms and torso where the wrists are
             sc.stance_dy = float(row.get("stance_dy", 0.0))
+            sc.stance_dx = float(row.get("stance_dx", 0.0))
             sc.pose_robot()
         mujoco.mj_forward(m, d)
         r.update_scene(d, cam, opt)

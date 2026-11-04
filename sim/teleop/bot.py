@@ -481,7 +481,8 @@ async def case_on_started(b: Bot) -> bool:
 R = {"stroke": 0.10, "guard": 0.8, "lift_to": 0.78, "shake": 0.03, "lay": 0.14, "strokes": 16, "draw": 0.0,
      "push_in": 0.06, "mouth": 0.10, "mouth0": 0.10, "lead": 0.12, "lift_end": 0.03, "carry": 1.0, "carry_h": 0.08,
      "hang_at": 0.0, "hang_to": 0.72, "pin_in": 0.13, "step_side": -0.09, "follow": 0.0,
-     "carry_tilt": 4.0, "adapt": 1.0, "gap": 0.14, "clear": 0.015, "mouth_max": 0.20}
+     "carry_tilt": 4.0, "adapt": 1.0, "gap": 0.14, "clear": 0.015, "mouth_max": 0.20,
+     "unslide": 1.0}
 Z = np.array([0, 0, 1.0])
 
 
@@ -692,8 +693,15 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
                 lift = float(min(lift, max(0.02, lip_top - 0.01 - (p[2] + PILLOW_HALF[2]))))
         b.carry_lift = lift
         await b.move_for({push_side: b.tgt[push_side]["grasp"] + lift * Z}, 0.3)
+        cl0 = b.cloth(case)[CASE_CLOSED].mean(axis=0)
         why = await stroke(b, {push_side: b.tgt[push_side]["grasp"] + R["stroke"] * ax,
                                mouth_side: b.tgt[mouth_side]["grasp"] - R["draw"] * ax})
+        slid = float(np.dot((b.cloth(case)[CASE_CLOSED].mean(axis=0) - cl0)[:2], ax[:2]))
+        if R["unslide"] and slid > 0.02 and h.get("holding") == "hem":
+            # the case went along with the pillow (its closed end moved): with the pillow held still, the mouth hand
+            # pulls the case back that far, over the pillow (seed 6: the closed end slid 37 cm, depth stuck at 0.11)
+            await stroke(b, {mouth_side: b.tgt[mouth_side]["grasp"] - min(slid, 0.12) * ax}, sec_per_10cm=0.8)
+            b.say(f"  the case slid {slid:.3f} m: pulled back")
         await b.move_for({push_side: b.tgt[push_side]["grasp"] - b.carry_lift * Z}, 0.3)
         sc = b.score()
         b.say(f"stroke {k + 1}: mouth {h.get('holding')} {h.get('cover_points')}, push {hp.get('holding')}, {why}, "

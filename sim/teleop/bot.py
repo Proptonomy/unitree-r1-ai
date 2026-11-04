@@ -486,7 +486,7 @@ R = {"stroke": 0.10, "guard": 0.8, "lift_to": 0.78, "shake": 0.03, "lay": 0.14, 
      "hang_at": 0.0, "hang_to": 0.72, "pin_in": 0.13, "step_side": -0.09, "follow": 0.0,
      "carry_tilt": 8.0, "adapt": 1.0, "gap": 0.14, "clear": 0.015, "mouth_max": 0.20,
      "unslide": 1.0, "tilt_max": 10.0, "step_on_reach": 0.10, "keep_in": 0.04,
-     "steer": 0.0}   # steer (the leading end's height corrected every 2 cm): tried, worse (seeds 4 6 10 failed), off
+     "steer": 0.0, "mouth_yaw": 0.0}   # steer (the leading end's height corrected every 2 cm): tried, worse (seeds 4 6 10 failed), off
 Z = np.array([0, 0, 1.0])
 
 
@@ -755,6 +755,10 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
             want = 0.5 * (mid[1] + far_end[1]) - (st[1] - dy0)
             if abs(want - dy0) > 0.03:
                 await step_to(b, want)
+        # fingers into the bed (+x), as the person pinches the hem from the front: along the bed (yaw pi/2, the
+        # default) they pointed at the pushing hand, and with the hands colliding its forearm stopped on them (room 17:
+        # ~1 cm a stroke, the left forearm on the right fingers in 331 of 440 blocked frames)
+        b.tgt[mouth_side]["yaw"] = R["mouth_yaw"]
         h = await take(b, mouth_side, mid + 0.025 * Z, ("hem",), mode="top", tries=2, step=-0.02 * ax)
         if h.get("holding") != "hem":
             b.say("could not pinch the opening's top layer"); await b.grip(mouth_side, False)

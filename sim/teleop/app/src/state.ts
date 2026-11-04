@@ -20,7 +20,7 @@ export interface Frame {
   steps?: { id: string; label?: string; done: boolean }[] | Record<string, boolean>;   // the server's action points
   step?: number;                                                   // index of the server's current step
   hands?: Record<Side, { holding: string; cover_points: number; duvet_points: number; grip: number; height: number;
-    grip_force?: number; press_force?: number; grip_limit?: number }>;
+    grip_force?: number; press_force?: number; grip_limit?: number; reach?: { out: number; lean_deg: number } }>;
   acks?: Record<string, number>;
 }
 export interface Session { date: string; tasks: Record<string, { saved: number; success: number; minutes: number; success_rate: number }>; total?: any; pipeline_tests?: number; }

@@ -96,6 +96,11 @@ def analyze(ep: Path) -> dict:
     # grip forces against each hold's limit (rows record forces since 96d209e)
     gf = {s: [((r.get("forces") or {}).get(s) or {}).get("grip") for r in rows] for s in HANDS}
     rep["grip_force_max"] = {s: max([v for v in gf[s] if v is not None], default=None) for s in HANDS}
+    # the stricter area score (scene VERSION 9+) and the time each hand spent at the robot's full reach
+    ar = [r["score"].get("area") for r in rows if r["score"].get("area") is not None]
+    rep["area"] = ({"start": ar[0], "end": ar[-1], "best": max(ar) if ("_on" in task) else min(ar)} if ar else None)
+    rc = [r["reach"] for r in rows if r.get("reach")]
+    rep["at_reach"] = ({s: round(float(np.mean([x[s]["out"] > 0.99 for x in rc])), 3) for s in HANDS} if rc else None)
     # the bot's strokes: the score after each one, from its events
     ev = (rep["note"] or {}).get("events") or []
     sv = [e["inside"] for e in ev if e.get("inside") is not None and str(e.get("msg", "")).startswith(("stroke", "push"))]
@@ -158,6 +163,15 @@ def good_and_improve(rep: dict, outer: str, inner: str) -> tuple[list, list]:
                        f"stroke (side, length, re-grip point) rather than repeat it")
     if not g and not rep["success"]:
         imp.append("no per-stroke data: record the bot's events (bot.py --save) to see where it stalls")
+    if rep.get("at_reach"):
+        far = {s: v for s, v in rep["at_reach"].items() if v > 0.1}
+        if far:
+            imp.append("at the robot's full reach for " + ", ".join(f"{s} {v:.0%}" for s, v in far.items()) +
+                       " of the episode: work nearer the body (bring the pillow or case closer first)")
+    a = rep.get("area")
+    if a and abs(a["best"] - rep["inside"]["best"]) > 0.2:
+        imp.append(f"the area score ({a['start']:.2f} → best {a['best']:.2f}) disagrees with the slice score "
+                   f"({rep['inside']['best']:.2f}): the case is on askew; pull it straight, both sides")
     return good, imp
 
 
@@ -195,13 +209,17 @@ def diagnose(rep: dict, outer: str, inner: str) -> list:
 
 def to_md(reps: list) -> str:
     out = ["# Teleop episodes: what happened", "",
-           "| episode | task | who | s | inside start → end (best) | on bed min | dragged | step | result |",
-           "|---|---|---|---|---|---|---|---|---|"]
+           "| episode | task | who | s | inside start → end (best) | area start → end (best) | at reach L/R | on bed min | dragged | step | result |",
+           "|---|---|---|---|---|---|---|---|---|---|---|"]
     for r in reps:
         who = _who(r["operators"])
         m = r.get("moved") or {}
+        a, ar = r.get("area"), r.get("at_reach")
+        area = f"{a['start']} → {a['end']} ({a['best']})" if a else "–"
+        reach = f"{ar['left']:.0%} / {ar['right']:.0%}" if ar else "–"
         out.append(f"| {r['id']} | {r['task']} | {who} | {r['duration_s']} | {r['inside']['start']} → {r['inside']['end']} "
-                   f"({r['inside']['best']}) | {r['on_bed_min']} | {m.get('dragged_share', '–')} | {r['step_reached']} | "
+                   f"({r['inside']['best']}) | {area} | {reach} | "
+                   f"{r['on_bed_min']} | {m.get('dragged_share', '–')} | {r['step_reached']} | "
                    f"{'✓' if r['success'] else '✗'} |")
     for r in reps:
         out += ["", f"## {r['id']}", "", "**What happened**", *[f"- {x}" for x in r["diagnosis"]]]

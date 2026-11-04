@@ -46,6 +46,9 @@ TASKS = {"case_off": "take the pillow out of its case", "case_on": "put the case
 # the bag's share of what is inside it (>= for _on, <= for _off): the cover's share of the duvet's length
 # (bags.covered), the case's of the pillow's (bags.enclosed, in the pillow's frame)
 SUCCESS = {"cover_on": 0.9, "cover_off": 0.1, "case_on": 0.9, "case_off": 0.1, "case_on_started": 0.9}
+# the pillow tasks also need bags.area_enclosed (cells over the pillow with case above and below): >= 0.8 on, <= 0.1
+# off (since VERSION 9; the slice score alone passed a case pulled sideways)
+CASE_AREA = (0.8, 0.1)
 STARTED_DRAG = 0.786  # case_on_started: the fully-on case is drawn this share of the pillow's length toward the head
                       # (0.55 m of linen.S's 0.70 m pillow left ~42 % in; a fixed 0.55 m pulled FOAM's case clean off)
 
@@ -54,7 +57,7 @@ def putting_on(task: str) -> bool:
     return "_on" in task
 ON_BED = 0.8                                       # and at least this share of the duvet (the pillow: all) on the bed
 CACHE = L.CACHE.parent / "teleop"
-VERSION = 8           # bump when the scene or the start states change (part of the start-state cache key)
+VERSION = 9           # bump when the scene or the start states change (part of the start-state cache key)
 
 PALM_HALF = (0.05, 0.012, 0.042)    # wrist frame: along the hand, palm normal, across (Dex5 palm ~0.1 x 0.085 m)
 PALM_POS = (0.085, 0.03, 0.0)       # palm box centre in the wrist frame (y sign flips to the palm side per hand)
@@ -121,7 +124,8 @@ STACK_SLIP_N = 12.0
 # N a hand holds the rigid pillow with (a weld has no limit of its own: two hands welded to it and moving apart
 # pulled 4.5 kN, measured); past it the pillow slides in the hand (re-held where it is now)
 PILLOW_SLIP_N = 60.0
-CASE_GAP = 0.15       # case_on: the case lies this far beyond the pillow's end, its opening toward it
+CASE_GAP = 0.03       # case_on: the case lies this far beyond the pillow's end, its opening toward it (0.15 until
+                      # VERSION 9: the case's far end then lay out of the robot's reach)
 MOUTH_OPEN = 0.05     # m the opening's height (top layer over bottom layer, medians) has grown since the start: open
 # (at rest it is already 0.087 m in cover_on's start, 0.113 m in cover_off's: measured, so it is relative)
 GAIN = 0.15           # pull_along: the cover's share gained since the start
@@ -171,6 +175,17 @@ SPEC = L.NORDIC
 CASE_SPEC = dataclasses.replace(L.FOAM, case_friction=0.5)
 # (since VERSION 8: linen.FOAM, the pillow and case of the human demonstrations, docs/human-demos.md: a rounded foam
 # pillow and a fine, self-colliding case the pillow cannot pass through; it was linen.S's box and 6 x 8 case)
+
+
+# The robot whose reach the hands are held to (CaseScene): a Unitree G1 standing at the bed's long side, facing across
+# it, its pelvis 10 cm from the mattress's edge. Measured on the household model (sim/household/sim.py, standing):
+# pelvis 0.79 m high, shoulders 0.292 m above it and 0.20 m apart, shoulder to wrist_yaw_link 0.387 m (0.202 upper
+# arm, 0.101 + 0.084 forearm and wrist). It may bend forward at the hips and waist up to LEAN_MAX, which carries the
+# shoulders toward the bed. A wrist target past the arm's length from every shoulder position on that arc is pulled
+# back onto it. The hands are the teleop game's (their wrist is the G1's wrist_yaw_link), the fingers reach ~0.1 m
+# further. Standing upright the G1's wrists get no lower than 0.70 m, so the 0.55 m mattress needs the bend.
+ROBOT = {"name": "g1", "pelvis_z": 0.79, "torso": 0.292, "shoulder_dy": 0.10, "arm": 0.387, "lean_max_deg": 45.0,
+         "pelvis_from_edge": 0.10}
 
 
 def _support(lay, spec):
@@ -338,6 +353,10 @@ class Scene:
         for side, dx in (("left", -0.25), ("right", 0.25)):
             self.d.mocap_pos[self.mocap[side]] = [x0 + dx, cy - 1.25, self.lay.mattress_top + 0.35]
             self.d.mocap_quat[self.mocap[side]] = palm_down_quat(side)
+        self._park_reach()
+
+    def _park_reach(self):
+        """CaseScene: the hands in front of the robot instead (Scene's parking spot is out of its reach)."""
 
     def reset(self, task: str | None = None, seed: int = 0):
         task = task or self.TASKS[0]
@@ -381,6 +400,7 @@ class Scene:
         n = float(np.linalg.norm(step))
         if n > MAX_SPEED / HZ:
             p = p0 + step * (MAX_SPEED / HZ / n)
+        p = self.clamp_reach(side, p)
         if self.forces(side)["press_force"] > PRESS_MAX:
             p[2] = max(p[2], p0[2] + 0.003)        # too hard: the hand gives, 3 mm a tick, until it is under it
         R = _quat_mat(q)
@@ -704,9 +724,17 @@ class Scene:
                            for sd in HANDS for k, e in enumerate(eqs[sd])}
         return [self._eq_pt[int(e)] for e in self.pinch.held[side]]
 
+    def clamp_reach(self, side: str, p: np.ndarray) -> np.ndarray:
+        """The wrist target held to the robot's reach (no limit here: the duvet tasks have free hands)."""
+        return p
+
+    def reach(self, side: str) -> dict | None:
+        """How far the wrist is out: dist / arm (1.0 = at full stretch) and the bend it needs (None: no robot)."""
+        return None
+
     def hand_state(self) -> dict:
         """Per hand: what it holds (the grip kind, '' for nothing), how many cover / duvet points, the grip command,
-        and the grasp point's height above the mattress top (m)."""
+        the grasp point's height above the mattress top (m), and how far it is out of the robot's reach."""
         out = {}
         for s in HANDS:
             pts = self.held_points(s)
@@ -715,7 +743,7 @@ class Scene:
                       "cover_points": sum(c == self.bag for c, _ in pts), "duvet_points": inner,
                       "grip": int(self.grip[s]),
                       "height": round(float(self.d.site_xpos[self.pinch.site[s]][2] - self.lay.mattress_top), 3),
-                      **self.forces(s)}
+                      **({"reach": r} if (r := self.reach(s)) else {}), **self.forces(s)}
         return out
 
     def forces(self, side: str) -> dict:
@@ -809,6 +837,7 @@ class CaseScene(Scene):
         return L._side_model("case", self.spec, sup)
 
     def _extra_spec(self, s):
+        self._robot_marker(s)
         for side in HANDS:
             manip.add_tool_weld(s, "pillow1", side)
             # the same hold as a pivot (position only), for when both hands hold the pillow
@@ -819,9 +848,59 @@ class CaseScene(Scene):
     def _bag_dims(self):
         return self.spec.case_size, self.spec.case_count, self.spec.case_gap
 
+    def _park_reach(self):
+        """The hands 0.25 m in front of the upright robot, 0.18 m below its shoulders, palms down."""
+        st = self.stance()
+        for side, sg in (("left", 1), ("right", -1)):
+            self.d.mocap_pos[self.mocap[side]] = st + [0.22, sg * 0.18, ROBOT["torso"] - 0.18]
+
+    def _robot_marker(self, s):
+        """The robot drawn where it stands, without collisions: a torso capsule, the shoulders, and its reach at the
+        pillow's height (a thin disc per arm)."""
+        st = self.stance()
+        g = dict(contype=0, conaffinity=0, group=1)
+        s.worldbody.add_geom(name="robot_torso", type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[0.09, 0, 0],
+                             fromto=list(st - [0, 0, 0.35]) + list(st + [0, 0, ROBOT["torso"] - 0.05]),
+                             rgba=[0.55, 0.57, 0.62, 0.35], **g)
+        for side in HANDS:
+            sh = self.shoulders(side)[0]
+            s.worldbody.add_geom(name=f"robot_{side}_shoulder", type=mujoco.mjtGeom.mjGEOM_SPHERE, size=[0.05, 0, 0],
+                                 pos=list(sh), rgba=[0.55, 0.57, 0.62, 0.45], **g)
+
     def place(self) -> list:
+        """The pillow: 2 cm in from the bed's long side (-x), where the robot stands, its length along the bed."""
         cx, cy = self.lay.bed_center
-        return [cx, round(cy - 0.45, 4), round(self.lay.mattress_top + L.SHEET_T + 0.075, 4)]
+        bw, _ = self.lay.bed_size
+        return [round(cx - bw / 2 + 0.02 + self.spec.pillow_half[0], 4), round(cy - 0.45, 4),
+                round(self.lay.mattress_top + L.SHEET_T + 0.075, 4)]
+
+    # ---- the robot's reach (ROBOT) ------------------------------------------------------------------------------
+    def stance(self) -> np.ndarray:
+        """The robot's pelvis (x, y, z): at the bed's -x side, facing +x, level with the middle of the pillow tasks'
+        reach (between the pillow and a case laid past its end)."""
+        cx, cy = self.lay.bed_center
+        bw, _ = self.lay.bed_size
+        return np.array([cx - bw / 2 - ROBOT["pelvis_from_edge"], self.place()[1] + 0.07, ROBOT["pelvis_z"]])
+
+    def shoulders(self, side: str) -> np.ndarray:
+        """Where the shoulder can be: (n, 3), upright to LEAN_MAX bent toward the bed (+x)."""
+        h = self.stance() + [0, (1 if side == "left" else -1) * ROBOT["shoulder_dy"], 0]
+        th = np.radians(np.linspace(0, ROBOT["lean_max_deg"], 16))
+        return h + ROBOT["torso"] * np.stack([np.sin(th), np.zeros_like(th), np.cos(th)], axis=1)
+
+    def _nearest_shoulder(self, side: str, p) -> tuple[np.ndarray, float, float]:
+        S_ = self.shoulders(side)
+        dist = np.linalg.norm(S_ - np.asarray(p, float), axis=1)
+        i = int(np.argmin(dist))
+        return S_[i], float(dist[i]), float(np.linspace(0, ROBOT["lean_max_deg"], 16)[i])
+
+    def clamp_reach(self, side: str, p: np.ndarray) -> np.ndarray:
+        s0, dist, _ = self._nearest_shoulder(side, p)
+        return p if dist <= ROBOT["arm"] else s0 + (p - s0) * (ROBOT["arm"] / dist)
+
+    def reach(self, side: str) -> dict:
+        _, dist, lean = self._nearest_shoulder(side, self.d.mocap_pos[self.mocap[side]])
+        return {"out": round(dist / ROBOT["arm"], 3), "lean_deg": round(lean, 1)}
 
     def _key(self, name: str) -> Path:
         key = hashlib.sha1(json.dumps([VERSION, L.VERSION, CASE_SPEC.__dict__, self.place(), self.edges, L.CASE_FRICTION,
@@ -1084,15 +1163,22 @@ class CaseScene(Scene):
     def score(self) -> dict:
         b = self.m.body("pillow1").id
         inside = bags.enclosed(self.cloth("case1"), self.d.xpos[b], self.d.xmat[b], self.spec.pillow_half)
+        area = bags.area_enclosed(self.cloth("case1"), self.d.xpos[b], self.d.xmat[b], self.spec.pillow_half)
         cx, cy = self.lay.bed_center
         bw, bl = self.lay.bed_size
         pp = self.d.xpos[b]
         on = abs(pp[0] - cx) < bw / 2 + 0.05 and abs(pp[1] - cy) < bl / 2 + 0.05 and pp[2] > self.lay.mattress_top
-        ok = (inside >= SUCCESS[self.task]) if putting_on(self.task) else (inside <= SUCCESS[self.task])
-        return {"inside": round(float(inside), 3), "on_bed": 1.0 if on else 0.0, "success": bool(ok and on)}
+        # both measures: the slice score along the length and the area one across it (CASE_AREA)
+        if putting_on(self.task):
+            ok = inside >= SUCCESS[self.task] and area >= CASE_AREA[0]
+        else:
+            ok = inside <= SUCCESS[self.task] and area <= CASE_AREA[1]
+        return {"inside": round(float(inside), 3), "area": area, "on_bed": 1.0 if on else 0.0, "success": bool(ok and on)}
 
     def success_rule(self) -> dict:
-        return {"inside": (">= " if putting_on(self.task) else "<= ") + str(SUCCESS[self.task]),
+        on = putting_on(self.task)
+        return {"inside": (">= " if on else "<= ") + str(SUCCESS[self.task]),
+                "area": (">= " if on else "<= ") + str(CASE_AREA[0 if on else 1]),
                 "on_bed": "the pillow on the mattress"}
 
     def obs(self) -> dict:

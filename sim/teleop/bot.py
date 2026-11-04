@@ -482,7 +482,8 @@ R = {"stroke": 0.10, "guard": 0.8, "lift_to": 0.78, "shake": 0.03, "lay": 0.14, 
      "push_in": 0.06, "mouth": 0.10, "mouth0": 0.10, "lead": 0.12, "lift_end": 0.03, "carry": 1.0, "carry_h": 0.08,
      "hang_at": 0.0, "hang_to": 0.72, "pin_in": 0.13, "step_side": -0.09, "follow": 0.0,
      "carry_tilt": 8.0, "adapt": 1.0, "gap": 0.14, "clear": 0.015, "mouth_max": 0.20,
-     "unslide": 1.0, "tilt_max": 10.0, "step_on_reach": 0.08}
+     "unslide": 1.0, "tilt_max": 10.0, "step_on_reach": 0.0,
+     "steer": 0.0}   # steer (the leading end's height corrected every 2 cm): tried, worse (seeds 4 6 10 failed), off
 Z = np.array([0, 0, 1.0])
 
 
@@ -508,6 +509,49 @@ def reachable(b: Bot, side: str, grasp, margin: float = 0.02) -> bool:
     sh = np.asarray(st) + [SC.ROBOT["torso"] * np.sin(lean), (1 if side == "left" else -1) * SC.ROBOT["shoulder_dy"],
                            SC.ROBOT["torso"] * np.cos(lean)]
     return float(np.linalg.norm(np.asarray(grasp) - sh)) <= SC.ROBOT["arm"] + 0.10 - margin
+
+
+def _front(b: Bot, ax) -> tuple[float, float] | None:
+    """The pillow's leading end (toward the case): the heights of its underside and its top (m)."""
+    p, q = b.body_pos("pillow1"), b.body_quat("pillow1")
+    if p is None or q is None:
+        return None
+    Rm = np.zeros(9)
+    w, x, y, z = q
+    Rm = np.array([[1 - 2 * (y * y + z * z), 2 * (x * y - w * z), 2 * (x * z + w * y)],
+                   [2 * (x * y + w * z), 1 - 2 * (x * x + z * z), 2 * (y * z - w * x)],
+                   [2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]])
+    local_ax = Rm.T @ np.asarray(ax, float)
+    end = np.sign(local_ax[1]) * PILLOW_HALF[1]           # the end of the pillow's length that points into the case
+    lo = (p + Rm @ np.array([0, end, -PILLOW_HALF[2]]))[2]
+    hi = (p + Rm @ np.array([0, end, PILLOW_HALF[2]]))[2]
+    return float(lo), float(hi)
+
+
+async def carry_steered(b: Bot, side: str, case: str, ax, dist: float) -> str:
+    """Carry the held pillow `dist` along ax in 2 cm steps, steering its leading end's height between the case's lips
+    as it goes: the underside R clear above the bottom lip, the top under the top lip (the start position decided
+    between catching the lip and riding over the top layer when the tilt was fixed per stroke)."""
+    n = max(1, int(round(dist / 0.02)))
+    sg = 1.0 if ax[1] >= 0 else -1.0                      # pitch sign that raises the leading end (fingers on +y)
+    for k in range(n):
+        C = b.cloth(case)
+        lip_bot = float(np.median(C[CASE_OPEN_BOT, 2]))
+        lip_top = float(np.median(C[CASE_OPEN_TOP, 2]))
+        f = _front(b, ax)
+        if f is not None:
+            lo, hi = f
+            want = lip_bot + 0.012 + R["clear"]
+            err = want - lo if lo < want else min(0.0, (lip_top - 0.01) - hi)   # > 0: raise the end, < 0: lower it
+            pitch = float(np.clip(-b.tgt[side]["pitch"] * sg + np.degrees(err) * 1.5, -2.0, R["tilt_max"]))
+            b.tgt[side]["pitch"] = -np.radians(pitch) * sg
+        await b.move_for({side: b.tgt[side]["grasp"] + 0.02 * np.asarray(ax)}, 0.12)
+        h = b.hand(side)
+        if h.get("grip_limit") and (h.get("grip_force") or 0) > R["guard"] * h["grip_limit"]:
+            return "force"
+        if (h.get("reach") or {}).get("out", 0) > 0.995:
+            return "reach"
+    return "done"
 
 
 def depth(b: Bot, case: str) -> float:
@@ -713,8 +757,11 @@ async def stuff_strokes(b: Bot, case: str) -> bool:
         b.carry_lift = lift
         await b.move_for({push_side: b.tgt[push_side]["grasp"] + lift * Z}, 0.3)
         cl0 = b.cloth(case)[CASE_CLOSED].mean(axis=0)
-        why = await stroke(b, {push_side: b.tgt[push_side]["grasp"] + R["stroke"] * ax,
-                               mouth_side: b.tgt[mouth_side]["grasp"] - R["draw"] * ax})
+        if R["carry"] and R["steer"]:
+            why = await carry_steered(b, push_side, case, ax, R["stroke"])
+        else:
+            why = await stroke(b, {push_side: b.tgt[push_side]["grasp"] + R["stroke"] * ax,
+                                   mouth_side: b.tgt[mouth_side]["grasp"] - R["draw"] * ax})
         if why == "reach" and R["step_on_reach"] and b.frame.get("stance") is not None:
             # the work has moved past the hands' reach (the pillow and the case go along the bed as it fills): step
             # after it, a little at a time (seed 4: stuck at full reach from stroke 4, depth 0.14)

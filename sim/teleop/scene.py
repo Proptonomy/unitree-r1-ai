@@ -60,7 +60,7 @@ def putting_on(task: str) -> bool:
     return "_on" in task or task == "case_swap"
 ON_BED = 0.8                                       # and at least this share of the duvet (the pillow: all) on the bed
 CACHE = L.CACHE.parent / "teleop"
-VERSION = 12          # bump when the scene or the start states change (part of the start-state cache key)
+VERSION = 13          # bump when the scene or the start states change (part of the start-state cache key)
 
 PALM_HALF = (0.05, 0.012, 0.042)    # wrist frame: along the hand, palm normal, across (Dex5 palm ~0.1 x 0.085 m)
 PALM_POS = (0.085, 0.03, 0.0)       # palm box centre in the wrist frame (y sign flips to the palm side per hand)
@@ -843,7 +843,7 @@ class Scene:
 # it is turned (on its own; spare_y: + further from the pillow), and the pillow's weight and the cases' friction. Each is uniform in its range.
 WORLD = {"edge": (-0.04, 0.06), "stance_y": (-0.08, 0.08),
          "stack_x": (-0.01, 0.10), "stack_y": (-0.08, 0.08), "stack_deg": (-8.0, 8.0),
-         "spare_x": (-0.03, 0.08), "spare_y": (-0.02, 0.08), "spare_deg": (-12.0, 12.0),
+         "spare_x": (0.0, 0.08), "spare_y": (-0.02, 0.08), "spare_deg": (-12.0, 12.0),
          "pillow_mass": (0.8, 1.25), "case_friction": (0.8, 1.2)}
 WORLD0 = {k: (1.0 if k in ("pillow_mass", "case_friction") else 0.0) for k in WORLD}
 
@@ -1522,8 +1522,12 @@ class SwapScene(CaseScene):
         return np.array([st[0], self.place()[1] + getattr(self, "world", WORLD0)["stance_y"], st[2]])
 
     def spare_place(self) -> list:
+        """The new case: past the pillow's -y end, its near side 2 cm in from the bed's edge as the pillow's is (in
+        line with the pillow, 8 cm wider, it hung 6 cm over the edge and slid off under the mouth hand: random rooms
+        whose new case lay further out or turned lost it before the first stroke, seed 25)."""
         px, py, pz = self.place()
-        return [px, round(py - self.spec.pillow_half[1] - SWAP_GAP - self.spec.case_size[1] / 2, 4), pz]
+        px += self.spec.case_size[0] / 2 - self.spec.pillow_half[0]
+        return [round(px, 4), round(py - self.spec.pillow_half[1] - SWAP_GAP - self.spec.case_size[1] / 2, 4), pz]
 
     def _key(self, name: str) -> Path:
         return super()._key(name).with_name(f"swap-{super()._key(name).name}")

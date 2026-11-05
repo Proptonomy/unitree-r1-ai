@@ -107,5 +107,18 @@ Days, not weeks, for the first two; the full bed is a months-long effort.
 - Videos from the robot's head camera: `sim/household/data/teleop/videos/learned-takeoff-v1-s5000-headcam.mp4`
   (success), `...-s5006-headcam.mp4` (the failure).
 
-Next: the put-on as a second skill (its scripted expert is weaker: 6-7/12 with realistic hands, so its demos are
-fewer and DAgger matters more), then the planner over both.
+### Milestone 2 so far: the put-on learned, the planner (2026-11-05)
+
+- **Put-on demos:** 400 scripted put-ons in random rooms (seeds 2000-2399) with the grip's mode in the action (auto /
+  top layer only / firm hold): about 43 % succeeded, those were the training set. `puton_v1.pt`, 30 epochs, val L1
+  0.045 (the take-off's: 0.019).
+- **Closed loop in 24 unseen rooms (6000-6023):** learned **5/24** ([report](teleop-trials/20261105-1028-eval-case_on.md)),
+  the scripted expert **8/24** ([report](teleop-trials/20261105-1049-eval-case_on.md)). The policy reaches about 60 %
+  of its teacher and succeeds partly in other rooms (6007, 6011, 6014). The ceiling is the teacher: the scripted
+  put-on with realistic hands. Better put-on data (the person's press-and-drag and pinch-and-pull, teleoperation, or
+  reinforcement learning on top of the policy) matters more than more of the same demos.
+- **Planner** (`planner.py`): Claude Sonnet 5.5 over the head camera every 4 s, evidence-checked "done" (two looks),
+  a deterministic progress watchdog and a generic `reset_hands` recovery. In the take-off's one failed room it judges
+  correctly and retries, but the policy cannot leave the state its first try made: DAgger.
+- **DAgger** (`localbot.py --policy --takeover`): the expert finishes from where the policy stalls and only its part
+  is recorded. Take-off: 195 correction episodes from 200 rooms; `takeoff_v2` training.

@@ -61,8 +61,12 @@ class LocalBot(B.Bot):
             for k, s in enumerate(S.HANDS):
                 o = 8 * k
                 q = a[o + 3:o + 7] / (np.linalg.norm(a[o + 3:o + 7]) or 1.0)
+                mode = "auto"
+                if len(a) >= 24:                        # a policy that also chooses the grip's mode (demo_rec)
+                    import demo_rec
+                    mode = demo_rec.GRIP_MODES[int(np.argmax(a[18 + 3 * k:21 + 3 * k]))]
                 hands[s] = {"pos": [float(v) for v in a[o:o + 3]], "quat": [float(v) for v in q],
-                            "grip": int(a[o + 7] > 0.5), "mode": "auto"}
+                            "grip": int(a[o + 7] > 0.5), "mode": mode}
             self.robot_dy, self.robot_dx = float(a[16]), float(a[17])
             robot = {"dy": self.robot_dy, "dx": self.robot_dx}
             applied = self.sc.tick({**hands, "robot": robot})

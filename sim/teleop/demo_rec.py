@@ -25,6 +25,7 @@ DEMO_EVERY = 3                      # ticks: 30 Hz physics -> 10 Hz samples
 SIZE = 224
 FOVY = 80.0
 GRIP_KINDS = ("", "pillow", "case", "hem", "stack", "other")
+GRIP_MODES = ("auto", "top", "duvet")   # the grip's mode: anything; the top layer only; a firm hold (welds the pillow)
 
 
 def state_names() -> list[str]:
@@ -39,7 +40,8 @@ def action_names() -> list[str]:
     out = []
     for s in S.HANDS:
         out += [f"{s}.pos.{a}" for a in "xyz"] + [f"{s}.quat.{a}" for a in "wxyz"] + [f"{s}.grip"]
-    return out + ["step.dy", "step.dx"]
+    out += ["step.dy", "step.dx"]
+    return out + [f"{s}.mode.{m}" for s in S.HANDS for m in GRIP_MODES]
 
 
 class DemoRecorder:
@@ -95,6 +97,9 @@ class DemoRecorder:
             h = action_hands[s]
             a += list(h["pos"]) + list(h["quat"]) + [float(h["grip"])]
         a += [float(robot.get("dy", 0.0)), float(robot.get("dx", 0.0))]
+        for s in S.HANDS:                               # the grip's mode, one-hot (after the 18 of v1)
+            mode = action_hands[s].get("mode", "auto")
+            a += [1.0 if mode == m else 0.0 for m in GRIP_MODES]
         self.actions.append(np.asarray(a, np.float32))
         self.t.append(self.sc.t)
 

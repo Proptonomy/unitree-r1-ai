@@ -42,3 +42,5 @@ Every bot batch run by sim/teleop/trials.py, newest last. Each report says what 
 | [20261105-0020](20261105-0020-eval-case_on.md) | case_on (case_on_strokes) eval | 12 | 3/12 | – | hang_at=0.12 | put-on alone, realistic hands, with the person's upright step (hang) once 12 cm in |
 | [20261105-0340](20261105-0340-eval-case_off.md) | case_off (case_off_lift) eval | 24 | 23/24 | – | – | milestone 1: LEARNED take-off policy (takeoff_v1.pt, behaviour cloning), unseen rooms |
 | [20261105-0347](20261105-0347-eval-case_off.md) | case_off (case_off_lift) eval | 24 | 24/24 | – | – | milestone 1: the scripted expert on the same unseen rooms |
+| [20261105-1028](20261105-1028-eval-case_on.md) | case_on (case_on_strokes) eval | 24 | 5/24 | – | – | milestone 2: LEARNED put-on policy (puton_v1.pt), unseen rooms |
+| [20261105-1049](20261105-1049-eval-case_on.md) | case_on (case_on_strokes) eval | 24 | 8/24 | – | – | milestone 2: the scripted put-on expert on the same unseen rooms |

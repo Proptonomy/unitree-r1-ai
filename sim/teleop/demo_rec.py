@@ -51,7 +51,7 @@ class DemoRecorder:
         self.r = mujoco.Renderer(sc.m, SIZE, SIZE)
         self.cam = mujoco.MjvCamera()
         self.cam.type = mujoco.mjtCamera.mjCAMERA_FREE
-        self.images, self.states, self.actions, self.t = [], [], [], []
+        self.images, self.states, self.actions, self.t, self.skills = [], [], [], [], []
 
     def _camera(self):
         """The head: 0.55 m over the pelvis, looking at the mattress 0.45 m in front (follows the stance's steps)."""
@@ -84,7 +84,7 @@ class DemoRecorder:
                 float(getattr(sc, "lean", 0.0)) / 45.0]
         return np.asarray(out, np.float32)
 
-    def record(self, action_hands: dict, robot: dict):
+    def record(self, action_hands: dict, robot: dict, skill: str = ""):
         """Call after a tick with the action that tick was given (the expert's command)."""
         if self.sc.k % DEMO_EVERY:
             return
@@ -102,11 +102,13 @@ class DemoRecorder:
             a += [1.0 if mode == m else 0.0 for m in GRIP_MODES]
         self.actions.append(np.asarray(a, np.float32))
         self.t.append(self.sc.t)
+        self.skills.append(skill)                       # which part of the task (the expert's phase), "" if none
 
     def save(self, path: Path, meta: dict):
         path.parent.mkdir(parents=True, exist_ok=True)
         meta = {**meta, "stance0": [float(v) for v in self.sc.stance0()]}
         np.savez_compressed(path, images=np.asarray(self.images, np.uint8), state=np.asarray(self.states),
                             action=np.asarray(self.actions), t=np.asarray(self.t, np.float32),
+                            skill=np.asarray(self.skills, dtype="U32"),
                             meta=json.dumps({**meta, "state_names": state_names(), "action_names": action_names(),
                                              "hz": S.HZ / DEMO_EVERY, "image": [SIZE, SIZE, 3], "fovy": FOVY}))

@@ -114,7 +114,7 @@ def build(state_dim: int, action_dim: int):
 def train(a):
     import torch
 
-    eps = load(Path(a.demos))
+    eps = [e for d in a.demos.split(",") for e in load(Path(d))]       # several folders: demos + DAgger corrections
     if not eps:
         raise SystemExit("no successful demonstrations with stance0 in " + a.demos)
     S = np.concatenate([e[1] for e in eps])

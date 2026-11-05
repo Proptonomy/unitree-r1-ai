@@ -123,7 +123,12 @@ def build(state_dim: int, action_dim: int):
 def train(a):
     import torch
 
-    eps = [e for d in a.demos.split(",") for e in load(Path(d), a.skill)]       # several folders: demos + DAgger corrections
+    eps = [e for d in a.demos.split(",") for e in load(Path(d), a.skill)]
+    # every frame is held in memory (150 kB each): above max_frames, whole episodes are dropped at random (the PC has
+    # 32 GB; the put-on's 136k frames took ~20 GB)
+    rng0 = np.random.default_rng(1)
+    while sum(len(e[1]) for e in eps) > a.max_frames and len(eps) > 1:
+        eps.pop(int(rng0.integers(len(eps))))       # several folders: demos + DAgger corrections
     if not eps:
         raise SystemExit("no successful demonstrations with stance0 in " + a.demos)
     S = np.concatenate([e[1] for e in eps])
@@ -221,6 +226,7 @@ def main():
     t.add_argument("--demos", required=True)
     t.add_argument("--out", required=True)
     t.add_argument("--epochs", type=int, default=30)
+    t.add_argument("--max-frames", type=int, default=110_000, help="cap on frames held in memory")
     t.add_argument("--skill", default=None, help="train on one phase only (demo_rec skill label), e.g. put_on_case")
     t.add_argument("--batch", type=int, default=64)
     t.add_argument("--lr", type=float, default=3e-4)

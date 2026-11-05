@@ -115,6 +115,11 @@ def state(sc) -> str:
     return " ; ".join(out)
 
 
+def demo_rec_new(b):
+    import demo_rec
+    return demo_rec.DemoRecorder(b.sc)
+
+
 async def run_policy(b: LocalBot, path: str, limit: float, execute: int = 5) -> bool:
     """The learned policy in the loop: every `execute` samples (0.5 s) it sees the head camera and the robot's state,
     predicts the next second of commands, and the first half is carried out (3 physics ticks each). Stops at success
@@ -150,6 +155,9 @@ def main():
     ap.add_argument("--watch", action="store_true")
     ap.add_argument("--policy", help="drive the robot with this trained policy (policy_bc.py) instead of a script")
     ap.add_argument("--limit", type=float, default=60.0, help="with --policy: seconds of simulated time")
+    ap.add_argument("--takeover", action="store_true", help="with --policy: DAgger. The policy acts for a random 4-14 s,"
+                    " then the scripted strategy takes over from wherever it left things; --demo then records only the"
+                    " expert's part (corrections from the states the policy reaches)")
     ap.add_argument("--demo", help="save the episode as a demonstration (demo_rec.py: head camera, state, action) in"
                     " this folder, as s<seed>.npz")
     ap.add_argument("--record", help="write the episode here (episode.jsonl + meta.json) for render_episode.py")
@@ -169,11 +177,24 @@ def main():
         print(f"seed {b.seed}: world {getattr(b.sc, 'world', {})}", flush=True)
         t0 = time.time()
         b.say(f"local episode: {a.task} ({strat})")
-        if a.policy:
+        if a.policy and a.takeover:
+            demo, b.demo = b.demo, None
+            hand_over = float(np.random.default_rng(b.seed + 7).uniform(4.0, 14.0))
+            ok = await run_policy(b, a.policy, hand_over)
+            if not ok:
+                b.say(f"takeover at {b.sc.t:.1f} s: the script finishes from here")
+                b.sync()
+                for s_ in S.HANDS:
+                    b.tgt[s_].update(grip=0, mode="auto", yaw=np.pi / 2, roll=0.0, pitch=0.0)
+                b.demo = demo_rec_new(b) if demo is not None else None
+                ok = await B.STRATEGIES[strat](b)
+            else:
+                b.demo = None                           # nothing to learn: the policy did it alone
+        elif a.policy:
             ok = await run_policy(b, a.policy, a.limit)
         else:
             ok = await B.STRATEGIES[strat](b)
-        if b.demo is not None:
+        if b.demo is not None and b.demo.images:
             out = Path(a.demo) / f"s{b.seed}.npz"
             b.demo.save(out, {"task": a.task, "strategy": strat, "seed": b.seed, "world": getattr(b.sc, "world", None),
                               "pillow": os.environ.get("R1AI_PILLOW", "foam"), "success": bool(ok),

@@ -91,3 +91,21 @@ Days, not weeks, for the first two; the full bed is a months-long effort.
 - Keep the realistic world: colliding hands and arms, random rooms, both pillows. The policy learns inside those
   limits; never relax them for a better number.
 - Measure every claim on the PC across many random rooms (one run per room is noisy); mark invalid runs as invalid.
+
+## Results
+
+### Milestone 1: the take-off, learned (2026-11-05)
+
+- **Data:** 300 scripted take-offs in random rooms (seeds 1000-1299), recorded by `demo_rec.py` at 10 Hz (224 x 224
+  head camera, 37-number state, 18-number action). Training used the successful ones (285 successful episodes, 68716 train / 3616 val samples, state 37, action 18, chunk 10, device cuda).
+- **Policy:** `policy_bc.py`: ResNet-18 + state MLP -> 1 s action chunks, L1 loss; 30 epochs on the 4070 (~100 min,
+  val L1 0.126 after 1 epoch -> 0.019).
+- **Closed loop in 24 unseen rooms (5000-5023):** the learned policy **23/24**
+  ([report](teleop-trials/20261105-0340-eval-case_off.md)), the scripted expert **24/24**
+  ([report](teleop-trials/20261105-0347-eval-case_off.md)). The policy takes 14-17 s, the expert 21-36 s: it learned
+  one smooth motion where the script sometimes drags the case off a second time. Failure: room 5006.
+- Videos from the robot's head camera: `sim/household/data/teleop/videos/learned-takeoff-v1-s5000-headcam.mp4`
+  (success), `...-s5006-headcam.mp4` (the failure).
+
+Next: the put-on as a second skill (its scripted expert is weaker: 6-7/12 with realistic hands, so its demos are
+fewer and DAgger matters more), then the planner over both.

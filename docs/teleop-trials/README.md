@@ -40,3 +40,5 @@ Every bot batch run by sim/teleop/trials.py, newest last. Each report says what 
 | [20261104-2359](20261104-2359-eval-case_on.md) | case_on (case_on_strokes) eval | 12 | 6/12 | – | draw=0.03 | put-on alone, realistic hands: draw=0.03 |
 | [20261105-0019](20261105-0019-eval-case_on.md) | case_on (case_on_strokes) eval | 12 | 0/12 | – | – | FLUFFY overstuffed pillow, put-on alone, realistic hands, defaults |
 | [20261105-0020](20261105-0020-eval-case_on.md) | case_on (case_on_strokes) eval | 12 | 3/12 | – | hang_at=0.12 | put-on alone, realistic hands, with the person's upright step (hang) once 12 cm in |
+| [20261105-0340](20261105-0340-eval-case_off.md) | case_off (case_off_lift) eval | 24 | 23/24 | – | – | milestone 1: LEARNED take-off policy (takeoff_v1.pt, behaviour cloning), unseen rooms |
+| [20261105-0347](20261105-0347-eval-case_off.md) | case_off (case_off_lift) eval | 24 | 24/24 | – | – | milestone 1: the scripted expert on the same unseen rooms |

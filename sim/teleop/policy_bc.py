@@ -63,15 +63,24 @@ def with_stance0(meta: dict) -> dict:
 
 
 def load(demos: Path):
-    eps = []
+    eps, bad = [], 0
     for f in sorted(demos.glob("s*.npz")):
-        z = np.load(f)
-        meta = json.loads(str(z["meta"]))
-        if not meta.get("success"):
+        if time.time() - f.stat().st_mtime < 30:      # still being written by a running episode
+            continue
+        try:
+            z = np.load(f)
+            meta = json.loads(str(z["meta"]))
+            if not meta.get("success"):
+                continue
+            z["images"].shape
+        except Exception:                               # cut off (a stopped job): skip it
+            bad += 1
             continue
         meta = with_stance0(meta)
         s, a = relative(z["state"], z["action"], meta)
         eps.append((z["images"], s.astype(np.float32), a.astype(np.float32)))
+    if bad:
+        print(f"skipped {bad} unreadable demo files", flush=True)
     return eps
 
 

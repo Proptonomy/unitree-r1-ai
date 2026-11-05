@@ -152,8 +152,8 @@ def prompt_for(goal: str, skills: list[str], history: list[dict], current: str |
 
 async def run(a):
     skills = dict(kv.split("=", 1) for kv in a.skill)
-    key = openrouter_key()
-    if not key:
+    key = openrouter_key() if not a.fixed else None
+    if not key and not a.fixed:
         raise SystemExit("no OpenRouter key")
     b = LB.LocalBot(a.task, a.threads, False, None)
     b.seed = a.seed
@@ -167,7 +167,21 @@ async def run(a):
     prev, prev_img, stalls = None, None, 0
     goal = a.goal or S.TASKS.get(a.task, a.task)
     t_check = 0.0
+    plan = [(k, float(v)) for k, v in (x.split(":") for x in a.fixed.split(","))] if a.fixed else None
     while b.sc.t < a.limit:
+        if plan is not None:                            # the fixed sequence (no model)
+            if b.sc.t >= t_check:
+                if not plan:
+                    break
+                current, dur = plan.pop(0)
+                print(f"[{b.sc.t:5.1f}s] fixed sequence: {current} for {dur:.0f} s | score {b.sc.score()}", flush=True)
+                log.append({"t": round(b.sc.t, 1), "skill": current, "fixed": True, "score": b.sc.score()})
+                t_check = b.sc.t + dur
+            for act in runners[current].chunk()[:5]:
+                for _ in range(demo_rec.DEMO_EVERY):
+                    b.direct = act
+                    await b.tick()
+            continue
         if b.sc.t >= t_check:
             rec._camera()
             view.update_scene(b.sc.d, rec.cam)
@@ -252,6 +266,8 @@ def main():
     ap.add_argument("--skill", action="append", required=True, help="name=policy.pt")
     ap.add_argument("--goal", default=None)
     ap.add_argument("--model", default="anthropic/claude-sonnet-5.5")
+    ap.add_argument("--fixed", default=None, help="no model: run the skills in this order for these seconds each, e.g."
+                    " take_off_case:20,put_on_case:100 (a stand-in when the model is unavailable, clearly not the planner)")
     ap.add_argument("--limit", type=float, default=90.0)
     ap.add_argument("--threads", type=int, default=2)
     ap.add_argument("--out", default=None, help="save the planner log and the head-camera frames here")

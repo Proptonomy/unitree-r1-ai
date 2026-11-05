@@ -87,7 +87,7 @@ class LocalBot(B.Bot):
         applied = self.sc.tick({**hands, "robot": robot})
         self._frame()
         if self.demo is not None:
-            self.demo.record(hands, robot)
+            self.demo.record(hands, robot, getattr(self, "skill", ""))
         if self.record:
             self.rows.append({"k": self.sc.k, "t": round(self.sc.t, 4), "action": hands, "wrist": applied,
                               "score": self.frame["score"], **self.sc.obs()})

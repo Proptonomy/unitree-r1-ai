@@ -62,7 +62,7 @@ def with_stance0(meta: dict) -> dict:
     return {**meta, "stance0": st0.tolist()}
 
 
-def load(demos: Path):
+def load(demos: Path, skill: str | None = None):
     eps, bad = [], 0
     for f in sorted(demos.glob("s*.npz")):
         if time.time() - f.stat().st_mtime < 30:      # still being written by a running episode
@@ -78,6 +78,15 @@ def load(demos: Path):
             continue
         meta = with_stance0(meta)
         s, a = relative(z["state"], z["action"], meta)
+        if skill:                                       # one phase of the task only (demo_rec's skill labels)
+            if "skill" not in z.files:
+                continue
+            keep = z["skill"] == skill
+            if keep.sum() < 10:
+                continue
+            idx = np.nonzero(keep)[0]
+            eps.append((z["images"][idx], s[idx].astype(np.float32), a[idx].astype(np.float32)))
+            continue
         eps.append((z["images"], s.astype(np.float32), a.astype(np.float32)))
     if bad:
         print(f"skipped {bad} unreadable demo files", flush=True)
@@ -114,7 +123,7 @@ def build(state_dim: int, action_dim: int):
 def train(a):
     import torch
 
-    eps = [e for d in a.demos.split(",") for e in load(Path(d))]       # several folders: demos + DAgger corrections
+    eps = [e for d in a.demos.split(",") for e in load(Path(d), a.skill)]       # several folders: demos + DAgger corrections
     if not eps:
         raise SystemExit("no successful demonstrations with stance0 in " + a.demos)
     S = np.concatenate([e[1] for e in eps])
@@ -212,6 +221,7 @@ def main():
     t.add_argument("--demos", required=True)
     t.add_argument("--out", required=True)
     t.add_argument("--epochs", type=int, default=30)
+    t.add_argument("--skill", default=None, help="train on one phase only (demo_rec skill label), e.g. put_on_case")
     t.add_argument("--batch", type=int, default=64)
     t.add_argument("--lr", type=float, default=3e-4)
     a = ap.parse_args()

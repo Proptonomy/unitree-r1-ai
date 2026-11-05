@@ -1034,6 +1034,7 @@ async def approach(b: Bot, x: float):
 async def case_swap(b: Bot) -> bool:
     """The whole job: the old case off by lifting it (the pillow slides out), dropped beside the robot; the pillow put
     back in line with the new case's opening if it landed elsewhere; then the new case on in short strokes."""
+    b.skill = "take_off_case"                            # the phase, recorded with the demo (demo_rec) as the skill
     p = b.body_pos("pillow1")
     if p is not None:
         await approach(b, p[0])
@@ -1043,6 +1044,7 @@ async def case_swap(b: Bot) -> bool:
         if (b.score().get("old_inside") or 0) <= 0.1:
             break
         b.say(f"the old case is still on ({b.score().get('old_inside')}): again")
+    b.skill = "reposition"
     C, op, cl, ax = _case_named(b, "case2")
     # step along the bed so the new opening is where case_on's is from the robot (0.21 m to the side of the stance
     # centre, on the mouth hand's side): from the swap's start stance it was 0.31 m, beyond the mouth hand's reach
@@ -1061,6 +1063,7 @@ async def case_swap(b: Bot) -> bool:
     off_line = abs(float(np.dot((p - target)[:2], [-ax[1], ax[0]]))) if p is not None else 1.0
     if p is None or np.linalg.norm(p[:2] - target[:2]) > 0.06 or off_line > 0.04 or p[2] > BED_TOP + PILLOW_HALF[2] + 0.04:
         await place_pillow(b, target, float(np.arctan2(ax[1], ax[0])), side="left" if ax[1] < 0 else "right")
+    b.skill = "put_on_case"
     return await stuff_strokes(b, "case2")
 
 

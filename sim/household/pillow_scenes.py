@@ -74,9 +74,20 @@ PARAMS = {
     "deep": (0.2, (0.0, 0.3)),            # reach_in: m from the pillow's centre toward the closed end where it is taken
     "pull_out": (0.65, (0.3, 0.8)),       # reach_in: m the pillow is drawn toward the foot
     "hold_case": (0.1, (0.0, 0.3)),       # reach_in: m the left hand draws the case toward the head meanwhile
+    "linen": ("default", ["default", "foam", "fluffy"]),  # the pillow and case: linen.S (a 6 x 8 case grid, ~10 cm
+                                          # between points: a pinch caught 0-5 of them, measured on the dynamic G1),
+                                          # or the teleop scene's memory-foam / fluffy pillow in the fine 11 x 16 case
+                                          # (linen.FOAM / FLUFFY, cotton friction 0.5, as sim/teleop/scene.py)
 }
-_, _, _TOP, _BOT = bags.bag_points((1.0, 1.0), L.S.case_count, 0.01)
-LAYERS = [sorted(set(_TOP.ravel().tolist())), sorted(set(_BOT.ravel().tolist()) - set(_TOP.ravel().tolist()))]
+_DEFAULT_SPEC = L.S
+
+
+def _layers():
+    """The case's two layers' vertex indices (top, bottom) for the active spec."""
+    _, _, top, bot = bags.bag_points((1.0, 1.0), L.S.case_count, 0.01)
+    return [sorted(set(top.ravel().tolist())), sorted(set(bot.ravel().tolist()) - set(top.ravel().tolist()))]
+
+
 GAP = 0.03          # m between the pillow's end and the case's opening (pillow_on)
 
 
@@ -107,6 +118,9 @@ def _layout(params: dict, apart: bool):
 
 
 def _scene(opts, apart):
+    kind = (opts.get("params") or {}).get("linen", "default")
+    L.S = {"default": _DEFAULT_SPEC, "foam": dataclasses.replace(L.FOAM, case_friction=0.5),
+           "fluffy": dataclasses.replace(L.FLUFFY, case_friction=0.5)}[kind]
     lay, pillow, start, off = _layout(opts.get("params") or {}, apart)
     L.CASE_ONE = True
     L.CASE_APART = off
@@ -156,7 +170,7 @@ def _stroke_apart(sim, result: dict):
     sim.reach_over({"left": take, "right": hold}, 1.2, waist=True, clear=0.05)
     # both layers, an even share each: a fistful of the top layer alone only sheared it over the bottom one, which
     # the pillow's weight keeps on the bed, and the case rode along with the pillow (100 % on after five strokes)
-    n = sim.grab("left", cloths=("case1",), radius=P(sim, "grip_r"), max_pts=int(P(sim, "max_pts")), groups=LAYERS)
+    n = sim.grab("left", cloths=("case1",), radius=P(sim, "grip_r"), max_pts=int(P(sim, "max_pts")), groups=_layers())
     sim.grip("pillow1", "right")
     result.setdefault("pinched", []).append(n)
     lift = np.array([0, 0, P(sim, "lift")])
@@ -186,7 +200,7 @@ def _stroke_reach_in(sim, result: dict):
     take = np.array([closed[0], min(closed[1] - P(sim, "take_in"), by + P(sim, "reach_dy") + 0.1), C[:, 2].max() + 0.01])
     deep = np.array([p[0], min(p[1] + P(sim, "deep"), by + P(sim, "reach_dy")), p[2] + half[2] + 0.01])
     sim.reach_over({"left": take, "right": deep}, 1.2, waist=True, clear=0.05)
-    n = sim.grab("left", cloths=("case1",), radius=P(sim, "grip_r"), max_pts=int(P(sim, "max_pts")), groups=LAYERS)
+    n = sim.grab("left", cloths=("case1",), radius=P(sim, "grip_r"), max_pts=int(P(sim, "max_pts")), groups=_layers())
     result.setdefault("pinched", []).append(n)
     sim.grip("pillow1", "right")
     sim.caption = f"pull the pillow out ({inside(sim):.0%} still in)"

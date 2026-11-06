@@ -78,6 +78,8 @@ def load(demos: Path, skill: str | None = None):
             continue
         meta = with_stance0(meta)
         s, a = relative(z["state"], z["action"], meta)
+        if a.shape[1] == 18:                            # recorded before the grip's mode was (demo_rec): it was auto
+            a = np.concatenate([a, np.tile(np.array([1, 0, 0, 1, 0, 0], a.dtype), (len(a), 1))], axis=1)
         if skill:                                       # one phase of the task only (demo_rec's skill labels)
             if "skill" not in z.files:
                 continue

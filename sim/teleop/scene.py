@@ -1168,7 +1168,25 @@ class CaseScene(Scene):
             p = now
         if ARM_MODEL == "g1" and HAND_MODEL == "dex5":
             p = self._real_body_clear(side, p, q, now)
+        if ARM_MODEL == "g1":
+            p, q = self._arm_reaches(side, p, q)
         return p, q
+
+    def _arm_reaches(self, side: str, p, q) -> tuple[np.ndarray, np.ndarray]:
+        """The hand goes where the G1's arm can put it: the joints solved for the wanted wrist pose (within their
+        limits, the elbow never bent backwards), then the hand placed at the solved wrist. Fitted after the hand, the
+        arm contorted (an elbow at -46 deg, wrist joints at their limits) and the hand floated up to 3.4 cm off it
+        (the user: what happened to the left arm and shoulder?)."""
+        d = self.d
+        i = self.mocap[side]
+        save_p, save_q = d.mocap_pos[i].copy(), d.mocap_quat[i].copy()
+        try:
+            d.mocap_pos[i], d.mocap_quat[i] = p, q
+            self.pose_robot()
+            return self.g1.wrist_pose(side)
+        finally:
+            d.mocap_pos[i], d.mocap_quat[i] = save_p, save_q
+            self.pose_robot()
 
     def _body_sets(self):
         """The robot's collision hulls per side (G1 arm links and Dex5 hand), and their bounding radii."""

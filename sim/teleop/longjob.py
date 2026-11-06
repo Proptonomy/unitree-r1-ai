@@ -44,6 +44,24 @@ def status(msg: str):
         f.write(f"- {time.strftime('%m-%d %H:%M')} {msg}\n")
 
 
+def free_gb() -> float:
+    r = subprocess.run(["powershell", "-NoProfile", "-Command",
+                        "(Get-CimInstance Win32_OperatingSystem).FreePhysicalMemory"], capture_output=True, text=True)
+    try:
+        return int(r.stdout.strip()) / 1024 / 1024
+    except ValueError:
+        return 0.0
+
+
+def wait_memory(need_gb: float = 18.0, max_s: float = 3 * 3600):
+    """Before a stage: wait until need_gb is free (the PC allows 34 GB of commitments: 32 GB RAM + a 2 GB page file;
+    on 2026-11-06 at 14:43 memory ran out and every later stage failed within a minute)."""
+    t0 = time.time()
+    while free_gb() < need_gb and time.time() - t0 < max_s:
+        log(f"waiting for memory: {free_gb():.1f} GB free, need {need_gb}")
+        time.sleep(300)
+
+
 def jobs_running(pattern: str) -> int:
     ps = (f"@(Get-CimInstance Win32_Process -Filter \"Name='cmd.exe'\" | Where-Object {{ $_.CommandLine -match '{pattern}' }})"
           f".Count")
@@ -56,6 +74,7 @@ def jobs_running(pattern: str) -> int:
 
 def run_batch(name: str, cmds: dict, parallel: int = PARALLEL) -> dict:
     """cmds: key -> argument list for python (cwd teleop). Returns key -> 'SUCCESS...' / 'not yet...' / error."""
+    wait_memory(10.0)
     d = OUT / name
     d.mkdir(parents=True, exist_ok=True)
     todo, running, done = list(cmds.items()), {}, {}
@@ -83,9 +102,14 @@ def run_batch(name: str, cmds: dict, parallel: int = PARALLEL) -> dict:
 
 def train(out: str, demos: str, skill: str | None = None, epochs: int = 30) -> str:
     args = [PY, "policy_bc.py", "train", "--demos", demos, "--out", str(POL / out), "--epochs", str(epochs),
-            "--batch", "64"] + (["--skill", skill] if skill else [])
-    with open(OUT / f"train_{Path(out).stem}.log", "w", encoding="utf-8") as f:
-        p = subprocess.run(args, cwd=TELEOP, env=ENV, stdout=f, stderr=subprocess.STDOUT)
+            "--batch", "64", "--max-frames", "80000"] + (["--skill", skill] if skill else [])
+    for attempt in range(2):                            # one retry after waiting for memory
+        wait_memory(18.0)
+        with open(OUT / f"train_{Path(out).stem}.log", "w", encoding="utf-8") as f:
+            p = subprocess.run(args, cwd=TELEOP, env=ENV, stdout=f, stderr=subprocess.STDOUT)
+        if p.returncode == 0:
+            break
+        log(f"training {out} failed (exit {p.returncode}), attempt {attempt + 1}")
     text = (OUT / f"train_{Path(out).stem}.log").read_text(encoding="utf-8", errors="replace")
     keep = [l for l in text.splitlines() if re.search(r"successful|epoch \d+/\d+:|saved|Error", l)]
     return f"exit {p.returncode}; " + " | ".join(keep[:1] + keep[-2:])
@@ -110,6 +134,9 @@ def stage_wait():
 def stage_takeoff_v2():
     status("train takeoff_v2 (demos + 195 DAgger corrections): " +
            train("takeoff_v2.pt", f"{DEMOS / 'takeoff'},{DEMOS / 'takeoff_dagger'}"))
+    if not (POL / "takeoff_v2.pt").exists():
+        status("take-off v2 eval skipped: no model")
+        return
     r = run_batch("eval_takeoff_v2", {f"s{s}": ["localbot.py", "--task", "case_off", "--strategy", "case_off_lift",
                                                 "--seed", str(s), "--policy", str(POL / "takeoff_v2.pt"), "--limit", "40"]
                                       for s in range(5000, 5024)})
@@ -122,6 +149,10 @@ def stage_swap_skills(tag: str = "", demos: str = str(DEMOS / "swap")):
 
 
 def stage_swap_eval(tag: str = ""):
+    missing = [s for s in SWAP_SKILLS if not (POL / f"swap_{s}{tag}.pt").exists()]
+    if missing:
+        status(f"full-swap eval{tag} skipped: no model for {', '.join(missing)}")
+        return
     r = swap_eval(f"eval_swap{tag}", tag, range(7000, 7024))
     status(f"FULL SWAP with the learned skills{tag} (fixed order {FIXED}), 24 unseen rooms 7000-7023: {r['ok']}/{r['n']}")
 

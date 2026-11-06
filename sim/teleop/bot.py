@@ -713,7 +713,8 @@ async def drop_aside(b: Bot, case: str = "case1"):
         near = C[np.argmin(C[:, 0])]                    # its point nearest the robot
         h = await take(b, side, near + 0.02 * Z, ("case", "hem"), mode="auto", tries=2)   # never with the pillow
         b.say(f"old case still on the bed ({np.median(C[:, 0]):.2f} m): {side} took {h.get('holding')}, dragging it off")
-        if not h.get("holding"):
+        if h.get("holding") not in ("case", "hem"):
+            # only the case: holding the pillow (the take's last try), dragging dragged the pillow off the bed
             await b.grip(side, False)
             continue
         await stroke(b, {side: np.array([drag_x, b.tgt[side]["grasp"][1], BED_TOP + 0.30])})
@@ -988,6 +989,68 @@ async def case_off_lift(b: Bot) -> bool:
     return bool(b.score().get("success"))
 
 
+async def case_off_reach(b: Bot, drop: bool = False) -> bool:
+    """The person's way for a tight case (the user's video): one hand holds the case at its closed end, the other
+    reaches in through the opening, fingers first, takes the pillow and pulls it out, 10 cm a stroke, letting go and
+    taking it again further along each time (the user: 10 cm, re-grip, 10 cm more beats one long pull). The hands are
+    chosen by where the opening is; the robot steps along the bed when the pillow comes out past its reach. The case
+    is then dropped off the bed (drop_aside)."""
+    p = b.body_pos("pillow1")
+    if p is not None:
+        await approach(b, p[0])
+    C, op, cl, ax = _case_named(b, "case1")
+    hold = "left" if ax[1] > 0 else "right"             # the closed end's side (left is +y)
+    reach = "right" if hold == "left" else "left"
+    across = np.array([ax[1], -ax[0], 0.0])
+    hc = await take(b, hold, cl + Q["seam_out"] * ax + 0.01 * Z, ("case",), step=0.03 * ax)
+    b.say(f"{hold} holds the closed end: {hc.get('holding')}")
+    for k in range(16):
+        sc = b.score()
+        if (sc.get("inside") or 0) <= 0.1:
+            break
+        p = b.body_pos("pillow1")
+        C, op, cl, ax = _case_named(b, "case1")
+        end = p - ax * PILLOW_HALF[1]                   # the pillow's end toward the opening
+        out = float(np.dot((end - op)[:2], -ax[:2]))   # how far that end sticks out of the opening (+: outside)
+        if out > 0.06:
+            # the bare part outside the opening: take it from above, firmly
+            at = end + ax * min(out * 0.5, 0.10) + Z * (PILLOW_HALF[2] - 0.01)
+            b.tgt[reach].update(yaw=np.pi / 2, pitch=0.0)
+        else:
+            # inside the opening, fingers first along the case, pitched down under the top layer
+            at = end + ax * 0.06 + Z * (PILLOW_HALF[2] * 0.4)
+            b.tgt[reach]["yaw"] = float(np.arctan2(ax[1], ax[0]))
+            b.tgt[reach]["pitch"] = np.radians(Q["pitch"]) * (1.0 if ax[1] >= 0 else -1.0)
+        # the pillow alone (with the case's top layer in the hand too, a pull drags the case along: foam pillow, room
+        # 5002, ten strokes at the grip's limit); not that: 3 cm deeper and a little lower, again
+        h = await take(b, reach, at, ("pillow",), mode="duvet", tries=3, step=0.03 * ax - 0.01 * Z)
+        if h.get("holding") != "pillow":
+            b.say(f"stroke {k + 1}: {reach} could not take the pillow ({h.get('holding') or 'nothing'})")
+            await b.grip(reach, False)
+            continue
+        # the hands apart, 5 cm each: the pillow out one way, the case off the other (pulling the pillow the whole way
+        # took it 0.7 m along the bed and off its foot end: fluffy pillow, room 5002)
+        half = R["stroke"] / 2
+        goals = {reach: np.asarray(b.tgt[reach]["grasp"], float) - half * ax + 0.01 * Z}
+        if b.tgt[hold]["grip"]:
+            goals[hold] = np.asarray(b.tgt[hold]["grasp"], float) + half * ax
+        why = await stroke(b, goals)
+        sc = b.score()
+        b.say(f"stroke {k + 1}: {why}, pillow {sc.get('inside', 0):.2f} in the case, held {h.get('holding')}")
+        await b.grip(reach, False)
+        await b.move_for({reach: np.asarray(b.tgt[reach]["grasp"], float) + 0.10 * Z}, 0.3)
+        b.tgt[reach].update(pitch=0.0)
+        if why == "reach" and b.frame.get("stance") is not None:
+            await step_to(b, float(b.frame.get("stance_dy", 0.0)) - 0.10 * (1 if ax[1] >= 0 else -1))
+    await b.grip(hold, False)
+    await b.move_for({hold: np.asarray(b.tgt[hold]["grasp"], float) + 0.10 * Z}, 0.3)
+    if drop and (b.score().get("inside") or 0) <= 0.1:   # the swap clears the old case away; the take-off alone need not
+        await drop_aside(b)
+    await b.wait(1.0)
+    b.say("done:", "SUCCESS" if b.score().get("success") else "not yet")
+    return bool(b.score().get("success"))
+
+
 async def case_on_strokes(b: Bot) -> bool:
     p = b.body_pos("pillow1")
     if p is not None:
@@ -1069,15 +1132,15 @@ async def case_swap(b: Bot) -> bool:
 
 STRATEGIES = {"case_on_started": case_on_started, "cover_on": cover_on, "cover_off": cover_off, "case_on": case_on,
               "case_off": case_off, "case_off_lift": case_off_lift, "case_on_strokes": case_on_strokes,
-              "case_swap": case_swap}
-TASK_OF = {"case_off_lift": "case_off", "case_on_strokes": "case_on"}   # strategies for another task
+              "case_swap": case_swap, "case_off_reach": case_off_reach}
+TASK_OF = {"case_off_lift": "case_off", "case_on_strokes": "case_on", "case_off_reach": "case_off"}   # strategies for another task
 
 
 LOGS = HERE.parent / "household" / "data" / "teleop" / "bot_logs"
 
 
 def _settings(strategy: str) -> dict:
-    if strategy in ("case_off_lift", "case_on_strokes", "case_swap"):
+    if strategy in ("case_off_lift", "case_on_strokes", "case_swap", "case_off_reach"):
         return R
     return S_ON if strategy == "case_on_started" else Q if strategy.startswith("case") else C_ON if strategy == "cover_on" else P
 

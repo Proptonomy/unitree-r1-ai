@@ -60,7 +60,8 @@ PARAMS = {
     # pillow_off, off_mode reach_in (passed first in Isaac on the H2, sim/isaac): the left hand holds both layers near
     # the closed end, the right takes the pillow deep inside the case (the hands pass through cloth here) and draws it
     # all the way out toward the foot in one long stroke
-    "off_mode": ("apart", ["apart", "reach_in"]),
+    "off_mode": ("apart", ["apart", "reach_in", "lift"]),
+    "lift_to": (0.62, (0.4, 0.8)),        # pillow_off lift: m above the mattress the case's closed end is lifted to
     "case_mu": (0.8, (0.2, 0.8)),         # the case's friction (linen.CASE_FRICTION)
     "edge_tc": (0.008, (0.008, 0.02)),    # the case's edge-constraint time constant (bags.EDGE_SOLREF)
     "pillow_dy": (0.3, (0.0, 0.5)),       # reach_in: m the pillow (and robot) sit further toward the head, so the
@@ -192,6 +193,56 @@ def _stroke_reach_in(sim, result: dict):
     _withdraw(sim)
 
 
+def _stroke_lift(sim, result: dict):
+    """pillow_off, lift: the user's gravity method, the take-off that worked in the teleop pillow scene (24/24 random
+    rooms, posed arms). The hand on the closed end's side takes the case past its seam (case cloth only: the closed
+    end's points, never the pillow) and lifts it 10 cm a step, so the pillow slides out of the opening by its own
+    weight; 20 cm up the other hand takes the case beside it (in the air the cloth there is free of the pillow) and
+    both lift on; a shake; the case carried off the bed's edge on the robot's side and dropped."""
+    C = sim.cloth_xyz("case1")
+    closed_i = bags.closed_end(L.S.case_count)
+    open_i = bags.opening(L.S.case_count)
+    cl, op = C[closed_i].mean(axis=0), C[open_i].mean(axis=0)
+    ax = (cl - op)[:2] / (np.linalg.norm((cl - op)[:2]) or 1.0)
+    ax = np.r_[ax, 0.0]
+    side = "left" if ax[1] > 0 else "right"               # left is +y (the head)
+    other = "right" if side == "left" else "left"
+    take = cl + 0.05 * ax + np.array([0.0, 0.0, 0.01])
+    take[2] = C[closed_i][:, 2].max() + 0.01
+    sim.reach_over({side: take}, 1.2, waist=True, clear=0.06)
+    n = sim.grab(side, cloths=("case1",), verts={"case1": closed_i}, radius=P(sim, "grip_r"),
+                 max_pts=int(P(sim, "max_pts")))
+    result.setdefault("pinched", []).append(n)
+    top = sim.layout.mattress_top + P(sim, "lift_to")
+    hands = [side]
+    for k in range(8):
+        g = {h: sim.grasp_point(h) for h in hands}
+        sim.reach({h: np.array([g[h][0] - 0.02, g[h][1], min(top, g[h][2] + 0.10)]) for h in hands}, 0.7, waist=True)
+        sim.caption = f"lift the case by its closed end ({inside(sim):.0%} still on)"
+        if k == 1 and other not in hands:
+            gs = sim.grasp_point(side)
+            beside = gs + np.array([0.0, -0.12 if side == "left" else 0.12, -0.04])
+            sim.reach({other: beside}, 0.8, waist=True)
+            m = sim.grab(other, cloths=("case1",), radius=0.08, max_pts=int(P(sim, "max_pts")))
+            result.setdefault("pinched_second", []).append(m)
+            if m:
+                hands.append(other)
+        if all(sim.grasp_point(h)[2] >= top - 0.02 for h in hands):
+            break
+    for _ in range(3):                                      # a shake: down-up 3 cm
+        sim.reach({h: sim.grasp_point(h) - np.array([0, 0, 0.03]) for h in hands}, 0.15, waist=True, settle=0.0)
+        sim.reach({h: sim.grasp_point(h) + np.array([0, 0, 0.03]) for h in hands}, 0.15, waist=True, settle=0.0)
+    sim.hold(0.6)
+    result.setdefault("lifted", []).append(round(float(inside(sim)), 3))
+    # off the bed on the robot's side, then let go
+    edge = sim.layout.bed_center[0] - sim.layout.bed_size[0] / 2
+    sim.reach({h: np.array([edge - 0.12, sim.grasp_point(h)[1], sim.grasp_point(h)[2] - 0.1]) for h in hands}, 1.2,
+              waist=True)
+    for h in hands:
+        sim.release(h)
+    _withdraw(sim)
+
+
 def run_off(opts: dict, summary) -> dict:
     sim = _scene(opts, apart=False)
     sim.tint("case1", DIRTY)
@@ -204,7 +255,9 @@ def run_off(opts: dict, summary) -> dict:
             if inside(sim) <= 0.08:
                 break
             sim.caption = f"hold the pillow, draw the case off ({inside(sim):.0%} still on)"
-            if P(sim, "off_mode") == "reach_in":
+            if P(sim, "off_mode") == "lift":
+                _stroke_lift(sim, result)
+            elif P(sim, "off_mode") == "reach_in":
                 _stroke_reach_in(sim, result)
             else:
                 _stroke_apart(sim, result)

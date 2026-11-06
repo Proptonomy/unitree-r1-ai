@@ -44,3 +44,4 @@ Every bot batch run by sim/teleop/trials.py, newest last. Each report says what 
 | [20261105-0347](20261105-0347-eval-case_off.md) | case_off (case_off_lift) eval | 24 | 24/24 | – | – | milestone 1: the scripted expert on the same unseen rooms |
 | [20261105-1028](20261105-1028-eval-case_on.md) | case_on (case_on_strokes) eval | 24 | 5/24 | – | – | milestone 2: LEARNED put-on policy (puton_v1.pt), unseen rooms |
 | [20261105-1049](20261105-1049-eval-case_on.md) | case_on (case_on_strokes) eval | 24 | 8/24 | – | – | milestone 2: the scripted put-on expert on the same unseen rooms |
+| [20261106-1354](20261106-1354-eval-case_swap.md) | case_swap (case_swap) eval | 24 | 4/24 | – | – | full swap (scripted) with the real robot body: G1 arms by IK + physical Dex5 hands + real-geometry self-collision |

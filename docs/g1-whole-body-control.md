@@ -48,4 +48,17 @@ planner above that.
 
 ## Results
 
-Recorded in docs/teleop-trials/night-20261104.md as they come in.
+**2026-11-06, take-off on the dynamic G1 (Dex5 hands), PC (`pc_worker.py`):**
+
+| Controller, method | Pillow still in the case | Balance |
+|---|---|---|
+| Unitree velocity policy, gravity lift | 1.00 | tilted 12 deg, balance reflex let go |
+| **GR00T**, gravity lift | 0.83 | **upright throughout** |
+| **GR00T**, lift, arms only (no waist lean) | 0.92 | **upright** (with Unitree's policy this fell) |
+| GR00T, one-arm lift | 1.00 | upright; the one grip slipped |
+| Unitree, one arm, standing 10 cm closer | 1.00 | no tilt; the grip slipped |
+| **GR00T**, hands apart (the old method) | **0.00 (out)** | upright, but the pillow went off the bed |
+
+GR00T's lower body keeps the G1 balanced while the arms reach and lift: the balance problem is solved. The
+bottleneck is now the grip and the reach: the closed-end pinch takes 2-5 cloth points (the hand stops 2-9 cm short of
+its target) and slips under the load.

@@ -489,8 +489,21 @@ class Sim:
         self.hand(side, 1.0)
         kw = {k: v for k, v in (("radius", radius), ("max_pts", max_pts), ("groups", groups)) if v is not None}
         n = self.pinch.close(self.d, side, cloths, verts, **kw)
-        self.event("pinch", side=side, vertices=n, **({"cloth": list(cloths)} if cloths else {}))
+        near, far = self.pinch.last_gap or (None, None)
+        self.event("pinch", side=side, vertices=n, nearest_m=near, farthest_m=far,
+                   **({"cloth": list(cloths)} if cloths else {}))
         return n
+
+    def posture(self, height: float | None = None, pitch: float | None = None):
+        """GR00T's base-height and torso-orientation commands (G1 with R1AI_G1_POLICY=groot): crouch and lean so the
+        hands get down to the bed. Other controllers ignore it."""
+        if getattr(self.r, "kind", None) != "groot":
+            return
+        if height is not None:
+            self.r.g_height = float(np.clip(height, 0.45, 0.74))
+        if pitch is not None:
+            self.r.g_rpy[1] = float(np.clip(pitch, -0.6, 0.6))
+        self.event("posture", height=round(self.r.g_height, 3), pitch=round(float(self.r.g_rpy[1]), 3))
 
     def release(self, side: str):
         self.pinch.open(self.d, side)

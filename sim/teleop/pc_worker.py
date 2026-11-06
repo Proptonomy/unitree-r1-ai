@@ -95,8 +95,12 @@ def main():
             print("  pass", rating["pass"], [(c["check"], c["value"]) for c in rating["checks"]])
         if summ:
             ev = [(e["t"], e["event"], {k: v for k, v in e.items() if k not in ("t", "event")})
-                  for e in summ.get("events", []) if e.get("event") != "reached"]
+                  for e in summ.get("events", []) if e.get("event") not in ("reached", "posture")]
             print("  rtf", summ.get("realtime_factor"), "events", ev[:10])
+            pin = [(e["t"], e["side"], e["vertices"], e.get("nearest_m"), e.get("farthest_m"))
+                   for e in summ.get("events", []) if e.get("event") == "pinch"]
+            if pin:
+                print("  pinches (t, side, points, nearest m, farthest m):", pin)
         if err:
             print("  " + err[:300])
 

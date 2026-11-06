@@ -50,6 +50,12 @@ class Pinch:
         self.site = {s: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, prefix + f"{s}_grasp") for s in self.held}
         self.wrist = {s: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, prefix + f"{s}_wrist_yaw_link")
                       for s in self.held}
+        # contact_r (m): when set, a grip takes only cloth points this close to the grasp point, i.e. what the fingers
+        # touch. The default (None) keeps the old reach-radius grip, which tied points up to `radius` away (0.26 m in
+        # the pillow scenes) to the hand at their current offset: an invisible stick, the hand lifting the case 20 cm
+        # above it (seen in the dynamic-G1 video, 2026-11-06)
+        self.contact_r: float | None = None
+        self.last_gap = None      # (nearest candidate, farthest attached) distance of the last close, m
         self.verts = {}   # cloth -> (vertex body ids, equality ids per side)
         for c in cloths:
             f = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_FLEX, c)
@@ -90,6 +96,7 @@ class Pinch:
         self.open(d, side)
         got = []
         cand = self.nearest(d, side, cloths, verts, 10 ** 6 if (groups or box is not None) else max_pts)
+        near0 = cand[0][0] if cand else None
         if box is not None:
             p = d.site_xpos[self.site[side]]
             hb = np.asarray(box, dtype=float)
@@ -104,9 +111,14 @@ class Pinch:
                 gs = set(g)
                 pick += [x for x in cand if x[2] in gs and x[0] <= radius][:per]
             cand = sorted(pick)
+        if self.contact_r is not None:
+            radius = min(radius, self.contact_r)
+            cand = [x for x in cand if x[0] <= self.contact_r]
+        far = 0.0
         for dist, c, k in cand:
             if dist > radius or len(got) >= max_pts:
                 continue
+            far = max(far, dist)
             self.last_dist = dist
             bodies, eqs = self.verts[c]
             e = eqs[side][k]
@@ -122,6 +134,7 @@ class Pinch:
             d.eq_active[e] = 1
             got.append(e)
         self.held[side] = got
+        self.last_gap = (None if near0 is None else round(near0, 3), round(far, 3) if got else None)
         # a fist gathering a hand's width of hem holds the load as one: limit the hand's total, not each point
         self.hand_limit[side] = FIST_N if radius > PINCH_R or box is not None else None
         return len(got)

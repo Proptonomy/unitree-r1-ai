@@ -62,6 +62,7 @@ planner above that.
 | GR00T, lift, wider grip (radius 0.32, 16 points), 15 cm closer, with or without the waist | 1.00 | upright |
 | GR00T, lift to 0.75 / 0.85 m, more toward the body, or one arm | 1.00 | upright; 4 variants |
 | **GR00T, lift, fine case** (`linen: foam`, 11 x 16 points as in the teleop scene), 15 cm closer | **0.00 (out), pillow on the bed: PASS** | upright |
+| **GR00T, lift, fine case, 8 placements**: robot 12/15/18/22 cm back, pillow 25/30/35 cm in, foam and fluffy pillow | **8/9 pass** (all but the pillow 35 cm in: out of reach) | upright in all 9 |
 | GR00T, lift, fine case, grip radius 0.10 | 1.00 | upright; the pinch caught 0 points |
 | GR00T, hands apart, fine case | 1.00 | upright; the pinch caught 0 points |
 | GR00T, reach-in, fine case | 0.00 (out) | upright, but the pillow went off the bed |

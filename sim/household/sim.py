@@ -585,12 +585,17 @@ class Sim:
         if not self.renderer or (self.t < self._next_frame and not force):
             return
         self._next_frame += self.speed / self.fps
-        p = self.r.base_pos(self.d)
-        # follow from behind, over the right shoulder; the azimuth eases toward the heading
-        want = np.degrees(self.r.yaw(self.d)) + 30.0
-        self._az = want if not hasattr(self, "_az") else self._az + 0.08 * ((want - self._az + 180) % 360 - 180)
-        self.cam.azimuth = self._az
-        self.cam.lookat[:] = [p[0], p[1], 0.7]
+        view = getattr(self, "view", None)
+        if view:      # a fixed camera (a scene's choice: at the bed the follow camera looked into the wall behind)
+            self.cam.lookat[:] = view["lookat"]
+            self.cam.distance, self.cam.elevation, self.cam.azimuth = view["distance"], view["elevation"], view["azimuth"]
+        else:
+            p = self.r.base_pos(self.d)
+            # follow from behind, over the right shoulder; the azimuth eases toward the heading
+            want = np.degrees(self.r.yaw(self.d)) + 30.0
+            self._az = want if not hasattr(self, "_az") else self._az + 0.08 * ((want - self._az + 180) % 360 - 180)
+            self.cam.azimuth = self._az
+            self.cam.lookat[:] = [p[0], p[1], 0.7]
         self.renderer.update_scene(self.d, self.cam, self.scene_opt)
         img = self.renderer.render()
         if self.caption:

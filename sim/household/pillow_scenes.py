@@ -130,6 +130,10 @@ def _scene(opts, apart):
     o = {k: v for k, v in opts.items() if k not in ("layout", "start", "skip_routes")}
     sim = Sim(**o, layout=lay, start=start, skip_routes=True, linen=("case",), cloths=(), tools=("pillow1",),
               static_sheet=True, prepared=False)
+    # the video: from the bed's foot, a little to the east, onto the robot and the pillow (the follow camera stands
+    # behind the robot, and here that is in the bedroom's west wall, 1 m behind it)
+    sim.view = {"lookat": [(start[0] + pillow[0]) / 2 + 0.1, pillow[1] + 0.1, lay.mattress_top + 0.15],
+                "distance": 2.4, "elevation": -24.0, "azimuth": 115.0}
     return sim
 
 

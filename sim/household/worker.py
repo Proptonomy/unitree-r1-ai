@@ -168,8 +168,18 @@ def main():
     rid = cfg.get("run_id")
     from pathlib import Path
     Path("out/runs").mkdir(parents=True, exist_ok=True)
+    # video_name (letters, digits, _ and - only): also write an mp4 to out/videos/<name>.mp4 (the PC runner's
+    # pc_worker.py fetches it; the browser path leaves it out)
+    vname = cfg.get("video_name")
+    video = None
+    if vname is not None:
+        import re
+        if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", str(vname)):
+            raise SystemExit("bad video_name")
+        Path("out/videos").mkdir(parents=True, exist_ok=True)
+        video = f"out/videos/{vname}.mp4"
     opts = dict(robot=cfg["robot"], hands=cfg["hands"], layout=layout, emit=emit, stream_fps=fps,
-                realtime=pace > 0, speed=pace if pace > 0 else 1.0, video=None,
+                realtime=pace > 0, speed=pace if pace > 0 else 1.0, video=video,
                 final_prefix=f"out/runs/{rid}" if rid else None, solver_iters=int(cfg["solver_iters"]),
                 params=dict(cfg.get("params") or {}))
     if cfg.get("rooms", "task") == "task" and TASK_ROOM.get(cfg["task"]) == "bed":

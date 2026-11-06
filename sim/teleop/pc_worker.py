@@ -19,7 +19,8 @@ import time
 import trials as T
 
 RUN = r'''
-import json, runpy, sys
+import json, os, runpy, sys
+sys.path.insert(0, os.getcwd())      # sim/household (the wrapper itself lives elsewhere)
 cfgs = json.load(open(sys.argv[1]))
 sys.argv = ["worker.py", json.dumps(cfgs[int(sys.argv[2])])]
 runpy.run_path("worker.py", run_name="__main__")

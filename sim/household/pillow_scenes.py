@@ -74,6 +74,11 @@ PARAMS = {
     "deep": (0.2, (0.0, 0.3)),            # reach_in: m from the pillow's centre toward the closed end where it is taken
     "pull_out": (0.65, (0.3, 0.8)),       # reach_in: m the pillow is drawn toward the foot
     "hold_case": (0.1, (0.0, 0.3)),       # reach_in: m the left hand draws the case toward the head meanwhile
+    "contact_r": (0.05, (0.0, 0.3)),     # m: a grip takes only cloth points this close to the hand (what the fingers
+                                          # touch); 0 = the old reach-radius grip (grip_r), which held the case by
+                                          # points 20+ cm from the hand
+    "crouch": (0.74, (0.5, 0.74)),        # lift: GR00T base height (m) while the hand goes down to the case
+    "lean": (0.0, (-0.5, 0.5)),           # lift: GR00T torso pitch command (rad) meanwhile
     "linen": ("default", ["default", "foam", "fluffy"]),  # the pillow and case: linen.S (a 6 x 8 case grid, ~10 cm
                                           # between points: a pinch caught 0-5 of them, measured on the dynamic G1),
                                           # or the teleop scene's memory-foam / fluffy pillow in the fine 11 x 16 case
@@ -132,6 +137,8 @@ def _scene(opts, apart):
               static_sheet=True, prepared=False)
     # the video: from the bed's foot, a little to the east, onto the robot and the pillow (the follow camera stands
     # behind the robot, and here that is in the bedroom's west wall, 1 m behind it)
+    cr = (opts.get("params") or {}).get("contact_r", PARAMS["contact_r"][0])
+    sim.pinch.contact_r = float(cr) if cr else None
     sim.view = {"lookat": [(start[0] + pillow[0]) / 2 + 0.1, pillow[1] + 0.1, lay.mattress_top + 0.15],
                 "distance": 2.4, "elevation": -24.0, "azimuth": 115.0}
     return sim
@@ -232,7 +239,19 @@ def _stroke_lift(sim, result: dict):
     other = "right" if side == "left" else "left"
     take = cl + 0.05 * ax + np.array([0.0, 0.0, 0.01])
     take[2] = C[closed_i][:, 2].max() + 0.01
+    crouch, pitch = P(sim, "crouch"), P(sim, "lean")
+    if crouch < 0.74 or pitch:
+        sim.posture(height=crouch, pitch=pitch)
+        sim.hold(1.0)
     sim.reach_over({side: take}, 1.2, waist=True, clear=0.06)
+    # down onto the cloth: the hand goes to the nearest closed-end point itself, a little lower each try, until the
+    # fingers touch it (with contact_r a grip takes only what they touch)
+    for k in range(3):
+        near = sim.pinch.nearest(sim.d, side, ("case1",), {"case1": closed_i}, 1)
+        if not near or sim.pinch.contact_r is None or near[0][0] <= 0.7 * sim.pinch.contact_r:
+            break
+        v = sim.cloth_xyz("case1")[near[0][2]]
+        sim.reach({side: v - np.array([0.0, 0.0, 0.01 * k])}, 0.6, waist=True)
     n = sim.grab(side, cloths=("case1",), verts={"case1": closed_i}, radius=P(sim, "grip_r"),
                  max_pts=int(P(sim, "max_pts")))
     result.setdefault("pinched", []).append(n)
@@ -240,6 +259,9 @@ def _stroke_lift(sim, result: dict):
     hands = [side]
     lean = bool(P(sim, "lift_waist"))
     for k in range(8):
+        if crouch < 0.74 or pitch:      # stand back up over the first lift steps
+            f = min(1.0, (k + 1) / 3)
+            sim.posture(height=crouch + (0.74 - crouch) * f, pitch=pitch * (1 - f))
         g = {h: sim.grasp_point(h) for h in hands}
         sim.reach({h: np.array([g[h][0] - P(sim, "lift_toward"), g[h][1], min(top, g[h][2] + 0.10)]) for h in hands},
                   0.7, waist=lean)

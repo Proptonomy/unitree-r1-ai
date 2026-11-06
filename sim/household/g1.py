@@ -180,6 +180,7 @@ class G1:
             self.g_action = np.zeros(15)
             self.g_hist: list[np.ndarray] = []
             self.g_height = 0.74
+            self.g_rpy = np.zeros(3)      # torso roll, pitch, yaw command (LeRobot sends zeros)
             self.mask_override = False             # it was trained with the arms moving: it sees them as they are
 
     # ---- state ------------------------------------------------------------------------------------------------
@@ -241,7 +242,7 @@ class G1:
         grav = rot.reshape(3, 3).T @ np.array([0.0, 0.0, -1.0])
         ang = d.qvel[self.root_v + 3:self.root_v + 6]
         cmd = np.clip(self.cmd, self.cmd_lo, self.cmd_hi)
-        o = np.concatenate([cmd * [2.0, 2.0, 0.25], [self.g_height], np.zeros(3), ang * 0.25, grav,
+        o = np.concatenate([cmd * [2.0, 2.0, 0.25], [self.g_height], self.g_rpy, ang * 0.25, grav,
                             self.q(d) - GROOT_DEFAULT, self.dq(d) * 0.05, self.g_action]).astype(np.float32)
         if self.reset_policy or not self.g_hist:
             self.g_hist = [np.zeros(86, np.float32)] * 5 + [o]

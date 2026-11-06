@@ -22,7 +22,9 @@ RUN = r'''
 import json, os, runpy, sys
 sys.path.insert(0, os.getcwd())      # sim/household (the wrapper itself lives elsewhere)
 cfgs = json.load(open(sys.argv[1]))
-sys.argv = ["worker.py", json.dumps(cfgs[int(sys.argv[2])])]
+cfg = dict(cfgs[int(sys.argv[2])])
+os.environ.update({k: str(v) for k, v in (cfg.pop("env", None) or {}).items()})   # e.g. R1AI_G1_POLICY=groot
+sys.argv = ["worker.py", json.dumps(cfg)]
 runpy.run_path("worker.py", run_name="__main__")
 '''
 
@@ -88,7 +90,7 @@ def main():
         rating = next((json.loads(l) for l in rest.splitlines() if '"type":"rating"' in l), None)
         summ = next((json.loads(l) for l in rest.splitlines() if '"type":"summary"' in l), None)
         err = next((l for l in rest.splitlines() if l.startswith("ERR ")), None)
-        print(f"== {json.dumps(cfg.get('params', {}))} hands={cfg.get('hands', 'dex3')}")
+        print(f"== {json.dumps(cfg.get('params', {}))} hands={cfg.get('hands', 'dex3')} env={cfg.get('env', {})}")
         if rating:
             print("  pass", rating["pass"], [(c["check"], c["value"]) for c in rating["checks"]])
         if summ:

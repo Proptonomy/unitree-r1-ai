@@ -62,6 +62,10 @@ PARAMS = {
     # all the way out toward the foot in one long stroke
     "off_mode": ("apart", ["apart", "reach_in", "lift"]),
     "lift_to": (0.62, (0.4, 0.8)),        # pillow_off lift: m above the mattress the case's closed end is lifted to
+    "lift_waist": (1, (0, 1)),            # pillow_off lift: lean with the waist while lifting (0: arms only)
+    "lift_toward": (0.02, (0.0, 0.08)),   # pillow_off lift: m each 10 cm step comes back toward the robot (close to
+                                          # the body: lifting the cased pillow at arm's length tilted the robot 12 deg
+                                          # and its balance reflex let go, measured)
     "case_mu": (0.8, (0.2, 0.8)),         # the case's friction (linen.CASE_FRICTION)
     "edge_tc": (0.008, (0.008, 0.02)),    # the case's edge-constraint time constant (bags.EDGE_SOLREF)
     "pillow_dy": (0.3, (0.0, 0.5)),       # reach_in: m the pillow (and robot) sit further toward the head, so the
@@ -215,9 +219,11 @@ def _stroke_lift(sim, result: dict):
     result.setdefault("pinched", []).append(n)
     top = sim.layout.mattress_top + P(sim, "lift_to")
     hands = [side]
+    lean = bool(P(sim, "lift_waist"))
     for k in range(8):
         g = {h: sim.grasp_point(h) for h in hands}
-        sim.reach({h: np.array([g[h][0] - 0.02, g[h][1], min(top, g[h][2] + 0.10)]) for h in hands}, 0.7, waist=True)
+        sim.reach({h: np.array([g[h][0] - P(sim, "lift_toward"), g[h][1], min(top, g[h][2] + 0.10)]) for h in hands},
+                  0.7, waist=lean)
         sim.caption = f"lift the case by its closed end ({inside(sim):.0%} still on)"
         if k == 1 and other not in hands:
             gs = sim.grasp_point(side)

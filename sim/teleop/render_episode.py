@@ -61,6 +61,12 @@ def main():
         for g in (sc.palm[s], sc.fingers[s]):
             m.geom_rgba[g] = (0, 0, 0, 0) if dex else rgba
             m.geom_group[g] = 0
+    if a.view == "robot" and "g1_torso_link" in [m.body(i).name for i in range(m.nbody)]:
+        # the robot view looks from behind the robot's head: its own torso would fill half the picture, so see-through
+        tb = m.body("g1_torso_link").id
+        for g in range(m.ngeom):
+            if m.geom_bodyid[g] == tb and m.geom_group[g] == 2:
+                m.geom_rgba[g] = (0.72, 0.73, 0.76, 0.18)
     W, H = (int(v) for v in a.size.split("x"))
     m.vis.global_.offwidth, m.vis.global_.offheight = max(W, m.vis.global_.offwidth), max(H, m.vis.global_.offheight)
     r = mujoco.Renderer(m, H, W)

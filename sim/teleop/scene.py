@@ -71,6 +71,8 @@ FINGERS_HALF = (0.045, 0.008, 0.04)
 FINGERS_POS = (0.18, 0.026, 0.0)
 # the hands: "dex5" (the robot's five-finger hands, physical) or "boxes" (a palm and a finger box, as before)
 HAND_MODEL = os.environ.get("R1AI_HANDS", "dex5")
+# the arms: "g1" (the G1's meshes on its own joints, by inverse kinematics) or "capsules" (as before)
+ARM_MODEL = os.environ.get("R1AI_ARMS", "g1")
 G1_HAND_KP, G1_HAND_KD = 2.0, 0.05      # g1.HAND_KP / HAND_KD: the Dex hands' PD gains on the bench
 HAND_R = 0.016                       # the hand's two edge capsules for self-collision (palm 0.084 across, 0.024 thick)
 MAX_SPEED = 1.5       # m/s a wrist target may move (a jump of the mouse or the webcam is spread over ticks)
@@ -968,11 +970,19 @@ class CaseScene(Scene):
                       fromto=[0, 0, 0, 0, 0, ROBOT["torso"] - 0.04], rgba=[0.55, 0.57, 0.62, 0.35], group=1, **g)
         body.add_geom(name="robot_legs", type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[0.08, 0, 0],
                       fromto=[0, 0, -0.75, 0, 0, -0.05], rgba=[0.55, 0.57, 0.62, 0.35], group=1, contype=0, conaffinity=0)
+        g1 = ARM_MODEL == "g1"
         for side in HANDS:
             for seg, length, r in (("upper", ROBOT["upper"], ROBOT["r_upper"]), ("fore", ROBOT["fore"], ROBOT["r_fore"])):
                 b = s.worldbody.add_body(name=f"robot_{side}_{seg}", mocap=True, pos=list(st))
+                # with the G1's arms (g1arms) the capsules stay only as the arm the limits compute with
                 b.add_geom(name=f"robot_{side}_{seg}", type=mujoco.mjtGeom.mjGEOM_CAPSULE, size=[r, 0, 0],
-                           fromto=[0, 0, 0, 0, 0, length], rgba=grey, **g)
+                           fromto=[0, 0, 0, 0, 0, length], rgba=[0, 0, 0, 0] if g1 else grey,
+                           **(dict(contype=0, conaffinity=0) if g1 else g))
+        if g1:
+            # the G1's own torso and arm meshes, posed each tick by inverse kinematics on its joints (the user: the
+            # flat hands and capsule arms passed for a robot; use the robot's real arms and hands)
+            import g1arms
+            g1arms.add_bodies(s)
 
     def place(self) -> list:
         """The pillow: 2 cm in from the bed's long side (-x), where the robot stands, its length along the bed."""
@@ -1072,6 +1082,7 @@ class CaseScene(Scene):
         mujoco.mju_quatZ2Vec(q, up)
         i = self.m.body("robot").mocapid[0]
         self.d.mocap_pos[i], self.d.mocap_quat[i] = st, q
+        elbows = {}
         for s in HANDS:
             S = st + [0, (1 if s == "left" else -1) * ROBOT["shoulder_dy"], 0] + ROBOT["torso"] * up
             E, _ = self._elbow(s, S, W[s])
@@ -1080,6 +1091,16 @@ class CaseScene(Scene):
                 qq = np.zeros(4)
                 mujoco.mju_quatZ2Vec(qq, (b - a) / (np.linalg.norm(b - a) or 1.0))
                 self.d.mocap_pos[j], self.d.mocap_quat[j] = a, qq
+            elbows[s] = E
+        if ARM_MODEL == "g1":
+            if not hasattr(self, "g1"):
+                import g1arms
+                self.g1 = g1arms.G1Arms()
+                self.g1_mocap = {n: self.m.body(f"g1_{n}").mocapid[0] for n in g1arms.links()}
+            wr = {s: (W[s], self.d.mocap_quat[self.mocap[s]].copy()) for s in HANDS}
+            self.g1.solve(st, self.lean, wr, elbows)
+            for n, (pos, quat) in self.g1.poses().items():
+                self.d.mocap_pos[self.g1_mocap[n]], self.d.mocap_quat[self.g1_mocap[n]] = pos, quat
 
     def _arm(self, side: str, W: np.ndarray, lean: float | None = None,
              quat=None) -> list[tuple[np.ndarray, np.ndarray, float]]:

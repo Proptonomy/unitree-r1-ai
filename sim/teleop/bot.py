@@ -989,6 +989,17 @@ async def case_off_lift(b: Bot) -> bool:
     return bool(b.score().get("success"))
 
 
+async def withdraw(b: Bot, side: str, ax) -> None:
+    """A hand that let go inside the case's opening slides back out of it (-ax, the way it came in, flat), then up."""
+    C, op, cl, _ = _case_named(b, "case1")
+    g = np.asarray(b.tgt[side]["grasp"], float)
+    inside = float(np.dot((g - op)[:2], ax[:2]))       # how far past the opening (along the case) the hand is
+    b.tgt[side].update(pitch=0.0)
+    if inside > -0.03:
+        await b.move_for({side: g - (inside + 0.08) * ax}, 0.4)
+    await b.move_for({side: np.asarray(b.tgt[side]["grasp"], float) + 0.10 * Z}, 0.3)
+
+
 async def case_off_reach(b: Bot, drop: bool = False) -> bool:
     """The person's way for a tight case (the user's video): one hand holds the case at its closed end, the other
     reaches in through the opening, fingers first, takes the pillow and pulls it out, 10 cm a stroke, letting go and
@@ -1038,8 +1049,9 @@ async def case_off_reach(b: Bot, drop: bool = False) -> bool:
         sc = b.score()
         b.say(f"stroke {k + 1}: {why}, pillow {sc.get('inside', 0):.2f} in the case, held {h.get('holding')}")
         await b.grip(reach, False)
-        await b.move_for({reach: np.asarray(b.tgt[reach]["grasp"], float) + 0.10 * Z}, 0.3)
-        b.tgt[reach].update(pitch=0.0)
+        # out of the case before going up: lifted where it let go, a hand still inside lifted the top layer with it
+        # (the user saw the hand under the case and the empty case puffed up at the end)
+        await withdraw(b, reach, ax)
         if why == "reach" and b.frame.get("stance") is not None:
             await step_to(b, float(b.frame.get("stance_dy", 0.0)) - 0.10 * (1 if ax[1] >= 0 else -1))
     await b.grip(hold, False)

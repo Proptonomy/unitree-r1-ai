@@ -69,6 +69,9 @@ PALM_POS = (0.085, 0.03, 0.0)       # palm box centre in the wrist frame (y sign
 # open (closed, they curl to the grasp point and hold through the pinch)
 FINGERS_HALF = (0.045, 0.008, 0.04)
 FINGERS_POS = (0.18, 0.026, 0.0)
+# the hands: "dex5" (the robot's five-finger hands, physical) or "boxes" (a palm and a finger box, as before)
+HAND_MODEL = os.environ.get("R1AI_HANDS", "dex5")
+G1_HAND_KP, G1_HAND_KD = 2.0, 0.05      # g1.HAND_KP / HAND_KD: the Dex hands' PD gains on the bench
 HAND_R = 0.016                       # the hand's two edge capsules for self-collision (palm 0.084 across, 0.024 thick)
 MAX_SPEED = 1.5       # m/s a wrist target may move (a jump of the mouse or the webcam is spread over ticks)
 MAX_TURN = 6.0        # rad/s
@@ -245,6 +248,12 @@ class Scene:
             w.add_geom(name=f"{side}_fingers", type=mujoco.mjtGeom.mjGEOM_BOX, size=list(FINGERS_HALF),
                        pos=[FINGERS_POS[0], sgn[side] * FINGERS_POS[1], FINGERS_POS[2]], contype=1, conaffinity=2,
                        solref=[0.02, 1], friction=[0.9, 0.01, 0.001], rgba=[0.8, 0.6, 0.5, 0.0])
+        if HAND_MODEL == "dex5":
+            # the robot's Dex5-1 hands on the wrists, physically: 20 PD-driven finger joints each (dex5.graft, as on
+            # the G1 and R1 bench), their collision hulls touching the cloth and the pillow while the hand is open.
+            # The palm and finger boxes above stay as the geometry the limits and grips compute with, colliding with
+            # nothing (the user: the flat box hands passed for hands; replace them with robot hands with fingers)
+            dex5.graft(s, "g1")
         for c in self.cloths:
             manip.add_pinch_constraints(s, c, self._nvert(s, c))
         self._extra_spec(s)
@@ -264,6 +273,24 @@ class Scene:
         self.mocap = {side: int(self.m.body(f"{side}_wrist_yaw_link").mocapid[0]) for side in HANDS}
         self.palm = {side: self.m.geom(f"{side}_palm").id for side in HANDS}
         self.fingers = {side: self.m.geom(f"{side}_fingers").id for side in HANDS}
+        self.hand_geoms = {side: [self.palm[side], self.fingers[side]] for side in HANDS}   # what touches the cloth
+        self.close = {side: 0.0 for side in HANDS}
+        if HAND_MODEL == "dex5":
+            for side in HANDS:
+                hulls = [g for g in range(self.m.ngeom) if self.m.geom_group[g] == 3
+                         and self.m.body(self.m.geom_bodyid[g]).name.startswith(f"{side}_hand_")]
+                for g in self.hand_geoms[side]:         # the boxes: geometry only now
+                    self.m.geom_contype[g] = self.m.geom_conaffinity[g] = 0
+                    self.m.geom_rgba[g] = (0, 0, 0, 0)
+                for g in hulls:                         # the hand's own hulls: friction and softness of the boxes
+                    self.m.geom_friction[g] = (0.9, 0.01, 0.001)
+                    self.m.geom_solref[g] = (0.02, 1)
+                self.hand_geoms[side] = hulls
+            jid = lambda side, j: mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_JOINT, f"{side}_hand_{j}_joint")
+            self.finger_q = {side: [self.m.jnt_qposadr[jid(side, j)] for j in dex5.JOINTS] for side in HANDS}
+            self.finger_v = {side: [self.m.jnt_dofadr[jid(side, j)] for j in dex5.JOINTS] for side in HANDS}
+            self.finger_a = {side: [mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_ACTUATOR, f"{side}_hand_{j}")
+                                    for j in dex5.JOINTS] for side in HANDS}
         size, count, gap = self._bag_dims()
         _, _, top, bot = bags.bag_points(size, count, gap)
         self.cover_top = sorted(set(top.ravel().tolist()))
@@ -391,6 +418,7 @@ class Scene:
         for side in HANDS:
             self.pinch.held[side] = []
             self.palm_contact(side, True)
+        self.close = {side: 0.0 for side in HANDS}      # the Dex5 fingers open (mj_resetData put them at 0)
         self.welded = {side: False for side in HANDS}
         self.ball = {side: False for side in HANDS}
         if hasattr(self, "stance_dy"):
@@ -501,6 +529,8 @@ class Scene:
                 for side in HANDS:
                     a = action.get(side) or {}
                     self._grip(side, float(a.get("grip", 0)) > 0.5, a.get("mode", "auto"))
+            if HAND_MODEL == "dex5":
+                self._fingers(action)
             mujoco.mj_step(m, d)
             self.pinch.slip(d)
             self.slip_inner()
@@ -517,12 +547,22 @@ class Scene:
         self.grip[side] = 1.0 if closed else 0.0
         self.palm_contact(side, not closed)
 
+    def _fingers(self, action: dict):
+        """The Dex5 fingers toward open or the pinch (dex5.hand_pose), closing in ~0.2 s, by the hands' PD law."""
+        d = self.d
+        for side in HANDS:
+            g = float((action.get(side) or {}).get("grip", 0) > 0.5)
+            self.close[side] += float(np.clip(g - self.close[side], -DT / 0.2, DT / 0.2))
+            q = dex5.hand_pose(side, self.close[side])
+            tau = G1_HAND_KP * (q - d.qpos[self.finger_q[side]]) - G1_HAND_KD * d.qvel[self.finger_v[side]]
+            d.ctrl[self.finger_a[side]] = np.clip(tau, -dex5.EFFORT, dex5.EFFORT)
+
     def palm_contact(self, side: str, on: bool):
         """An open hand presses on the cloth; a closed one holds it through the pinch only. With the palm pressing
         while it held, a hand holding the duvet through the cover pinned the cover too, and a hand pulling the
         cover's opening pressed it into the duvet: the grip slid at its 40 N limit and the opening moved 2-7 cm
         of a 38 cm pull (measured; 9-21 cm with the palm off)."""
-        for g in (self.palm[side], self.fingers[side]):
+        for g in self.hand_geoms[side]:
             self.m.geom_contype[g] = 1 if on else 0
             self.m.geom_conaffinity[g] = 2 if on else 0
 
@@ -792,7 +832,7 @@ class Scene:
         press = 0.0
         if d.ncon:
             g = d.contact.geom[:d.ncon]
-            mine = np.isin(g, [self.palm[side], self.fingers[side]]).any(axis=1)
+            mine = np.isin(g, self.hand_geoms[side]).any(axis=1)
             F = np.zeros(6)
             for i in np.nonzero(mine)[0]:
                 mujoco.mj_contactForce(m, d, int(i), F)

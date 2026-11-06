@@ -54,9 +54,12 @@ def main():
     m, d = sc.m, sc.d
     # the physics hands (a palm and a finger box each, invisible in the game: its page draws the fingers) shown in the
     # hands' colours: blue left, orange right
+    # with the Dex5 hands (scene.HAND_MODEL) the robot's hands are drawn, their fingers closing with the grip
+    dex = hasattr(sc, "finger_q")
+    close = {s: 0.0 for s in S.HANDS}
     for s, rgba in (("left", [0.35, 0.64, 1.0, 0.95]), ("right", [1.0, 0.58, 0.25, 0.95])):
         for g in (sc.palm[s], sc.fingers[s]):
-            m.geom_rgba[g] = rgba
+            m.geom_rgba[g] = (0, 0, 0, 0) if dex else rgba
             m.geom_group[g] = 0
     W, H = (int(v) for v in a.size.split("x"))
     m.vis.global_.offwidth, m.vis.global_.offheight = max(W, m.vis.global_.offwidth), max(H, m.vis.global_.offheight)
@@ -82,6 +85,11 @@ def main():
             sc.stance_dy = float(row.get("stance_dy", 0.0))
             sc.stance_dx = float(row.get("stance_dx", 0.0))
             sc.pose_robot()
+        if dex:                                              # fingers from the grip (not recorded): ~0.2 s to close
+            for s in S.HANDS:
+                g = float(row["action"][s]["grip"])
+                close[s] += float(np.clip(g - close[s], -a.every / 30 / 0.2, a.every / 30 / 0.2))
+                d.qpos[sc.finger_q[s]] = S.dex5.hand_pose(s, close[s])
         mujoco.mj_forward(m, d)
         r.update_scene(d, cam, opt)
         img = r.render()

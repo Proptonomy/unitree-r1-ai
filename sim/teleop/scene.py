@@ -1166,7 +1166,70 @@ class CaseScene(Scene):
         now = self.d.mocap_pos[self.mocap[side]].copy()
         if arms_gap(p) < 0 and arms_gap(now) >= 0:
             p = now
+        if ARM_MODEL == "g1" and HAND_MODEL == "dex5":
+            p = self._real_body_clear(side, p, q, now)
         return p, q
+
+    def _body_sets(self):
+        """The robot's collision hulls per side (G1 arm links and Dex5 hand), and their bounding radii."""
+        if not hasattr(self, "_bsets"):
+            m = self.m
+            name = lambda g: m.body(m.geom_bodyid[g]).name
+            self._bsets = {s: np.array([g for g in range(m.ngeom) if m.geom_group[g] == 3
+                                        and name(g).startswith((f"{s}_hand", f"g1_{s}"))]) for s in HANDS}
+        return self._bsets
+
+    def real_gap(self) -> float:
+        """The real left/right gap now (m; negative: into each other): MuJoCo's distance between the two sides' hulls,
+        for the pairs whose bounding spheres are within 5 cm."""
+        m, d = self.m, self.d
+        L, R = self._body_sets()["left"], self._body_sets()["right"]
+        P = d.geom_xpos
+        rb = m.geom_rbound
+        near = np.linalg.norm(P[L][:, None] - P[R][None], axis=2) < (rb[L][:, None] + rb[R][None] + 0.05)
+        fr = np.zeros(6)
+        best = 0.05
+        for i, j in zip(*np.nonzero(near)):
+            best = min(best, mujoco.mj_geomDistance(m, d, int(L[i]), int(R[j]), 0.05, fr))
+        return float(best)
+
+    def _real_body_clear(self, side: str, p, q, now) -> np.ndarray:
+        """The self-collision check on the real body: pose the G1 arms (and Dex5 hands) for this wrist and measure the
+        real gap; into each other, the hand moves out to its own side a centimetre at a time (up to 15), else stays
+        where it is if it is clear there. The capsule arm missed the G1's shoulders and the real hands' shapes: the
+        left wrist and elbow went 5.5 cm into the right shoulder in 44 % of a lift's frames (room 5002)."""
+        d = self.d
+        i = self.mocap[side]
+        save_p, save_q = d.mocap_pos[i].copy(), d.mocap_quat[i].copy()
+        out = np.array([0.0, 1.0 if side == "left" else -1.0, 0.0])
+
+        def gap_at(w):
+            d.mocap_pos[i], d.mocap_quat[i] = w, q
+            self.pose_robot()
+            mujoco.mj_kinematics(self.m, d)
+            return self.real_gap()
+        try:
+            p = np.asarray(p, float)
+            g0 = gap_at(p)
+            if g0 >= 0:
+                return p
+            # out to its own side, up, or both, a few cm at a time; else where it is; the first that is clear, else the
+            # one that overlaps least (never deeper than going on: an arm reaching across the body, its elbow in the
+            # other shoulder, did not clear by moving the hand sideways alone)
+            tries = [p + k * 0.01 * out for k in (3, 6, 10, 15)] + [p + [0, 0, 0.01 * k] for k in (3, 6, 10)] + \
+                    [p + k * 0.01 * out + [0, 0, 0.01 * k] for k in (5, 10)] + [now]
+            best, best_g = p, g0
+            for c in tries:
+                c = self.clamp_reach(side, c)
+                g = gap_at(c)
+                if g >= 0:
+                    return c
+                if g > best_g:
+                    best, best_g = c, g
+            return best
+        finally:
+            d.mocap_pos[i], d.mocap_quat[i] = save_p, save_q
+            self.pose_robot()
 
     def shoulders(self, side: str) -> np.ndarray:
         """Where the shoulder can be: (n, 3), upright to LEAN_MAX bent toward the bed (+x)."""

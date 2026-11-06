@@ -63,6 +63,7 @@ PARAMS = {
     "off_mode": ("apart", ["apart", "reach_in", "lift"]),
     "lift_to": (0.62, (0.4, 0.8)),        # pillow_off lift: m above the mattress the case's closed end is lifted to
     "lift_waist": (1, (0, 1)),            # pillow_off lift: lean with the waist while lifting (0: arms only)
+    "lift_second": (1, (0, 1)),           # pillow_off lift: the second hand joins in the air (0: one arm only)
     "lift_toward": (0.02, (0.0, 0.08)),   # pillow_off lift: m each 10 cm step comes back toward the robot (close to
                                           # the body: lifting the cased pillow at arm's length tilted the robot 12 deg
                                           # and its balance reflex let go, measured)
@@ -225,7 +226,7 @@ def _stroke_lift(sim, result: dict):
         sim.reach({h: np.array([g[h][0] - P(sim, "lift_toward"), g[h][1], min(top, g[h][2] + 0.10)]) for h in hands},
                   0.7, waist=lean)
         sim.caption = f"lift the case by its closed end ({inside(sim):.0%} still on)"
-        if k == 1 and other not in hands:
+        if k == 1 and other not in hands and P(sim, "lift_second"):
             gs = sim.grasp_point(side)
             beside = gs + np.array([0.0, -0.12 if side == "left" else 0.12, -0.04])
             sim.reach({other: beside}, 0.8, waist=True)

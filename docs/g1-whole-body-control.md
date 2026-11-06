@@ -1,0 +1,51 @@
+# G1 whole-body control: what others use, and what our simulation uses
+
+2026-11-06. The pillow work moved to the dynamic G1 in `sim/household` (motors, weight, balance; the user: "we must
+implement the real reach limitations and real physics simulation"). The first runs there showed the problem every
+humanoid manipulation project meets: **the robot cannot keep its balance while its arms reach out over the bed.**
+Lifting a cased pillow (about 1 kg) with the arms forward tilted the G1 12 degrees and its balance reflex let go; with
+the arms only (no waist lean) it fell (pelvis down to 0.50 m). This page records how others solve that on the G1 and
+what we do about it. Simulations focus on the G1 (and the H1); the R1 is skipped.
+
+## Why our G1 could not balance a reach
+
+`sim/household/g1.py` ran Unitree's own velocity policy (unitree_rl_lab, `velocity/v0`) for the legs and laid the arm
+targets over it, the way Unitree's arm SDK does on the real robot. That policy was trained with its own arm motions
+only: shown arm positions it did not command, it started stepping (measured: 0.4 m of drift while an arm reached), so
+the simulation hid the real arms from it. Hidden, it cannot compensate for them: arms out front shift the centre of
+mass and nothing in the controller answers. Unitree's documentation confirms the same split on hardware: `rt/arm_sdk`
+drives the arms and waist over the walking controller, and with the arm weight at 1.0 the G1 ignores velocity
+commands ([Robotics Knowledgebase, G1](https://vat.pages.dev/RoboticsKnowledgebase/roboticsknowledgebase.github.io/blob/e25f04f00ad0e76d908d3c07dc21e95907be312e/wiki/common-platforms/unitree-g1.md),
+[Classmethod](https://dev.classmethod.jp/articles/unitree-g1-basic/)). For balance while reaching you need your own
+whole-body controller.
+
+## What others use
+
+| Approach | What it is | Status for us |
+|---|---|---|
+| **GR00T-WholeBodyControl, decoupled** ([NVlabs](https://github.com/NVlabs/GR00T-WholeBodyControl)) | an RL policy for the lower body (legs + waist), trained with the upper body moving freely, plus IK for the arms. Used under NVIDIA's GR00T N1.5 / N1.6 VLAs. Two ONNX policies, Balance and Walk, 50 Hz; input 6 frames x 86 (command, base height, torso orientation, gyro, gravity, all 29 joints, last action), output the 15 lower-body joints | **integrated** (`R1AI_G1_POLICY=groot`), as LeRobot runs it |
+| **GEAR-SONIC** (same repo, `nvidia/GEAR-SONIC`) | one whole-body controller driven by 64-D motion tokens (from SMPL poses, motion references or VR teleop), 50 Hz | later: needs motion references, not joint targets |
+| **LeRobot G1** ([docs](https://huggingface.co/docs/lerobot/en/unitree_g1), [blog](https://huggingface.co/blog/nepyope/bringing-humanoids-to-lerobot)) | wraps GR00T (`GrootLocomotionController`, weights `nepyope/GR00T-WholeBodyControl_g1`), Amazon FAR's Holosoma and the SONIC decoder for the G1, in MuJoCo and on hardware; records head-camera datasets and fine-tunes pi0.5 | our reference for GR00T's inputs, gains and joint order |
+| **Holosoma** (Amazon FAR, [PyPI](https://pypi.org/project/holosoma/)) | locomotion policies for the G1 and Booster T1 (PPO / FastSAC, ONNX, 200 Hz in LeRobot), arms shown at their default pose | an alternative lower body |
+| **unitree_rl_lab / unitree_rl_mjlab** ([Unitree](https://github.com/unitreerobotics/unitree_rl_mjlab)) | Unitree's own RL training (Isaac Lab API on MuJoCo): velocity tracking, motion imitation | what we ran so far; no arm-aware balance |
+| **NVIDIA G1 workflow** ([course](https://docs.nvidia.com/learning/physical-ai/gr00t-e2e-workflow/latest/index.html), [VLA tutorial](https://nvlabs.github.io/GR00T-WholeBodyControl/tutorials/vla_workflow.html)) | teleoperation, demonstrations, GR00T VLA post-training, evaluation in Isaac Lab, on top of the whole-body controller | the overall shape of our plan (docs/autonomy-plan.md) |
+| Research controllers | **ULC** ([arXiv 2507.06905](https://arxiv.org/abs/2507.06905)): one policy tracking root velocity, height, torso rotation and both arms' joints, on a G1 with a 3-DoF waist; **ULTRA** ([arXiv 2603.03279](https://arxiv.org/abs/2603.03279)): unified multimodal loco-manipulation on a real G1; **CHILD** ([arXiv 2508.00162](https://arxiv.org/pdf/2508.00162)): whole-body teleoperation; general and cross-humanoid whole-body control ([2602.11929](https://arxiv.org/pdf/2602.11929), [2602.05791](https://arxiv.org/html/2602.05791v2)); HOMIE and AMO appear in their references (code not checked) | code availability not checked; candidates if GR00T falls short |
+
+The pattern across them matches the three layers in docs/autonomy-plan.md: a fast learned **lower-body balance and
+walking policy that sees the whole body**, **arm targets from IK or a learned visuomotor policy** on top, and a
+planner above that.
+
+## What our simulation does now
+
+- `sim/household/g1.py`: `R1AI_G1_POLICY=groot` swaps Unitree's velocity policy for GR00T's Balance/Walk pair (Balance
+  under a small command, Walk otherwise). It sees the real arm joints (no masking), commands the legs and the waist
+  with LeRobot's per-joint gains (legs 150-300, waist 250, arms 40-80), and leaves the arms to our IK (`manip.ArmIK`,
+  through the motors with gravity feed-forward). Waist lean requests from the IK are left out under it: GR00T owns
+  the waist. The ONNX files download once into the asset cache.
+- Runs happen on the 4070 PC only (`sim/teleop/pc_worker.py`; the laptop runs nothing).
+- The posed-arm teleop scene (`sim/teleop`) stays as the fast prototype; its lessons (gravity lift, reach-in, short
+  strokes, random rooms) are being moved here, where the robot's real reach and balance decide what works.
+
+## Results
+
+Recorded in docs/teleop-trials/night-20261104.md as they come in.

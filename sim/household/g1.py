@@ -49,6 +49,32 @@ EFFORT = {"hip_pitch": 88, "hip_yaw": 88, "hip_roll": 139, "knee": 139, "ankle_p
           "shoulder_yaw": 25, "elbow": 25, "wrist_roll": 25, "wrist_pitch": 5, "wrist_yaw": 5}
 TURN_CMD_MAX = 1.0
 OVERRIDE_KP, OVERRIDE_KD = 80.0, 2.0   # arm joints under arm_override (apply_pd)
+
+# The balance/walk controller under the arms: "unitree" (Unitree's velocity policy, which must not see arms it did not
+# command: masked) or "groot" (NVIDIA's GR00T-WholeBodyControl lower-body policies, Balance and Walk, as LeRobot runs
+# them on the G1: trained with the upper body moving freely, it sees the real arms and balances them; it commands the
+# 12 leg joints and the waist; the arms are ours). R1AI_G1_POLICY picks it.
+POLICY_KIND = os.environ.get("R1AI_G1_POLICY", "unitree")
+GROOT_REPO = "https://huggingface.co/nepyope/GR00T-WholeBodyControl_g1/resolve/main/"
+GROOT_FILES = ("GR00T-WholeBodyControl-Balance.onnx", "GR00T-WholeBodyControl-Walk.onnx")
+GROOT_DEFAULT = np.zeros(29)
+GROOT_DEFAULT[[0, 6]], GROOT_DEFAULT[[3, 9]], GROOT_DEFAULT[[4, 10]] = -0.1, 0.3, -0.2   # hip pitch, knee, ankle
+# per joint (motor order) kp, kd: LeRobot g1_embodiments._DEFAULT_GAINS_BY_JOINT
+GROOT_KP = np.array([150, 150, 150, 300, 40, 40] * 2 + [250, 250, 250] + [50, 50, 80, 80, 40, 40, 40] * 2, float)
+GROOT_KD = np.array([2, 2, 2, 4, 2, 2] * 2 + [5, 5, 5] + [3, 3, 3, 3, 1.5, 1.5, 1.5] * 2, float)
+
+
+def groot_policies():
+    """The two ONNX policies, fetched once into the asset cache."""
+    import urllib.request
+    d = CACHE / "groot_wbc"
+    d.mkdir(parents=True, exist_ok=True)
+    out = []
+    for f in GROOT_FILES:
+        if not (d / f).exists():
+            urllib.request.urlretrieve(GROOT_REPO + f, d / f)
+        out.append(d / f)
+    return out
 HAND_EFFORT = 2.45   # Dex3-1 finger joints
 HAND_KP, HAND_KD = 2.0, 0.05
 # hand poses (left hand; the right mirrors thumb_0/thumb_1 and the fingers' signs)
@@ -143,6 +169,18 @@ class G1:
         self.reset_policy = True
         self.last_action = np.zeros(29)
         self.hist: dict[str, list[np.ndarray]] = {}
+        self.kind = POLICY_KIND
+        if self.kind == "groot":
+            bal, walk = groot_policies()
+            self.g_bal, self.g_walk = ort.InferenceSession(str(bal), so), ort.InferenceSession(str(walk), so)
+            self.kp, self.kd = GROOT_KP.copy(), GROOT_KD.copy()
+            self.default = GROOT_DEFAULT.copy()
+            self.target = self.default.copy()
+            self.policy_target = self.default.copy()
+            self.g_action = np.zeros(15)
+            self.g_hist: list[np.ndarray] = []
+            self.g_height = 0.74
+            self.mask_override = False             # it was trained with the arms moving: it sees them as they are
 
     # ---- state ------------------------------------------------------------------------------------------------
     def q(self, d):
@@ -193,7 +231,33 @@ class G1:
         return {"base_ang_vel": ang_b, "projected_gravity": grav_b, "velocity_commands": cmd,
                 "joint_pos_rel": q_pol - self.default_pol, "joint_vel_rel": dq_pol, "last_action": self.last_action}
 
+    def _groot_step(self, d):
+        """One 50 Hz step of GR00T's lower-body policy, as LeRobot's GrootLocomotionController builds it: per frame
+        command x (2, 2, 0.25), base height, torso orientation command, gyro x 0.25, gravity in the body frame, all 29
+        joints (q - default, dq x 0.05) and its last 15 actions; six frames, oldest first."""
+        quat = self.base_quat(d)
+        rot = np.zeros(9)
+        mujoco.mju_quat2Mat(rot, quat)
+        grav = rot.reshape(3, 3).T @ np.array([0.0, 0.0, -1.0])
+        ang = d.qvel[self.root_v + 3:self.root_v + 6]
+        cmd = np.clip(self.cmd, self.cmd_lo, self.cmd_hi)
+        o = np.concatenate([cmd * [2.0, 2.0, 0.25], [self.g_height], np.zeros(3), ang * 0.25, grav,
+                            self.q(d) - GROOT_DEFAULT, self.dq(d) * 0.05, self.g_action]).astype(np.float32)
+        if self.reset_policy or not self.g_hist:
+            self.g_hist = [np.zeros(86, np.float32)] * 5 + [o]
+        else:
+            self.g_hist = (self.g_hist + [o])[-6:]
+        self.reset_policy = False
+        sess = self.g_bal if np.linalg.norm(cmd) < 0.05 else self.g_walk
+        x = np.concatenate(self.g_hist)[None]
+        self.g_action = sess.run(None, {sess.get_inputs()[0].name: x})[0].squeeze().astype(np.float64)
+        self.target = GROOT_DEFAULT.copy()
+        self.target[:15] = GROOT_DEFAULT[:15] + self.g_action * 0.25
+        self.policy_target = self.target.copy()
+
     def policy_step(self, d):
+        if self.kind == "groot":
+            return self._groot_step(d)
         terms = self._terms(d)
         obs = []
         for name, tc in self.obs_cfg.items():
@@ -225,7 +289,9 @@ class G1:
         kp, kd = self.kp.copy(), self.kd.copy()
         ff = np.zeros(29)
         if self.arm_override:
-            ov = np.array(sorted(self.arm_override))
+            # GR00T commands the waist itself: our waist requests are left out under it (the arms are ours)
+            ov = np.array(sorted(i for i in self.arm_override if not (self.kind == "groot" and i < 15)))
+        if self.arm_override and len(ov):
             tgt[ov] = [self.arm_override[i] for i in ov]
             # arm-SDK style: Unitree's G1 arm examples use kp 60, kd 1.5 plus a feed-forward torque; the policy's
             # own arm gains (kp 40, kd 10) sag 0.2-0.4 rad under gravity (measured in wipe_counter). Gravity and

@@ -41,6 +41,8 @@ class G1Arms:
         self.va = {s: np.array([self.m.jnt_dofadr[jid(f"{s}_{j}_joint")] for j in ARM]) for s in SIDES}
         self.lo = {s: self.m.jnt_range[[jid(f"{s}_{j}_joint") for j in ARM], 0] for s in SIDES}
         self.hi = {s: self.m.jnt_range[[jid(f"{s}_{j}_joint") for j in ARM], 1] for s in SIDES}
+        for s in SIDES:                                  # the elbow bends one way only (never past straight)
+            self.lo[s][3] = max(self.lo[s][3], 0.0)
         self.waist = self.m.jnt_qposadr[jid("waist_pitch_joint")]
         self.wrist = {s: self.m.body(f"{s}_wrist_yaw_link").id for s in SIDES}
         self.elbow = {s: self.m.body(f"{s}_elbow_link").id for s in SIDES}
@@ -80,6 +82,11 @@ class G1Arms:
                 d.qpos[self.qa[s]] = np.clip(d.qpos[self.qa[s]] + dq, self.lo[s], self.hi[s])
                 self.err[s] = float(np.linalg.norm(e_pos))
         mujoco.mj_kinematics(m, d)
+
+    def wrist_pose(self, side: str) -> tuple[np.ndarray, np.ndarray]:
+        """Where the solved arm's wrist_yaw_link actually is (after solve())."""
+        b = self.wrist[side]
+        return self.d.xpos[b].copy(), self.d.xquat[b].copy()
 
     def poses(self) -> dict:
         """link name -> (pos, quat) after solve()."""

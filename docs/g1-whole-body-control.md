@@ -58,7 +58,17 @@ planner above that.
 | GR00T, one-arm lift | 1.00 | upright; the one grip slipped |
 | Unitree, one arm, standing 10 cm closer | 1.00 | no tilt; the grip slipped |
 | **GR00T**, hands apart (the old method) | **0.00 (out)** | upright, but the pillow went off the bed |
+| GR00T, hands apart, shorter strokes (push 0.05-0.1, pull 0.1-0.15, 8-10 strokes, or 15 cm closer) | 1.00 | upright; 4 variants |
+| GR00T, lift, wider grip (radius 0.32, 16 points), 15 cm closer, with or without the waist | 1.00 | upright |
+| GR00T, lift to 0.75 / 0.85 m, more toward the body, or one arm | 1.00 | upright; 4 variants |
+| **GR00T, lift, fine case** (`linen: foam`, 11 x 16 points as in the teleop scene), 15 cm closer | **0.00 (out), pillow on the bed: PASS** | upright |
+| GR00T, lift, fine case, grip radius 0.10 | 1.00 | upright; the pinch caught 0 points |
+| GR00T, hands apart, fine case | 1.00 | upright; the pinch caught 0 points |
+| GR00T, reach-in, fine case | 0.00 (out) | upright, but the pillow went off the bed |
 
-GR00T's lower body keeps the G1 balanced while the arms reach and lift: the balance problem is solved. The
-bottleneck is now the grip and the reach: the closed-end pinch takes 2-5 cloth points (the hand stops 2-9 cm short of
-its target) and slips under the load.
+GR00T's lower body keeps the G1 balanced while the arms reach and lift: the balance problem is solved. On the
+household scene's coarse case (linen.S, 6 x 8 points ~10 cm apart) the closed-end pinch took 0-5 points and slipped
+under the load, whatever the stroke. With the teleop scene's fine case (linen.FOAM) the same lift took 3, then 6,
+then 9 points over three strokes and the pillow slid out by its own weight: **the first take-off on the dynamic G1,
+with real reach, motors and balance.** The grip radius still has to stay wide (0.26 m): at 0.10 it caught nothing,
+since the hand stops up to 10 cm short of the closed end.

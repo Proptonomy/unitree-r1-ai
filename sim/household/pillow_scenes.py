@@ -82,7 +82,8 @@ PARAMS = {
     # how the flat case is started: "drape" (the mouth carried over the pillow lying on the bed: cover <= 0.13), or
     # "lift" (the user's "insert the end": one hand holds the pillow and lifts it st_raise off the bed, the other
     # carries the mouth's top layer over its end, st_over onto it, in 10 cm moves; the bottom layer stays under)
-    "start_mode": ("drape", ["drape", "lift"]),
+    "start_mode": ("drape", ["drape", "lift", "corner"]),
+    "cs_carry": (0.15, (0.05, 0.3)),      # corner start: how far the pillow's end is carried over the case's bottom layer
     "st_raise": (0.10, (0.03, 0.25)),
     "st_over": (0.15, (0.05, 0.3)),        # square before every lift-drop stroke too, not only before the push
     "ld_push_step": (0.08, (0.03, 0.15)),
@@ -1380,6 +1381,81 @@ def _stroke_on_start(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
+def _stroke_on_corner_start(sim, result: dict, top_edge):
+    """Start the flat case with the user's own grip (docs/human-demos.md: "fingers under the top layer with the pillow
+    corner", "pinch the case edge together with the pillow corner through it"): each hand pinches a point of the
+    mouth's top edge (the two reachable points furthest apart: the far corner is ~1 m from the base), carries it to the
+    pillow's near end, above the same spot across the pillow, lowers it there and holds the pillow through it (honest:
+    hand_gap). Holding cloth and pillow, both hands lift the end 8 cm and carry it cs_carry over the case's bottom
+    layer (10 cm moves), lower it and let go: the end lies between the layers."""
+    half = L.S.pillow_half
+    _crouch(sim)
+    C = sim.cloth_xyz(ON_CASE)
+    E = C[top_edge]
+    sh = {h: sim.d.xpos[sim._shoulder[h]] for h in ("left", "right")}
+    reach = [min(np.linalg.norm((E[i] - sh[h])[:2]) for h in sh) < REACH_G1 + 0.05 for i in range(len(E))]
+    ok = [i for i in range(len(E)) if reach[i]]
+    if len(ok) < 2:
+        sim.event("corner start out of reach", reachable=len(ok))
+        result.setdefault("pinched", []).append(0)
+        _withdraw(sim)
+        return
+    i0 = min(ok, key=lambda i: E[i][0])                  # nearest the robot
+    i1 = max(ok, key=lambda i: np.linalg.norm(E[i][:2] - E[i0][:2]))
+    pts = {}
+    yaw = float(sim.r.yaw(sim.d))
+    left_dir = np.array([-np.sin(yaw), np.cos(yaw), 0.0])
+    # left hand to the point further to the robot's left
+    a, b = (i0, i1) if (E[i0] - E[i1]) @ left_dir > 0 else (i1, i0)
+    pts = {"left": a, "right": b}
+    n = {}
+    for h, i in pts.items():
+        nb = [top_edge[j] for j in range(max(0, i - 1), min(len(top_edge), i + 2))]
+        n[h] = int(_press_grab(sim, h, nb, E[i] + np.array([0.0, 0.0, 0.01])))
+    sim.event("corner pinch", points=n)
+    hs = [h for h in n if n[h]]
+    if not hs:
+        _withdraw(sim)
+        return
+    p = sim.body_pos("pillow1")
+    end_y = p[1] - DRAPE_DIR * (half[1] - 0.04)
+    top = p[2] + half[2]
+    goal = {}
+    for h in hs:
+        g = sim.grasp_point(h)
+        x = float(np.clip(g[0], p[0] - half[0] + 0.04, p[0] + half[0] - 0.04))
+        goal[h] = np.array([x, end_y, top + 0.01])
+    sim.reach({h: sim.grasp_point(h) + np.array([0.0, 0.0, 0.08]) for h in hs}, 0.5, waist=True)
+    for k in range(6):                                   # over to the pillow's end, 10 cm moves
+        g = {h: sim.grasp_point(h) for h in hs}
+        d = {h: (goal[h] + [0.0, 0.0, 0.07]) - g[h] for h in hs}
+        m = max(float(np.linalg.norm(v[:2])) for v in d.values())
+        if m < 0.02:
+            break
+        sc = min(1.0, 0.10 / m)
+        sim.reach({h: g[h] + np.r_[d[h][:2] * sc, d[h][2]] for h in hs}, 0.7, waist=True)
+    sim.reach({h: goal[h] - np.array([0.0, 0.0, 0.02]) for h in hs}, 0.5, waist=True)
+    held = [h for h in hs if sim.hand_gap(h, "pillow1") <= P(sim, "pillow_contact")]
+    for h in held:
+        sim.grip("pillow1", h)
+    sim.event("corner hold", pillow_held=held, cover=round(float(cover(sim)), 3))
+    if held:
+        sim.reach({h: sim.grasp_point(h) + np.array([0.0, 0.0, 0.08]) for h in held}, 0.6, waist=True)
+        left = P(sim, "cs_carry")
+        while left > 0.005:
+            st = min(0.10, left)
+            sim.reach({h: sim.grasp_point(h) + np.array([0.0, -DRAPE_DIR * st, 0.0]) for h in held}, 0.8, waist=True)
+            left -= st
+        sim.reach({h: sim.grasp_point(h) - np.array([0.0, 0.0, 0.08]) for h in held}, 0.6, waist=True)
+    for h in hs:
+        if h in held:
+            sim.grip("pillow1", h, on=False)
+        sim.release(h)
+    sim.event("started", points=int(sum(n.values())), pillow_held=bool(held), inside=round(float(inside(sim)), 3),
+              cover=round(float(cover(sim)), 3))
+    _withdraw(sim)
+
+
 def _stroke_on_finish(sim, result: dict, top_edge=None):
     """pillow_on, the last part (the user's video: once the end is in, the pillow is worked further in): the left
     hand holds the case's closed end still (the take-off's closed-end grip, by contact), the right holds the
@@ -1502,6 +1578,8 @@ def run_swap(opts: dict, summary) -> dict:
                 _stroke_on_stuff(sim, result, op[:nx])
             elif P(sim, "on_mode") == "liftdrop2" and cover(sim) >= P(sim, "drape_until"):
                 _stroke_on_liftdrop2(sim, result, op[:nx])
+            elif P(sim, "on_mode") == "liftdrop2" and P(sim, "start_mode") == "corner":
+                _stroke_on_corner_start(sim, result, op[:nx])
             elif P(sim, "on_mode") == "liftdrop2" and P(sim, "start_mode") == "lift":
                 _stroke_on_start(sim, result, op[:nx])
             else:
@@ -1540,7 +1618,9 @@ def run_on(opts: dict, summary) -> dict:
                 result.setdefault("case_after_stroke", []).append(cover(sim))
                 continue
             if P(sim, "on_mode") == "liftdrop2" and cover(sim) < P(sim, "drape_until"):
-                if P(sim, "start_mode") == "lift":            # start the case first
+                if P(sim, "start_mode") == "corner":
+                    _stroke_on_corner_start(sim, result, op[:nx])
+                elif P(sim, "start_mode") == "lift":            # start the case first
                     _stroke_on_start(sim, result, op[:nx])
                 else:
                     _stroke_on_drape(sim, result, op[:nx])

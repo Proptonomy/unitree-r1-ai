@@ -86,6 +86,7 @@ PARAMS = {
                                           # robot hit the frame and fell). The fixed crouch then fits wherever the
                                           # pillow lies (fixed posture from a fixed start: 6/7 at 0.15 m, 1/12 at
                                           # 0.13-0.22 m; growing the crouch and lean instead: 5/37, 10 falls)
+    "hands_up": (0.35, (0.2, 0.6)),       # approach: m above the mattress the hands are held while stepping
     "base_dx": (0.42, (0.3, 0.55)),       # approach: m from the robot's base back to the closed-end grip point (x)
     "base_dy": (0.2, (0.0, 0.35)),        # approach: m from the base sideways to it (toward the closed end)
     "adapt": (0, (0, 1)),                 # lift: 1 = closed loop: while the hand is still short of the cloth after a
@@ -262,7 +263,16 @@ def _stroke_lift(sim, result: dict):
         here = sim.r.base_pos(sim.d)[:2]
         sim.caption = f"step to the closed end ({np.hypot(gx - here[0], gy - here[1]):.2f} m)"
         if np.hypot(gx - here[0], gy - here[1]) > 0.04:
-            sim.step_to(gx, gy, tol=0.04)
+            # hands up and in first: held out front at hip height, the little finger caught on the mattress and the
+            # pillow and the robot stalled 0.24 m from the edge, 5-8 cm short (step short events, 2026-11-06)
+            sim.posture(height=0.74, pitch=0.0)
+            yaw = float(sim.r.yaw(sim.d))
+            fwd, lft = np.array([np.cos(yaw), np.sin(yaw), 0.0]), np.array([-np.sin(yaw), np.cos(yaw), 0.0])
+            b = np.r_[here, 0.0]
+            up = sim.layout.mattress_top + P(sim, "hands_up")
+            sim.reach({"left": b + 0.12 * fwd + 0.22 * lft + [0, 0, up], "right": b + 0.12 * fwd - 0.22 * lft + [0, 0, up]},
+                      0.8)
+            sim.step_to(gx, gy, tol=0.04, timeout=12.0)
             sim.hold(0.5)
         p = sim.r.base_pos(sim.d)[:2]
         sim.event("approached", dx=round(float(take[0] - p[0]), 3), dy=round(float(sgn * (take[1] - p[1])), 3),
@@ -332,6 +342,7 @@ def run_off(opts: dict, summary) -> dict:
     try:
         sim.caption = "a pillow in a dirty pillowcase"
         sim.hold(1.5)
+        sim.event("start touching", touching=sim.touching())     # a start inside the bed frame shows here
         result["case_start"] = inside(sim)
         for s in range(int(P(sim, "strokes"))):
             if inside(sim) <= 0.08:

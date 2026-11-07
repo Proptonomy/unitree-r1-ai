@@ -57,6 +57,10 @@ PARAMS = {
     # put-ons (tools/video_collect/arm_targets.py, docs/human-demos.md) tug both hands in phase, 12-16 cm strokes at
     # ~1.2 Hz (0.4 s a stroke), peak ~1 m/s
     "ld_shake_amp": (0.03, (0.01, 0.1)),
+    # liftdrop2: once lifted, stand up to this base height (0 = stay crouched) and this torso pitch, so the held end
+    # rises with the body (the humans hold the pillow upright at chest height; the crouched G1's arms lift it 0.21 m)
+    "ld_stand": (0.0, (0.0, 0.74)),
+    "ld_stand_pitch": (0.0, (-0.2, 0.4)),
     "ld_shake_up_s": (0.15, (0.1, 0.8)),
     "ld_shake_down_s": (0.15, (0.1, 0.8)),
     "ld_tugs": (3, (0, 6)),               # liftdrop: 10 cm tugs of the mouth down along the pillow
@@ -967,6 +971,17 @@ def _stroke_on_liftdrop2(sim, result: dict, top_edge):
             break
         sim.reach({h: np.array([v[0] - 0.02, v[1], min(lift_to, v[2] + 0.10)]) for h, v in g.items()}, 0.7,
                   waist=True)
+    if P(sim, "ld_stand") > 0:
+        sim.posture(height=P(sim, "ld_stand"), pitch=P(sim, "ld_stand_pitch"), ramp=2.0)
+        sim.hold(0.5)
+        for k in range(4):           # and on up in 10 cm steps, standing, to ld_lift above the mattress
+            g = {h: sim.grasp_point(h) for h in hs}
+            if min(v[2] for v in g.values()) >= lift_to - 0.02:
+                break
+            sim.reach({h: np.array([v[0], v[1], min(lift_to, v[2] + 0.10)]) for h, v in g.items()}, 0.7,
+                      waist=True)
+        sim.event("stood up", end_z=round(float(min(sim.grasp_point(h)[2] for h in hs) - top), 3),
+                  cover=round(float(cover(sim)), 3))
     _shake(sim, hs)
     sim.hold(0.6)
     sim.event("lifted", cover=round(float(cover(sim)), 3),
@@ -980,6 +995,8 @@ def _stroke_on_liftdrop2(sim, result: dict, top_edge):
         _shake(sim, hs)
         sim.hold(0.6)
         sim.event("case freed", cover=round(float(cover(sim)), 3))
+    if P(sim, "ld_stand") > 0:      # back down to the crouch before laying it on the bed
+        sim.posture(height=P(sim, "crouch"), pitch=P(sim, "lean"), ramp=2.0)
     sim.reach({h: np.array([sim.grasp_point(h)[0], sim.grasp_point(h)[1], top + half[2] + 0.04]) for h in hs},
               P(sim, "ld_lay_s"), waist=True)
     for h in hs:

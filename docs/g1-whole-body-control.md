@@ -529,3 +529,11 @@ the bed and turned diagonally (the lift-drop turns it), so the bare mouth end is
 of reach whatever the side-step. New `ld_square` (`_square_pillow`): drag the cased pillow, 10 cm a hold, toward a
 goal pose square to the bed's edge, centred on the robot and as near as the bed allows. Each step holds the
 reachable point nearest the end that is furthest off, so the same holds move and turn it (batch 62).
+
+**Batches 62-63 (15:25): squaring the pillow.** The first version never moved it: "out of reach" every time (the
+reach limit 0.58 m from the shoulder was below the leaning arm's real reach). Relaxed, the end's half was still
+0.75-0.88 m from the shoulder in 4 runs; in the one run it acted (seed 7) it squared the pillow from 34 to 0 deg in
+10 cm holds, but held only the pillow and dragged it out of its case (cover 0.77 -> 0). Fixed scene still passes
+(cover 1.0, bare 0.02). Batch 64: the drags hold the case with the pillow (palm box grip on the case), squaring runs
+before every lift-drop stroke as well (while the pillow is still near), and the contact check, not a reach limit,
+decides whether a hold is possible.

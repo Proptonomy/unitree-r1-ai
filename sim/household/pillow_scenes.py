@@ -272,6 +272,15 @@ def inside(sim, case: str | None = None) -> float:
     return bags.enclosed(sim.cloth_xyz(case or ON_CASE), sim.d.xpos[b], sim.d.xmat[b], L.S.pillow_half)
 
 
+def cover(sim, case: str | None = None) -> float:
+    """The put-on's measure: the share of a 5 x 12 grid over the pillow's top with case cloth both above and below it
+    (bags.area_enclosed). inside() counts a length slice with cloth above and below anywhere across the width: a case
+    crumpled over the pillow's far end with the pillow resting on part of it read 100 % (the drape "passes" of
+    2026-11-07, seen in their video), so it is kept for the take-off only."""
+    b = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
+    return bags.area_enclosed(sim.cloth_xyz(case or ON_CASE), sim.d.xpos[b], sim.d.xmat[b], L.S.pillow_half)
+
+
 def on_bed(sim) -> bool:
     lay = sim.layout
     cx, cy = lay.bed_center
@@ -316,6 +325,7 @@ def _stroke_apart(sim, result: dict):
 
 def _finish(sim, result, summary):
     result["case_inside"] = inside(sim)
+    result["case_cover"] = cover(sim)
     result["pillow_on_bed"] = on_bed(sim)
     result["case_on_bed"] = bool(np.mean(sim.cloth_xyz("case1")[:, 2] > sim.layout.mattress_top - 0.05) > 0.5)
     return sim.close(summary, **result)
@@ -846,7 +856,7 @@ def _stroke_on_drape(sim, result: dict, top_edge):
     gl = sim.grasp_point(ch)
     sim.reach({ch: np.array([gl[0], gl[1], max(pt, top + 0.05)])}, 0.6, waist=True)
     sim.release(ch)
-    sim.event("draped", inside=round(float(inside(sim)), 3))
+    sim.event("draped", inside=round(float(inside(sim)), 3), cover=round(float(cover(sim)), 3))
     _withdraw(sim)
 
 
@@ -960,7 +970,7 @@ def run_swap(opts: dict, summary) -> dict:
         sim.hold(0.5)
         sim.event("to the clean case", junction_y=round(jy, 3))
         for s in range(int(P(sim, "on_strokes"))):
-            if inside(sim) >= 0.9:
+            if cover(sim) >= 0.85:
                 break
             sim.caption = f"put the clean case on ({inside(sim):.0%} on)"
             _stroke_on_drape(sim, result, op[:nx])
@@ -984,7 +994,7 @@ def run_on(opts: dict, summary) -> dict:
         sim.hold(1.5)
         result["case_start"] = inside(sim)
         for s in range(int(P(sim, "strokes"))):
-            if inside(sim) >= 0.9:
+            if cover(sim) >= 0.85:
                 break
             sim.caption = f"open the case, push the pillow in ({inside(sim):.0%} in)"
             if P(sim, "on_mode") == "drape":

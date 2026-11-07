@@ -387,3 +387,12 @@ right hand's target, the clean case's opening, 0.55-0.64 m out of reach on every
 pillow spot (0.3 m toward the foot from the bed's middle) a case at the foot hangs over the bed's foot end, its
 opening off the mattress. `off_shift` moves the cased pillow and the robot toward the head to make room. (The fixed
 camera also loses the robot when it steps to the foot; the video of that batch shows only the take-off.)
+
+**Correction (2026-11-07 10:40): the drape put-on "passes" were not passes.** Their video
+(`g1_puton_pass_40.mp4`) shows the clean case crumpled over the pillow's far end with most of the pillow bare.
+`inside()` (`bags.enclosed`) counts a slice of the pillow's length as covered when any case cloth is above and below
+it anywhere across its width; crumpled cloth at the end, with the pillow resting on part of the case, satisfies that.
+So "100 %", "92 %" and the drape's 50-75 % were the measure, not the case. The put-on is now rated by `cover()`
+(`bags.area_enclosed`: a 5 x 12 grid over the pillow's top, each cell needing cloth above and below), pass at
+>= 0.85, in `judge.py` for pillow_on and pillow_swap; `inside()` stays for the take-off, where a crumpled case
+cannot fake "out". The drape put-on is unproven until re-measured.

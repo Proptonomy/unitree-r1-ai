@@ -75,7 +75,10 @@ PARAMS = {
     # edge and as near as the bed allows (the bare end lay 0.9-1.0 m ahead of the base, the hand reaches 0.6:
     # batch 61). 0 = off
     "ld_square": (0, (0, 12)),
-    "ld_square_each": (0, (0, 1)),        # square before every lift-drop stroke too, not only before the push
+    "ld_square_each": (0, (0, 1)),
+    # liftdrop2 from a flat case (the swap, or pillow_on not started): drape strokes until the case covers this much,
+    # then lift-drops (the lift-drop needs the case's closed end over the pillow's end: every pass started there)
+    "drape_until": (0.3, (0.05, 0.8)),        # square before every lift-drop stroke too, not only before the push
     "ld_push_step": (0.08, (0.03, 0.15)),
     "ld_tuck_step": (0.08, (0.03, 0.15)),
     # liftdrop2: 2 = both corners; "left"/"right" = that hand alone at its corner (the pillow hangs from one corner,
@@ -1429,13 +1432,16 @@ def run_swap(opts: dict, summary) -> dict:
         sim.hold(0.5)
         sim.event("to the clean case", junction_y=round(jy, 3))
         for s in range(int(P(sim, "on_strokes"))):
-            if cover(sim) >= 0.85:
+            if cover(sim) >= 0.85 and (P(sim, "on_mode") != "liftdrop2" or bare_end(sim) <= 0.04):
                 break
             sim.caption = f"put the clean case on ({cover(sim):.0%} covered)"
             if P(sim, "on_mode") == "stuff":
                 _stroke_on_stuff(sim, result, op[:nx])
+            elif P(sim, "on_mode") == "liftdrop2" and cover(sim) >= P(sim, "drape_until"):
+                _stroke_on_liftdrop2(sim, result, op[:nx])
             else:
                 _stroke_on_drape(sim, result, op[:nx])
+            result.setdefault("on_after_stroke", []).append(cover(sim))
         result["fell"] = False
     except Fell as e:
         result["fell"] = True
@@ -1466,6 +1472,10 @@ def run_on(opts: dict, summary) -> dict:
             sim.caption = f"open the case, push the pillow in ({inside(sim):.0%} in)"
             if P(sim, "on_mode") == "stuff":
                 _stroke_on_stuff(sim, result, op[:nx])
+                result.setdefault("case_after_stroke", []).append(cover(sim))
+                continue
+            if P(sim, "on_mode") == "liftdrop2" and cover(sim) < P(sim, "drape_until"):
+                _stroke_on_drape(sim, result, op[:nx])       # start the case first
                 result.setdefault("case_after_stroke", []).append(cover(sim))
                 continue
             if P(sim, "on_mode") == "liftdrop2":

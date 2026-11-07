@@ -517,16 +517,26 @@ class Sim:
                    **({"cloth": list(cloths)} if cloths else {}))
         return n
 
-    def posture(self, height: float | None = None, pitch: float | None = None):
+    def posture(self, height: float | None = None, pitch: float | None = None, ramp: float = 0.0):
         """GR00T's base-height and torso-orientation commands (G1 with R1AI_G1_POLICY=groot): crouch and lean so the
-        hands get down to the bed. Other controllers ignore it."""
+        hands get down to the bed. Other controllers ignore it. ramp: seconds to blend from the current commands
+        (stepping the commands at once may make the balance policy step; the event logs where the base is after)."""
         if getattr(self.r, "kind", None) != "groot":
             return
-        if height is not None:
-            self.r.g_height = float(np.clip(height, 0.45, 0.74))
-        if pitch is not None:
-            self.r.g_rpy[1] = float(np.clip(pitch, -0.6, 0.6))
-        self.event("posture", height=round(self.r.g_height, 3), pitch=round(float(self.r.g_rpy[1]), 3))
+        h0, p0 = self.r.g_height, float(self.r.g_rpy[1])
+        h1 = h0 if height is None else float(np.clip(height, 0.45, 0.74))
+        p1 = p0 if pitch is None else float(np.clip(pitch, -0.6, 0.6))
+        n = max(1, int(round(ramp / self.r.step_dt)))
+        b0 = self.r.base_pos(self.d)[:2].copy()
+        for k in range(1, n + 1):
+            f = k / n
+            self.r.g_height, self.r.g_rpy[1] = h0 + (h1 - h0) * f, p0 + (p1 - p0) * f
+            if n > 1:
+                self.r.cmd = np.zeros(3)
+                self.tick()
+        b = self.r.base_pos(self.d)[:2]
+        self.event("posture", height=round(self.r.g_height, 3), pitch=round(float(self.r.g_rpy[1]), 3),
+                   base=[round(float(v), 3) for v in b], moved_m=round(float(np.linalg.norm(b - b0)), 3))
 
     def release(self, side: str):
         self.pinch.open(self.d, side)

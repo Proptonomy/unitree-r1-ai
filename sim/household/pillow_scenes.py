@@ -45,7 +45,10 @@ PARAMS = {
     "grip_r": (0.26, (0.06, 0.32)),       # the case's grid is ~10 cm: a 0.15 m grip caught 0-3 points (measured)
     "max_pts": (10, (2, 16)),
     "on_dy": (-0.15, (-0.35, 0.1)),
-    "on_mode": ("pull_over", ["push", "pull_over", "lift_pull"]),  # pillow_on: push the pillow into the held-open case, or hold the
+    "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull"]),
+    "pull_total": (0.5, (0.2, 0.8)),      # honest_pull: m the case's opening is drawn over the pillow per stroke
+    "on_step": (0.1, (0.05, 0.2)),        # honest_pull: m per move before a new hold (the user's 10 cm rule)
+    "on_lift": (0.08, (0.02, 0.25)),      # honest_pull: m above the mattress the opening's top layer is held  # pillow_on: push the pillow into the held-open case, or hold the
                                           # pillow still and pull the opened case over it
     "on_shift": (0.3, (0.0, 0.5)),        # pillow_on: m the pillow, case and robot sit further toward the head (the pull
                                           # draws the pillow toward the foot: 0.33 m from the edge it went off, measured)
@@ -482,6 +485,92 @@ def _lift_pull(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
+def _crouch(sim):
+    """The take-off's measured recipe (2026-11-07): stand back to crouch_at from the mattress, then crouch (crouching
+    nearer drives the knees into the bed frame, which shoves the robot back)."""
+    crouch, pitch = P(sim, "crouch"), P(sim, "lean")
+    if not (crouch < 0.74 or pitch):
+        return
+    edge = sim.layout.bed_center[0] - sim.layout.bed_size[0] / 2
+    if P(sim, "crouch_at") > 0:
+        here = sim.r.base_pos(sim.d)[:2].copy()
+        if abs((edge - here[0]) - P(sim, "crouch_at")) > 0.03:
+            sim.posture(height=0.74, pitch=0.0, ramp=0.5)
+            sim.step_to(edge - P(sim, "crouch_at"), here[1], tol=0.03, timeout=10.0)
+            sim.hold(0.5)
+    b0 = sim.r.base_pos(sim.d)[:2].copy()
+    sim.posture(height=crouch, pitch=pitch, ramp=P(sim, "posture_ramp"))
+    sim.hold(1.0)
+    b = sim.r.base_pos(sim.d)[:2]
+    sim.event("crouched", drift_m=[round(float(v), 3) for v in (b - b0)], edge_m=round(float(edge - b[0]), 3))
+
+
+def _press_grab(sim, side: str, idx, target, clear: float = 0.06) -> int:
+    """Over and down to `target`, then onto the nearest of the case's points `idx` until the fingers touch (a grip
+    takes only what they touch, contact_r), and close."""
+    sim.reach_over({side: target}, 1.2, waist=True, clear=clear)
+    for k in range(int(P(sim, "press_tries"))):
+        near = sim.pinch.nearest(sim.d, side, ("case1",), {"case1": idx}, 1)
+        if not near or sim.pinch.contact_r is None or near[0][0] <= 0.7 * sim.pinch.contact_r:
+            break
+        v = sim.cloth_xyz("case1")[near[0][2]]
+        sim.reach({side: v - np.array([0.0, 0.0, 0.01 * k])}, 0.6, waist=True)
+    return sim.grab(side, cloths=("case1",), verts={"case1": idx}, radius=P(sim, "grip_r"), max_pts=int(P(sim, "max_pts")))
+
+
+def _hold_pillow(sim, side: str, at) -> bool:
+    """Press on the pillow at `at` (its top) and hold it, only if the hand is really on it (hand_gap within
+    pillow_contact: grip() alone welds at any distance)."""
+    sim.reach_over({side: np.asarray(at) + [0.0, 0.0, 0.01]}, 1.0, waist=True, clear=0.06)
+    sim.reach({side: np.asarray(at) - [0.0, 0.0, 0.02]}, 0.5, waist=True)
+    gap = sim.hand_gap(side, "pillow1")
+    if gap > P(sim, "pillow_contact"):
+        sim.event("pillow no contact", side=side, gap_m=round(gap, 3))
+        return False
+    sim.grip("pillow1", side)
+    sim.event("pillow held", side=side, gap_m=round(gap, 3))
+    return True
+
+
+def _stroke_on_honest(sim, result: dict, top_edge):
+    """pillow_on with honest holds, the user's rule of short moves: crouch (stood back), the right hand holds the
+    bare pillow near its end toward the case and raises that end a little, the left takes the top layer of the case's
+    opening by contact and lifts it into a mouth, then draws it over the pillow 10 cm at a time, letting go and
+    taking a new hold between moves (the hand stays near the body; one long pull left the case behind, measured in
+    the teleop scene)."""
+    half = L.S.pillow_half
+    _crouch(sim)
+    p = sim.body_pos("pillow1")
+    end = p + np.array([0.0, P(sim, "hold_dy"), half[2] + 0.01])
+    if not _hold_pillow(sim, "right", end):
+        result.setdefault("pillow_held", []).append(False)
+        _withdraw(sim)
+        return
+    result.setdefault("pillow_held", []).append(True)
+    gp = sim.grasp_point("right")
+    sim.reach({"right": gp + np.array([0.0, 0.0, P(sim, "raise")])}, 0.6, waist=True)
+    total, top = 0.0, sim.layout.mattress_top
+    while total < P(sim, "pull_total") - 1e-6:
+        E = sim.cloth_xyz("case1")[top_edge]
+        g = E.mean(axis=0) + np.array([0.0, 0.0, 0.01])
+        n = _press_grab(sim, "left", top_edge, g)
+        result.setdefault("pinched", []).append(n)
+        if not n:
+            break
+        gl = sim.grasp_point("left")
+        mouth = max(gl[2], top + P(sim, "on_lift") + (P(sim, "raise") if total == 0 else 0.0))
+        sim.reach({"left": np.array([gl[0], gl[1], mouth])}, 0.5, waist=True)
+        step = min(P(sim, "on_step"), P(sim, "pull_total") - total)
+        sim.reach({"left": sim.grasp_point("left") + np.array([0.0, -step, 0.0])}, 0.7, waist=True)
+        sim.release("left")
+        total += step
+        sim.caption = f"draw the case over the pillow ({inside(sim):.0%} in)"
+        sim.event("pulled", total_m=round(total, 3), inside=round(float(inside(sim)), 3))
+    sim.reach({"right": sim.grasp_point("right") - np.array([0.0, 0.0, P(sim, "raise")])}, 0.5, waist=True)
+    sim.grip("pillow1", "right", on=False)
+    _withdraw(sim)
+
+
 def run_on(opts: dict, summary) -> dict:
     sim = _scene(opts, apart=True)
     sim.tint("case1", CLEAN)
@@ -497,6 +586,10 @@ def run_on(opts: dict, summary) -> dict:
             if inside(sim) >= 0.9:
                 break
             sim.caption = f"open the case, push the pillow in ({inside(sim):.0%} in)"
+            if P(sim, "on_mode") == "honest_pull":
+                _stroke_on_honest(sim, result, op[:nx])
+                result.setdefault("case_after_stroke", []).append(inside(sim))
+                continue
             if P(sim, "on_mode") == "lift_pull":
                 _lift_pull(sim, result, op[:nx])
                 result.setdefault("case_after_stroke", []).append(inside(sim))

@@ -617,3 +617,11 @@ Options not yet tried, roughly in order of promise:
 3. **A hand-in-the-corner grip for the sim** (the user's grip): weld the pillow corner and pin the case's corner
    points around the hand at once, i.e. what the hand inside the case corner does. `docs/human-demos.md` names it;
    it is a grip the real G1 hand could make (fingers into the corner), unlike the fake far grips of the past.
+
+**Batch 71 (17:55): the started put-on over 16 more randomized scenes: 5/16 strict** (seeds 9, 17, 21, 23, 24;
+all five had cover >= 0.75 after the first stroke). With seeds 1-8: **8/24 strict, 33 %.** No falls; the pillow
+left the bed in 5. The failures collapse in one step: on a second stroke the case, let go at the top, slides off
+(seed 11: lifted 0.75 -> freed 0.07; seed 13 after a lay-down at 0.58). The lifted end was found from the case's
+closed-end points, which fold back over a crumpled case, so the robot held the mouth end. Now the end comes from the
+pillow's own length axis, signed by where the closed end and the opening lie (`_closed_axis`). Batch 72 tests the
+corner-grip start (`start_mode: corner`, the user's grip); batch 73 reruns all 24 seeds with the axis fix.

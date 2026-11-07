@@ -60,6 +60,10 @@ GROOT_FILES = ("GR00T-WholeBodyControl-Balance.onnx", "GR00T-WholeBodyControl-Wa
 GROOT_DEFAULT = np.zeros(29)
 GROOT_DEFAULT[[0, 6]], GROOT_DEFAULT[[3, 9]], GROOT_DEFAULT[[4, 10]] = -0.1, 0.3, -0.2   # hip pitch, knee, ankle
 # per joint (motor order) kp, kd: LeRobot g1_embodiments._DEFAULT_GAINS_BY_JOINT
+# R1AI_ARM_GAIN: scale the arm-override gains (OVERRIDE_KP / OVERRIDE_KD, kp 80 / kd 2). The torques stay clipped to each
+# motor's effort limit (ctrlrange), so a stiffer arm is still a real G1 arm; at 1.0 an outstretched arm dragged the
+# 0.9 kg pillow 1-4 cm per 10 cm commanded (2026-11-07)
+ARM_GAIN = float(os.environ.get("R1AI_ARM_GAIN", "1.0"))
 GROOT_KP = np.array([150, 150, 150, 300, 40, 40] * 2 + [250, 250, 250] + [50, 50, 80, 80, 40, 40, 40] * 2, float)
 GROOT_KD = np.array([2, 2, 2, 4, 2, 2] * 2 + [5, 5, 5] + [3, 3, 3, 3, 1.5, 1.5, 1.5] * 2, float)
 
@@ -298,7 +302,7 @@ class G1:
             # own arm gains (kp 40, kd 10) sag 0.2-0.4 rad under gravity (measured in wipe_counter). Gravity and
             # Coriolis for those joints come from the model, as a robot-side controller would compute them.
             arms = ov[ov >= 15]
-            kp[arms], kd[arms] = OVERRIDE_KP, OVERRIDE_KD
+            kp[arms], kd[arms] = OVERRIDE_KP * ARM_GAIN, OVERRIDE_KD * ARM_GAIN
             ff[arms] = d.qfrc_bias[self.vadr[arms]]
         tau = kp * (tgt - self.q(d)) - kd * self.dq(d) + ff
         d.ctrl[self.act] = tau        # clipped to the effort limit by ctrlrange

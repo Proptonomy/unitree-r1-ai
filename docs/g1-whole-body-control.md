@@ -112,3 +112,10 @@ case: `sim/household/out/videos/g1_honest_lift_foam.mp4`, `g1_honest_lift_fluffy
 
 A fixed posture fits one placement. `adapt=1` closes the loop on the measured gap: each try that leaves the hand
 short crouches 2 cm lower and leans 0.05 rad more, and the next stroke starts from where the last one ended.
+
+**Adaptive posture, 2026-11-06 22:53 (37 runs): 5 passed, 10 fell.** Growing the crouch and lean while the hand was
+short drove the crouch toward 0.50 m and the lean to 0.35, both measured bad above (0.48 falls; past 0.3 the hand
+ends further from the cloth). More lean is not more reach. **Next (`approach=1`):** keep the posture that works
+(crouch 0.52, pitch 0.27) and step the feet instead: before going down, the robot walks (GR00T's Walk policy) to the
+spot the passing runs stood on relative to the closed end (0.42 m behind it, 0.2 m beside it, never nearer the bed
+than 0.145 m), as a person steps over to the pillow.

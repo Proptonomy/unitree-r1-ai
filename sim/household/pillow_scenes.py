@@ -86,6 +86,7 @@ PARAMS = {
                                           # robot hit the frame and fell). The fixed crouch then fits wherever the
                                           # pillow lies (fixed posture from a fixed start: 6/7 at 0.15 m, 1/12 at
                                           # 0.13-0.22 m; growing the crouch and lean instead: 5/37, 10 falls)
+    "posture_ramp": (0.0, (0.0, 3.0)),    # s to blend into the crouch (0: at once)
     "reposition": (0, (0, 1)),            # lift: 1 = first move the pillow (10 cm drags, a new hold each) until the
                                           # take point is want_dx ahead of the base and want_dy to the side
     "want_dx": (0.42, (0.3, 0.55)),       # where the passing runs had the take point: 0.39-0.47 ahead,
@@ -271,7 +272,7 @@ def _reposition(sim, result: dict, side: str, closed_i, ax) -> bool:
     Returns whether it moved."""
     edge = sim.layout.bed_center[0] - sim.layout.bed_size[0] / 2
     sgn = 1.0 if side == "left" else -1.0
-    base = sim.r.base_pos(sim.d)[:2]
+    base = sim.r.base_pos(sim.d)[:2].copy()      # (base_pos is a view into qpos)
     moved = False
     for k in range(int(P(sim, "repos_steps"))):
         C = sim.cloth_xyz("case1")
@@ -329,7 +330,7 @@ def _stroke_lift(sim, result: dict):
         sgn = 1.0 if side == "left" else -1.0
         gx = min(take[0] - P(sim, "base_dx"), edge - 0.145)
         gy = take[1] - sgn * P(sim, "base_dy")
-        here = sim.r.base_pos(sim.d)[:2]
+        here = sim.r.base_pos(sim.d)[:2].copy()
         sim.caption = f"step to the closed end ({np.hypot(gx - here[0], gy - here[1]):.2f} m)"
         if np.hypot(gx - here[0], gy - here[1]) > 0.04:
             # hands up and in first: held out front at hip height, the little finger caught on the mattress and the
@@ -349,8 +350,12 @@ def _stroke_lift(sim, result: dict):
     # (adapt: start from the posture the last stroke ended its press with)
     crouch, pitch = getattr(sim, "_lift_posture", None) or (P(sim, "crouch"), P(sim, "lean"))
     if crouch < 0.74 or pitch:
-        sim.posture(height=crouch, pitch=pitch)
+        b0 = sim.r.base_pos(sim.d)[:2].copy()
+        sim.posture(height=crouch, pitch=pitch, ramp=P(sim, "posture_ramp"))
         sim.hold(1.0)
+        b = sim.r.base_pos(sim.d)[:2]
+        edge = sim.layout.bed_center[0] - sim.layout.bed_size[0] / 2
+        sim.event("crouched", drift_m=[round(float(v), 3) for v in (b - b0)], edge_m=round(float(edge - b[0]), 3))
     if P(sim, "reposition") and _reposition(sim, result, side, closed_i, ax):
         take = _take_point(sim, sim.cloth_xyz("case1"), closed_i, ax)
     sim.reach_over({side: take}, 1.2, waist=True, clear=0.06)

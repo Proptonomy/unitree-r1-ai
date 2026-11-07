@@ -635,3 +635,9 @@ clean, put-on 0. Now the pinch may take any point of the mouth's top edge, as th
 4 and 9 lost the case), and the pillow left the bed in 6. The runs are sensitive: small changes to where the hand
 goes flip individual seeds both ways, so seed-by-seed comparisons need the whole set, not a few seeds. The started
 put-on stands at **8/24 strict (33 %)** with the closed end found from the case's own points.
+
+**Batch 74 (19:15): corner start, any edge point: still no start.** One hand takes 2-3 points, the other 0; the
+cloth-carrying hand never lands on the pillow within contact (pillow held in 1 of ~30 attempts), cover <= 0.12.
+Swap: take-off clean again, put-on 0. Four start methods tried (drape, lift, lift mouth-first, corner): none gets
+a flat case past cover 0.13. The start is the open problem; the next candidates are the ones above that change the
+setup rather than the stroke: fold the (fluffy) pillow narrower than the mouth, or stand at the pillow's end.

@@ -79,6 +79,9 @@ PARAMS = {
     # liftdrop2 from a flat case (the swap, or pillow_on not started): drape strokes until the case covers this much,
     # then lift-drops (the lift-drop needs the case's closed end over the pillow's end: every pass started there)
     "drape_until": (0.3, (0.05, 0.8)),
+    # liftdrop2: let go of the case at the top only if it covers at least this much in the air (a barely started
+    # case, cover 0.1, let go slid straight off: batch 68); below it the case stays held through the lay-down
+    "ld_free_min": (0.0, (0.0, 1.0)),
     # how the flat case is started: "drape" (the mouth carried over the pillow lying on the bed: cover <= 0.13), or
     # "lift" (the user's "insert the end": one hand holds the pillow and lifts it st_raise off the bed, the other
     # carries the mouth's top layer over its end, st_over onto it, in 10 cm moves; the bottom layer stays under)
@@ -1188,7 +1191,7 @@ def _stroke_on_liftdrop2(sim, result: dict, top_edge):
     sim.hold(0.6)
     sim.event("lifted", cover=round(float(cover(sim)), 3),
               end_z=round(float(min(sim.grasp_point(h)[2] for h in hs) - top), 3))
-    if P(sim, "ld_free_case"):
+    if P(sim, "ld_free_case") and cover(sim) >= P(sim, "ld_free_min"):
         # let go of the case, keep the pillow: its closed end rests on the raised end and gravity takes it further
         # down (laid down with the case still pinned, the coverage fell from 0.45-0.70 in the air to 0-0.27: the
         # held closed end dragged it back as the pillow came down, 2026-11-07)

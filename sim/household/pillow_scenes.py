@@ -963,12 +963,21 @@ def _push_home(sim, result: dict):
         top = p[2] + half[2] + 0.01
         closed = p + ax * (half[1] - P(sim, "ld_back"))
         closed[2] = top
+        bare_pt = p - ax * (half[1] - min(bare, 0.1) / 2 - 0.02)
+        bare_pt[2] = top
+        mid = (closed + bare_pt) / 2
+        here = sim.r.base_pos(sim.d)[:2].copy()
+        if abs(mid[1] - here[1]) > 0.05:      # side-step so each hand has its end in front of it (the right hand
+            # missed the bare end by 0.16-0.36 m, the robot left of the pillow: batch 59)
+            sim.posture(height=0.74, pitch=0.0, ramp=0.5)
+            sim.step_to(here[0], mid[1], tol=0.03, timeout=8.0)
+            sim.hold(0.3)
+            sim.event("push side-step", dy=round(float(mid[1] - here[1]), 3))
+            _crouch(sim)
         sim.reach_over({ch: closed + [0.0, 0.0, 0.02]}, 1.0, waist=True, clear=0.05)
         sim.reach({ch: closed - [0.0, 0.0, 0.02]}, 0.5, waist=True)
         bx = P(sim, "ld_box") or 0.06
         n = int(sim.grab(ch, cloths=(ON_CASE,), box=(bx, bx, 0.06)))
-        bare_pt = p - ax * (half[1] - min(bare, 0.1) / 2 - 0.02)
-        bare_pt[2] = top
         held = _hold_pillow(sim, ph, bare_pt)
         sim.event("push grip", case_hand=ch, case_points=n, pillow_held=bool(held), bare_m=bare)
         if held:

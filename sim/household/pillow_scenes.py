@@ -47,6 +47,9 @@ PARAMS = {
     "on_dy": (-0.15, (-0.35, 0.1)),
     "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull"]),
     "pull_total": (0.5, (0.2, 0.8)),      # honest_pull: m the case's opening is drawn over the pillow per stroke
+    "on_bring": (0, (0, 1)),              # honest_pull: 1 = first drag the pillow (and the case's opening) near
+    "want_px": (0.5, (0.35, 0.7)),        # on_bring: the pillow's centre this far ahead of the base (if the bed allows)
+    "want_py": (-0.08, (-0.3, 0.3)),      # on_bring: and this far to the side (+ = the robot's left)
     "on_dir": ("pull", ["pull", "push"]),  # honest_pull: draw the case over the pillow, or push the pillow into the held mouth
     "on_step": (0.1, (0.05, 0.2)),        # honest_pull: m per move before a new hold (the user's 10 cm rule)
     "on_lift": (0.08, (0.02, 0.25)),      # honest_pull: m above the mattress the opening's top layer is held  # pillow_on: push the pillow into the held-open case, or hold the
@@ -533,6 +536,48 @@ def _hold_pillow(sim, side: str, at) -> bool:
     return True
 
 
+def _on_bring_near(sim, result: dict, top_edge):
+    """The user's rule for put-on: things out of reach are moved first. The right hand drags the bare pillow toward
+    the robot (10 cm holds, the hand on the pillow by hand_gap) until its centre is want_px ahead of the base (no
+    nearer the mattress edge than its half width + 3 cm) and want_py to the side; then the left hand draws the case's
+    opening by the same amount (10 cm moves, contact grips on its top layer), so it stays at the pillow's end.
+    Measured before: the right hand stopped 0.20-0.23 m short of the pillow (reach limited) on every first try."""
+    half = L.S.pillow_half
+    edge = sim.layout.bed_center[0] - sim.layout.bed_size[0] / 2
+    base = sim.r.base_pos(sim.d)[:2].copy()
+    p0 = sim.body_pos("pillow1")[:2].copy()
+    want = np.array([max(edge + half[0] + 0.03, base[0] + P(sim, "want_px")), base[1] + P(sim, "want_py")])
+    for k in range(int(P(sim, "repos_steps"))):
+        pc = sim.body_pos("pillow1")
+        delta = want - pc[:2]
+        dist = float(np.linalg.norm(delta))
+        if dist < 0.03:
+            break
+        stepv = delta * min(1.0, 0.10 / dist)
+        sim.caption = f"bring the pillow near ({dist:.2f} m to go)"
+        if not _hold_pillow(sim, "right", pc + np.array([0.0, 0.0, half[2] + 0.01])):
+            break
+        sim.reach({"right": sim.grasp_point("right") + np.array([stepv[0], stepv[1], 0.01])}, 0.8, waist=True)
+        sim.grip("pillow1", "right", on=False)
+        sim.reach({"right": sim.grasp_point("right") + np.array([0.0, 0.0, 0.06])}, 0.4, waist=True)
+    moved = sim.body_pos("pillow1")[:2] - p0
+    sim.event("pillow brought", moved_m=[round(float(v), 3) for v in moved],
+              pillow_dx=round(float(sim.body_pos("pillow1")[0] - base[0]), 3))
+    done = 0.0
+    total = float(np.linalg.norm(moved))
+    while done < total - 0.02:
+        E = sim.cloth_xyz("case1")[top_edge]
+        if not _press_grab(sim, "left", top_edge, E.mean(axis=0) + np.array([0.0, 0.0, 0.01])):
+            break
+        stepv = moved / total * min(0.10, total - done)
+        sim.reach({"left": sim.grasp_point("left") + np.array([stepv[0], stepv[1], 0.01])}, 0.7, waist=True)
+        sim.release("left")
+        done += float(np.linalg.norm(stepv))
+    E = sim.cloth_xyz("case1")[top_edge]
+    sim.event("case brought", moved_m=round(done, 3), opening_dx=round(float(E[:, 0].mean() - base[0]), 3))
+    result["brought_near"] = {"pillow_m": round(total, 3), "case_m": round(done, 3)}
+
+
 def _stroke_on_honest(sim, result: dict, top_edge):
     """pillow_on with honest holds and the user's short moves. Crouch (stood back), then per move: the left hand takes
     the top layer of the case's opening by contact and lifts it into a mouth; only then the right hand holds the
@@ -541,6 +586,9 @@ def _stroke_on_honest(sim, result: dict, top_edge):
     pillow); both let go; again."""
     half = L.S.pillow_half
     _crouch(sim)
+    if P(sim, "on_bring") and not getattr(sim, "_on_brought", False):
+        sim._on_brought = True
+        _on_bring_near(sim, result, top_edge)
     base = sim.r.base_pos(sim.d)[:2].copy()
     E = sim.cloth_xyz("case1")[top_edge]
     sim.event("on layout", opening_dx=round(float(E[:, 0].mean() - base[0]), 3),

@@ -346,3 +346,8 @@ cm per stroke, far end pressed 2 cm), but the per-stroke log zig-zags (33 -> 75 
 lies on the pillow, taking it and lifting it 0.3 m again peels it back. The fluffy pillow: 0 %; standing 0.10 m
 further or nearer along the bed: 0 %. Next: `drape_low_after` / `drape_low`, lift the mouth only just clear of the
 pillow's top once it is partly on.
+
+**Put-on try 18, low re-lift (2026-11-07 06:48, 15 runs):** lifting the mouth only just clear of the pillow once it
+was 25-40 % on made it worse (0-58 %); the two controls without it reproduced 75 %. Drape plateaus at 60-75 % and
+zig-zags. Next, per the user's video (the pillow worked further in once its end is in): `finish_at` switches to
+holding the case's closed end still and pushing the held pillow's bare end 8 cm deeper per stroke.

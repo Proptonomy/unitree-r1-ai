@@ -45,7 +45,9 @@ PARAMS = {
     "grip_r": (0.26, (0.06, 0.32)),       # the case's grid is ~10 cm: a 0.15 m grip caught 0-3 points (measured)
     "max_pts": (10, (2, 16)),
     "on_dy": (-0.15, (-0.35, 0.1)),
-    "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull"]),
+    "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull", "human"]),
+    "pillow_share": (0.5, (0.0, 1.0)),    # human: share of each step the pillow moves toward the case (the rest: the
+                                          # case's mouth drawn over the pillow toward the pillow hand)
     "pull_total": (0.5, (0.2, 0.8)),      # honest_pull: m the case's opening is drawn over the pillow per stroke
     "on_bring": (0, (0, 1)),              # honest_pull: 1 = first drag the pillow (and the case's opening) near
     "pillow_margin": (0.19, (0.05, 0.25)),  # on_bring: m from the mattress edge to the pillow's centre at least (0.19 =
@@ -637,6 +639,55 @@ def _stroke_on_honest(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
+def _stroke_on_human(sim, result: dict, top_edge):
+    """pillow_on as in the user's and the housekeeper's videos (docs/human-demos.md, docs/pillowcase-hands.md): one
+    hand pinches only the top layer of the flat case's opening and lifts it into a mouth above the pillow's height;
+    the other holds the pillow at its far end (away from the case) and lifts it just off the mattress, so its leading
+    end can pass between the layers; then the hands come together along the pillow's axis in 10 cm steps (the user's
+    rule) without letting go (letting go between moves let the top layer spring back off the pillow: tries 2-7), the
+    case drawn over the pillow and the pillow into the case at once; the pillow is set down before the case is let
+    go."""
+    half = L.S.pillow_half
+    _crouch(sim)
+    if P(sim, "on_bring") and not getattr(sim, "_on_brought", False):
+        sim._on_brought = True
+        _on_bring_near(sim, result, top_edge)
+    top = sim.layout.mattress_top
+    E = sim.cloth_xyz("case1")[top_edge]
+    n = _press_grab(sim, "left", top_edge, E.mean(axis=0) + np.array([0.0, 0.0, 0.01]))
+    result.setdefault("pinched", []).append(n)
+    if not n:
+        _withdraw(sim)
+        return
+    gl = sim.grasp_point("left")
+    sim.reach({"left": np.array([gl[0], gl[1], max(gl[2], top + P(sim, "on_lift"))])}, 0.5, waist=True)
+    p = sim.body_pos("pillow1")
+    if not _hold_pillow(sim, "right", p + np.array([0.0, P(sim, "hold_dy"), half[2] + 0.01])):
+        sim.release("left")
+        _withdraw(sim)
+        return
+    sim.reach({"right": sim.grasp_point("right") + np.array([0.0, 0.0, P(sim, "raise")]),
+               "left": sim.grasp_point("left")}, 0.6, waist=True)
+    moved = 0.0
+    while moved < P(sim, "pull_total") - 1e-6:
+        step = min(P(sim, "on_step"), P(sim, "pull_total") - moved)
+        share = P(sim, "pillow_share")          # of each step: the pillow toward the case, the rest the case over it
+        sim.reach({"right": sim.grasp_point("right") + np.array([0.0, step * share, 0.0]),
+                   "left": sim.grasp_point("left") - np.array([0.0, step * (1 - share), 0.0])}, 0.8, waist=True)
+        moved += step
+        sim.caption = f"case over the pillow, hands together ({inside(sim):.0%} in)"
+        sim.event("pulled", total_m=round(moved, 3), inside=round(float(inside(sim)), 3),
+                  hands_apart_m=round(float(np.linalg.norm(sim.grasp_point("left") - sim.grasp_point("right"))), 3))
+        if np.linalg.norm(sim.grasp_point("left") - sim.grasp_point("right")) < 0.12:
+            break
+    sim.reach({"right": sim.grasp_point("right") - np.array([0.0, 0.0, P(sim, "raise")]),
+               "left": sim.grasp_point("left")}, 0.5, waist=True)
+    sim.grip("pillow1", "right", on=False)
+    sim.release("left")
+    sim.event("on after release", inside=round(float(inside(sim)), 3))
+    _withdraw(sim)
+
+
 def run_on(opts: dict, summary) -> dict:
     sim = _scene(opts, apart=True)
     sim.tint("case1", CLEAN)
@@ -652,6 +703,10 @@ def run_on(opts: dict, summary) -> dict:
             if inside(sim) >= 0.9:
                 break
             sim.caption = f"open the case, push the pillow in ({inside(sim):.0%} in)"
+            if P(sim, "on_mode") == "human":
+                _stroke_on_human(sim, result, op[:nx])
+                result.setdefault("case_after_stroke", []).append(inside(sim))
+                continue
             if P(sim, "on_mode") == "honest_pull":
                 _stroke_on_honest(sim, result, op[:nx])
                 result.setdefault("case_after_stroke", []).append(inside(sim))

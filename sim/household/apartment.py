@@ -48,6 +48,8 @@ class Layout:
     bed_center: tuple = (1.7, 5.88)    # mattress centre; headboard on the north wall
     bed_size: tuple = (1.6, 2.0)       # x (width), y (length)
     mattress_top: float = 0.55
+    bed_frame_inset: float = -0.04     # m the bed frame sits in from the mattress's sides (< 0: proud of it, the old
+                                       # bed; > 0: tucked under, room for a crouching robot's knees)
     basket: tuple = (2.55, 2.65)       # inside the bedroom, beside the door
     counter: tuple = (5.9, 6.7)        # sink centre; the wiped counter is left of it (x from counter[0] - 1.1)
     counter_size: tuple = (2.2, 0.6)   # the run the wiping uses: left part, sink, right part
@@ -208,7 +210,8 @@ def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: f
     bw, bl = layout.bed_size
     top = layout.mattress_top
     bed = wb.add_body(name="bed", pos=[cx, cy, 0])
-    box("bed_frame", (0, 0, 0.15), (bw / 2 + 0.04, bl / 2 + 0.04, 0.15), "frame", bed)
+    fi = layout.bed_frame_inset
+    box("bed_frame", (0, 0, 0.15), (bw / 2 - fi, bl / 2 - fi, 0.15), "frame", bed)
     # priority 2: the mattress's friction is the one used for anything on it (a cover's low 0.35, bags.py, is for
     # cover on duvet; on the mattress it let the covers slide off the bed with their duvets: measured 0.7 m)
     box("mattress", (0, 0, (top + 0.3) / 2), (bw / 2, bl / 2, (top - 0.3) / 2), "mattress", bed,

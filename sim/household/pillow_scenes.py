@@ -145,6 +145,7 @@ PARAMS = {
     "rand_scale": (1.0, (0.0, 2.0)),      # scales every randomization range (not the pillow's turn)
     "yaw_range": (180.0, (0.0, 180.0)),   # deg: the pillow (with its cases) lies turned anywhere in +-this (the user:
                                           # "pillow angle can be +- 180"); the first seeded runs used +-10
+    "frame_inset": (-0.04, (-0.04, 0.2)), # m the bed frame sits in under the mattress (-0.04: 4 cm proud, the old bed)
     "swap_gap": (0.12, (0.0, 0.4)),
     "carry_pillow": (0, (0, 1)),          # pillow_swap: before the put-on, carry the pillow to the clean case's opening
     "carry_gap": (0.05, (0.0, 0.2)),      # m between the pillow's end and the opening after carrying
@@ -238,6 +239,9 @@ def _scene(opts, apart, swap: bool = False, prepared: bool = False):
         _g1.ARM_GAIN = float(os.environ.get("R1AI_ARM_GAIN", "1.0")) * draws["arm_gain_x"]
     L.PILLOW_YAW = np.radians(draws.get("pillow_yaw_deg", 0.0))
     lay, pillow, start, off = _layout(prm, apart)
+    # the user's call (2026-11-07): move the bed edge closer: a frame tucked under the mattress, so the G1 can crouch
+    # nearer (with the frame 4 cm proud its knees met it and it had to crouch 0.38 m out)
+    lay = dataclasses.replace(lay, bed_frame_inset=float(prm.get("frame_inset", PARAMS["frame_inset"][0])))
     global ON_CASE
     ON_CASE = "case1"
     # the swap: the clean case lies flat beyond the dirty one's closed end (toward the head), its opening toward the

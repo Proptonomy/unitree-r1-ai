@@ -537,3 +537,9 @@ reach limit 0.58 m from the shoulder was below the leaning arm's real reach). Re
 (cover 1.0, bare 0.02). Batch 64: the drags hold the case with the pillow (palm box grip on the case), squaring runs
 before every lift-drop stroke as well (while the pillow is still near), and the contact check, not a reach limit,
 decides whether a hold is possible.
+
+**Batch 64 (15:45): squaring before every stroke made it worse, 0/10** (the fixed scene too). The one-hand drags
+turned the pillow away from square (yaw off 0 -> 50 deg: the hold point is off-centre and the far end lags on the
+mattress), the case grip under the palm often took 0 points, and each drag cost coverage. Batch 65: squaring with
+both hands at once, one on each half, the two hold points moved together toward their goal (a rigid move, at most
+10 cm); before the push only, and opt-in (`ld_square_each`) before every stroke.

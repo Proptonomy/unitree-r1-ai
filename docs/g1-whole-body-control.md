@@ -129,3 +129,13 @@ in those logs was a bug in the logging: a cloth contact's geom -1 indexed the mo
 From 0.22 m, the middle of the closed end is 0.47-0.55 m from the base, too far even crouched and leaning.
 **Next (`take_at=near_corner`):** take the closed end at its corner on the robot's side, 6 cm in along the seam,
 about 15 cm nearer, as a person does.
+
+**Near-corner grip, 2026-11-07 00:16 (27 runs): 2 passed.** The logs (per-reach `reached` errors against the pinch's
+`nearest_m`) show why: the hand gets to 3.5-5 cm of its target and no nearer. That is the hand resting on the cloth
+(the grasp site sits a few cm inside the closed hand), not the reach limit, which rarely fired. The 1-3 point grips
+did not slip (no `slipped` events); under the cased pillow's weight the arm sagged 7-10 cm during the lift, and with
+one corner held the case did not rise far enough for the pillow to slide. Five batches of stance and posture grids
+since the honest grip went 17 % to 5 %: the next step is the user's own rule, **move the pillow when it is out of
+reach** (`reposition=1`: 10 cm drags with a new hold each, the hand within 3 cm of the pillow through the case,
+measured with `mj_geomDistance` (`Sim.hand_gap`), the pillow kept on the bed), so the closed end comes to where the
+passing runs had it (0.42 m ahead, 0.2 m to the side).

@@ -1421,8 +1421,8 @@ def _stroke_on_corner_start(sim, result: dict, top_edge):
     pts = {"left": a, "right": b}
     n = {}
     for h, i in pts.items():
-        nb = [top_edge[j] for j in range(max(0, i - 1), min(len(top_edge), i + 2))]
-        n[h] = int(_press_grab(sim, h, nb, E[i] + np.array([0.0, 0.0, 0.01])))
+        # any point of the top edge may be taken (limited to the 3 around the target, 0-1 points: batch 72)
+        n[h] = int(_press_grab(sim, h, top_edge, E[i] + np.array([0.0, 0.0, 0.01])))
     sim.event("corner pinch", points=n)
     hs = [h for h in n if n[h]]
     if not hs:

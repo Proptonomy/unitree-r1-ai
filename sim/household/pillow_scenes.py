@@ -835,6 +835,9 @@ def _stroke_on_stuff(sim, result: dict, top_edge):
     half = L.S.pillow_half
     ch, ph = ("left", "right") if DRAPE_DIR < 0 else ("right", "left")   # case hand, pillow hand
     _crouch(sim)
+    if P(sim, "on_bring") and not getattr(sim, "_on_brought", False):
+        sim._on_brought = True       # the pillow and the case's mouth dragged near first (0.6-0.7 m: out of reach)
+        _on_bring_near(sim, result, top_edge)
     top = sim.layout.mattress_top
     E = sim.cloth_xyz(ON_CASE)[top_edge]
     n = _press_grab(sim, ch, top_edge, E.mean(axis=0) + np.array([0.0, 0.0, 0.01]))

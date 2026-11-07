@@ -81,7 +81,7 @@ Per seed it draws, and logs as a `randomized` event:
 | Drawn | Range (rand_scale 1) |
 |---|---|
 | pillow position across / along the bed | -3..+5 cm / +-8 cm |
-| pillow turn (the pillow and its cases turn together, `linen.PILLOW_YAW`) | +-10 deg |
+| pillow turn (the pillow and its cases turn together, `linen.PILLOW_YAW`) | +-180 deg, any way round (`yaw_range`; the user, 2026-11-07); the first seeded batch used +-10 |
 | robot start across / along | +-4 cm / +-5 cm |
 | case friction, pillow friction | x0.7-1.3 each (log-uniform) |
 | pillow mass | x0.7-1.25 |

@@ -80,6 +80,14 @@ PARAMS = {
     "lift_dy": (0.0, (0.0, 0.3)),         # lift: m the robot stands further toward the head, nearer the closed end
                                           # (square to the pillow's middle the hand stopped 14 cm short of it)
     "press_tries": (3, (1, 6)),           # lift: tries to get the hand onto the closed end, 1 cm lower each
+    "approach": (0, (0, 1)),              # lift: 1 = before going down, step (GR00T's walking policy) to the spot the
+                                          # passing runs stood on, relative to the case's closed end: base_dx behind
+                                          # it and base_dy beside it, no nearer the bed than 0.145 m (0.10 m: the
+                                          # robot hit the frame and fell). The fixed crouch then fits wherever the
+                                          # pillow lies (fixed posture from a fixed start: 6/7 at 0.15 m, 1/12 at
+                                          # 0.13-0.22 m; growing the crouch and lean instead: 5/37, 10 falls)
+    "base_dx": (0.42, (0.3, 0.55)),       # approach: m from the robot's base back to the closed-end grip point (x)
+    "base_dy": (0.2, (0.0, 0.35)),        # approach: m from the base sideways to it (toward the closed end)
     "adapt": (0, (0, 1)),                 # lift: 1 = closed loop: while the hand is still short of the cloth after a
                                           # try, crouch 2 cm lower (to 0.50 m) and lean 0.05 rad more (to 0.35);
                                           # a fixed crouch 0.52 / lean 0.3 passed 6/7 at 15 cm from the bed and 1/12
@@ -246,6 +254,19 @@ def _stroke_lift(sim, result: dict):
     other = "right" if side == "left" else "left"
     take = cl + 0.05 * ax + np.array([0.0, 0.0, 0.01])
     take[2] = C[closed_i][:, 2].max() + 0.01
+    if P(sim, "approach"):
+        edge = sim.layout.bed_center[0] - sim.layout.bed_size[0] / 2
+        sgn = 1.0 if side == "left" else -1.0
+        gx = min(take[0] - P(sim, "base_dx"), edge - 0.145)
+        gy = take[1] - sgn * P(sim, "base_dy")
+        here = sim.r.base_pos(sim.d)[:2]
+        sim.caption = f"step to the closed end ({np.hypot(gx - here[0], gy - here[1]):.2f} m)"
+        if np.hypot(gx - here[0], gy - here[1]) > 0.04:
+            sim.step_to(gx, gy, tol=0.04)
+            sim.hold(0.5)
+        p = sim.r.base_pos(sim.d)[:2]
+        sim.event("approached", dx=round(float(take[0] - p[0]), 3), dy=round(float(sgn * (take[1] - p[1])), 3),
+                  edge=round(float(edge - p[0]), 3))
     # (adapt: start from the posture the last stroke ended its press with)
     crouch, pitch = getattr(sim, "_lift_posture", None) or (P(sim, "crouch"), P(sim, "lean"))
     if crouch < 0.74 or pitch:

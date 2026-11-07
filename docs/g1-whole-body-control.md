@@ -480,3 +480,15 @@ videos.
 - Standing raises the held end only from 0.21 to 0.22-0.30 m above the mattress; one run fell (the +-3 cm control).
 
 Next (batch 56): foam held by one corner (`ld_hands`), the passing settings over 6 randomized scenes, and a video.
+
+**Batch 56 and a correction to the pass (14:15).** The passing settings repeat (fixed scene: cover 1.0 again; started
+at 0.35: 0.50 -> 1.0). Over 6 randomized scenes (+-10 deg) 4 raised the cover (0.5/0.78/0.8/0.78 -> 1.0/0.98/1.0/0.9);
+the rest lost it laying the pillow down after the case was let go (seed 5: 0.82 in the air, 0.07 laid down) or had
+the pillow out of reach (balance reflexes, 0.3-0.5 m gaps). Holding with one chosen hand (`ld_hands`) was worse
+(0.25, 0) than both hands where one happens to miss. Foam: still no pass (best 0.5).
+
+**But the pass is not a finished put-on.** In its video (`sim/household/out/videos/g1_puton_fluffy_stand_pass.mp4`) the
+pillow's mouth end shows, ~10 cm bare. `cover()`'s grid counts cloth within 0.11 m of each cell, so that reads 1.0.
+New: `bare_end()` (the longer bare stretch at either end) in every put-on and swap result, and the judge requires
+<= 0.04 m. To close it, `ld_tuck`: the YouTube put-ons' last move, the mouth's top edge tugged out over the end in
+8 cm strokes while the other hand holds the pillow; and `ld_relatch` (grab the case again before laying down).

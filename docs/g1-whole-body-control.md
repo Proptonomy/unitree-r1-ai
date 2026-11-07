@@ -543,3 +543,14 @@ turned the pillow away from square (yaw off 0 -> 50 deg: the hold point is off-c
 mattress), the case grip under the palm often took 0 points, and each drag cost coverage. Batch 65: squaring with
 both hands at once, one on each half, the two hold points moved together toward their goal (a rigid move, at most
 10 cm); before the push only, and opt-in (`ld_square_each`) before every stroke.
+
+**Batch 65 (16:00) and a change of course.** Two-hand squaring keeps the yaw near 0 but still costs coverage each
+hold (the right hand never takes case points, so the pillow slides in the case), and the push never got a hold on
+the pillow. Randomized: 0/7 strict again; fixed scene still passes. **Seven batches of finishing moves after the
+lift-drop (tuck, relatch, arc lay-down, push, side-step, one- and two-hand squaring) all touched the pillow after a
+good lift-drop and lost coverage; none closed a bare end. Leave `ld_tuck`, `ld_relatch`, `ld_lay_arc`, `ld_push`,
+`ld_square`, `ld_square_each` at 0: they have only hurt.**
+
+The one move that ever closed a bare end is a second lift-drop stroke (fixed scene: bare 0.11 -> 0.0, cover
+0.92 -> 1.0). The stroke loop stopped at cover >= 0.85, so the randomized near misses (cover 0.85-1.0, bare
+0.08-0.15) never got one. Now liftdrop2 strokes go on until cover >= 0.85 and bare_end <= 0.04 (batch 66).

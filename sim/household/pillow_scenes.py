@@ -60,7 +60,10 @@ PARAMS = {
     # liftdrop2: once lifted, stand up to this base height (0 = stay crouched) and this torso pitch, so the held end
     # rises with the body (the humans hold the pillow upright at chest height; the crouched G1's arms lift it 0.21 m)
     "ld_stand": (0.0, (0.0, 0.74)),
-    "ld_relatch": (0, (0, 1)),            # liftdrop2: grab the case again (box grip) before laying the pillow down
+    "ld_relatch": (0, (0, 1)),
+    # lay down along an arc round the pillow's resting end (straight down slid that end 6-13 cm out along the mattress,
+    # out of the case's mouth, which the mattress held: bare_m 0.13 after every lay-down, batch 57)
+    "ld_lay_arc": (0, (0, 1)),            # liftdrop2: grab the case again (box grip) before laying the pillow down
     # after the lift-drop: up to ld_tuck tugs of the mouth's top edge out over the pillow's bare end, ld_tuck_step each
     # (the YouTube put-ons end so: "lay_tuck", 0.11-0.15 m strokes); the other hand holds the pillow still
     "ld_tuck": (0, (0, 6)),
@@ -1063,8 +1066,31 @@ def _stroke_on_liftdrop2(sim, result: dict, top_edge):
         sim.event("case relatched", points=n, cover=round(float(cover(sim)), 3))
     if P(sim, "ld_stand") > 0:      # back down to the crouch before laying it on the bed
         sim.posture(height=P(sim, "crouch"), pitch=P(sim, "lean"), ramp=2.0)
+    if P(sim, "ld_lay_arc"):
+        b = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
+        u = sim.d.xmat[b].reshape(3, 3)[:, 1]               # the pillow's length axis
+        pc = sim.d.xpos[b].copy()
+        ends = [pc + u * half[1], pc - u * half[1]]
+        B = min(ends, key=lambda e: e[2])                    # the end resting on the mattress: the pivot
+        g0 = {h: sim.grasp_point(h) for h in hs}
+        goal_z = top + half[2] + 0.04
+        n = 4
+        for k in range(1, n + 1):                            # in steps: each hand on its circle round B
+            way = {}
+            for h, g in g0.items():
+                r = g - B
+                R = float(np.linalg.norm(r))
+                z = g[2] + (goal_z - g[2]) * k / n
+                dz = z - B[2]
+                hor = r.copy()
+                hor[2] = 0.0
+                hor /= (np.linalg.norm(hor) or 1.0)
+                way[h] = B + hor * np.sqrt(max(R * R - dz * dz, 0.0)) + np.array([0.0, 0.0, dz])
+            sim.reach(way, P(sim, "ld_lay_s") / n, waist=True)
+        sim.event("arc laid", pivot=[round(float(v), 3) for v in B], moved_m=round(float(np.linalg.norm(
+            sim.body_pos("pillow1")[:2] - pc[:2])), 3))
     sim.reach({h: np.array([sim.grasp_point(h)[0], sim.grasp_point(h)[1], top + half[2] + 0.04]) for h in hs},
-              P(sim, "ld_lay_s"), waist=True)
+              P(sim, "ld_lay_s") if not P(sim, "ld_lay_arc") else 0.5, waist=True)
     for h in hs:
         sim.release(h)
         sim.grip("pillow1", h, on=False)

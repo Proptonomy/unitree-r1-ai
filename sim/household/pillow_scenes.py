@@ -46,7 +46,8 @@ PARAMS = {
     "grip_r": (0.26, (0.06, 0.32)),       # the case's grid is ~10 cm: a 0.15 m grip caught 0-3 points (measured)
     "max_pts": (10, (2, 16)),
     "on_dy": (-0.15, (-0.35, 0.1)),
-    "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull", "human", "drape", "stuff", "liftdrop"]),
+    "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull", "human", "drape", "stuff", "liftdrop", "liftdrop2"]),
+    "ld_box": (0.05, (0.0, 0.08)),        # liftdrop2: half size of the palm-sized case grip at each corner
     "ld_back": (0.06, (0.02, 0.15)),      # liftdrop: m in from the pillow's covered end where it is held
     "ld_lift": (0.35, (0.15, 0.6)),       # liftdrop: m above the mattress the held end is lifted to
     "ld_shakes": (3, (0, 6)),
@@ -901,6 +902,68 @@ def _stroke_on_liftdrop(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
+def _stroke_on_liftdrop2(sim, result: dict, top_edge):
+    """liftdrop with both hands at the pillow's covered end's two corners (as in every YouTube how-to: the hands in the
+    case's corners, the pillow's corners through it): each hand holds the pillow (hand_gap through the case) and the
+    case under its palm (a palm-sized box grip: the case's closed end lies on the pillow just under the palm, out of
+    the fingertip radius: one hand took 0 points, 2026-11-07); both lift 10 cm a step (one arm raised the 0.9 kg
+    pillow only 0.16-0.21 m), shake, lay it down."""
+    half = L.S.pillow_half
+    _crouch(sim)
+    p = sim.body_pos("pillow1")
+    C = sim.cloth_xyz(ON_CASE)
+    closed_i = bags.closed_end(L.S.case_count)
+    ax = C[closed_i].mean(axis=0) - p
+    ax[2] = 0.0
+    ax /= (np.linalg.norm(ax) or 1.0)
+    side_v = np.array([-ax[1], ax[0], 0.0])               # across the pillow
+    end = p + ax * (half[1] - P(sim, "ld_back")) + np.array([0.0, 0.0, half[2] + 0.01])
+    w = half[0] - 0.05
+    # which hand takes which corner: the one on its own side of the robot
+    yaw = float(sim.r.yaw(sim.d))
+    left_dir = np.array([-np.sin(yaw), np.cos(yaw), 0.0])
+    a, b = end + w * side_v, end - w * side_v
+    holds = {"left": a, "right": b} if (a - b) @ left_dir > 0 else {"left": b, "right": a}
+    sim.reach_over({h: q + [0.0, 0.0, 0.02] for h, q in holds.items()}, 1.2, waist=True, clear=0.05)
+    sim.reach({h: q - [0.0, 0.0, 0.02] for h, q in holds.items()}, 0.5, waist=True)
+    held = []
+    for h in holds:
+        gap = sim.hand_gap(h, "pillow1")
+        if gap > P(sim, "pillow_contact"):
+            sim.event("pillow no contact", side=h, gap_m=round(gap, 3))
+            continue
+        bx = P(sim, "ld_box")
+        n = sim.grab(h, cloths=(ON_CASE,), box=(bx, bx, 0.06)) if bx else 0
+        sim.grip("pillow1", h)
+        held.append((h, n))
+    sim.event("corners held", held=[[h, int(n)] for h, n in held])
+    if not held:
+        _withdraw(sim)
+        return
+    top = sim.layout.mattress_top
+    lift_to = top + P(sim, "ld_lift")
+    hs = [h for h, _ in held]
+    for k in range(8):
+        g = {h: sim.grasp_point(h) for h in hs}
+        if min(v[2] for v in g.values()) >= lift_to - 0.02:
+            break
+        sim.reach({h: np.array([v[0] - 0.02, v[1], min(lift_to, v[2] + 0.10)]) for h, v in g.items()}, 0.7,
+                  waist=True)
+    for _ in range(int(P(sim, "ld_shakes"))):
+        sim.reach({h: sim.grasp_point(h) - [0.0, 0.0, 0.03] for h in hs}, 0.15, waist=True, settle=0.0)
+        sim.reach({h: sim.grasp_point(h) + [0.0, 0.0, 0.03] for h in hs}, 0.15, waist=True, settle=0.0)
+    sim.hold(0.6)
+    sim.event("lifted", cover=round(float(cover(sim)), 3),
+              end_z=round(float(min(sim.grasp_point(h)[2] for h in hs) - top), 3))
+    sim.reach({h: np.array([sim.grasp_point(h)[0], sim.grasp_point(h)[1], top + half[2] + 0.04]) for h in hs}, 1.2,
+              waist=True)
+    for h in hs:
+        sim.release(h)
+        sim.grip("pillow1", h, on=False)
+    sim.event("laid down", cover=round(float(cover(sim)), 3))
+    _withdraw(sim)
+
+
 def _stroke_on_stuff(sim, result: dict, top_edge):
     """pillow_on by stuffing (the user, 2026-11-07: "stuff the pillow into the case, not push it in"; his put-on
     videos, docs/human-demos.md: one hand lifts the top layer of the mouth, the other takes the pillow's end, presses it
@@ -1140,6 +1203,10 @@ def run_on(opts: dict, summary) -> dict:
             sim.caption = f"open the case, push the pillow in ({inside(sim):.0%} in)"
             if P(sim, "on_mode") == "stuff":
                 _stroke_on_stuff(sim, result, op[:nx])
+                result.setdefault("case_after_stroke", []).append(cover(sim))
+                continue
+            if P(sim, "on_mode") == "liftdrop2":
+                _stroke_on_liftdrop2(sim, result, op[:nx])
                 result.setdefault("case_after_stroke", []).append(cover(sim))
                 continue
             if P(sim, "on_mode") == "liftdrop":

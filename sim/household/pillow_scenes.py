@@ -960,7 +960,12 @@ def _carry_pillow_to_case(sim, result: dict, E, edge):
             break
         step = float(np.clip(dy, -0.10, 0.10))
         _crouch(sim)
-        if not _hold_pillow(sim, "left" if DRAPE_DIR > 0 else "right", p + np.array([0.0, 0.0, half[2] + 0.01])):
+        # the hand on the pillow's side of the robot, on the pillow's long edge nearest the robot (the middle of the
+        # pillow, with the hand chosen by the carry direction, failed the contact test every time: 2026-11-07)
+        b = sim.r.base_pos(sim.d)[:2]
+        hand = "left" if p[1] > b[1] else "right"
+        hold = p + np.array([-(half[0] - 0.06), 0.0, half[2] + 0.01])
+        if not _hold_pillow(sim, hand, hold):
             break
         here = sim.r.base_pos(sim.d)[:2].copy()
         sim.step_to(here[0], here[1] + step, tol=0.02, timeout=6.0, keep_waist=True)
@@ -1021,8 +1026,11 @@ def run_swap(opts: dict, summary) -> dict:
         for s in range(int(P(sim, "on_strokes"))):
             if cover(sim) >= 0.85:
                 break
-            sim.caption = f"put the clean case on ({inside(sim):.0%} on)"
-            _stroke_on_drape(sim, result, op[:nx])
+            sim.caption = f"put the clean case on ({cover(sim):.0%} covered)"
+            if P(sim, "on_mode") == "stuff":
+                _stroke_on_stuff(sim, result, op[:nx])
+            else:
+                _stroke_on_drape(sim, result, op[:nx])
         result["fell"] = False
     except Fell as e:
         result["fell"] = True

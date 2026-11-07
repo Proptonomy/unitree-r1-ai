@@ -94,3 +94,21 @@ honest, and it fails where the hand cannot get down to the cloth. Each pinch now
 
 GR00T's base-height and torso-orientation inputs (LeRobot sends zeros) are what let the G1 reach the bed: positive
 pitch leans forward. Next: lower, more lean, the robot nearer the closed end (`lift_dy`), more tries to press down.
+
+**Fixed posture, contact grip, PC batch 2026-11-06 22:36** (crouch 0.52 m, pitch +0.3, robot 12 cm toward the closed
+end, press 5 tries; foam and fluffy pillow, pillow 25 or 30 cm in):
+
+| Robot from the bed | Passed | Notes |
+|---|---|---|
+| 0.10 m | 0/12 | the robot hits the bed frame and falls at 0.8 s, before anything happens |
+| 0.13 m | 0/4 | |
+| **0.15 m** | **6/7** (incl. both videos) | the hand within 2-5 cm of the cloth when it closes, 1-4 points held |
+| 0.18 m | 1/4 | |
+| 0.22 m | 0/4 | |
+
+Around the best at 0.15 m (foam): crouch 0.48 falls (3/3); crouch 0.55 + pitch 0.3 fails, + pitch 0.25 passes;
+pitch 0.2 and 0.25 pass, 0.35 and 0.45 fail (the hand ends 12-22 cm from the cloth). Videos with the hand on the
+case: `sim/household/out/videos/g1_honest_lift_foam.mp4`, `g1_honest_lift_fluffy.mp4` (not committed).
+
+A fixed posture fits one placement. `adapt=1` closes the loop on the measured gap: each try that leaves the hand
+short crouches 2 cm lower and leans 0.05 rad more, and the next stroke starts from where the last one ended.

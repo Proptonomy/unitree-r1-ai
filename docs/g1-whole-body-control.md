@@ -340,3 +340,9 @@ far end down, no hold).
 again: `inside` rose 8-17 % per stroke (e.g. 0 -> 17 -> 25 -> 42 -> 42 -> 58 %), most runs still rising at the
 6-stroke limit; best: lift 0.30, 10 cm per stroke, the far end pressed 2 cm. Some runs lost it late (50 -> 25 -> 0 %).
 The two controls (the try-15 settings) reproduced 50 %. Next: 12 strokes.
+
+**Put-on try 17, drape with 12 strokes (2026-11-07 06:32, 13 runs): best 75 % at the end** (lift 0.33 or 0.36 m, 10
+cm per stroke, far end pressed 2 cm), but the per-stroke log zig-zags (33 -> 75 -> 25 -> 75 -> 58 %): once the mouth
+lies on the pillow, taking it and lifting it 0.3 m again peels it back. The fluffy pillow: 0 %; standing 0.10 m
+further or nearer along the bed: 0 %. Next: `drape_low_after` / `drape_low`, lift the mouth only just clear of the
+pillow's top once it is partly on.

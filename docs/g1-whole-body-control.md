@@ -434,3 +434,11 @@ With the pillow nearer, the case hand now cannot reach the case's mouth: the fir
 later stroke by more (`reach limited` growing 0.05 -> 0.18 m, nearest point 0.23-0.27 m): the mouth or the robot moves
 away stroke by stroke. Reach to both the pillow and the case's mouth at once, from one crouch 0.38 m out, is the
 put-on's limit in every layout tried.
+
+**Random sweep, 60 put-on configs (2026-11-07 12:20-13:20; frame tucked 5-18 cm, crouch 0.20-0.32 m out, height
+0.48-0.60, lean 0.12-0.32, four methods with their own random settings, domain randomization on): 0 passes.**
+Mean area covered: stuff 1 % (max 12 %), hands-together 1 % (8 %), drape 0 % (2 %), stuff on an already started case
+29 % (max 75 %). The 75 % runs fell at 11 s after one grip: 75 % is the started case's own coverage (it starts ~70 %
+on), so on a started case the strokes lowered it (to 0-7 % in the runs that kept going). No scripted put-on method
+has raised the coverage on the dynamic G1. The take-off works (74/89 fixed, 13/18 randomized within +-10 deg, 13/24 at
+any angle, 35/35 in the swap runs).

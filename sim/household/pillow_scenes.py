@@ -850,6 +850,10 @@ def run_swap(opts: dict, summary) -> dict:
     global ON_CASE, DRAPE_DIR
     DRAPE_DIR = -1
     sim = _scene(opts, apart=False, swap=True)
+    if getattr(sim, "view", None):      # both cases in frame: the robot steps to the clean case for the put-on
+        sgn = -1.0 if P(sim, "swap_side") == "foot" else 1.0
+        sim.view = dict(sim.view, lookat=[sim.view["lookat"][0], sim.view["lookat"][1] + sgn * 0.35, sim.view["lookat"][2]],
+                        distance=3.0)
     sim.tint("case1", DIRTY)
     sim.tint("case2", CLEAN)
     result = {"task": "pillow_swap", "robot": sim.robot, "params": {k: P(sim, k) for k in PARAMS}}

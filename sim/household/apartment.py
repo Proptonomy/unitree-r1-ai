@@ -235,7 +235,9 @@ def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: f
             cc = c if LN.CASE_APART is None else (c[0] + LN.CASE_APART[0], c[1] + LN.CASE_APART[1], c[2] - 0.06)
             flex.append(LN.case_xml(LN.S, f"case{k + 1}", cc))
             if LN.EXTRA_CASE is not None and k == 0:     # the swap: a clean case lying flat beyond the cased pillow
-                flex.append(LN.case_xml(LN.S, "case2", (c[0] + LN.EXTRA_CASE[0], c[1] + LN.EXTRA_CASE[1], c[2] - 0.06)))
+                ex = LN.EXTRA_CASE
+                flex.append(LN.case_xml(LN.S, "case2", (c[0] + ex[0], c[1] + ex[1], c[2] - 0.06),
+                                        yaw=ex[2] if len(ex) > 2 else 0.0))
     if "cover" in linen:
         for k, c in zip(LN.DUVETS, LN.cover_places(layout)):
             flex += [LN.duvet_xml(LN.S, c, f"duvet{k}"), LN.cover_xml(LN.S, c, name=f"cover{k}")]

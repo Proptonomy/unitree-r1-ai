@@ -134,7 +134,8 @@ PARAMS = {
                                           # at 13, 18 or 22 cm (2026-11-06)
     "crouch": (0.74, (0.5, 0.74)),        # lift: GR00T base height (m) while the hand goes down to the case
     "lean": (0.0, (-0.5, 0.5)),           # lift: GR00T torso pitch command (rad) meanwhile
-    "swap_gap": (0.12, (0.0, 0.4)),       # pillow_swap: m between the dirty case's closed end and the clean case
+    "swap_gap": (0.12, (0.0, 0.4)),
+    "swap_side": ("head", ["head", "foot"]),  # pillow_swap: where the clean case lies       # pillow_swap: m between the dirty case's closed end and the clean case
     "on_strokes": (20, (1, 30)),          # pillow_swap: strokes for the put-on (strokes: the take-off's)
     "linen": ("default", ["default", "foam", "fluffy"]),  # the pillow and case: linen.S (a 6 x 8 case grid, ~10 cm
                                           # between points: a pinch caught 0-5 of them, measured on the dynamic G1),
@@ -190,7 +191,13 @@ def _scene(opts, apart, swap: bool = False):
     ON_CASE = "case1"
     # the swap: the clean case lies flat beyond the dirty one's closed end (toward the head), its opening toward the
     # pillow, swap_gap between the two cases
-    L.EXTRA_CASE = (0.0, L.S.case_size[1] + prm.get("swap_gap", PARAMS["swap_gap"][0])) if swap else None
+    d2 = L.S.case_size[1] + prm.get("swap_gap", PARAMS["swap_gap"][0])
+    if swap and prm.get("swap_side", PARAMS["swap_side"][0]) == "foot":
+        # at the foot, turned round so its opening faces the pillow: the take-off slides the pillow out of the dirty
+        # case's opening toward the foot, toward this one (at the head it ended 0.3-0.4 m beyond the pillow's end)
+        L.EXTRA_CASE = (0.0, -d2, np.pi)
+    else:
+        L.EXTRA_CASE = (0.0, d2) if swap else None
     L.CASE_ONE = True
     L.CASE_APART = off
     L.PILLOW_XY = pillow
@@ -209,6 +216,7 @@ def _scene(opts, apart, swap: bool = False):
 
 
 ON_CASE = "case1"     # the case the strokes work on (the swap: case1 off, then case2 on)
+DRAPE_DIR = -1        # drape: the mouth is carried along -y (case beyond the pillow's +y end; left hand) or +y (right)
 
 
 def inside(sim, case: str | None = None) -> float:
@@ -765,31 +773,32 @@ def _stroke_on_drape(sim, result: dict, top_edge):
     half = L.S.pillow_half
     _crouch(sim)
     top = sim.layout.mattress_top
+    ch, ph = ("left", "right") if DRAPE_DIR < 0 else ("right", "left")   # case hand, press hand
     E = sim.cloth_xyz(ON_CASE)[top_edge]
-    n = _press_grab(sim, "left", top_edge, E.mean(axis=0) + np.array([0.0, 0.0, 0.01]))
+    n = _press_grab(sim, ch, top_edge, E.mean(axis=0) + np.array([0.0, 0.0, 0.01]))
     result.setdefault("pinched", []).append(n)
     if not n:
         _withdraw(sim)
         return
-    gl = sim.grasp_point("left")
+    gl = sim.grasp_point(ch)
     lift = top + P(sim, "on_lift")
     now = inside(sim)
     if P(sim, "drape_low_after") and now >= P(sim, "drape_low_after"):
         # partly on: lift the mouth just clear of the pillow's top and slide it on; lifting it 0.3 m again peeled it
         # back off (inside zig-zagged 75 -> 25 -> 75 %, 2026-11-07)
         lift = sim.body_pos("pillow1")[2] + half[2] + P(sim, "drape_low")
-    sim.reach({"left": np.array([gl[0], gl[1], lift])}, 0.6, waist=True)
+    sim.reach({ch: np.array([gl[0], gl[1], lift])}, 0.6, waist=True)
     if P(sim, "drape_press"):
         p = sim.body_pos("pillow1")
-        far = p + np.array([0.0, -half[1] + 0.08, half[2]])
-        sim.reach_over({"right": far + [0.0, 0.0, 0.01]}, 1.0, waist=True, clear=0.06)
-        sim.reach({"right": far - [0.0, 0.0, P(sim, "drape_press")]}, 0.5, waist=True)
-    gl = sim.grasp_point("left")
-    sim.reach({"left": gl - np.array([0.0, P(sim, "drape_dy"), 0.0])}, 0.8, waist=True)
+        far = p + np.array([0.0, DRAPE_DIR * (half[1] - 0.08), half[2]])
+        sim.reach_over({ph: far + [0.0, 0.0, 0.01]}, 1.0, waist=True, clear=0.06)
+        sim.reach({ph: far - [0.0, 0.0, P(sim, "drape_press")]}, 0.5, waist=True)
+    gl = sim.grasp_point(ch)
+    sim.reach({ch: gl + np.array([0.0, DRAPE_DIR * P(sim, "drape_dy"), 0.0])}, 0.8, waist=True)
     pt = sim.body_pos("pillow1")[2] + half[2] + 0.03
-    gl = sim.grasp_point("left")
-    sim.reach({"left": np.array([gl[0], gl[1], max(pt, top + 0.05)])}, 0.6, waist=True)
-    sim.release("left")
+    gl = sim.grasp_point(ch)
+    sim.reach({ch: np.array([gl[0], gl[1], max(pt, top + 0.05)])}, 0.6, waist=True)
+    sim.release(ch)
     sim.event("draped", inside=round(float(inside(sim)), 3))
     _withdraw(sim)
 
@@ -834,7 +843,8 @@ def run_swap(opts: dict, summary) -> dict:
     """The whole job in one run: the take-off (lift: crouch_at, drag the pillow near, lift the dirty case by its
     closed end), then the robot steps to where the pillow's end meets the clean case's opening and drapes the clean
     case on (lift the mouth high, carry it over the pillow's end 10 cm, lower, let go, again)."""
-    global ON_CASE
+    global ON_CASE, DRAPE_DIR
+    DRAPE_DIR = -1
     sim = _scene(opts, apart=False, swap=True)
     sim.tint("case1", DIRTY)
     sim.tint("case2", CLEAN)
@@ -853,13 +863,14 @@ def run_swap(opts: dict, summary) -> dict:
         result["dirty_after"] = inside(sim, "case1")
         sim.event("dirty case off", inside=round(float(result["dirty_after"]), 3))
         ON_CASE = "case2"
+        DRAPE_DIR = +1 if P(sim, "swap_side") == "foot" else -1
         # step to where the pillow's end meets the clean case's opening (the put-on stood there)
         edge = sim.layout.bed_center[0] - sim.layout.bed_size[0] / 2
         E = sim.cloth_xyz("case2")[op[:nx]]
-        pe = sim.body_pos("pillow1")[1] + L.S.pillow_half[1]
+        pe = sim.body_pos("pillow1")[1] - DRAPE_DIR * L.S.pillow_half[1]
         jy = 0.5 * (pe + float(E[:, 1].mean()))
         sim.posture(height=0.74, pitch=0.0, ramp=0.5)
-        sim.step_to(edge - (P(sim, "crouch_at") or 0.38), jy + P(sim, "on_dy"), tol=0.04, timeout=12.0)
+        sim.step_to(edge - (P(sim, "crouch_at") or 0.38), jy - DRAPE_DIR * P(sim, "on_dy"), tol=0.04, timeout=12.0)
         sim.hold(0.5)
         sim.event("to the clean case", junction_y=round(jy, 3))
         for s in range(int(P(sim, "on_strokes"))):

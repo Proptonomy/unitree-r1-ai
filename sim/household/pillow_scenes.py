@@ -135,7 +135,10 @@ PARAMS = {
     "crouch": (0.74, (0.5, 0.74)),        # lift: GR00T base height (m) while the hand goes down to the case
     "lean": (0.0, (-0.5, 0.5)),           # lift: GR00T torso pitch command (rad) meanwhile
     "swap_gap": (0.12, (0.0, 0.4)),
-    "swap_side": ("head", ["head", "foot"]),  # pillow_swap: where the clean case lies       # pillow_swap: m between the dirty case's closed end and the clean case
+    "swap_side": ("head", ["head", "foot"]),  # pillow_swap: where the clean case lies
+    "off_shift": (0.0, (0.0, 0.6)),       # m the cased pillow (and the robot) sit further toward the head: at the default
+                                          # spot a clean case at the foot hung over the bed's foot end, its opening
+                                          # off the mattress, 0.55-0.64 m out of reach (2026-11-07)       # pillow_swap: m between the dirty case's closed end and the clean case
     "on_strokes": (20, (1, 30)),          # pillow_swap: strokes for the put-on (strokes: the take-off's)
     "linen": ("default", ["default", "foam", "fluffy"]),  # the pillow and case: linen.S (a 6 x 8 case grid, ~10 cm
                                           # between points: a pinch caught 0-5 of them, measured on the dynamic G1),
@@ -174,6 +177,7 @@ def _layout(params: dict, apart: bool):
     else:
         if g("off_mode") == "reach_in":
             y0 += g("pillow_dy")
+        y0 += g("off_shift")     # the swap with the clean case at the foot: room for it on the bed
         pillow = (west + g("in_x"), y0)
         robot_y = y0 + (g("lift_dy") if g("off_mode") == "lift" else 0.0)
         off = None

@@ -381,3 +381,9 @@ video shows why: the take-off slides the pillow out toward the foot (its case's 
 turned 30-40 deg, so the clean case at the head lay 0.3-0.4 m past the pillow's end and the drape only bunched it.
 Next: the clean case at the foot, turned to face the pillow (`swap_side: foot`), the drape mirrored (right hand on
 the mouth, carried toward the head; the left presses the pillow's far end).
+
+**Swap with the clean case at the foot (2026-11-07 08:56, 12 runs): take-off 12/12, put-on 0 %.** The logs show the
+right hand's target, the clean case's opening, 0.55-0.64 m out of reach on every stroke: at the take-off scene's
+pillow spot (0.3 m toward the foot from the bed's middle) a case at the foot hangs over the bed's foot end, its
+opening off the mattress. `off_shift` moves the cased pillow and the robot toward the head to make room. (The fixed
+camera also loses the robot when it steps to the foot; the video of that batch shows only the take-off.)

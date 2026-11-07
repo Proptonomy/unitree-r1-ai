@@ -629,3 +629,9 @@ corner-grip start (`start_mode: corner`, the user's grip); batch 73 reruns all 2
 **Batch 72 (18:20): the corner-grip start got no cloth.** Each hand's pinch was limited to the 3 edge points round
 its target: 0-1 points (the right hand 0 in 8/8 runs), the pillow never held through it, cover 0. Swap: take-off
 clean, put-on 0. Now the pinch may take any point of the mouth's top edge, as the drape's does (batch 74).
+
+**Batch 73 (18:50): the axis fix made it worse, reverted.** All 24 seeds with `_closed_axis`: 4/24 strict (seeds 3,
+17, 21, 23) against 8/24 without it; four earlier passes failed (1 and 6 now end at cover 0.92-1.0 with 0.09-0.14 bare,
+4 and 9 lost the case), and the pillow left the bed in 6. The runs are sensitive: small changes to where the hand
+goes flip individual seeds both ways, so seed-by-seed comparisons need the whole set, not a few seeds. The started
+put-on stands at **8/24 strict (33 %)** with the closed end found from the case's own points.

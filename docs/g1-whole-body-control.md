@@ -254,3 +254,10 @@ sideways (to the robot's left, across its body for the right arm) moved the hand
 is fine. Two things stopped it: the sideways part of each drag, and the on-bed limit used (the pillow's centre at
 least its half width + 3 cm from the edge), which leaves it 0.57 m ahead of a robot that crouches 0.38 m back.
 A pillow may hang over the edge a little with its centre of mass on the bed: `pillow_margin` and `bring_y`.
+
+**Put-on try 7, pillow brought 10 cm nearer (2026-11-07 04:49, 11 runs): 0 % at the end, 8-33 % during.** Dragging
+only toward the robot, with the pillow allowed to hang over the edge a little, brought it 7-11 cm nearer (0.55-0.58
+m ahead) and the opening after it. But each run ends at 0 %: the per-move log rises and falls (0.25 -> 0.08 -> 0.08;
+0.25 -> 0.25 -> 0.0): the top layer is stretched over the pillow's end and springs back, while the bottom layer,
+flat on the mattress, butts against the end. Every try so far held the pillow at its middle (raise 3-10 cm). Next:
+hold it at the entering end and raise that end 12-18 cm so the bottom layer can pass under, as a person does.

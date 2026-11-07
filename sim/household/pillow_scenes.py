@@ -87,6 +87,8 @@ PARAMS = {
                                           # pillow lies (fixed posture from a fixed start: 6/7 at 0.15 m, 1/12 at
                                           # 0.13-0.22 m; growing the crouch and lean instead: 5/37, 10 falls)
     "posture_ramp": (0.0, (0.0, 3.0)),    # s to blend into the crouch (0: at once)
+    "crouch_at": (0.0, (0.0, 0.5)),       # m from the mattress edge the robot steps to before it crouches (0: where
+                                          # it is); reposition then brings the pillow to it
     "reposition": (0, (0, 1)),            # lift: 1 = first move the pillow (10 cm drags, a new hold each) until the
                                           # take point is want_dx ahead of the base and want_dy to the side
     "want_dx": (0.42, (0.3, 0.55)),       # where the passing runs had the take point: 0.39-0.47 ahead,
@@ -349,6 +351,16 @@ def _stroke_lift(sim, result: dict):
                   edge=round(float(edge - p[0]), 3))
     # (adapt: start from the posture the last stroke ended its press with)
     crouch, pitch = getattr(sim, "_lift_posture", None) or (P(sim, "crouch"), P(sim, "lean"))
+    if (crouch < 0.74 or pitch) and P(sim, "crouch_at") > 0:
+        # crouching near the bed drives the knees into the frame, which shoves the robot back (0.24 m from the
+        # mattress: 0.41-0.42 m back at once, 0.19 m with a 2 s ramp; 0.34 m: 0.05 m; measured 2026-11-07): step
+        # (standing) to crouch_at from the mattress first, then crouch
+        edge = sim.layout.bed_center[0] - sim.layout.bed_size[0] / 2
+        here = sim.r.base_pos(sim.d)[:2].copy()
+        if abs((edge - here[0]) - P(sim, "crouch_at")) > 0.03:
+            sim.posture(height=0.74, pitch=0.0, ramp=0.5)
+            sim.step_to(edge - P(sim, "crouch_at"), here[1], tol=0.03, timeout=10.0)
+            sim.hold(0.5)
     if crouch < 0.74 or pitch:
         b0 = sim.r.base_pos(sim.d)[:2].copy()
         sim.posture(height=crouch, pitch=pitch, ramp=P(sim, "posture_ramp"))

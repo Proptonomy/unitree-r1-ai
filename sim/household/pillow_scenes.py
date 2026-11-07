@@ -47,7 +47,9 @@ PARAMS = {
     "on_dy": (-0.15, (-0.35, 0.1)),
     "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull", "human", "drape"]),
     "drape_dy": (0.15, (0.0, 0.3)),       # drape: m the lifted mouth is carried over the pillow per stroke
-    "drape_press": (0.02, (0.0, 0.05)),   # drape: m the right hand presses on the pillow's far end (0: no press)
+    "drape_press": (0.02, (0.0, 0.05)),
+    "drape_low_after": (0.0, (0.0, 0.8)), # drape: once this much is on, lift the mouth only drape_low above the pillow
+    "drape_low": (0.05, (0.02, 0.15)),   # drape: m the right hand presses on the pillow's far end (0: no press)
     "face_yaw": (0.0, (0.0, 1.2)),        # human: rad the robot turns toward the bed's head before the put-on
     "mouth_box": (0.0, (0.0, 0.06)),      # put-on: take the opening's top layer along +-this much of the edge (a hand's
                                           # width: Dex5 ~0.09 m) instead of the points within contact_r of one spot
@@ -755,7 +757,13 @@ def _stroke_on_drape(sim, result: dict, top_edge):
         _withdraw(sim)
         return
     gl = sim.grasp_point("left")
-    sim.reach({"left": np.array([gl[0], gl[1], top + P(sim, "on_lift")])}, 0.6, waist=True)
+    lift = top + P(sim, "on_lift")
+    now = inside(sim)
+    if P(sim, "drape_low_after") and now >= P(sim, "drape_low_after"):
+        # partly on: lift the mouth just clear of the pillow's top and slide it on; lifting it 0.3 m again peeled it
+        # back off (inside zig-zagged 75 -> 25 -> 75 %, 2026-11-07)
+        lift = sim.body_pos("pillow1")[2] + half[2] + P(sim, "drape_low")
+    sim.reach({"left": np.array([gl[0], gl[1], lift])}, 0.6, waist=True)
     if P(sim, "drape_press"):
         p = sim.body_pos("pillow1")
         far = p + np.array([0.0, -half[1] + 0.08, half[2]])

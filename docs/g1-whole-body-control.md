@@ -405,3 +405,19 @@ it never got to stuff: on the first stroke the pillow hand stopped 11-16 cm shor
 blocker is still reach: the scene lays the pillow and the case 0.6-0.7 m in front of a robot that cannot crouch
 nearer than 0.38 m from the mattress. Next: stuff after bringing the pillow near (`on_bring`, drags toward the robot
 only: 8.5 cm per 10 cm commanded) or start the put-on where the take-off leaves the pillow (near the robot).
+
+**Put-on, stuffing (2026-11-07 11:06-11:55).** After bringing the pillow near (`on_bring`): 0-8 % covered in 12 runs
+(the case's mouth stayed 0.4-0.5 m from the pillow hand, or the pillow hand missed by 3-5 cm). With the case already
+started over the pillow (`on_started`, the second phase of the user's put-on alone): foam 0-7 % (below the start:
+the strokes pulled the case back off), fluffy 35 % (its mouth grabs never caught the case: that is the start).
+(Two crashes fixed on the way: `linen.prepare` built two cases for the one-pillow scene; `Sim` prepared with the
+import-time spec.)
+
+### State, 2026-11-07 noon
+- **Take-off works honestly**: 74/89 on fixed scenes, 13/18 randomized within +-10 deg, 35/35 inside the swap runs.
+  Pillows lying turned (27-148 deg) mostly fail (1/6): a turn-the-pillow step is needed.
+- **Put-on does not work on the dynamic G1 yet**, by any of the scripted methods tried (pull, push, drape, human
+  hands-together, stuff, finish), measured with the area cover: best 18 %. The recurring blockers, all measured: the
+  G1 crouched 0.38 m from the mattress reaches its hands 0.55-0.65 m out, about the edge of the pillow and case; the
+  arm moves 1 cm sideways per 10 cm commanded; the mouth grip takes 1-3 cloth points.
+- The earlier put-on "passes" (100 / 92 %) were a measuring error (corrected above).

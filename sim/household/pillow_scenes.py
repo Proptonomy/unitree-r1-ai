@@ -20,6 +20,7 @@ away, out of the R1's reach: measured). It starts on that spot: walking up to th
 from __future__ import annotations
 
 import dataclasses
+import os
 
 import mujoco
 import numpy as np
@@ -134,6 +135,8 @@ PARAMS = {
                                           # at 13, 18 or 22 cm (2026-11-06)
     "crouch": (0.74, (0.5, 0.74)),        # lift: GR00T base height (m) while the hand goes down to the case
     "lean": (0.0, (-0.5, 0.5)),           # lift: GR00T torso pitch command (rad) meanwhile
+    "seed": (0, (0, 10 ** 6)),            # > 0: domain randomization with this seed (_randomize; 0: the fixed scene)
+    "rand_scale": (1.0, (0.0, 2.0)),      # scales every randomization range
     "swap_gap": (0.12, (0.0, 0.4)),
     "swap_side": ("head", ["head", "foot"]),  # pillow_swap: where the clean case lies
     "off_shift": (0.0, (0.0, 0.6)),       # m the cased pillow (and the robot) sit further toward the head: at the default
@@ -178,19 +181,51 @@ def _layout(params: dict, apart: bool):
         if g("off_mode") == "reach_in":
             y0 += g("pillow_dy")
         y0 += g("off_shift")     # the swap with the clean case at the foot: room for it on the bed
-        pillow = (west + g("in_x"), y0)
+        pillow = (west + g("in_x"), y0 + params.get("_rand_pillow_dy", 0.0))
         robot_y = y0 + (g("lift_dy") if g("off_mode") == "lift" else 0.0)
         off = None
-    return lay, pillow, (west - g("stand_back"), robot_y, 0.0), off
+    return lay, pillow, (west - g("stand_back"), robot_y + params.get("_rand_robot_dy", 0.0), 0.0), off
+
+
+def _randomize(prm: dict) -> tuple[dict, dict]:
+    """Domain randomization (docs/sim-variation-research.md): with params seed > 0, each run draws where the pillow and
+    the robot are, the pillow's turn, the cloth's and pillow's friction, the pillow's mass, the case's size and the arm
+    gains, scaled by rand_scale. Returns the params to build with and the draws (logged). Ranges: positions a few cm,
+    yaw +-10 deg, friction x0.7-1.3, mass x0.7-1.25, case +-2-3 cm, arm gains x0.75-1.5 (Isaac Gym's P-gain range)."""
+    seed = int(prm.get("seed", 0) or 0)
+    if seed <= 0:
+        return dict(prm), {}
+    rng = np.random.default_rng(seed)
+    k = float(prm.get("rand_scale", PARAMS["rand_scale"][0]))
+    u = lambda lo, hi: float(rng.uniform(lo, hi))
+    logu = lambda lo, hi: float(np.exp(rng.uniform(np.log(lo), np.log(hi))))
+    d = {"pillow_dx": k * u(-0.03, 0.05), "pillow_dy": k * u(-0.08, 0.08), "pillow_yaw_deg": k * u(-10, 10),
+         "robot_dx": k * u(-0.04, 0.04), "robot_dy": k * u(-0.05, 0.05),
+         "case_friction_x": logu(0.7, 1.3) ** k, "pillow_friction_x": logu(0.7, 1.3) ** k,
+         "pillow_mass_x": logu(0.7, 1.25) ** k, "case_size_d": k * u(-0.02, 0.03), "arm_gain_x": logu(0.75, 1.5) ** k}
+    p = dict(prm)
+    p["in_x"] = prm.get("in_x", PARAMS["in_x"][0]) + d["pillow_dx"]
+    p["stand_back"] = prm.get("stand_back", PARAMS["stand_back"][0]) + d["robot_dx"]
+    p["_rand_pillow_dy"], p["_rand_robot_dy"] = d["pillow_dy"], d["robot_dy"]
+    return p, {kk: round(v, 4) for kk, v in d.items()}
 
 
 def _scene(opts, apart, swap: bool = False):
-    prm = opts.get("params") or {}
+    prm, draws = _randomize(opts.get("params") or {})
     kind = prm.get("linen", "default")
     mu = float(prm["case_mu"]) if "case_mu" in prm else 0.5      # given explicitly, case_mu reaches the fine case too
     L.S = {"default": _DEFAULT_SPEC, "foam": dataclasses.replace(L.FOAM, case_friction=mu),
            "fluffy": dataclasses.replace(L.FLUFFY, case_friction=mu)}[kind]
-    lay, pillow, start, off = _layout(opts.get("params") or {}, apart)
+    if draws:
+        S = L.S
+        L.S = dataclasses.replace(S, case_friction=(S.case_friction or mu) * draws["case_friction_x"],
+                                  pillow_friction=S.pillow_friction * draws["pillow_friction_x"],
+                                  pillow_mass=S.pillow_mass * draws["pillow_mass_x"],
+                                  case_size=(S.case_size[0] + draws["case_size_d"], S.case_size[1] + draws["case_size_d"]))
+        import g1 as _g1
+        _g1.ARM_GAIN = float(os.environ.get("R1AI_ARM_GAIN", "1.0")) * draws["arm_gain_x"]
+    L.PILLOW_YAW = np.radians(draws.get("pillow_yaw_deg", 0.0))
+    lay, pillow, start, off = _layout(prm, apart)
     global ON_CASE
     ON_CASE = "case1"
     # the swap: the clean case lies flat beyond the dirty one's closed end (toward the head), its opening toward the
@@ -212,6 +247,8 @@ def _scene(opts, apart, swap: bool = False):
               static_sheet=True, prepared=False)
     # the video: from the bed's foot, a little to the east, onto the robot and the pillow (the follow camera stands
     # behind the robot, and here that is in the bedroom's west wall, 1 m behind it)
+    if draws:
+        sim.event("randomized", seed=int(prm.get("seed")), **draws)
     cr = (opts.get("params") or {}).get("contact_r", PARAMS["contact_r"][0])
     sim.pinch.contact_r = float(cr) if cr else None
     sim.view = {"lookat": [(start[0] + pillow[0]) / 2 + 0.1, pillow[1] + 0.1, lay.mattress_top + 0.15],

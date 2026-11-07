@@ -63,9 +63,16 @@ def ps(script: str, timeout: int = 300) -> str:
     """Run a PowerShell script on the PC (sent as a file: inline quoting through ssh breaks)."""
     with tempfile.NamedTemporaryFile("w", suffix=".ps1", delete=False) as f:
         f.write(script)
-    subprocess.run(SCP + [f.name, "gpu4070:C:/r1ai/trials_step.ps1"], check=True, timeout=120)
-    r = subprocess.run(SSH + ["powershell -NoProfile -ExecutionPolicy Bypass -File C:/r1ai/trials_step.ps1"],
-                       capture_output=True, text=True, timeout=timeout)
+    # a file of its own per call: batches running side by side overwrote one shared step file and could run each
+    # other's fetch (2026-11-07); errors="replace": PowerShell's Norwegian error text is not UTF-8 and crashed a fetch
+    remote = f"C:/r1ai/steps/{Path(f.name).name}"
+    subprocess.run(SSH + ["powershell -NoProfile -Command New-Item -ItemType Directory -Force C:/r1ai/steps | Out-Null"],
+                   capture_output=True, timeout=120)
+    subprocess.run(SCP + [f.name, f"gpu4070:{remote}"], check=True, timeout=120)
+    r = subprocess.run(SSH + [f"powershell -NoProfile -ExecutionPolicy Bypass -File {remote}"],
+                       capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=timeout)
+    subprocess.run(SSH + [f"powershell -NoProfile -Command Remove-Item {remote} -ErrorAction SilentlyContinue"],
+                   capture_output=True, timeout=120)
     return r.stdout + r.stderr
 
 

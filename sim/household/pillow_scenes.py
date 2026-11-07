@@ -47,6 +47,7 @@ PARAMS = {
     "on_dy": (-0.15, (-0.35, 0.1)),
     "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull", "human"]),
     "face_yaw": (0.0, (0.0, 1.2)),        # human: rad the robot turns toward the bed's head before the put-on
+    "ease_press": (0.0, (0.0, 0.03)),     # m the hand eases up after the contact press, before the pillow is held
     "keep_heading": (0, (0, 1)),          # hold the held pillow's long axis where it pointed when taken
     "pillow_share": (0.5, (0.0, 1.0)),    # human: share of each step the pillow moves toward the case (the rest: the
                                           # case's mouth drawn over the pillow toward the pillow hand)
@@ -542,6 +543,11 @@ def _hold_pillow(sim, side: str, at) -> bool:
     if gap > P(sim, "pillow_contact"):
         sim.event("pillow no contact", side=side, gap_m=round(gap, 3))
         return False
+    if P(sim, "ease_press"):
+        # ease off the press before closing: welded while pressed 2 cm into the pillow (and it into the mattress),
+        # the first move after the hold met 189 N, over the 80 N slip limit, and the pillow was thrown 1.1 m
+        # (2026-11-07 put-on try 12)
+        sim.reach({side: sim.grasp_point(side) + np.array([0.0, 0.0, P(sim, "ease_press")])}, 0.4, waist=True)
     sim.grip("pillow1", side)
     if P(sim, "keep_heading"):
         # hold the pillow's long axis where it points now: welded to the hand, the pillow follows the wrist, and in
@@ -702,6 +708,9 @@ def _stroke_on_human(sim, result: dict, top_edge):
     _pillow_axis(sim, "held and raised")
     moved = 0.0
     while moved < P(sim, "pull_total") - 1e-6:
+        if sim.tool_held.get("right") != "pillow1":       # slipped (over the tool's force limit): stop this stroke
+            sim.event("pillow lost", moved_m=round(moved, 3))
+            break
         step = min(P(sim, "on_step"), P(sim, "pull_total") - moved)
         share = P(sim, "pillow_share")          # of each step: the pillow toward the case, the rest the case over it
         sim.reach({"right": sim.grasp_point("right") + np.array([0.0, step * share, 0.0]),

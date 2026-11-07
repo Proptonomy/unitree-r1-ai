@@ -229,15 +229,23 @@ def build(layout: Layout = L, sheet: bool = True, dirt: bool = True, timestep: f
     import linen as LN
     flex = []
     if "case" in linen:
+        yw = float(getattr(LN, "PILLOW_YAW", 0.0))
+        cy_, sy_ = np.cos(yw), np.sin(yw)
+        rot = lambda dx, dy: (cy_ * dx - sy_ * dy, sy_ * dx + cy_ * dy)     # an offset turned with the pillow
         for k, c in enumerate(LN.case_places(layout)):
-            LN.add_pillow(s, LN.S, f"pillow{k + 1}", c)
+            LN.add_pillow(s, LN.S, f"pillow{k + 1}", c, yaw=yw)
             # the case over its pillow, or lying flat beside it (LN.CASE_APART: a fresh case next to a bare pillow)
-            cc = c if LN.CASE_APART is None else (c[0] + LN.CASE_APART[0], c[1] + LN.CASE_APART[1], c[2] - 0.06)
-            flex.append(LN.case_xml(LN.S, f"case{k + 1}", cc))
+            if LN.CASE_APART is None:
+                cc = c
+            else:
+                ox, oy = rot(*LN.CASE_APART)
+                cc = (c[0] + ox, c[1] + oy, c[2] - 0.06)
+            flex.append(LN.case_xml(LN.S, f"case{k + 1}", cc, yaw=yw))
             if LN.EXTRA_CASE is not None and k == 0:     # the swap: a clean case lying flat beyond the cased pillow
                 ex = LN.EXTRA_CASE
-                flex.append(LN.case_xml(LN.S, "case2", (c[0] + ex[0], c[1] + ex[1], c[2] - 0.06),
-                                        yaw=ex[2] if len(ex) > 2 else 0.0))
+                ox, oy = rot(ex[0], ex[1])
+                flex.append(LN.case_xml(LN.S, "case2", (c[0] + ox, c[1] + oy, c[2] - 0.06),
+                                        yaw=(ex[2] if len(ex) > 2 else 0.0) + yw))
     if "cover" in linen:
         for k, c in zip(LN.DUVETS, LN.cover_places(layout)):
             flex += [LN.duvet_xml(LN.S, c, f"duvet{k}"), LN.cover_xml(LN.S, c, name=f"cover{k}")]

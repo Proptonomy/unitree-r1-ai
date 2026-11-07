@@ -973,14 +973,17 @@ def _square_pillow(sim, result: dict) -> bool:
         side = "left" if (pc + f * half[1] * u - np.r_[base, 0.0])[1] > 0 else "right"
         sh = sim.d.xpos[sim._shoulder[side]]
         frac = None
-        for g in np.linspace(0.85, -0.85, 18):                         # the reachable point nearest that end
+        for g in np.linspace(0.85, 0.0, 10):                           # the reachable point nearest that end
             q = pc + f * g * half[1] * u
             if np.linalg.norm((q - sh)[:2]) < REACH_G1:
                 frac = g
                 break
-        if frac is None:
-            sim.event("square out of reach", end=f, err_m=round(err, 3))
-            break
+        if frac is None:                                               # else the nearest point on its half
+            frac = min(np.linspace(0.85, 0.0, 10), key=lambda g: np.linalg.norm((pc + f * g * half[1] * u - sh)[:2]))
+            dist = float(np.linalg.norm((pc + f * frac * half[1] * u - sh)[:2]))
+            if dist > REACH_G1 + 0.12:
+                sim.event("square out of reach", end=f, err_m=round(err, 3), dist_m=round(dist, 3))
+                break
         hold = pc + f * frac * half[1] * u
         goal = cg + f * frac * half[1] * ug
         d = (goal - hold)[:2]
@@ -1011,7 +1014,7 @@ def _square_pillow(sim, result: dict) -> bool:
     return moved
 
 
-REACH_G1 = 0.58
+REACH_G1 = 0.62     # m, shoulder to a hold point, horizontal (sim.REACH 0.53 straight + waist and lean)
 
 
 def _push_home(sim, result: dict):

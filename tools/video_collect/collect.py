@@ -598,6 +598,11 @@ def main() -> None:
         print(f"segment {k}: {seg['t0']:.1f}-{seg['t1']:.1f} s {seg['action']}: both hands measured {both:.0%}")
         if not a.no_sheets:
             sheet(video, d, F, seg, root / "sheets" / f"seg{k:02d}_{seg['action']}.jpg")
+    try:
+        import pyarrow  # noqa: F401
+    except ImportError:   # the hands file and the sheets are already written; only the LeRobot dataset needs it
+        print(f"no pyarrow: LeRobot export skipped (uv pip install pyarrow); sheets: {root / 'sheets'}")
+        return
     export(root / "lerobot", vid, f"https://www.youtube.com/watch?v={vid}", info, episodes, calib, a.res)
     print(f"dataset: {root / 'lerobot'}; sheets: {root / 'sheets'}")
 

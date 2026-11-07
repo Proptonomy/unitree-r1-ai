@@ -215,3 +215,17 @@ cm each). So the pillow stays 0.61-0.65 m ahead of the crouched robot, where the
   where it will be; (b) lift the bare pillow with both hands (the user's "pick it up and reposition") instead of
   dragging it; (c) hold the case's mouth with both hands spread ~25 cm for the seating move, pillow unheld; (d)
   stiffer arm gains within the G1's motor limits for the drag (LeRobot's 40-80 are the walking defaults).
+
+**Take-off robustness, 2026-11-07 03:32 (32 placements, crouch_at 0.38 recipe): 24/32, no falls.**
+
+| Robot start from the mattress | Passed (pillow 0.23 / 0.27 / 0.31 / 0.35 m in, foam + fluffy) |
+|---|---|
+| 0.15 m | 8/8 |
+| 0.22 m | 4/8 |
+| 0.30 m | 6/8 |
+| 0.35 m | 8/8 |
+
+The failures left the pillow 83-100 % in; why the 0.22 m start does worst (the robot steps back 0.16 m to crouch)
+is not checked yet. The 8 lower-friction runs (case_mu 0.3 / 0.5) of that batch failed on a full disk on the PC:
+each run had written ~25 MB of per-frame lines (418 logs, 11.4 GB). Those logs were cut to their summary, rating and
+event lines (`*.sum`), and `pc_worker.py` now drops the frame lines as they are written.

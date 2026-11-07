@@ -75,7 +75,7 @@ class Bench:
             mujoco.mju_threadpool(self.d, threads)
         L.helpers_off(self.m, self.d)      # (not the case's own edge constraints)
         if state == "started":
-            L.apply(self.m, self.d, L.prepare("case", self.lay))
+            L.apply(self.m, self.d, L.prepare("case", self.lay, L.S))   # (prepare's default spec is the module-load S)
         mujoco.mj_forward(self.m, self.d)
         self.pinch = manip.Pinch(self.m, [f"case{k}" for k in self.ks])
         self.mocap = {side: self.m.body(f"{side}_wrist_yaw_link").mocapid[0] for side in HANDS}

@@ -575,3 +575,10 @@ stroking (bare hovering at 0.03-0.09, it grows after the robot lets go) and ende
 the flat clean case: drape strokes never get past cover 0.13 (`inside` 0.5-0.67: the case's end lies over the
 pillow's end without wrapping it), so `drape_until` 0.3 was never reached and no lift-drop ran. Same for `pillow_on`
 from a flat case (0.13, and 0.0 in a randomized scene). Batch 68: switch to lift-drops at 0.08-0.1.
+
+**Batch 68 (17:00): an earlier switch does not start the case.** With `drape_until` 0.05-0.1 the lift-drop ran on
+a drape-started case (cover 0.1, `inside` 0.5): the case came off at once (cover 0.1 -> 0 when let go), in
+`pillow_on` and in the swap. The lift-drop needs the case about half on (`started_frac` 0.35 = cover ~0.5).
+Batch 69: `start_mode: lift`, the user's own "insert the end" (docs/human-demos.md): one hand holds the pillow and
+lifts it level 0.10-0.15 m off the bed, the other carries the mouth's top layer over its near end 0.15-0.25 m onto
+it in 10 cm moves, the bottom layer staying under; then lift-drops.

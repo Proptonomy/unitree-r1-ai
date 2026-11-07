@@ -51,6 +51,8 @@ PARAMS = {
     "finish_at": (0.0, (0.0, 0.9)),       # drape: from this much on, push the held pillow deeper while the closed end
                                           # is held still (0: drape only)
     "finish_step": (0.08, (0.03, 0.15)),
+    "finish_hold": ("closed", ["closed", "mouth"]),  # finish: what the left hand holds still
+    "finish_hold_dy": (-0.15, (-0.25, 0.0)),  # finish: where on the pillow (from its centre) the right hand holds it
     "drape_low_after": (0.0, (0.0, 0.8)), # drape: once this much is on, lift the mouth only drape_low above the pillow
     "drape_low": (0.05, (0.02, 0.15)),   # drape: m the right hand presses on the pillow's far end (0: no press)
     "face_yaw": (0.0, (0.0, 1.2)),        # human: rad the robot turns toward the bed's head before the put-on
@@ -782,7 +784,7 @@ def _stroke_on_drape(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
-def _stroke_on_finish(sim, result: dict):
+def _stroke_on_finish(sim, result: dict, top_edge=None):
     """pillow_on, the last part (the user's video: once the end is in, the pillow is worked further in): the left
     hand holds the case's closed end still (the take-off's closed-end grip, by contact), the right holds the
     pillow's bare far end (honest hold) and pushes it finish_step deeper into the case; both let go; again. Drape
@@ -790,17 +792,23 @@ def _stroke_on_finish(sim, result: dict):
     half = L.S.pillow_half
     _crouch(sim)
     C = sim.cloth_xyz("case1")
-    closed_i = bags.closed_end(L.S.case_count)
-    cl = C[closed_i]
-    take = cl.mean(axis=0) + np.array([0.0, 0.0, 0.01])
-    take[2] = cl[:, 2].max() + 0.01
-    n = _press_grab(sim, "left", closed_i, take)
+    if P(sim, "finish_hold") == "mouth" and top_edge is not None:
+        # the opening's top layer, by now lying on the pillow within reach (the closed end beyond it was not:
+        # 0 points, 2026-11-07); held still, the pushed pillow slides in under it
+        idx = top_edge
+    else:
+        idx = bags.closed_end(L.S.case_count)
+    pts = C[idx]
+    take = pts.mean(axis=0) + np.array([0.0, 0.0, 0.01])
+    take[2] = pts[:, 2].max() + 0.01
+    n = _press_grab(sim, "left", idx, take)
     result.setdefault("finish_pinched", []).append(n)
+    sim.event("finish grip", points=int(n))
     if not n:
         _withdraw(sim)
         return
     p = sim.body_pos("pillow1")
-    if not _hold_pillow(sim, "right", p + np.array([0.0, -half[1] + 0.06, half[2] + 0.01])):
+    if not _hold_pillow(sim, "right", p + np.array([0.0, P(sim, "finish_hold_dy"), half[2] + 0.01])):
         sim.release("left")
         _withdraw(sim)
         return
@@ -829,7 +837,7 @@ def run_on(opts: dict, summary) -> dict:
             sim.caption = f"open the case, push the pillow in ({inside(sim):.0%} in)"
             if P(sim, "on_mode") == "drape":
                 if P(sim, "finish_at") and inside(sim) >= P(sim, "finish_at"):
-                    _stroke_on_finish(sim, result)
+                    _stroke_on_finish(sim, result, op[:nx])
                 else:
                     _stroke_on_drape(sim, result, op[:nx])
                 result.setdefault("case_after_stroke", []).append(inside(sim))

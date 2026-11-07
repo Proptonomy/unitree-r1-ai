@@ -351,3 +351,8 @@ pillow's top once it is partly on.
 was 25-40 % on made it worse (0-58 %); the two controls without it reproduced 75 %. Drape plateaus at 60-75 % and
 zig-zags. Next, per the user's video (the pillow worked further in once its end is in): `finish_at` switches to
 holding the case's closed end still and pushing the held pillow's bare end 8 cm deeper per stroke.
+
+**Put-on try 19, finish stage (2026-11-07 07:05, 15 runs): never ran.** Whenever the drape crossed the switch
+(40 / 55 %), the closed end (beyond the pillow) gave no grip or the pillow's bare far end was out of reach (gap
+0.18 m), and the run idled. Drape-only controls: 50-58 % (75 % mid-run). Next: hold the mouth's top layer (by
+then on the pillow, within reach) and the pillow 0.15 m from its centre (`finish_hold: mouth`, `finish_hold_dy`).

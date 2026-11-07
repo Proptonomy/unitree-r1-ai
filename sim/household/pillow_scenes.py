@@ -140,6 +140,9 @@ PARAMS = {
     "yaw_range": (180.0, (0.0, 180.0)),   # deg: the pillow (with its cases) lies turned anywhere in +-this (the user:
                                           # "pillow angle can be +- 180"); the first seeded runs used +-10
     "swap_gap": (0.12, (0.0, 0.4)),
+    "carry_pillow": (0, (0, 1)),          # pillow_swap: before the put-on, carry the pillow to the clean case's opening
+    "carry_gap": (0.05, (0.0, 0.2)),      # m between the pillow's end and the opening after carrying
+    "carry_steps": (10, (1, 20)),
     "swap_side": ("head", ["head", "foot"]),  # pillow_swap: where the clean case lies
     "off_shift": (0.0, (0.0, 0.6)),       # m the cased pillow (and the robot) sit further toward the head: at the default
                                           # spot a clean case at the foot hung over the bed's foot end, its opening
@@ -883,6 +886,36 @@ def _stroke_on_finish(sim, result: dict, top_edge=None):
     _withdraw(sim)
 
 
+def _carry_pillow_to_case(sim, result: dict, E, edge):
+    """After the take-off the pillow lies where the drags left it (0.5-0.7 m from the clean case's opening along the
+    bed, measured); the arms barely move it along the bed (across the body), so the legs do: hold the pillow (honest,
+    hand_gap), side-step at most 10 cm, let go, take a new hold, again (the user's rule), until its end is carry_gap
+    from the opening; then square it to the bed's length with the same holds if it lies turned."""
+    half = L.S.pillow_half
+    for k in range(int(P(sim, "carry_steps"))):
+        p = sim.body_pos("pillow1")
+        end_y = p[1] - DRAPE_DIR * half[1]                  # the pillow's end toward the clean case
+        want = float(E[:, 1].mean()) + DRAPE_DIR * P(sim, "carry_gap")
+        dy = want - end_y
+        if abs(dy) < 0.03:
+            break
+        step = float(np.clip(dy, -0.10, 0.10))
+        _crouch(sim)
+        if not _hold_pillow(sim, "left" if DRAPE_DIR > 0 else "right", p + np.array([0.0, 0.0, half[2] + 0.01])):
+            break
+        here = sim.r.base_pos(sim.d)[:2].copy()
+        sim.step_to(here[0], here[1] + step, tol=0.02, timeout=6.0, keep_waist=True)
+        sim.hold(0.3)
+        for s_ in ("left", "right"):
+            if sim.tool_held.get(s_) == "pillow1":
+                sim.grip("pillow1", s_, on=False)
+        _withdraw(sim)
+        q = sim.body_pos("pillow1")
+        sim.event("carried", step_m=round(step, 3), pillow_moved_m=round(float(q[1] - p[1]), 3),
+                  left_m=round(float(want - (q[1] - DRAPE_DIR * half[1])), 3))
+    result["carried_to"] = [round(float(v), 3) for v in sim.body_pos("pillow1")[:2]]
+
+
 def run_swap(opts: dict, summary) -> dict:
     """The whole job in one run: the take-off (lift: crouch_at, drag the pillow near, lift the dirty case by its
     closed end), then the robot steps to where the pillow's end meets the clean case's opening and drapes the clean
@@ -917,6 +950,11 @@ def run_swap(opts: dict, summary) -> dict:
         E = sim.cloth_xyz("case2")[op[:nx]]
         pe = sim.body_pos("pillow1")[1] - DRAPE_DIR * L.S.pillow_half[1]
         jy = 0.5 * (pe + float(E[:, 1].mean()))
+        if P(sim, "carry_pillow"):
+            _carry_pillow_to_case(sim, result, E, edge)
+            E = sim.cloth_xyz("case2")[op[:nx]]
+            pe = sim.body_pos("pillow1")[1] - DRAPE_DIR * L.S.pillow_half[1]
+            jy = 0.5 * (pe + float(E[:, 1].mean()))
         sim.posture(height=0.74, pitch=0.0, ramp=0.5)
         sim.step_to(edge - (P(sim, "crouch_at") or 0.38), jy - DRAPE_DIR * P(sim, "on_dy"), tol=0.04, timeout=12.0)
         sim.hold(0.5)

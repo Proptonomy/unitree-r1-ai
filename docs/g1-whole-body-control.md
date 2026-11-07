@@ -565,3 +565,13 @@ Batch 67: 6 strokes; and the first full-swap attempt with this put-on. Every put
 already over the pillow's end (`on_started`); the swap's clean case lies flat, so the put-on now chains drape
 strokes (they reach 8-18 % cover) until `drape_until` (0.3), then lift-drops. Same chain for `pillow_on` from a
 flat case.
+
+**Batch 67 (16:40).** Started put-on, randomized, up to 6 strokes: seeds 1 and 6 strict passes (cover 1.0, bare
+0.01 and 0.0; seed 1 needed 4 strokes: 0.78, 0.90, 0.97, 1.0), seeds 5, 7, 8 lost the case on a re-grab. With
+batch 66's seed 4: **3 of 8 randomized scenes pass strictly.** The fixed scene started at 0.35 reached 1.0 but kept
+stroking (bare hovering at 0.03-0.09, it grows after the robot lets go) and ended bare 0.10.
+
+**The full swap is blocked on starting the case.** Take-off in the swap: clean (dirty case 0.0 inside). Put-on from
+the flat clean case: drape strokes never get past cover 0.13 (`inside` 0.5-0.67: the case's end lies over the
+pillow's end without wrapping it), so `drape_until` 0.3 was never reached and no lift-drop ran. Same for `pillow_on`
+from a flat case (0.13, and 0.0 in a randomized scene). Batch 68: switch to lift-drops at 0.08-0.1.

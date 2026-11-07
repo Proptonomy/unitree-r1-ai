@@ -193,3 +193,25 @@ mouth height could not: the right hand never reached the pillow on the first mov
 `reached` err 0.20-0.23 m, `pillow no contact`); the pillow was held only on the second move and the single move
 then is all the progress. Out of reach, so per the user's rule it is brought near first (`on_bring`: the pillow
 dragged in 10 cm holds, the case's opening drawn after it by the same amount).
+
+**Put-on try 6, bring near first (2026-11-07 03:23, 7 runs): 8-33 % (one run reached 42 % mid-way).** The pillow
+holds were honest (hand 0.6-3.5 cm into the cloth over the pillow), but four 10 cm drags moved the pillow 1-4 cm in
+all: at full reach the arm cannot drag the 0.9 kg pillow across the mattress (the take-off's drags also moved it 1-3
+cm each). So the pillow stays 0.61-0.65 m ahead of the crouched robot, where the second hand can just hold it.
+
+### State at the end of the night (2026-11-07 03:40)
+
+- **Take-off: solved on the dynamic G1 with honest grips.** `crouch_at 0.38` + crouch + drag the pillow near +
+  gravity lift by the closed end: 13/13 (foam 8/8 + video, fluffy 4/4), no falls. Video:
+  `sim/household/out/videos/g1_crouch_at.mp4`.
+- **Put-on: not solved.** Six honest tries, 0 passes; best 33 % (42 % mid-run). Measured blockers, in order:
+  1. reach: the bare pillow and the case's opening lie 0.6-0.7 m ahead of the crouched robot (it cannot stand
+     nearer: its knees meet the bed frame); the pillow hand is at the edge of its reach and misses on first tries;
+  2. force: dragging the pillow nearer at that reach moves it 1-4 cm per 10 cm commanded;
+  3. the case slides along with the pushed pillow when only the mouth's top layer is held.
+- **Full swap in one video: blocked on the put-on.**
+- Next steps worth trying (not grids): (a) the put-on with the pillow placed where the take-off leaves it (on the
+  robot's side of the bed, ~0.5 m ahead) instead of the scene's starting layout, since in the full swap that is
+  where it will be; (b) lift the bare pillow with both hands (the user's "pick it up and reposition") instead of
+  dragging it; (c) hold the case's mouth with both hands spread ~25 cm for the seating move, pillow unheld; (d)
+  stiffer arm gains within the G1's motor limits for the drag (LeRobot's 40-80 are the walking defaults).

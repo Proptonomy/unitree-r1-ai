@@ -80,6 +80,10 @@ PARAMS = {
     "lift_dy": (0.0, (0.0, 0.3)),         # lift: m the robot stands further toward the head, nearer the closed end
                                           # (square to the pillow's middle the hand stopped 14 cm short of it)
     "press_tries": (3, (1, 6)),           # lift: tries to get the hand onto the closed end, 1 cm lower each
+    "adapt": (0, (0, 1)),                 # lift: 1 = closed loop: while the hand is still short of the cloth after a
+                                          # try, crouch 2 cm lower (to 0.50 m) and lean 0.05 rad more (to 0.35);
+                                          # a fixed crouch 0.52 / lean 0.3 passed 6/7 at 15 cm from the bed and 1/12
+                                          # at 13, 18 or 22 cm (2026-11-06)
     "crouch": (0.74, (0.5, 0.74)),        # lift: GR00T base height (m) while the hand goes down to the case
     "lean": (0.0, (-0.5, 0.5)),           # lift: GR00T torso pitch command (rad) meanwhile
     "linen": ("default", ["default", "foam", "fluffy"]),  # the pillow and case: linen.S (a 6 x 8 case grid, ~10 cm
@@ -242,7 +246,8 @@ def _stroke_lift(sim, result: dict):
     other = "right" if side == "left" else "left"
     take = cl + 0.05 * ax + np.array([0.0, 0.0, 0.01])
     take[2] = C[closed_i][:, 2].max() + 0.01
-    crouch, pitch = P(sim, "crouch"), P(sim, "lean")
+    # (adapt: start from the posture the last stroke ended its press with)
+    crouch, pitch = getattr(sim, "_lift_posture", None) or (P(sim, "crouch"), P(sim, "lean"))
     if crouch < 0.74 or pitch:
         sim.posture(height=crouch, pitch=pitch)
         sim.hold(1.0)
@@ -253,8 +258,14 @@ def _stroke_lift(sim, result: dict):
         near = sim.pinch.nearest(sim.d, side, ("case1",), {"case1": closed_i}, 1)
         if not near or sim.pinch.contact_r is None or near[0][0] <= 0.7 * sim.pinch.contact_r:
             break
+        if P(sim, "adapt") and k > 0:
+            crouch, pitch = max(0.50, crouch - 0.02), min(0.35, pitch + 0.05)
+            sim.posture(height=crouch, pitch=pitch)
+            sim.hold(0.5)
         v = sim.cloth_xyz("case1")[near[0][2]]
         sim.reach({side: v - np.array([0.0, 0.0, 0.01 * k])}, 0.6, waist=True)
+    if P(sim, "adapt"):
+        sim._lift_posture = (crouch, pitch)
     n = sim.grab(side, cloths=("case1",), verts={"case1": closed_i}, radius=P(sim, "grip_r"),
                  max_pts=int(P(sim, "max_pts")))
     result.setdefault("pinched", []).append(n)

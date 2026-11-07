@@ -334,3 +334,9 @@ hand-wide box grip of the edge (`mouth_box`) mostly caught nothing (its 3 cm dep
 The tall mouth let go appears to drape onto the pillow's end: next, `on_mode: drape` does that on purpose (lift
 the mouth high, carry it over the pillow's end 10-20 cm, lower, let go, again; the other hand presses the pillow's
 far end down, no hold).
+
+**Put-on try 16, drape (2026-11-07 06:22, 13 drape runs + 2 controls): progress every stroke, best 58 % at the end
+(67 % mid-run).** Lift the mouth's top layer 0.30-0.36 m, carry it 0.10-0.20 m over the pillow's end, lower, let go,
+again: `inside` rose 8-17 % per stroke (e.g. 0 -> 17 -> 25 -> 42 -> 42 -> 58 %), most runs still rising at the
+6-stroke limit; best: lift 0.30, 10 cm per stroke, the far end pressed 2 cm. Some runs lost it late (50 -> 25 -> 0 %).
+The two controls (the try-15 settings) reproduced 50 %. Next: 12 strokes.

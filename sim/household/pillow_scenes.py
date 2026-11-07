@@ -1112,21 +1112,6 @@ def _tuck_mouth(sim, result: dict, top_edge):
             break
 
 
-def _closed_axis(sim) -> np.ndarray:
-    """Horizontal unit vector from the pillow's centre toward the end its case's closed end is on: along the pillow's
-    own length, signed by where the opening and the closed end lie (the closed end's points alone fold back over a
-    crumpled case: a second lift-drop then held the mouth end, and the case let go at the top slid off: 0.75 -> 0.07,
-    batch 71)."""
-    b = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
-    u = sim.d.xmat[b].reshape(3, 3)[:, 1].copy()
-    u[2] = 0.0
-    u /= (np.linalg.norm(u) or 1.0)
-    C = sim.cloth_xyz(ON_CASE)
-    pc = sim.d.xpos[b]
-    cue = (C[bags.closed_end(L.S.case_count)].mean(axis=0) - pc) - (C[bags.opening(L.S.case_count)].mean(axis=0) - pc)
-    return u if float(cue[:2] @ u[:2]) >= 0 else -u
-
-
 def _shake(sim, hs):
     """Both hands in phase, down then up, ld_shake_amp each way (the human tug: arm_targets.py)."""
     a = P(sim, "ld_shake_amp")
@@ -1148,7 +1133,11 @@ def _stroke_on_liftdrop2(sim, result: dict, top_edge):
     if P(sim, "ld_square") and P(sim, "ld_square_each"):   # also before each lift (the lift-drop turns it 34 deg)
         _square_pillow(sim, result)
     p = sim.body_pos("pillow1")
-    ax = _closed_axis(sim)
+    C = sim.cloth_xyz(ON_CASE)
+    closed_i = bags.closed_end(L.S.case_count)
+    ax = C[closed_i].mean(axis=0) - p
+    ax[2] = 0.0
+    ax /= (np.linalg.norm(ax) or 1.0)
     side_v = np.array([-ax[1], ax[0], 0.0])               # across the pillow
     end = p + ax * (half[1] - P(sim, "ld_back")) + np.array([0.0, 0.0, half[2] + 0.01])
     w = half[0] - 0.05

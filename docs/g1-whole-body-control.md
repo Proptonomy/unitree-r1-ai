@@ -76,3 +76,21 @@ above it. The grip tied every cloth point within `grip_r` (0.26 m) to the hand a
 never touched the cloth. The 8/9 below is that grip's result, not a real one. Since then a grip takes only points
 within `contact_r` (0.05 m) of the hand, and each pinch logs its nearest and farthest point. The grip radius still has to stay wide (0.26 m): at 0.10 it caught nothing,
 since the hand stops up to 10 cm short of the closed end.
+
+### Contact-only grips (2026-11-06 evening)
+
+With a grip limited to cloth points within 5 cm of the hand (`contact_r`), the lift method from the table above is
+honest, and it fails where the hand cannot get down to the cloth. Each pinch now logs the nearest cloth point
+(`nearest_m`), which shows how far short the hand stopped:
+
+| Posture while the hand goes down to the closed end (GR00T commands) | Hand to nearest cloth point | Pillow still in |
+|---|---|---|
+| old 26 cm grip (for comparison) | grabbed points 17-26 cm from the hand | 0.00 (not valid) |
+| standing straight (height 0.74, no lean) | 14 cm | 1.00 |
+| crouch to 0.65 m | 6-8 cm | 1.00 |
+| torso pitch +0.3 (forward) | 7-11 cm | 1.00 |
+| torso pitch -0.3 (backward) | 15-33 cm | 1.00 |
+| **crouch to 0.58 m + pitch +0.3** | **2-7 cm, real 1-3 point grips** | **0.50** |
+
+GR00T's base-height and torso-orientation inputs (LeRobot sends zeros) are what let the G1 reach the bed: positive
+pitch leans forward. Next: lower, more lean, the robot nearer the closed end (`lift_dy`), more tries to press down.

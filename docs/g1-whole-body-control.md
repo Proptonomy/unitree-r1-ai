@@ -277,3 +277,16 @@ converging without letting go the case rose to 42-50 % on, then fell to 0-33 % w
 back). The hands converged only 11 cm in 50 cm commanded (0.44 -> 0.33 m apart): along the bed is across the body
 for both arms, the G1's weak direction (1 cm per 10 cm commanded, measured). A person at the bed side converges
 sideways; the G1 should turn partly along the bed so converging is forward and back: `face_yaw`.
+
+**Put-on try 10, facing along the bed (2026-11-07 05:26, 11 runs): 0-25 %.** Turning 0.4-0.7 rad let the hands
+converge much further (0.44 -> 0.15-0.26 m apart in some strokes, against 0.33 square to the bed), so the direction
+finding holds. But the pillow did not go in: the video shows the drag that brought the pillow near had turned it
+~30 deg off the case's axis, the case lay crumpled beside the pillow's end rather than in line with it, and the
+turned robot crouched against the nightstand. At 1.0 rad the opening was never taken. Ten honest put-on tries:
+0 passes; each fixed one measured blocker (holds out of reach, the pillow dragged off the bed, springback on
+release, convergence across the body) and exposed the next (alignment of pillow and case after moving them).
+**Open design questions for the morning:** (1) keep the pillow and the case's opening aligned while bringing them
+near (drag them together, or square the pillow to the case before the put-on); (2) whether the scene's put-on start
+(pillow and case end to end along the bed, 0.6 m out) is the right one, since in the full swap the pillow comes
+from the take-off, ending on the robot's side of the bed; (3) a lifted-pillow put-on (the housekeeper's), which
+needs the pillow held off the bed by its end with the case's mouth pulled over it.

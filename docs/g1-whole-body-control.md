@@ -139,3 +139,12 @@ since the honest grip went 17 % to 5 %: the next step is the user's own rule, **
 reach** (`reposition=1`: 10 cm drags with a new hold each, the hand within 3 cm of the pillow through the case,
 measured with `mj_geomDistance` (`Sim.hand_gap`), the pillow kept on the bed), so the closed end comes to where the
 passing runs had it (0.42 m ahead, 0.2 m to the side).
+
+**Why the results swung with the start distance (2026-11-07 01:30):** the robot was not where it started. Logging the
+base around the crouch (the `crouched` event): from 0.24 m off the mattress, crouching to 0.52 m shoved the G1 back
+0.41-0.42 m (0.19 m with the crouch blended over 2 s); a lean alone moved it 3.5 cm; from 0.34 m the crouch moved it
+5-6 cm. The bent knees meet the bed frame (a box 4 cm proud of the mattress, 0.30 m tall). So every earlier pass came
+from wherever the robot ended up after that shove, and the 0.28 m starts (which cleared the frame) passed 4/4 once
+the pillow was dragged near. The method is now: stand back to `crouch_at` (0.34-0.42 m), crouch, drag the pillow
+near in 10 cm holds, lift. (Earlier per-drag logs reported "base moved 0.0": `base_pos` returns a view into qpos;
+fixed.)

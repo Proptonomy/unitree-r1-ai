@@ -428,3 +428,9 @@ farther than with the old frame), at 0.30 m 0.08-0.15 m (0.36-0.37 m). The knees
 spans 0.30-0.55 m): tucking the frame under does not let the G1 nearer. Take-off still passed (2/2); every put-on
 got 0-3 % covered. What would: a crouch that keeps the knees back (more hip, less knee: GR00T is commanded height
 and torso pitch only), kneeling, or a lower or thinner mattress edge.
+
+**Pillow at the bed's edge (2026-11-07 12:23, 15 runs, pillow centre 0.15-0.19 m from the mattress edge): 0-3 %.**
+With the pillow nearer, the case hand now cannot reach the case's mouth: the first grip missed by 0.14 m and every
+later stroke by more (`reach limited` growing 0.05 -> 0.18 m, nearest point 0.23-0.27 m): the mouth or the robot moves
+away stroke by stroke. Reach to both the pillow and the case's mouth at once, from one crouch 0.38 m out, is the
+put-on's limit in every layout tried.

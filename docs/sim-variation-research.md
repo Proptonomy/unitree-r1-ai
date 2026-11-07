@@ -113,3 +113,12 @@ held), and this test cannot narrow it further until the mouth grip holds; the ra
 its contact model (softer, winning the contact priority) needs a look before it is used for the put-on.
 (First sweep: all 16 crashed: `linen.prepare`'s default spec is bound at import, so the bench loaded the coarse
 case's 76 points into the fine case; fixed in pillow_bench.py.)
+
+**First randomized evaluation (2026-11-07 10:00, PC, 48 runs).** The yaw range and the put-on rating changed
+mid-batch (both were synced while it ran), so the batch mixes them; read it as:
+- **take-off (lift recipe), pillow within +-10 deg (seeds 1-18): 13/18 = 72 %** (fixed scenes: 83 %). Failures: the
+  pillow still fully in (3), 83 % in (1), off the bed (1);
+- take-off, pillow turned 27-148 deg (seeds 19-24): 1/6 (only +76 deg passed): the recipe assumes the pillow lies
+  along the bed with its opening toward the foot;
+- put-on (drape), any angle: 0/24 (the drape's earlier "passes" were a measuring error anyway).
+Next: stuffing as the put-on, and a turn-the-pillow step for pillows lying turned.

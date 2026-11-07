@@ -71,6 +71,10 @@ PARAMS = {
     # holds the pillow's bare mouth end (honest hold) and pushes it ld_push_step into the case. Lifted, the mouth end
     # rests on the mattress, which stops the case 0.13 m short of it (batches 57-58, the arc lay-down did not help)
     "ld_push": (0, (0, 6)),
+    # before the push: up to ld_square drags (10 cm each, a new hold each) that bring the pillow square to the bed's
+    # edge and as near as the bed allows (the bare end lay 0.9-1.0 m ahead of the base, the hand reaches 0.6:
+    # batch 61). 0 = off
+    "ld_square": (0, (0, 12)),
     "ld_push_step": (0.08, (0.03, 0.15)),
     "ld_tuck_step": (0.08, (0.03, 0.15)),
     # liftdrop2: 2 = both corners; "left"/"right" = that hand alone at its corner (the pillow hangs from one corner,
@@ -944,9 +948,77 @@ def _stroke_on_liftdrop(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
+def _square_pillow(sim, result: dict) -> bool:
+    """The user's rule, a pillow out of reach is moved: drag the (cased) pillow toward a goal pose, square to the bed's
+    edge (its length along y), centred on the robot, as near the edge as the bed allows. Each step takes the end that
+    is furthest from its goal, holds the pillow at the reachable point nearest that end (honest hold: hand_gap), drags
+    it at most 10 cm toward where that point belongs in the goal pose, lets go. Translation and turning both come out
+    of the same holds."""
+    half = L.S.pillow_half
+    edge = sim.layout.bed_center[0] - sim.layout.bed_size[0] / 2
+    b = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
+    moved = False
+    for k in range(int(P(sim, "ld_square"))):
+        base = sim.r.base_pos(sim.d)[:2].copy()
+        pc = sim.d.xpos[b].copy()
+        u = sim.d.xmat[b].reshape(3, 3)[:, 1].copy()
+        u[2] = 0.0
+        u /= (np.linalg.norm(u) or 1.0)
+        ug = np.array([0.0, 1.0 if u[1] >= 0 else -1.0, 0.0])        # the goal axis: along the edge, nearest turn
+        cg = np.array([edge + half[0] + 0.04, base[1], pc[2]])
+        errs = [(float(np.linalg.norm((pc + f * half[1] * u - (cg + f * half[1] * ug))[:2])), f) for f in (1.0, -1.0)]
+        err, f = max(errs)
+        if err < 0.05:
+            break
+        side = "left" if (pc + f * half[1] * u - np.r_[base, 0.0])[1] > 0 else "right"
+        sh = sim.d.xpos[sim._shoulder[side]]
+        frac = None
+        for g in np.linspace(0.85, -0.85, 18):                         # the reachable point nearest that end
+            q = pc + f * g * half[1] * u
+            if np.linalg.norm((q - sh)[:2]) < REACH_G1:
+                frac = g
+                break
+        if frac is None:
+            sim.event("square out of reach", end=f, err_m=round(err, 3))
+            break
+        hold = pc + f * frac * half[1] * u
+        goal = cg + f * frac * half[1] * ug
+        d = (goal - hold)[:2]
+        d[0] = max(d[0], edge + half[0] + 0.03 - pc[0])                 # never off the bed
+        n = float(np.linalg.norm(d))
+        if n < 0.02:
+            break
+        d *= min(1.0, 0.10 / n)
+        top = pc[2] + half[2] + 0.01
+        sim.reach_over({side: np.array([hold[0], hold[1], top + 0.01])}, 1.0, waist=True, clear=0.06)
+        sim.reach({side: np.array([hold[0], hold[1], top - 0.02])}, 0.5, waist=True)
+        gap = sim.hand_gap(side, "pillow1")
+        if gap > P(sim, "pillow_contact"):
+            sim.event("square no contact", side=side, gap_m=round(gap, 3))
+            _withdraw(sim, (side,))
+            break
+        sim.grip("pillow1", side)
+        g0 = sim.grasp_point(side)
+        sim.reach({side: g0 + np.array([d[0], d[1], 0.01])}, 0.8, waist=True)
+        sim.grip("pillow1", side, on=False)
+        sim.reach({side: sim.grasp_point(side) + np.array([0.0, 0.0, 0.06])}, 0.4, waist=True)
+        sim.event("squared", side=side, step_m=[round(float(v), 3) for v in d], err_m=round(err, 3),
+                  yaw_off_deg=round(float(np.degrees(np.arccos(min(1.0, abs(u[1]))))), 1),
+                  cover=round(float(cover(sim)), 3))
+        moved = True
+    _withdraw(sim)
+    result.setdefault("squared", []).append(moved)
+    return moved
+
+
+REACH_G1 = 0.58
+
+
 def _push_home(sim, result: dict):
     half = L.S.pillow_half
     _crouch(sim)
+    if P(sim, "ld_square"):
+        _square_pillow(sim, result)
     for k in range(int(P(sim, "ld_push"))):
         bare = bare_end(sim)
         if bare <= 0.03:

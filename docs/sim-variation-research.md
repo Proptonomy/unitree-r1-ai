@@ -71,3 +71,35 @@ expose and train out. In order of cost:
 - AgiBot World 2026: https://www.therobotreport.com/agibot-world-2026-dataset-open-source-accelerate-embodied-ai-development/ ; https://arxiv.org/html/2503.06669v4
 - EgoHumanoid: https://opendrivelab.com/EgoHumanoid/ ; ZeroWBC: https://arxiv.org/abs/2603.09170 ; EgoVLA: https://arxiv.org/html/2507.12440v1
 - Cloth manipulation survey (2026): https://www.ncbi.nlm.nih.gov/pmc/articles/PMC12921407/ ; sim-to-real for deformables: https://arxiv.org/pdf/1806.07851
+
+## Implemented (2026-11-07)
+
+**1. Seeded domain randomization** (`sim/household/pillow_scenes.py`, `_randomize`). Every pillow scene
+(`pillow_off`, `pillow_on`, `pillow_swap`) takes `seed` (> 0 turns it on) and `rand_scale` (scales every range).
+Per seed it draws, and logs as a `randomized` event:
+
+| Drawn | Range (rand_scale 1) |
+|---|---|
+| pillow position across / along the bed | -3..+5 cm / +-8 cm |
+| pillow turn (the pillow and its cases turn together, `linen.PILLOW_YAW`) | +-10 deg |
+| robot start across / along | +-4 cm / +-5 cm |
+| case friction, pillow friction | x0.7-1.3 each (log-uniform) |
+| pillow mass | x0.7-1.25 |
+| case size (both sides) | -2..+3 cm |
+| arm gains (`g1.ARM_GAIN`) | x0.75-1.5 (Isaac Gym's P-gain range) |
+
+Not yet randomized: control delay, sensor noise, lighting and camera (the strategies are scripted and do not look
+at images; they matter once a learned policy does). Evaluation is now a pass rate over seeds: the first run is the
+take-off recipe and the drape put-on over seeds 1-24 each (`sim/teleop/pc_worker.py`, PC).
+
+**2. Calibration against the user's video** (`sim/household/calibrate_cloth.py`). The recorded put-ons end with the
+"upright drop": the case held up by its mouth, the pillow slides fully in on its own weight (3/3 episodes). The
+script reproduces it on `pillow_bench` (two free hands, the case started over the pillow, both hands pinch the mouth's
+sides, lift 0.6 m, hold, shake, hold) and sweeps the case's friction (0.3-1.1) and size (+-2 cm), foam and fluffy.
+The settings where the pillow ends >= 90 % inside match the video; the randomization ranges should be centred on
+them. The take-offs give no such test (the hands hold pillow and case throughout; with the case's closed end
+below, gravity keeps it on whatever the friction).
+
+**3. The user's videos as data** were already turned into labelled phases and LeRobot-format human-hand episodes
+(`docs/human-demos.md`, `docs/pillowcase-hands.md`); the drape put-on and the gravity take-off came from them.
+Co-training a learned policy on them waits for the learned policy on the dynamic G1.

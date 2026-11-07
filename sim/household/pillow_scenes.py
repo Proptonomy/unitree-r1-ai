@@ -67,6 +67,11 @@ PARAMS = {
     # after the lift-drop: up to ld_tuck tugs of the mouth's top edge out over the pillow's bare end, ld_tuck_step each
     # (the YouTube put-ons end so: "lay_tuck", 0.11-0.15 m strokes); the other hand holds the pillow still
     "ld_tuck": (0, (0, 6)),
+    # after the lift-drop: up to ld_push strokes: one hand holds the case's closed end (palm-sized box grip), the other
+    # holds the pillow's bare mouth end (honest hold) and pushes it ld_push_step into the case. Lifted, the mouth end
+    # rests on the mattress, which stops the case 0.13 m short of it (batches 57-58, the arc lay-down did not help)
+    "ld_push": (0, (0, 6)),
+    "ld_push_step": (0.08, (0.03, 0.15)),
     "ld_tuck_step": (0.08, (0.03, 0.15)),
     # liftdrop2: 2 = both corners; "left"/"right" = that hand alone at its corner (the pillow hangs from one corner,
     # tilted up like AMXcY's lift by the covered end: the first put-on pass held one corner, 2026-11-07)
@@ -939,6 +944,46 @@ def _stroke_on_liftdrop(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
+def _push_home(sim, result: dict):
+    half = L.S.pillow_half
+    _crouch(sim)
+    for k in range(int(P(sim, "ld_push"))):
+        bare = bare_end(sim)
+        if bare <= 0.03:
+            break
+        p = sim.body_pos("pillow1")
+        C = sim.cloth_xyz(ON_CASE)
+        ax = C[bags.closed_end(L.S.case_count)].mean(axis=0) - p
+        ax[2] = 0.0
+        ax /= (np.linalg.norm(ax) or 1.0)
+        yaw = float(sim.r.yaw(sim.d))
+        left_dir = np.array([-np.sin(yaw), np.cos(yaw), 0.0])
+        ch = "left" if ax @ left_dir > 0 else "right"           # the case hand on the closed end's side
+        ph = "right" if ch == "left" else "left"
+        top = p[2] + half[2] + 0.01
+        closed = p + ax * (half[1] - P(sim, "ld_back"))
+        closed[2] = top
+        sim.reach_over({ch: closed + [0.0, 0.0, 0.02]}, 1.0, waist=True, clear=0.05)
+        sim.reach({ch: closed - [0.0, 0.0, 0.02]}, 0.5, waist=True)
+        bx = P(sim, "ld_box") or 0.06
+        n = int(sim.grab(ch, cloths=(ON_CASE,), box=(bx, bx, 0.06)))
+        bare_pt = p - ax * (half[1] - min(bare, 0.1) / 2 - 0.02)
+        bare_pt[2] = top
+        held = _hold_pillow(sim, ph, bare_pt)
+        sim.event("push grip", case_hand=ch, case_points=n, pillow_held=bool(held), bare_m=bare)
+        if held:
+            sim.reach({ph: sim.grasp_point(ph) + ax * P(sim, "ld_push_step"), ch: sim.grasp_point(ch)}, 0.8,
+                      waist=True)
+            sim.grip("pillow1", ph, on=False)
+            sim.release(ph)
+        sim.release(ch)
+        sim.event("pushed", bare_m=bare_end(sim), cover=round(float(cover(sim)), 3))
+        result.setdefault("push_bare", []).append(bare_end(sim))
+        _withdraw(sim)
+        if not held:
+            break
+
+
 def _tuck_mouth(sim, result: dict, top_edge):
     """The last 5-10 cm: the pillow lies in the case with its mouth end bare (cover() 1.0, bare_end 0.1 m: the first
     pass's video). The hand nearer the mouth takes the mouth's top edge (by contact) and tugs it ld_tuck_step out
@@ -1059,7 +1104,7 @@ def _stroke_on_liftdrop2(sim, result: dict, top_edge):
             sim.pinch.open(sim.d, h)
         _shake(sim, hs)
         sim.hold(0.6)
-        sim.event("case freed", cover=round(float(cover(sim)), 3))
+        sim.event("case freed", cover=round(float(cover(sim)), 3), bare_m=bare_end(sim))
     if P(sim, "ld_relatch") and P(sim, "ld_free_case"):
         bx = P(sim, "ld_box") or 0.06
         n = {h: int(sim.grab(h, cloths=(ON_CASE,), box=(bx, bx, 0.06))) for h in hs}
@@ -1344,6 +1389,8 @@ def run_on(opts: dict, summary) -> dict:
                 result.setdefault("case_after_stroke", []).append(cover(sim))
                 if cover(sim) >= 0.85 and P(sim, "ld_tuck") and bare_end(sim) > 0.03 and not result.get("tuck_bare"):
                     _tuck_mouth(sim, result, op[:nx])
+                if cover(sim) >= 0.85 and P(sim, "ld_push") and bare_end(sim) > 0.03 and not result.get("push_bare"):
+                    _push_home(sim, result)
                 continue
             if P(sim, "on_mode") == "liftdrop":
                 _stroke_on_liftdrop(sim, result, op[:nx])

@@ -48,6 +48,11 @@ PARAMS = {
     "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull"]),
     "pull_total": (0.5, (0.2, 0.8)),      # honest_pull: m the case's opening is drawn over the pillow per stroke
     "on_bring": (0, (0, 1)),              # honest_pull: 1 = first drag the pillow (and the case's opening) near
+    "pillow_margin": (0.19, (0.05, 0.25)),  # on_bring: m from the mattress edge to the pillow's centre at least (0.19 =
+                                          # its half width + 3 cm; less lets it hang over the edge a little, its centre
+                                          # of mass still on the bed: with 0.19 it stays 0.57 m ahead of the robot)
+    "bring_y": (1, (0, 1)),               # on_bring: also drag sideways (the right arm hardly moves across the body:
+                                          # 1 cm per 10 cm commanded, measured 2026-11-07; toward the robot: 8.5 cm)
     "want_px": (0.5, (0.35, 0.7)),        # on_bring: the pillow's centre this far ahead of the base (if the bed allows)
     "want_py": (-0.08, (-0.3, 0.3)),      # on_bring: and this far to the side (+ = the robot's left)
     "on_dir": ("pull", ["pull", "push"]),  # honest_pull: draw the case over the pillow, or push the pillow into the held mouth
@@ -548,7 +553,8 @@ def _on_bring_near(sim, result: dict, top_edge):
     edge = sim.layout.bed_center[0] - sim.layout.bed_size[0] / 2
     base = sim.r.base_pos(sim.d)[:2].copy()
     p0 = sim.body_pos("pillow1")[:2].copy()
-    want = np.array([max(edge + half[0] + 0.03, base[0] + P(sim, "want_px")), base[1] + P(sim, "want_py")])
+    want = np.array([max(edge + P(sim, "pillow_margin"), base[0] + P(sim, "want_px")),
+                     base[1] + P(sim, "want_py") if P(sim, "bring_y") else p0[1]])
     for k in range(int(P(sim, "repos_steps"))):
         pc = sim.body_pos("pillow1")
         delta = want - pc[:2]

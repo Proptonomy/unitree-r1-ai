@@ -492,3 +492,16 @@ pillow's mouth end shows, ~10 cm bare. `cover()`'s grid counts cloth within 0.11
 New: `bare_end()` (the longer bare stretch at either end) in every put-on and swap result, and the judge requires
 <= 0.04 m. To close it, `ld_tuck`: the YouTube put-ons' last move, the mouth's top edge tugged out over the end in
 8 cm strokes while the other hand holds the pillow; and `ld_relatch` (grab the case again before laying down).
+
+**Batch 57 (14:30): strict check.** Fixed scene: 4/5 pass with the case reaching within 1-2 cm of both ends
+(the end face seen in the video is the pillow's end showing through the open mouth, not bare top). Randomized
+(+-10 deg): 1/8 strict pass, plus seed 6 at cover 1.0 / bare 0.08 and seed 1 at 0.98 / 0.11. Findings:
+
+- The mouth tuck (`ld_tuck`) never got a grip: 0 points every time (the mouth edge out of the hand's reach), and once
+  it moved the pillow and lost coverage. Off.
+- `ld_relatch` changed nothing measurable.
+- **The loss is the lay-down.** In the air the cover reaches 0.8-1.0; laid straight down, the resting end slides out
+  along the mattress (the held end comes down, the pillow's length is fixed), out of the case's mouth, which the
+  mattress holds back: bare 0.13 m after the lay-down in every randomized run that lost it, and later strokes from
+  a mostly-on case lose more. New `ld_lay_arc`: the hands come down on a circle round the resting end, in 4 steps,
+  so that end stays put (batch 58).

@@ -362,3 +362,11 @@ the pillow hold then fails (hand 8-15 cm from the pillow: the case covers it and
 so the finish adds nothing. Meanwhile the drape reached **83 % mid-run** (lift 0.36 m, 10 cm per stroke) and ended
 at 75 %. A run stops as soon as the case is 90 % on (as a person would), and the drape swings by stroke, so the
 next batch gives the best drape 20 strokes.
+
+**Put-on try 21: first honest passes (2026-11-07 07:41, 14 runs of up to 20 drape strokes): 2/14.** Lift the mouth's
+top layer 0.40 m, carry it 10 cm over the pillow's end, lower, let go, again (the other hand pressing the pillow's
+far end 2 cm, no hold): **100 % on** after 12 strokes; lift 0.36 m, 8 cm per stroke: **92 %** after 17. Every cloth
+grip in both held points at most 6.5 cm from the hand, the pillow was never gripped, no slips, no falls, the pillow
+on the bed. The other 12 swung between 0 and 75 % (the drape is not monotone). Settings: `{"on_mode": "drape",
+"on_lift": 0.4, "drape_dy": 0.1, "drape_press": 0.02, "strokes": 20, "crouch_at": 0.38, "crouch": 0.52, "lean":
+0.27, "contact_r": 0.065, "max_pts": 16, "on_dy": -0.15, "in_x": 0.23}`, `R1AI_G1_POLICY=groot`, `R1AI_ARM_GAIN=2`.

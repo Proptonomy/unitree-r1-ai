@@ -356,3 +356,9 @@ holding the case's closed end still and pushing the held pillow's bare end 8 cm 
 (40 / 55 %), the closed end (beyond the pillow) gave no grip or the pillow's bare far end was out of reach (gap
 0.18 m), and the run idled. Drape-only controls: 50-58 % (75 % mid-run). Next: hold the mouth's top layer (by
 then on the pillow, within reach) and the pillow 0.15 m from its centre (`finish_hold: mouth`, `finish_hold_dy`).
+
+**Put-on try 20, finish holding the mouth (2026-11-07 07:23, 15 runs):** the mouth grip now takes 2-4 points, but
+the pillow hold then fails (hand 8-15 cm from the pillow: the case covers it and the held mouth limits the reach),
+so the finish adds nothing. Meanwhile the drape reached **83 % mid-run** (lift 0.36 m, 10 cm per stroke) and ended
+at 75 %. A run stops as soon as the case is 90 % on (as a person would), and the drape swings by stroke, so the
+next batch gives the best drape 20 strokes.

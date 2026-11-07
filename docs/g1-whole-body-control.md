@@ -521,3 +521,11 @@ push never happened: the closed-end grip took 0 points and the right hand was 0.
 robot stands left of the pillow; the right hand also misses its corner by 4-8 cm in the lift). Batch 60: the push
 side-steps first, to centre the robot between the closed end and the bare end (the user's rule: reposition when
 out of reach).
+
+**Batches 60-61 (15:10): why the push misses.** The side-step works (0.06-0.40 m) and the closed-end grip took 3
+points once, but the pushing hand still stops 0.09-0.20 m short. Logged positions: base x 0.63-0.76, pillow centre
+x 1.58-1.64, the bare end's hold point x 1.56-1.70, the hand at most x 1.31-1.33. The pillow lies 0.45-0.5 m into
+the bed and turned diagonally (the lift-drop turns it), so the bare mouth end is 0.9-1.0 m ahead of the robot: out
+of reach whatever the side-step. New `ld_square` (`_square_pillow`): drag the cased pillow, 10 cm a hold, toward a
+goal pose square to the bed's edge, centred on the robot and as near as the bed allows. Each step holds the
+reachable point nearest the end that is furthest off, so the same holds move and turn it (batch 62).

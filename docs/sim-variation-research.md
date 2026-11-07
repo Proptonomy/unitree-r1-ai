@@ -103,3 +103,13 @@ below, gravity keeps it on whatever the friction).
 **3. The user's videos as data** were already turned into labelled phases and LeRobot-format human-hand episodes
 (`docs/human-demos.md`, `docs/pillowcase-hands.md`); the drape put-on and the gravity take-off came from them.
 Co-training a learned policy on them waits for the learned policy on the dynamic G1.
+
+**Calibration result (2026-11-07, 16 drop tests on the PC).** Foam pillow, the case lifted by its mouth: the pillow
+slid fully in, as in the video, in 5 tests spanning case friction 0.3-1.1 (sizes -2..+2 cm); the 6 failures
+were grip failures (a hand took 0-2 points of the mouth; the case tore loose and the pillow fell off the bed), not
+friction. So the sim's friction is not too high anywhere in 0.3-1.1 (the pillow slides in whenever the case is
+held), and this test cannot narrow it further until the mouth grip holds; the randomization keeps x0.7-1.3 around
+0.5. The fluffy pillow disagreed with the video in all 4 (the lifted case came off it, the pillow stayed on the bed):
+its contact model (softer, winning the contact priority) needs a look before it is used for the put-on.
+(First sweep: all 16 crashed: `linen.prepare`'s default spec is bound at import, so the bench loaded the coarse
+case's 76 points into the fine case; fixed in pillow_bench.py.)

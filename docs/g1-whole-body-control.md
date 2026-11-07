@@ -505,3 +505,11 @@ New: `bare_end()` (the longer bare stretch at either end) in every put-on and sw
   mattress holds back: bare 0.13 m after the lay-down in every randomized run that lost it, and later strokes from
   a mostly-on case lose more. New `ld_lay_arc`: the hands come down on a circle round the resting end, in 4 steps,
   so that end stays put (batch 58).
+
+**Batch 58 (14:45): the arc lay-down did not help.** 0/18 strict; the fixed scene went from bare 0.02 to 0.04-0.05,
+the randomized runs unchanged (bare 0.06-0.12 at cover 0.92-1.0). The pillow still moved 4-6 cm while laid on the
+arc, and the bare length after it was 0.13 m as before. Off. The likely cause is earlier: lifted by one end, the
+pillow's mouth end rests on the mattress, and the case cannot slide past a end that stands on the bed (the humans
+hold the whole pillow in the air; the G1 raises the end 0.25 m). Next (batch 59), the finishing move for that:
+`ld_push`, one hand holds the case's closed end (palm-sized grip), the other pushes the pillow's bare end in, 8 cm a
+stroke with new grips. `case freed` now also logs `bare_m`, to see the bare end in the air.

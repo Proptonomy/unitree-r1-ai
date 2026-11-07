@@ -534,45 +534,50 @@ def _hold_pillow(sim, side: str, at) -> bool:
 
 
 def _stroke_on_honest(sim, result: dict, top_edge):
-    """pillow_on with honest holds, the user's rule of short moves: crouch (stood back), the right hand holds the
-    bare pillow near its end toward the case and raises that end a little, the left takes the top layer of the case's
-    opening by contact and lifts it into a mouth, then draws it over the pillow 10 cm at a time, letting go and
-    taking a new hold between moves (the hand stays near the body; one long pull left the case behind, measured in
-    the teleop scene)."""
+    """pillow_on with honest holds and the user's short moves. Crouch (stood back), then per move: the left hand takes
+    the top layer of the case's opening by contact and lifts it into a mouth; only then the right hand holds the
+    bare pillow near its end toward the case (a pillow held while the other arm reached across dragged it off the
+    bed: 14/19, 2026-11-07); one move of on_step (push: the pillow into the held mouth; pull: the mouth over the held
+    pillow); both let go; again."""
     half = L.S.pillow_half
     _crouch(sim)
-    p = sim.body_pos("pillow1")
-    end = p + np.array([0.0, P(sim, "hold_dy"), half[2] + 0.01])
-    if not _hold_pillow(sim, "right", end):
-        result.setdefault("pillow_held", []).append(False)
-        _withdraw(sim)
-        return
-    result.setdefault("pillow_held", []).append(True)
-    gp = sim.grasp_point("right")
-    sim.reach({"right": gp + np.array([0.0, 0.0, P(sim, "raise")])}, 0.6, waist=True)
+    base = sim.r.base_pos(sim.d)[:2].copy()
+    E = sim.cloth_xyz("case1")[top_edge]
+    sim.event("on layout", opening_dx=round(float(E[:, 0].mean() - base[0]), 3),
+              opening_dy=round(float(E[:, 1].mean() - base[1]), 3),
+              pillow_dx=round(float(sim.body_pos("pillow1")[0] - base[0]), 3))
     total, top = 0.0, sim.layout.mattress_top
     while total < P(sim, "pull_total") - 1e-6:
         E = sim.cloth_xyz("case1")[top_edge]
-        g = E.mean(axis=0) + np.array([0.0, 0.0, 0.01])
-        n = _press_grab(sim, "left", top_edge, g)
+        n = _press_grab(sim, "left", top_edge, E.mean(axis=0) + np.array([0.0, 0.0, 0.01]))
         result.setdefault("pinched", []).append(n)
         if not n:
             break
         gl = sim.grasp_point("left")
-        mouth = max(gl[2], top + P(sim, "on_lift") + (P(sim, "raise") if total == 0 else 0.0))
-        sim.reach({"left": np.array([gl[0], gl[1], mouth])}, 0.5, waist=True)
+        sim.reach({"left": np.array([gl[0], gl[1], max(gl[2], top + P(sim, "on_lift"))])}, 0.5, waist=True)
+        p = sim.body_pos("pillow1")
+        if not _hold_pillow(sim, "right", p + np.array([0.0, P(sim, "hold_dy"), half[2] + 0.01])):
+            sim.release("left")
+            break
+        if P(sim, "raise"):
+            sim.reach({"right": sim.grasp_point("right") + np.array([0.0, 0.0, P(sim, "raise")]),
+                       "left": sim.grasp_point("left")}, 0.5, waist=True)
         step = min(P(sim, "on_step"), P(sim, "pull_total") - total)
         if P(sim, "on_dir") == "push":     # the user's video: hold the mouth, drive the held pillow into it
             sim.reach({"right": sim.grasp_point("right") + np.array([0.0, step, 0.0]), "left": sim.grasp_point("left")},
                       0.7, waist=True)
         else:
-            sim.reach({"left": sim.grasp_point("left") + np.array([0.0, -step, 0.0])}, 0.7, waist=True)
+            sim.reach({"left": sim.grasp_point("left") + np.array([0.0, -step, 0.0]), "right": sim.grasp_point("right")},
+                      0.7, waist=True)
+        if P(sim, "raise"):
+            sim.reach({"right": sim.grasp_point("right") - np.array([0.0, 0.0, P(sim, "raise")]),
+                       "left": sim.grasp_point("left")}, 0.4, waist=True)
+        sim.grip("pillow1", "right", on=False)
         sim.release("left")
         total += step
         sim.caption = f"draw the case over the pillow ({inside(sim):.0%} in)"
-        sim.event("pulled", total_m=round(total, 3), inside=round(float(inside(sim)), 3))
-    sim.reach({"right": sim.grasp_point("right") - np.array([0.0, 0.0, P(sim, "raise")])}, 0.5, waist=True)
-    sim.grip("pillow1", "right", on=False)
+        sim.event("pulled", total_m=round(total, 3), inside=round(float(inside(sim)), 3),
+                  pillow_on_bed=bool(on_bed(sim)))
     _withdraw(sim)
 
 

@@ -111,7 +111,7 @@ class Pinch:
                 gs = set(g)
                 pick += [x for x in cand if x[2] in gs and x[0] <= radius][:per]
             cand = sorted(pick)
-        if self.contact_r is not None:
+        if self.contact_r is not None and box is None:     # a box grip is its own footprint (the hand's size)
             radius = min(radius, self.contact_r)
             cand = [x for x in cand if x[0] <= self.contact_r]
         far = 0.0

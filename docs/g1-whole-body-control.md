@@ -181,3 +181,9 @@ and lift the mouth, then hold the pillow, one 10 cm move, let go of both): the p
 opening grips took 2-3 points, and pushing the held pillow into the held mouth got 8-25 % in (best: the pillow held at
 its middle, its end raised 3 cm); drawing the mouth over the pillow got 0-8 %. Both sit 0.61-0.71 m ahead of the
 crouched robot, and the case slides along with the pushed pillow (only the mouth's top layer is held).
+
+**Put-on try 4 (2026-11-07 02:33, 17 runs): 8-33 % in, pillow on the bed in all.** The video shows the pillow never
+entering: pushing it shoves the light case ahead, which bunches up at the pillow's far end (the 25-33 % is that
+bunched cloth over the pillow's end). And the mouth was held 8-14 cm above the mattress while the foam pillow is 11 cm
+thick: the opening's edge was at or below the pillow's top. Next: draw the mouth over the pillow with it held 16-24
+cm up and the pillow's near end raised 3-10 cm, so the bottom layer can pass under it.

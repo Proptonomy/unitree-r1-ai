@@ -167,3 +167,10 @@ rounds take the pillow 100 -> 92 -> 80 -> 50 -> 0 % in, and it ends on the bed. 
 
 Next: the put-on on the dynamic G1 with the same lessons (contact-only grips, stand back before crouching, bring the
 pillow and case near rather than reaching), then both in one run.
+
+**Put-on, first honest try (`on_mode: honest_pull`, 2026-11-07 01:45, 17 runs): 0 % in, all of them.** The pillow
+holds were honest (hand 0-4 cm into the cloth over the pillow), but the opening's grip took 0-2 points (often 0 on
+the first press, the hand 6-15 cm off), and one or two points cannot draw the case: the cloth stretches there. With
+the grasp site ~3.5 cm above the cloth, contact_r 0.05 m covers ~3.5 cm sideways, less than the Dex5's ~8 cm of
+fingers. Next: contact_r 0.065 (~5.5 cm sideways), 5 cm draws, and pushing the held pillow into the held mouth
+(`on_dir: push`, the user's own method).

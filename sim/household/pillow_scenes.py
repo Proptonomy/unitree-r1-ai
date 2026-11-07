@@ -47,6 +47,7 @@ PARAMS = {
     "on_dy": (-0.15, (-0.35, 0.1)),
     "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull"]),
     "pull_total": (0.5, (0.2, 0.8)),      # honest_pull: m the case's opening is drawn over the pillow per stroke
+    "on_dir": ("pull", ["pull", "push"]),  # honest_pull: draw the case over the pillow, or push the pillow into the held mouth
     "on_step": (0.1, (0.05, 0.2)),        # honest_pull: m per move before a new hold (the user's 10 cm rule)
     "on_lift": (0.08, (0.02, 0.25)),      # honest_pull: m above the mattress the opening's top layer is held  # pillow_on: push the pillow into the held-open case, or hold the
                                           # pillow still and pull the opened case over it
@@ -561,7 +562,11 @@ def _stroke_on_honest(sim, result: dict, top_edge):
         mouth = max(gl[2], top + P(sim, "on_lift") + (P(sim, "raise") if total == 0 else 0.0))
         sim.reach({"left": np.array([gl[0], gl[1], mouth])}, 0.5, waist=True)
         step = min(P(sim, "on_step"), P(sim, "pull_total") - total)
-        sim.reach({"left": sim.grasp_point("left") + np.array([0.0, -step, 0.0])}, 0.7, waist=True)
+        if P(sim, "on_dir") == "push":     # the user's video: hold the mouth, drive the held pillow into it
+            sim.reach({"right": sim.grasp_point("right") + np.array([0.0, step, 0.0]), "left": sim.grasp_point("left")},
+                      0.7, waist=True)
+        else:
+            sim.reach({"left": sim.grasp_point("left") + np.array([0.0, -step, 0.0])}, 0.7, waist=True)
         sim.release("left")
         total += step
         sim.caption = f"draw the case over the pillow ({inside(sim):.0%} in)"

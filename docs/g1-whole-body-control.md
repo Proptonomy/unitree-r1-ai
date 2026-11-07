@@ -247,3 +247,10 @@ placement that failed at 1x). `case_mu`, when given, now reaches the fine case (
 gravity lift (the user's worry about too much friction applies to the drag-style methods, not this one). One
 placement fails in all four (robot 0.30 m back, pillow 0.35 m in: the farthest pair, still out of reach after the
 drags). **Take-off total on the recipe: 74/89 (83 %), no falls** (13/13, 24/32, 8/8, 3/4 at 2-3x gains, 26/32).
+
+**Why bringing the pillow near failed (direct measurement, 2026-11-07 05:00):** holding the pillow honestly (hand 1.7
+cm into the case over it, weld force 9 N), a 10 cm drag toward the robot moved the pillow 8.5 cm; a 10 cm drag
+sideways (to the robot's left, across its body for the right arm) moved the hand 1 cm (10 cm error). The drag force
+is fine. Two things stopped it: the sideways part of each drag, and the on-bed limit used (the pillow's centre at
+least its half width + 3 cm from the edge), which leaves it 0.57 m ahead of a robot that crouches 0.38 m back.
+A pillow may hang over the edge a little with its centre of mass on the bed: `pillow_margin` and `bring_y`.

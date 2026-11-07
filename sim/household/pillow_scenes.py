@@ -60,6 +60,9 @@ PARAMS = {
     # liftdrop2: once lifted, stand up to this base height (0 = stay crouched) and this torso pitch, so the held end
     # rises with the body (the humans hold the pillow upright at chest height; the crouched G1's arms lift it 0.21 m)
     "ld_stand": (0.0, (0.0, 0.74)),
+    # liftdrop2: 2 = both corners; "left"/"right" = that hand alone at its corner (the pillow hangs from one corner,
+    # tilted up like AMXcY's lift by the covered end: the first put-on pass held one corner, 2026-11-07)
+    "ld_hands": ("2", ["2", "left", "right"]),
     "ld_stand_pitch": (0.0, (-0.2, 0.4)),
     "ld_shake_up_s": (0.15, (0.1, 0.8)),
     "ld_shake_down_s": (0.15, (0.1, 0.8)),
@@ -946,6 +949,8 @@ def _stroke_on_liftdrop2(sim, result: dict, top_edge):
     left_dir = np.array([-np.sin(yaw), np.cos(yaw), 0.0])
     a, b = end + w * side_v, end - w * side_v
     holds = {"left": a, "right": b} if (a - b) @ left_dir > 0 else {"left": b, "right": a}
+    if str(P(sim, "ld_hands")) in ("left", "right"):
+        holds = {str(P(sim, "ld_hands")): holds[str(P(sim, "ld_hands"))]}
     sim.reach_over({h: q + [0.0, 0.0, 0.02] for h, q in holds.items()}, 1.2, waist=True, clear=0.05)
     sim.reach({h: q - [0.0, 0.0, 0.02] for h, q in holds.items()}, 0.5, waist=True)
     held = []

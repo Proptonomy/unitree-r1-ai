@@ -77,6 +77,9 @@ PARAMS = {
     "contact_r": (0.05, (0.0, 0.3)),     # m: a grip takes only cloth points this close to the hand (what the fingers
                                           # touch); 0 = the old reach-radius grip (grip_r), which held the case by
                                           # points 20+ cm from the hand
+    "lift_dy": (0.0, (0.0, 0.3)),         # lift: m the robot stands further toward the head, nearer the closed end
+                                          # (square to the pillow's middle the hand stopped 14 cm short of it)
+    "press_tries": (3, (1, 6)),           # lift: tries to get the hand onto the closed end, 1 cm lower each
     "crouch": (0.74, (0.5, 0.74)),        # lift: GR00T base height (m) while the hand goes down to the case
     "lean": (0.0, (-0.5, 0.5)),           # lift: GR00T torso pitch command (rad) meanwhile
     "linen": ("default", ["default", "foam", "fluffy"]),  # the pillow and case: linen.S (a 6 x 8 case grid, ~10 cm
@@ -117,7 +120,7 @@ def _layout(params: dict, apart: bool):
         if g("off_mode") == "reach_in":
             y0 += g("pillow_dy")
         pillow = (west + g("in_x"), y0)
-        robot_y = y0
+        robot_y = y0 + (g("lift_dy") if g("off_mode") == "lift" else 0.0)
         off = None
     return lay, pillow, (west - g("stand_back"), robot_y, 0.0), off
 
@@ -246,7 +249,7 @@ def _stroke_lift(sim, result: dict):
     sim.reach_over({side: take}, 1.2, waist=True, clear=0.06)
     # down onto the cloth: the hand goes to the nearest closed-end point itself, a little lower each try, until the
     # fingers touch it (with contact_r a grip takes only what they touch)
-    for k in range(3):
+    for k in range(int(P(sim, "press_tries"))):
         near = sim.pinch.nearest(sim.d, side, ("case1",), {"case1": closed_i}, 1)
         if not near or sim.pinch.contact_r is None or near[0][0] <= 0.7 * sim.pinch.contact_r:
             break

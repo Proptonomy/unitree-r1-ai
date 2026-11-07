@@ -421,3 +421,10 @@ import-time spec.)
   G1 crouched 0.38 m from the mattress reaches its hands 0.55-0.65 m out, about the edge of the pillow and case; the
   arm moves 1 cm sideways per 10 cm commanded; the mouth grip takes 1-3 cloth points.
 - The earlier put-on "passes" (100 / 92 %) were a measuring error (corrected above).
+
+**Bed edge closer (the user's choice, 2026-11-07 12:08, 10 runs).** The frame tucked 10 cm under the mattress
+(`frame_inset`): crouching at 0.25 m from the mattress the G1 was shoved back 0.21-0.24 m (ended 0.43-0.46 m out,
+farther than with the old frame), at 0.30 m 0.08-0.15 m (0.36-0.37 m). The knees now meet the mattress's side (it
+spans 0.30-0.55 m): tucking the frame under does not let the G1 nearer. Take-off still passed (2/2); every put-on
+got 0-3 % covered. What would: a crouch that keeps the knees back (more hip, less knee: GR00T is commanded height
+and torso pitch only), kneeling, or a lower or thinner mattress edge.

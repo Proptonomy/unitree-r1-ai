@@ -1459,7 +1459,9 @@ def run_on(opts: dict, summary) -> dict:
         sim.hold(1.5)
         result["case_start"] = inside(sim)
         for s in range(int(P(sim, "strokes"))):
-            if cover(sim) >= 0.85:
+            # liftdrop2 goes on until the case reaches both ends too: a second lift-drop is the only move that ever
+            # closed the bare end (fixed scene 0.11 -> 0.0); stopping at cover 0.85 left randomized runs 8-15 cm bare
+            if cover(sim) >= 0.85 and (P(sim, "on_mode") != "liftdrop2" or bare_end(sim) <= 0.04):
                 break
             sim.caption = f"open the case, push the pillow in ({inside(sim):.0%} in)"
             if P(sim, "on_mode") == "stuff":

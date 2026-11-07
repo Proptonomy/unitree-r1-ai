@@ -396,3 +396,12 @@ So "100 %", "92 %" and the drape's 50-75 % were the measure, not the case. The p
 (`bags.area_enclosed`: a 5 x 12 grid over the pillow's top, each cell needing cloth above and below), pass at
 >= 0.85, in `judge.py` for pillow_on and pillow_swap; `inside()` stays for the take-off, where a crumpled case
 cannot fake "out". The drape put-on is unproven until re-measured.
+
+**Put-on re-measured and stuffing, first try (2026-11-07 10:36-11:00).** With `cover()` the two drape "passes"
+covered 8 % and 18 % of the pillow. Stuffing (the user: "stuff the pillow into the case, not push it in"; mouth's
+top layer lifted, the pillow's entering end squeezed, held and fed in 7-10 cm per stroke): 0-5 % in 12 runs, but
+it never got to stuff: on the first stroke the pillow hand stopped 11-16 cm short of the pillow's entering end
+(`reach limited`, `pillow no contact` at 0.10 m), and the case, let go, slid out of reach (0.5 m). The put-on's
+blocker is still reach: the scene lays the pillow and the case 0.6-0.7 m in front of a robot that cannot crouch
+nearer than 0.38 m from the mattress. Next: stuff after bringing the pillow near (`on_bring`, drags toward the robot
+only: 8.5 cm per 10 cm commanded) or start the put-on where the take-off leaves the pillow (near the robot).

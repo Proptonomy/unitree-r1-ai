@@ -979,7 +979,11 @@ def _push_home(sim, result: dict):
         bx = P(sim, "ld_box") or 0.06
         n = int(sim.grab(ch, cloths=(ON_CASE,), box=(bx, bx, 0.06)))
         held = _hold_pillow(sim, ph, bare_pt)
-        sim.event("push grip", case_hand=ch, case_points=n, pillow_held=bool(held), bare_m=bare)
+        sim.event("push grip", case_hand=ch, case_points=n, pillow_held=bool(held), bare_m=bare,
+                  target=[round(float(v), 3) for v in bare_pt],
+                  hand=[round(float(v), 3) for v in sim.grasp_point(ph)],
+                  base=[round(float(v), 3) for v in sim.r.base_pos(sim.d)[:2]],
+                  pillow=[round(float(v), 3) for v in sim.body_pos("pillow1")])
         if held:
             sim.reach({ph: sim.grasp_point(ph) + ax * P(sim, "ld_push_step"), ch: sim.grasp_point(ch)}, 0.8,
                       waist=True)

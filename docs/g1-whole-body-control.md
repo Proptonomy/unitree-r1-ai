@@ -326,3 +326,11 @@ the opening 0.40 m; its corners meet the flat parts of the top layer and push th
 the pushing hand's fingers go under the top layer with the pillow's corner. **What the put-on needs next:** a mouth
 held open across its width (the top layer taken at two points ~0.25 m apart, or one hand's grip spanning the edge),
 or the pillow's corner entered first under the lifted point and then swept across. Keep `keep_heading` off.
+
+**Put-on try 15, wide mouth (2026-11-07 06:13, 13 runs):** square to the bed with the mouth lifted 0.30 or 0.36 m,
+the case came **50 % on** (cloth above and below the pillow, `bags.enclosed`), the best end result so far, in both
+runs, although the pillow was never held (the right hand missed it: "pillow no contact"); turned 0.4 rad: 0 %. The
+hand-wide box grip of the edge (`mouth_box`) mostly caught nothing (its 3 cm depth across the edge is too thin).
+The tall mouth let go appears to drape onto the pillow's end: next, `on_mode: drape` does that on purpose (lift
+the mouth high, carry it over the pillow's end 10-20 cm, lower, let go, again; the other hand presses the pillow's
+far end down, no hold).

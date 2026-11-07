@@ -588,3 +588,32 @@ mouth in every attempt (8/8 runs; the shared waist pulls the free hand back towa
 pillow hand later lost contact (gaps growing 0.07 -> 0.16 m: the pillow was pushed away). Batch 70: the same stroke
 in the drape's order, mouth first (the drape does get points), then the pillow held and lifted, then the mouth
 carried over its end.
+
+**Batch 70 (17:40): mouth first, then the pillow: still no start.** The mouth grab now works on the first stroke
+(2-4 points) and the pillow is held and lifted, but the mouth slides off rather than over (best cover 0.067,
+`inside` 0.33); from the second stroke on the mouth is out of reach (0 points). Flat start: 0/8 again.
+
+### State of the put-on and the swap (2026-11-07 17:45)
+
+| Phase | Method | Result |
+|---|---|---|
+| take-off (dirty case off) | `_stroke_lift`, crouch_at 0.38, reposition, gravity lift of the closed end | works: 74/89 fixed, 35/35 in swap runs, 13/24 any angle |
+| put-on, case already over the pillow's end (cover ~0.5) | `liftdrop2`: one corner held through the case, stand up to 0.70, YouTube-sized shakes (+-7 cm, 0.4 s), case let go and shaken, laid down; repeat until cover >= 0.85 and bare <= 0.04 | fixed scene passes strictly; randomized 3/8 strict (seeds 1, 4, 6), measuring on 16 more seeds (batch 71) |
+| put-on, starting a flat case | drape (cover <= 0.13), lift start (<= 0.07) | **unsolved**: the lift-drop needs the case about half on |
+
+What the start needs, and what was tried: every human start (the user's videos, the YouTube how-tos) puts a hand
+*inside* the case: fingers under the top layer with the pillow's corner (user), the case turned inside out over the
+arm (mV), the case gathered like a sock over the hand (AMXcY), or the pillow folded narrower than the mouth (UgBD).
+The scripted G1 holds cloth only from outside (contact pinches and palm box grips), and from its crouch at the bed
+side the mouth and the pillow's end are at the edge of its reach once the other hand holds anything (shared waist).
+Options not yet tried, roughly in order of promise:
+
+1. **Fold the pillow ("chop the middle", UgBD).** Fluffy only: one hand presses the pillow's middle down, the pillow
+   folds narrower than the mouth, the other hand carries the mouth over the folded end. No hand inside.
+2. **Stand at the pillow's end, not its side.** The robot faces along the pillow's length with the case's mouth
+   toward it: the mouth and the pillow's end are both straight ahead and near, the arms can hold the mouth open
+   with both hands (one per corner) and the pillow slides in when pushed from its far end... which is out of reach;
+   or the pillow is first dragged toward the mouth (10 cm holds, as `_square_pillow`).
+3. **A hand-in-the-corner grip for the sim** (the user's grip): weld the pillow corner and pin the case's corner
+   points around the hand at once, i.e. what the hand inside the case corner does. `docs/human-demos.md` names it;
+   it is a grip the real G1 hand could make (fingers into the corner), unlike the fake far grips of the past.

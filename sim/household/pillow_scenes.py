@@ -85,7 +85,9 @@ PARAMS = {
     # how the flat case is started: "drape" (the mouth carried over the pillow lying on the bed: cover <= 0.13), or
     # "lift" (the user's "insert the end": one hand holds the pillow and lifts it st_raise off the bed, the other
     # carries the mouth's top layer over its end, st_over onto it, in 10 cm moves; the bottom layer stays under)
-    "start_mode": ("drape", ["drape", "lift", "corner"]),
+    "start_mode": ("drape", ["drape", "lift", "corner", "tent"]),
+    "tent_pushes": (3, (1, 6)),           # tent start: 10 cm feeds of the pillow per held mouth
+    "tent_lift": (0.04, (0.0, 0.1)),      # tent start: how far the pillow is lifted off the case's bottom layer to feed it
     "cs_carry": (0.15, (0.05, 0.3)),      # corner start: how far the pillow's end is carried over the case's bottom layer
     "st_raise": (0.10, (0.03, 0.25)),
     "st_over": (0.15, (0.05, 0.3)),        # square before every lift-drop stroke too, not only before the push
@@ -1459,6 +1461,54 @@ def _stroke_on_corner_start(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
+def _stroke_on_tent(sim, result: dict, top_edge):
+    """Start the flat case (start_mode "tent", the user's "fingers under the top layer" and "the other hand slides the
+    pillow's end in"): the case hand takes the mouth's top layer (by contact, any edge point) and holds it up just
+    above the pillow's top, a tent over the bottom layer; the pillow hand holds the pillow (honest hold) behind its
+    middle, lifts it tent_lift off the bed and feeds it 10 cm toward and into the mouth, sets it down, lets go and takes
+    a new hold, tent_pushes times; then the case hand lets go."""
+    half = L.S.pillow_half
+    _crouch(sim)
+    ch, ph = ("left", "right") if DRAPE_DIR < 0 else ("right", "left")
+    E = sim.cloth_xyz(ON_CASE)[top_edge]
+    n = _press_grab(sim, ch, top_edge, E.mean(axis=0) + np.array([0.0, 0.0, 0.01]))
+    result.setdefault("pinched", []).append(n)
+    if not n:
+        sim.event("tent", points=0, cover=round(float(cover(sim)), 3))
+        _withdraw(sim)
+        return
+    g = sim.grasp_point(ch)
+    pz = sim.body_pos("pillow1")[2] + half[2]
+    sim.reach({ch: np.array([g[0], g[1], pz + 0.05])}, 0.6, waist=True)
+    fed = 0.0
+    for k in range(int(P(sim, "tent_pushes"))):
+        p = sim.body_pos("pillow1")
+        hold = p + np.array([0.0, DRAPE_DIR * 0.06, half[2] + 0.01])
+        keep = sim.grasp_point(ch)
+        sim.reach_over({ph: hold + [0.0, 0.0, 0.01]}, 1.0, waist=True, clear=0.06)
+        sim.reach({ph: hold - [0.0, 0.0, 0.02], ch: keep}, 0.5, waist=True)
+        if sim.hand_gap(ph, "pillow1") > P(sim, "pillow_contact"):
+            sim.event("tent no pillow", gap_m=round(sim.hand_gap(ph, "pillow1"), 3))
+            break
+        sim.grip("pillow1", ph)
+        g = sim.grasp_point(ph)
+        sim.reach({ph: g + np.array([0.0, 0.0, P(sim, "tent_lift")]), ch: keep}, 0.5, waist=True)
+        g = sim.grasp_point(ph)
+        sim.reach({ph: g + np.array([0.0, -DRAPE_DIR * 0.10, 0.0]), ch: keep}, 0.8, waist=True)
+        g = sim.grasp_point(ph)
+        sim.reach({ph: g - np.array([0.0, 0.0, P(sim, "tent_lift")]), ch: keep}, 0.5, waist=True)
+        sim.grip("pillow1", ph, on=False)
+        sim.release(ph)
+        sim.reach({ph: sim.grasp_point(ph) + np.array([0.0, 0.0, 0.06]), ch: keep}, 0.4, waist=True)
+        fed += 0.10
+        sim.event("tent fed", fed_m=round(fed, 2), cover=round(float(cover(sim)), 3), inside=round(float(inside(sim)), 3))
+    g = sim.grasp_point(ch)
+    sim.reach({ch: np.array([g[0], g[1], sim.body_pos("pillow1")[2] + half[2] + 0.02])}, 0.5, waist=True)
+    sim.release(ch)
+    sim.event("tent", points=int(n), cover=round(float(cover(sim)), 3), inside=round(float(inside(sim)), 3))
+    _withdraw(sim)
+
+
 def _stroke_on_finish(sim, result: dict, top_edge=None):
     """pillow_on, the last part (the user's video: once the end is in, the pillow is worked further in): the left
     hand holds the case's closed end still (the take-off's closed-end grip, by contact), the right holds the
@@ -1581,6 +1631,8 @@ def run_swap(opts: dict, summary) -> dict:
                 _stroke_on_stuff(sim, result, op[:nx])
             elif P(sim, "on_mode") == "liftdrop2" and cover(sim) >= P(sim, "drape_until"):
                 _stroke_on_liftdrop2(sim, result, op[:nx])
+            elif P(sim, "on_mode") == "liftdrop2" and P(sim, "start_mode") == "tent":
+                _stroke_on_tent(sim, result, op[:nx])
             elif P(sim, "on_mode") == "liftdrop2" and P(sim, "start_mode") == "corner":
                 _stroke_on_corner_start(sim, result, op[:nx])
             elif P(sim, "on_mode") == "liftdrop2" and P(sim, "start_mode") == "lift":
@@ -1621,7 +1673,9 @@ def run_on(opts: dict, summary) -> dict:
                 result.setdefault("case_after_stroke", []).append(cover(sim))
                 continue
             if P(sim, "on_mode") == "liftdrop2" and cover(sim) < P(sim, "drape_until"):
-                if P(sim, "start_mode") == "corner":
+                if P(sim, "start_mode") == "tent":
+                    _stroke_on_tent(sim, result, op[:nx])
+                elif P(sim, "start_mode") == "corner":
                     _stroke_on_corner_start(sim, result, op[:nx])
                 elif P(sim, "start_mode") == "lift":            # start the case first
                     _stroke_on_start(sim, result, op[:nx])

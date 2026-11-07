@@ -1001,11 +1001,14 @@ def _square_pillow(sim, result: dict) -> bool:
             _withdraw(sim, (side,))
             break
         sim.grip("pillow1", side)
+        bx = P(sim, "ld_box") or 0.06     # and the case with it: holding the pillow alone dragged it out of the case
+        nc = int(sim.grab(side, cloths=(ON_CASE,), box=(bx, bx, 0.06)))   # (seed 7: cover 0.77 -> 0, batch 63)
         g0 = sim.grasp_point(side)
         sim.reach({side: g0 + np.array([d[0], d[1], 0.01])}, 0.8, waist=True)
         sim.grip("pillow1", side, on=False)
+        sim.pinch.open(sim.d, side)
         sim.reach({side: sim.grasp_point(side) + np.array([0.0, 0.0, 0.06])}, 0.4, waist=True)
-        sim.event("squared", side=side, step_m=[round(float(v), 3) for v in d], err_m=round(err, 3),
+        sim.event("squared", side=side, case_points=nc, step_m=[round(float(v), 3) for v in d], err_m=round(err, 3),
                   yaw_off_deg=round(float(np.degrees(np.arccos(min(1.0, abs(u[1]))))), 1),
                   cover=round(float(cover(sim)), 3))
         moved = True

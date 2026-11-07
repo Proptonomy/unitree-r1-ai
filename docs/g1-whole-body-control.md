@@ -246,4 +246,4 @@ placement that failed at 1x). `case_mu`, when given, now reaches the fine case (
 0.3: 5/8, 0.8: 6/8, 1.0: 6/8; friction 0.5 with 2x arm gains: 7/8. No falls. Friction barely matters for the
 gravity lift (the user's worry about too much friction applies to the drag-style methods, not this one). One
 placement fails in all four (robot 0.30 m back, pillow 0.35 m in: the farthest pair, still out of reach after the
-drags). **Take-off total on the recipe: 74/93 (80 %), no falls.**
+drags). **Take-off total on the recipe: 74/89 (83 %), no falls** (13/13, 24/32, 8/8, 3/4 at 2-3x gains, 26/32).

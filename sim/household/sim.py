@@ -108,7 +108,7 @@ class Sim:
         self.r.place(self.d, *(start or layout.start))
         mujoco.mj_forward(self.m, self.d)
         for kind in (linen if prepared else ()):   # the cover / cases started (cached backwards run, linen.py)
-            L.apply(self.m, self.d, L.prepare(kind, layout))
+            L.apply(self.m, self.d, L.prepare(kind, layout, L.S))   # (prepare's default spec is the import-time S)
         self.ik = ArmIK(self.m, self.r)
         self.emit = emit
         self.final_prefix = final_prefix          # still frames of the bed at the end, for judge.py

@@ -47,7 +47,9 @@ PARAMS = {
     "max_pts": (10, (2, 16)),
     "on_dy": (-0.15, (-0.35, 0.1)),
     "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull", "human", "drape", "stuff"]),
-    "stuff_step": (0.1, (0.03, 0.2)),     # stuff: m the held pillow is fed into the case per stroke
+    "stuff_step": (0.1, (0.03, 0.2)),
+    "stuff_hold": ("entering", ["entering", "exposed"]),  # stuff: hold the pillow by its entering end or its bare end
+    "on_started": (0, (0, 1)),            # pillow_on: start with the case already started over the pillow     # stuff: m the held pillow is fed into the case per stroke
     "stuff_back": (0.08, (0.03, 0.25)),   # stuff: m behind the pillow's entering end where the hand holds it
     "stuff_squeeze": (0.02, (0.0, 0.05)), # stuff: m the hand presses the pillow down before holding it
     "stuff_mouth": (0.05, (0.0, 0.2)),    # stuff: m above the pillow's top the mouth's top layer is held
@@ -220,7 +222,7 @@ def _randomize(prm: dict) -> tuple[dict, dict]:
     return p, {kk: round(v, 4) for kk, v in d.items()}
 
 
-def _scene(opts, apart, swap: bool = False):
+def _scene(opts, apart, swap: bool = False, prepared: bool = False):
     prm, draws = _randomize(opts.get("params") or {})
     kind = prm.get("linen", "default")
     mu = float(prm["case_mu"]) if "case_mu" in prm else 0.5      # given explicitly, case_mu reaches the fine case too
@@ -254,7 +256,7 @@ def _scene(opts, apart, swap: bool = False):
     bags.EDGE_SOLREF = (opts.get("params") or {}).get("edge_tc", PARAMS["edge_tc"][0])
     o = {k: v for k, v in opts.items() if k not in ("layout", "start", "skip_routes")}
     sim = Sim(**o, layout=lay, start=start, skip_routes=True, linen=("case",), cloths=(), tools=("pillow1",),
-              static_sheet=True, prepared=False)
+              static_sheet=True, prepared=prepared)
     # the video: from the bed's foot, a little to the east, onto the robot and the pillow (the follow camera stands
     # behind the robot, and here that is in the bedroom's west wall, 1 m behind it)
     if draws:
@@ -849,8 +851,10 @@ def _stroke_on_stuff(sim, result: dict, top_edge):
     pillow_top = p[2] + half[2]
     gl = sim.grasp_point(ch)
     sim.reach({ch: np.array([gl[0], gl[1], max(gl[2], pillow_top + P(sim, "stuff_mouth"))])}, 0.5, waist=True)
-    # the pillow's entering end points at the case: -DRAPE_DIR along y from the pillow's middle is its far end
-    ent = p + np.array([0.0, -DRAPE_DIR * (half[1] - P(sim, "stuff_back")), half[2] + 0.01])
+    # the pillow's entering end points at the case: -DRAPE_DIR along y from the pillow's middle is its far end;
+    # stuff_hold exposed: hold it by its bare end instead and push from behind (the case started over the other end)
+    sgn = DRAPE_DIR if P(sim, "stuff_hold") == "exposed" else -DRAPE_DIR
+    ent = p + np.array([0.0, sgn * (half[1] - P(sim, "stuff_back")), half[2] + 0.01])
     sim.reach_over({ph: ent + [0.0, 0.0, 0.02]}, 1.0, waist=True, clear=0.05)
     sim.reach({ph: ent - [0.0, 0.0, P(sim, "stuff_squeeze")]}, 0.5, waist=True)     # press it down a little
     gap = sim.hand_gap(ph, "pillow1")
@@ -1043,7 +1047,10 @@ def run_swap(opts: dict, summary) -> dict:
 
 
 def run_on(opts: dict, summary) -> dict:
-    sim = _scene(opts, apart=True)
+    # on_started: the case already started over the pillow (linen.prepare's "started" state: the user's videos do the
+    # put-on in two phases, insert the end, then work it on; this tests the second alone)
+    started = bool((opts.get("params") or {}).get("on_started", 0))
+    sim = _scene(opts, apart=not started, prepared=started)
     sim.tint("case1", CLEAN)
     result = {"task": "pillow_on", "robot": sim.robot, "params": {k: P(sim, k) for k in PARAMS}}
     op = bags.opening(L.S.case_count)

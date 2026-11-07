@@ -297,3 +297,20 @@ held near one end and lifted, **the pillow turns in the hand by ~90 deg about th
 hand, so it follows the wrist; in the turned stance the arm's motion yaws the wrist) and ends up crosswise, with the
 case under it rather than around it. `reach(keep_orient=True)` only keeps a held tool's up axis, so it cannot stop
 this. Next: hold the pillow's heading (the wrist's yaw) while it is carried, then rerun try 11.
+
+**Put-on try 12, heading held (2026-11-07 05:48, 15 runs): 0-8 %.** With `keep_heading` the held pillow's axis now
+holds within 0-15 deg over a stroke (it swung ~90 before). But it is already turned when taken (logged axis -136,
++117, -78, +92 deg, where 0 is along the bed), so the rotation happens before the hold: while the hand presses on it
+or while the other hand takes the opening. 7/15 runs put the pillow off the bed. One run reached 67 % in on its
+first move (then fell back as the pillow turned). Next: log the pillow's axis at each step before the hold to find
+the step that turns it, and square the pillow to the case's axis before the put-on.
+
+### Morning summary (2026-11-07 06:45)
+
+- **Take-off works** on the dynamic G1 with honest grips: 74/89 (83 %), no falls, foam and fluffy, case friction
+  0.3-1.0 (5-7/8 each). Recipe and video above.
+- **Put-on does not work yet:** 12 honest tries, 0 passes; peaks of 42-67 % mid-run. Each try removed one measured
+  blocker (out-of-reach holds, the pillow dragged off the bed, the mouth below the pillow's top, springback when
+  letting go every 10 cm, converging across the body, the pillow swinging in the hand) and exposed the next (the
+  pillow turned before it is held; pillow and case not aligned).
+- **Full swap in one video:** blocked on the put-on.

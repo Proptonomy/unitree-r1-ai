@@ -647,6 +647,14 @@ def _stroke_on_honest(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
+def _pillow_axis(sim, phase: str):
+    """Log the pillow's long axis (deg from the bed's length) and centre: which step turns it (try 12)."""
+    b = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
+    R = sim.d.xmat[b].reshape(3, 3)
+    sim.event("pillow axis", phase=phase, deg=round(float(np.degrees(np.arctan2(R[0, 1], R[1, 1]))), 1),
+              at=[round(float(v), 3) for v in sim.d.xpos[b]])
+
+
 def _stroke_on_human(sim, result: dict, top_edge):
     """pillow_on as in the user's and the housekeeper's videos (docs/human-demos.md, docs/pillowcase-hands.md): one
     hand pinches only the top layer of the flat case's opening and lifts it into a mouth above the pillow's height;
@@ -669,16 +677,20 @@ def _stroke_on_human(sim, result: dict, top_edge):
         sim.turn_to(P(sim, "face_yaw"), tol=0.05, timeout=10.0)
         sim.hold(0.5)
         sim.event("faced", yaw=round(float(sim.r.yaw(sim.d)), 3))
+    _pillow_axis(sim, "start")
     _crouch(sim)
+    _pillow_axis(sim, "crouched")
     top = sim.layout.mattress_top
     E = sim.cloth_xyz("case1")[top_edge]
     n = _press_grab(sim, "left", top_edge, E.mean(axis=0) + np.array([0.0, 0.0, 0.01]))
     result.setdefault("pinched", []).append(n)
+    _pillow_axis(sim, "opening taken")
     if not n:
         _withdraw(sim)
         return
     gl = sim.grasp_point("left")
     sim.reach({"left": np.array([gl[0], gl[1], max(gl[2], top + P(sim, "on_lift"))])}, 0.5, waist=True)
+    _pillow_axis(sim, "mouth lifted")
     p = sim.body_pos("pillow1")
     if not _hold_pillow(sim, "right", p + np.array([0.0, P(sim, "hold_dy"), half[2] + 0.01])):
         sim.release("left")
@@ -687,6 +699,7 @@ def _stroke_on_human(sim, result: dict, top_edge):
     ko = bool(P(sim, "keep_heading"))
     sim.reach({"right": sim.grasp_point("right") + np.array([0.0, 0.0, P(sim, "raise")]),
                "left": sim.grasp_point("left")}, 0.6, waist=True, keep_orient=ko)
+    _pillow_axis(sim, "held and raised")
     moved = 0.0
     while moved < P(sim, "pull_total") - 1e-6:
         step = min(P(sim, "on_step"), P(sim, "pull_total") - moved)

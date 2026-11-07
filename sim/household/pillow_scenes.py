@@ -47,6 +47,8 @@ PARAMS = {
     "on_dy": (-0.15, (-0.35, 0.1)),
     "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull", "human"]),
     "face_yaw": (0.0, (0.0, 1.2)),        # human: rad the robot turns toward the bed's head before the put-on
+    "mouth_box": (0.0, (0.0, 0.06)),      # put-on: take the opening's top layer along +-this much of the edge (a hand's
+                                          # width: Dex5 ~0.09 m) instead of the points within contact_r of one spot
     "ease_press": (0.0, (0.0, 0.03)),     # m the hand eases up after the contact press, before the pillow is held
     "keep_heading": (0, (0, 1)),          # hold the held pillow's long axis where it pointed when taken
     "pillow_share": (0.5, (0.0, 1.0)),    # human: share of each step the pillow moves toward the case (the rest: the
@@ -531,7 +533,10 @@ def _press_grab(sim, side: str, idx, target, clear: float = 0.06) -> int:
             break
         v = sim.cloth_xyz("case1")[near[0][2]]
         sim.reach({side: v - np.array([0.0, 0.0, 0.01 * k])}, 0.6, waist=True)
-    return sim.grab(side, cloths=("case1",), verts={"case1": idx}, radius=P(sim, "grip_r"), max_pts=int(P(sim, "max_pts")))
+    mb = P(sim, "mouth_box")
+    box = (mb, 0.03, 0.05) if mb else None      # a strip of the edge one hand wide (the edge runs along x); 5 cm deep: the grasp site sits ~3.5 cm above the cloth
+    return sim.grab(side, cloths=("case1",), verts={"case1": idx}, radius=P(sim, "grip_r"), max_pts=int(P(sim, "max_pts")),
+                    box=box)
 
 
 def _hold_pillow(sim, side: str, at) -> bool:

@@ -314,3 +314,15 @@ the step that turns it, and square the pillow to the case's axis before the put-
   letting go every 10 cm, converging across the body, the pillow swinging in the hand) and exposed the next (the
   pillow turned before it is held; pillow and case not aligned).
 - **Full swap in one video:** blocked on the put-on.
+
+**Put-on tries 13-14 (2026-11-07 06:01-06:10): why the held pillow was thrown, and what is left.** Per-phase logs
+showed the pillow untouched (0 deg) through crouch, opening grip and mouth lift, then turned 76 deg and 1.1 m away
+within 1.3 s of the hold: the weld hit 189 N (slip limit 80 N) and let go mid-swing. Easing the press before the hold
+did not change it (12/15 slipped, 82-297 N). An A/B on one placement settled it: **`keep_heading` causes the slips**
+(on: slipped at 87 and 187 N; off: held through all five moves, the pillow's axis drifting 9-23 deg). With the
+pillow held and the hands converging to 0.26 m apart (2x arm gains), the pillow still did not go in (0 %): one
+hand lifting the mouth's top layer at one point makes a tent about a hand wide, while the pillow is 0.32 m wide and
+the opening 0.40 m; its corners meet the flat parts of the top layer and push the case along. In the user's video
+the pushing hand's fingers go under the top layer with the pillow's corner. **What the put-on needs next:** a mouth
+held open across its width (the top layer taken at two points ~0.25 m apart, or one hand's grip spanning the edge),
+or the pillow's corner entered first under the lifted point and then swept across. Keep `keep_heading` off.

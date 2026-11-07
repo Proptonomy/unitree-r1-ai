@@ -625,3 +625,7 @@ left the bed in 5. The failures collapse in one step: on a second stroke the cas
 closed-end points, which fold back over a crumpled case, so the robot held the mouth end. Now the end comes from the
 pillow's own length axis, signed by where the closed end and the opening lie (`_closed_axis`). Batch 72 tests the
 corner-grip start (`start_mode: corner`, the user's grip); batch 73 reruns all 24 seeds with the axis fix.
+
+**Batch 72 (18:20): the corner-grip start got no cloth.** Each hand's pinch was limited to the 3 edge points round
+its target: 0-1 points (the right hand 0 in 8/8 runs), the pillow never held through it, cover 0. Swap: take-off
+clean, put-on 0. Now the pinch may take any point of the mouth's top edge, as the drape's does (batch 74).

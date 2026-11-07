@@ -229,3 +229,9 @@ The failures left the pillow 83-100 % in; why the 0.22 m start does worst (the r
 is not checked yet. The 8 lower-friction runs (case_mu 0.3 / 0.5) of that batch failed on a full disk on the PC:
 each run had written ~25 MB of per-frame lines (418 logs, 11.4 GB). Those logs were cut to their summary, rating and
 event lines (`*.sum`), and `pc_worker.py` now drops the frame lines as they are written.
+
+The 8 reruns (2026-11-07 04:03) passed 8/8, but **not as a friction test**: with `linen: foam`/`fluffy` the case's
+friction is the spec's own 0.5 (`pillow_scenes._scene` sets `case_friction=0.5`), which overrides `case_mu`. So they
+are 8 more placements of the same recipe (starts 0.15-0.35 m, pillow 0.25 / 0.30 m in): **take-off total 45/53
+since the recipe (13/13, 24/32, 8/8)**, no falls. A real friction sweep needs `case_mu` to reach the fine case. Run
+logs now 2 MB each instead of ~25 MB.

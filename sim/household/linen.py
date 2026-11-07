@@ -208,6 +208,7 @@ CASE_ONE = False      # one pillow, in the middle of the bed's width (the single
 CASE_APART = None     # (dx, dy): the case lies flat this far from its bare pillow instead of over it (pillow_on)
 CASE_FRICTION = 0.8   # the case's friction (scenes may lower it: pillow_scenes' case_mu)
 PILLOW_XY = None      # (x, y): where the one pillow lies (CASE_ONE), instead of the middle of the foot end
+EXTRA_CASE = None     # (dx, dy): also a second, flat case (case2) this far from the first pillow (the pillow swap)
 
 
 def case_places(layout) -> list[tuple]:

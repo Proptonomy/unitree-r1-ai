@@ -981,7 +981,7 @@ def _square_pillow(sim, result: dict) -> bool:
         if frac is None:                                               # else the nearest point on its half
             frac = min(np.linspace(0.85, 0.0, 10), key=lambda g: np.linalg.norm((pc + f * g * half[1] * u - sh)[:2]))
             dist = float(np.linalg.norm((pc + f * frac * half[1] * u - sh)[:2]))
-            if dist > REACH_G1 + 0.12:
+            if dist > REACH_G1 + 0.25:
                 sim.event("square out of reach", end=f, err_m=round(err, 3), dist_m=round(dist, 3))
                 break
         hold = pc + f * frac * half[1] * u
@@ -1131,6 +1131,8 @@ def _stroke_on_liftdrop2(sim, result: dict, top_edge):
     pillow only 0.16-0.21 m), shake, lay it down."""
     half = L.S.pillow_half
     _crouch(sim)
+    if P(sim, "ld_square"):         # square and near before each lift (the lift-drop turns it up to 34 deg)
+        _square_pillow(sim, result)
     p = sim.body_pos("pillow1")
     C = sim.cloth_xyz(ON_CASE)
     closed_i = bags.closed_end(L.S.case_count)

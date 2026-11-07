@@ -298,7 +298,12 @@ def _reposition(sim, result: dict, side: str, closed_i, ax) -> bool:
         sim.reach({side: g + np.array([stepv[0], stepv[1], 0.01])}, 0.8, waist=True)
         sim.grip("pillow1", side, on=False)
         sim.reach({side: sim.grasp_point(side) + np.array([0.0, 0.0, 0.06])}, 0.4, waist=True)
-        sim.event("repositioned", step_m=[round(float(v), 3) for v in stepv], gap_m=round(gap, 3), left_m=round(dist, 3))
+        b = sim.r.base_pos(sim.d)[:2]
+        t2 = _take_point(sim, sim.cloth_xyz("case1"), closed_i, ax)
+        sim.event("repositioned", step_m=[round(float(v), 3) for v in stepv], gap_m=round(gap, 3), left_m=round(dist, 3),
+                  base_moved_m=[round(float(v), 3) for v in (b - base)], edge_m=round(float(edge - b[0]), 3),
+                  take_dx=round(float(t2[0] - b[0]), 3), take_dy=round(float(sgn * (t2[1] - b[1])), 3),
+                  pillow_moved_m=[round(float(v), 3) for v in (sim.body_pos("pillow1") - pc)[:2]])
         moved = True
     result.setdefault("repositioned", []).append(moved)
     return moved

@@ -359,6 +359,8 @@ class Sim:
         root = m.body_rootid[pel]
         out = set()
         for c in d.contact[:d.ncon]:
+            if c.geom1 < 0 or c.geom2 < 0:      # a cloth (flex) contact: geom -1 indexes the model's last body
+                continue
             b1, b2 = m.geom_bodyid[c.geom1], m.geom_bodyid[c.geom2]
             r1, r2 = m.body_rootid[b1] == root and b1 != 0, m.body_rootid[b2] == root and b2 != 0
             if r1 == r2:

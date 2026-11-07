@@ -86,6 +86,8 @@ PARAMS = {
                                           # robot hit the frame and fell). The fixed crouch then fits wherever the
                                           # pillow lies (fixed posture from a fixed start: 6/7 at 0.15 m, 1/12 at
                                           # 0.13-0.22 m; growing the crouch and lean instead: 5/37, 10 falls)
+    "take_at": ("middle", ["middle", "near_corner"]),   # lift: where on the closed end the hand takes the case
+    "corner_in": (0.06, (0.0, 0.15)),     # near_corner: m in from the corner along the seam
     "hands_up": (0.35, (0.2, 0.6)),       # approach: m above the mattress the hands are held while stepping
     "base_dx": (0.42, (0.3, 0.55)),       # approach: m from the robot's base back to the closed-end grip point (x)
     "base_dy": (0.2, (0.0, 0.35)),        # approach: m from the base sideways to it (toward the closed end)
@@ -255,6 +257,15 @@ def _stroke_lift(sim, result: dict):
     other = "right" if side == "left" else "left"
     take = cl + 0.05 * ax + np.array([0.0, 0.0, 0.01])
     take[2] = C[closed_i][:, 2].max() + 0.01
+    if P(sim, "take_at") == "near_corner":
+        # the closed end's corner on the robot's side, a few cm in along the seam (a person takes the near corner;
+        # the middle of the end was 0.47-0.55 m from a robot that cannot step nearer the bed than ~0.22 m without its
+        # knee hitting the frame, measured)
+        fwd = np.array([np.cos(sim.r.yaw(sim.d)), np.sin(sim.r.yaw(sim.d)), 0.0])
+        ce = C[closed_i]
+        near = ce[np.argmin(ce @ fwd)]
+        take = near + P(sim, "corner_in") * fwd + 0.05 * ax
+        take[2] = ce[:, 2].max() + 0.01
     if P(sim, "approach"):
         edge = sim.layout.bed_center[0] - sim.layout.bed_size[0] / 2
         sgn = 1.0 if side == "left" else -1.0

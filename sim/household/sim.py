@@ -541,6 +541,27 @@ class Sim:
         rows = (self.d.efc_type[:n] == mujoco.mjtConstraint.mjCNSTR_EQUALITY) & (self.d.efc_id[:n] == e)
         return float(np.linalg.norm(self.d.efc_force[:n][rows][:3]))
 
+    def hand_gap(self, side: str, body: str) -> float:
+        """Shortest distance (m) between the hand (the wrist yaw link and everything below it: palm, fingers) and a
+        body's geoms; negative when they overlap. The honest test for holding a rigid thing: grip() welds at any
+        distance."""
+        m, d = self.m, self.d
+        cache = self.__dict__.setdefault("_hand_geoms", {})
+        if side not in cache:
+            w = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"{side}_wrist_yaw_link")
+
+            def under(b):
+                while b > 0:
+                    if b == w:
+                        return True
+                    b = m.body_parentid[b]
+                return False
+            cache[side] = [g for g in range(m.ngeom) if under(m.geom_bodyid[g])]
+        tb = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, body)
+        tg = [g for g in range(m.ngeom) if m.geom_bodyid[g] == tb]
+        ft = np.zeros(6)
+        return float(min(mujoco.mj_geomDistance(m, d, g1, g2, 0.5, ft) for g1 in cache[side] for g2 in tg))
+
     def grip(self, tool: str, side: str, on: bool = True):
         """Close the hand on a rigid tool and hold it (weld at the current relative pose), or let go."""
         if on:

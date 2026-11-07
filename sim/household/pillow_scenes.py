@@ -86,6 +86,12 @@ PARAMS = {
                                           # robot hit the frame and fell). The fixed crouch then fits wherever the
                                           # pillow lies (fixed posture from a fixed start: 6/7 at 0.15 m, 1/12 at
                                           # 0.13-0.22 m; growing the crouch and lean instead: 5/37, 10 falls)
+    "reposition": (0, (0, 1)),            # lift: 1 = first move the pillow (10 cm drags, a new hold each) until the
+                                          # take point is want_dx ahead of the base and want_dy to the side
+    "want_dx": (0.42, (0.3, 0.55)),       # where the passing runs had the take point: 0.39-0.47 ahead,
+    "want_dy": (0.2, (0.0, 0.35)),        # 0.19-0.22 to the side (approached events, 2026-11-06)
+    "repos_steps": (4, (1, 8)),
+    "pillow_contact": (0.03, (0.0, 0.1)), # m: the hand must be this close to the pillow (through the case) to hold it
     "take_at": ("middle", ["middle", "near_corner"]),   # lift: where on the closed end the hand takes the case
     "corner_in": (0.06, (0.0, 0.15)),     # near_corner: m in from the corner along the seam
     "hands_up": (0.35, (0.2, 0.6)),       # approach: m above the mattress the hands are held while stepping
@@ -241,6 +247,63 @@ def _stroke_reach_in(sim, result: dict):
     _withdraw(sim)
 
 
+def _take_point(sim, C, closed_i, ax):
+    """Where the hand takes the case on its closed end: past the seam's middle, or its near corner (take_at)."""
+    take = C[closed_i].mean(axis=0) + 0.05 * ax + np.array([0.0, 0.0, 0.01])
+    take[2] = C[closed_i][:, 2].max() + 0.01
+    if P(sim, "take_at") == "near_corner":
+        # the closed end's corner on the robot's side, a few cm in along the seam (a person takes the near corner;
+        # the middle of the end was 0.47-0.55 m from a robot that cannot step nearer the bed than ~0.22 m without its
+        # knee hitting the frame, measured)
+        fwd = np.array([np.cos(sim.r.yaw(sim.d)), np.sin(sim.r.yaw(sim.d)), 0.0])
+        ce = C[closed_i]
+        near = ce[np.argmin(ce @ fwd)]
+        take = near + P(sim, "corner_in") * fwd + 0.05 * ax
+        take[2] = ce[:, 2].max() + 0.01
+    return take
+
+
+def _reposition(sim, result: dict, side: str, closed_i, ax) -> bool:
+    """The user's rule: a pillow out of reach is picked up and moved. The hand on the closed end's side presses on
+    the cased pillow between its middle and the closed end (honest: the hand within pillow_contact of the pillow,
+    through the case), holds it and drags it at most 10 cm, lets go, takes a new hold, again, until the take point is
+    where the passing runs had it (want_dx ahead of the base, want_dy to the side). The pillow stays on the bed.
+    Returns whether it moved."""
+    edge = sim.layout.bed_center[0] - sim.layout.bed_size[0] / 2
+    sgn = 1.0 if side == "left" else -1.0
+    base = sim.r.base_pos(sim.d)[:2]
+    moved = False
+    for k in range(int(P(sim, "repos_steps"))):
+        C = sim.cloth_xyz("case1")
+        take = _take_point(sim, C, closed_i, ax)
+        want = np.array([base[0] + P(sim, "want_dx"), base[1] + sgn * P(sim, "want_dy")])
+        delta = want - take[:2]
+        pc = sim.body_pos("pillow1")
+        delta[0] = max(delta[0], edge + L.S.pillow_half[0] + 0.03 - pc[0])     # stays on the bed
+        dist = float(np.linalg.norm(delta))
+        if dist < 0.04:
+            break
+        stepv = delta * min(1.0, 0.10 / dist)
+        hold = pc + 0.08 * ax
+        top = C[:, 2].max()
+        sim.caption = f"move the pillow nearer ({dist:.2f} m to go)"
+        sim.reach_over({side: np.array([hold[0], hold[1], top + 0.01])}, 1.0, waist=True, clear=0.06)
+        sim.reach({side: np.array([hold[0], hold[1], top - 0.02])}, 0.5, waist=True)
+        gap = sim.hand_gap(side, "pillow1")
+        if gap > P(sim, "pillow_contact"):
+            sim.event("reposition no contact", gap_m=round(gap, 3))
+            break
+        sim.grip("pillow1", side)
+        g = sim.grasp_point(side)
+        sim.reach({side: g + np.array([stepv[0], stepv[1], 0.01])}, 0.8, waist=True)
+        sim.grip("pillow1", side, on=False)
+        sim.reach({side: sim.grasp_point(side) + np.array([0.0, 0.0, 0.06])}, 0.4, waist=True)
+        sim.event("repositioned", step_m=[round(float(v), 3) for v in stepv], gap_m=round(gap, 3), left_m=round(dist, 3))
+        moved = True
+    result.setdefault("repositioned", []).append(moved)
+    return moved
+
+
 def _stroke_lift(sim, result: dict):
     """pillow_off, lift: the user's gravity method, the take-off that worked in the teleop pillow scene (24/24 random
     rooms, posed arms). The hand on the closed end's side takes the case past its seam (case cloth only: the closed
@@ -255,17 +318,7 @@ def _stroke_lift(sim, result: dict):
     ax = np.r_[ax, 0.0]
     side = "left" if ax[1] > 0 else "right"               # left is +y (the head)
     other = "right" if side == "left" else "left"
-    take = cl + 0.05 * ax + np.array([0.0, 0.0, 0.01])
-    take[2] = C[closed_i][:, 2].max() + 0.01
-    if P(sim, "take_at") == "near_corner":
-        # the closed end's corner on the robot's side, a few cm in along the seam (a person takes the near corner;
-        # the middle of the end was 0.47-0.55 m from a robot that cannot step nearer the bed than ~0.22 m without its
-        # knee hitting the frame, measured)
-        fwd = np.array([np.cos(sim.r.yaw(sim.d)), np.sin(sim.r.yaw(sim.d)), 0.0])
-        ce = C[closed_i]
-        near = ce[np.argmin(ce @ fwd)]
-        take = near + P(sim, "corner_in") * fwd + 0.05 * ax
-        take[2] = ce[:, 2].max() + 0.01
+    take = _take_point(sim, C, closed_i, ax)
     if P(sim, "approach"):
         edge = sim.layout.bed_center[0] - sim.layout.bed_size[0] / 2
         sgn = 1.0 if side == "left" else -1.0
@@ -293,6 +346,8 @@ def _stroke_lift(sim, result: dict):
     if crouch < 0.74 or pitch:
         sim.posture(height=crouch, pitch=pitch)
         sim.hold(1.0)
+    if P(sim, "reposition") and _reposition(sim, result, side, closed_i, ax):
+        take = _take_point(sim, sim.cloth_xyz("case1"), closed_i, ax)
     sim.reach_over({side: take}, 1.2, waist=True, clear=0.06)
     # down onto the cloth: the hand goes to the nearest closed-end point itself, a little lower each try, until the
     # fingers touch it (with contact_r a grip takes only what they touch)

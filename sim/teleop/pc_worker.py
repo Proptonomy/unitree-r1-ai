@@ -25,6 +25,26 @@ cfgs = json.load(open(sys.argv[1]))
 cfg = dict(cfgs[int(sys.argv[2])])
 os.environ.update({k: str(v) for k, v in (cfg.pop("env", None) or {}).items()})   # e.g. R1AI_G1_POLICY=groot
 sys.argv = ["worker.py", json.dumps(cfg)]
+
+
+class _NoFrames:
+    """Drop the per-frame lines (the browser replay's; ~25 MB a run: 418 runs filled the PC's disk, 2026-11-07)."""
+    def __init__(self, s):
+        self.s, self.buf = s, ""
+
+    def write(self, t):
+        self.buf += t
+        *lines, self.buf = self.buf.split("\n")
+        for ln in lines:
+            if '"type":"frame"' not in ln:
+                self.s.write(ln + "\n")
+        return len(t)
+
+    def flush(self):
+        self.s.flush()
+
+
+sys.stdout = _NoFrames(sys.stdout)
 runpy.run_path("worker.py", run_name="__main__")
 '''
 

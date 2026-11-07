@@ -458,3 +458,10 @@ case covered **0.45-0.70** of it (started at 0.35-0.5): gravity slides it down, 
 down with the case still pinned it fell to 0-0.27 (the held closed end dragged it back). The end still rose only
 0.21 m, and the right hand took 0-1 case points (left 3). Next: let go of the case at the top (keep the pillow),
 shake, lay down slowly (`ld_free_case`, `ld_lay_s`).
+
+**Correction (2026-11-07 13:55): `liftdrop2` did not raise the coverage in the air either.** The "0.45-0.70 while
+lifted" is the started case's own coverage: every run started at 0.35 read exactly 0.45 when lifted, every run at
+0.5 read 0.683, whatever the settings. Lifting added nothing, laying down took it away. With the case let go at the
+top and laid down slowly (16 runs, 13:33): 0-10 % (fluffy 32 %), two falls. No put-on method yet raises the coverage
+on the dynamic G1; the end of the pillow rises only 0.21 m with both hands, far from the upright pillow of the
+videos.

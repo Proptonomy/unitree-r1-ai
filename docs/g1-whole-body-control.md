@@ -465,3 +465,18 @@ lifted" is the started case's own coverage: every run started at 0.35 read exact
 top and laid down slowly (16 runs, 13:33): 0-10 % (fluffy 32 %), two falls. No put-on method yet raises the coverage
 on the dynamic G1; the end of the pillow rises only 0.21 m with both hands, far from the upright pillow of the
 videos.
+
+**First put-on pass (batch 55, 2026-11-07 14:00).** 25 runs of `liftdrop2` with the YouTube arm targets
+(`docs/human-demos.md`, "Arm motion, pose-tracked"): shakes of +-7 cm at 0.4 s a stroke (human) instead of +-3 cm at
+0.15 s, and `ld_stand`: after lifting, the G1 stands up (base 0.62-0.74 m) holding the pillow's end.
+
+- **Fluffy, `ld_stand` 0.70, `ld_lift` 0.6, human shake, case let go at the top: cover 1.0, no fall.** Coverage by
+  step: start 0.75, stood up 0.75, lifted 0.80, case let go and shaken 0.92, laid down 0.92; second round 0.95,
+  0.98, 1.0, laid down 1.0 (`case_inside` 1.0 too). Only the left hand had the pillow (the right was 4 cm off): the
+  pillow hung from one corner, tilted up.
+- The same without standing: 0.75 -> 0.55 lifted -> 0.10 final.
+- Foam, every variant (shake size and timing, stand height 0.62-0.74, pitch, case kept or let go): 0-0.08. Both
+  hands held it; the coverage stayed 0.75 in the air, then fell at each lay-down and re-grab (0.62, 0.45, 0.2, 0).
+- Standing raises the held end only from 0.21 to 0.22-0.30 m above the mattress; one run fell (the +-3 cm control).
+
+Next (batch 56): foam held by one corner (`ld_hands`), the passing settings over 6 randomized scenes, and a video.

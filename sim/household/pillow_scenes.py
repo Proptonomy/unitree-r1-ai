@@ -136,7 +136,9 @@ PARAMS = {
     "crouch": (0.74, (0.5, 0.74)),        # lift: GR00T base height (m) while the hand goes down to the case
     "lean": (0.0, (-0.5, 0.5)),           # lift: GR00T torso pitch command (rad) meanwhile
     "seed": (0, (0, 10 ** 6)),            # > 0: domain randomization with this seed (_randomize; 0: the fixed scene)
-    "rand_scale": (1.0, (0.0, 2.0)),      # scales every randomization range
+    "rand_scale": (1.0, (0.0, 2.0)),      # scales every randomization range (not the pillow's turn)
+    "yaw_range": (180.0, (0.0, 180.0)),   # deg: the pillow (with its cases) lies turned anywhere in +-this (the user:
+                                          # "pillow angle can be +- 180"); the first seeded runs used +-10
     "swap_gap": (0.12, (0.0, 0.4)),
     "swap_side": ("head", ["head", "foot"]),  # pillow_swap: where the clean case lies
     "off_shift": (0.0, (0.0, 0.6)),       # m the cased pillow (and the robot) sit further toward the head: at the default
@@ -191,7 +193,7 @@ def _randomize(prm: dict) -> tuple[dict, dict]:
     """Domain randomization (docs/sim-variation-research.md): with params seed > 0, each run draws where the pillow and
     the robot are, the pillow's turn, the cloth's and pillow's friction, the pillow's mass, the case's size and the arm
     gains, scaled by rand_scale. Returns the params to build with and the draws (logged). Ranges: positions a few cm,
-    yaw +-10 deg, friction x0.7-1.3, mass x0.7-1.25, case +-2-3 cm, arm gains x0.75-1.5 (Isaac Gym's P-gain range)."""
+    yaw +-yaw_range (default 180 deg: any way round), friction x0.7-1.3, mass x0.7-1.25, case +-2-3 cm, arm gains x0.75-1.5 (Isaac Gym's P-gain range)."""
     seed = int(prm.get("seed", 0) or 0)
     if seed <= 0:
         return dict(prm), {}
@@ -199,7 +201,8 @@ def _randomize(prm: dict) -> tuple[dict, dict]:
     k = float(prm.get("rand_scale", PARAMS["rand_scale"][0]))
     u = lambda lo, hi: float(rng.uniform(lo, hi))
     logu = lambda lo, hi: float(np.exp(rng.uniform(np.log(lo), np.log(hi))))
-    d = {"pillow_dx": k * u(-0.03, 0.05), "pillow_dy": k * u(-0.08, 0.08), "pillow_yaw_deg": k * u(-10, 10),
+    yr = float(prm.get("yaw_range", PARAMS["yaw_range"][0]))
+    d = {"pillow_dx": k * u(-0.03, 0.05), "pillow_dy": k * u(-0.08, 0.08), "pillow_yaw_deg": u(-yr, yr),
          "robot_dx": k * u(-0.04, 0.04), "robot_dy": k * u(-0.05, 0.05),
          "case_friction_x": logu(0.7, 1.3) ** k, "pillow_friction_x": logu(0.7, 1.3) ** k,
          "pillow_mass_x": logu(0.7, 1.25) ** k, "case_size_d": k * u(-0.02, 0.03), "arm_gain_x": logu(0.75, 1.5) ** k}

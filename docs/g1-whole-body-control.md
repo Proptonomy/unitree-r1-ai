@@ -119,3 +119,13 @@ ends further from the cloth). More lean is not more reach. **Next (`approach=1`)
 (crouch 0.52, pitch 0.27) and step the feet instead: before going down, the robot walks (GR00T's Walk policy) to the
 spot the passing runs stood on relative to the closed end (0.42 m behind it, 0.2 m beside it, never nearer the bed
 than 0.145 m), as a person steps over to the pillow.
+
+**Stepping in first (`approach=1`), 2026-11-06 23:21 and 23:49:** 4/23, then 2/20 with the hands raised while
+stepping. The robot does not get nearer the mattress than 0.21-0.25 m: stepping, its left knee meets the bed frame
+(the frame stands 4 cm proud of the mattress; logged by the new `step short` event). A start placed at 0.15 m is
+valid (no robot-bed contact at t=1.5 s), but the robot cannot walk there. The "right little finger touching the bed"
+in those logs was a bug in the logging: a cloth contact's geom -1 indexed the model's last body; fixed.
+
+From 0.22 m, the middle of the closed end is 0.47-0.55 m from the base, too far even crouched and leaning.
+**Next (`take_at=near_corner`):** take the closed end at its corner on the robot's side, 6 cm in along the seam,
+about 15 cm nearer, as a person does.

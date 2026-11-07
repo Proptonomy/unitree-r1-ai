@@ -554,3 +554,14 @@ good lift-drop and lost coverage; none closed a bare end. Leave `ld_tuck`, `ld_r
 The one move that ever closed a bare end is a second lift-drop stroke (fixed scene: bare 0.11 -> 0.0, cover
 0.92 -> 1.0). The stroke loop stopped at cover >= 0.85, so the randomized near misses (cover 0.85-1.0, bare
 0.08-0.15) never got one. Now liftdrop2 strokes go on until cover >= 0.85 and bare_end <= 0.04 (batch 66).
+
+**Batch 66 (16:15): strokes until the bare end closes.** Strict passes: fixed scene (bare 0.02) and **seed 4, the
+first randomized strict pass** (second lift-drop: bare 0.069 -> 0.0, cover 1.0). Seed 1 closed in steps (bare 0.15
+-> 0.13 -> 0.09 over three strokes, out of strokes at 4); started at 0.35, 0.03 after the last lay-down but 0.08 at
+the end (it grows after the robot lets go: seed 6 too, 0.05 -> 0.10). Seeds 5, 7, 8 lost the case on a later
+re-grab (0.85 -> 0.37 -> 0). Randomized 1/7 strict, 3 more within 10 cm.
+
+Batch 67: 6 strokes; and the first full-swap attempt with this put-on. Every put-on pass started from a case
+already over the pillow's end (`on_started`); the swap's clean case lies flat, so the put-on now chains drape
+strokes (they reach 8-18 % cover) until `drape_until` (0.3), then lift-drops. Same chain for `pillow_on` from a
+flat case.

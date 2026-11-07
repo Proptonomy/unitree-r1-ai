@@ -53,6 +53,12 @@ PARAMS = {
     "ld_back": (0.06, (0.02, 0.15)),      # liftdrop: m in from the pillow's covered end where it is held
     "ld_lift": (0.35, (0.15, 0.6)),       # liftdrop: m above the mattress the held end is lifted to
     "ld_shakes": (3, (0, 6)),
+    # shake strokes: half-amplitude (m) and down/up stroke times (s). Default the old +-3 cm at ~3 Hz; the YouTube
+    # put-ons (tools/video_collect/arm_targets.py, docs/human-demos.md) tug both hands in phase, 12-16 cm strokes at
+    # ~1.2 Hz (0.4 s a stroke), peak ~1 m/s
+    "ld_shake_amp": (0.03, (0.01, 0.1)),
+    "ld_shake_up_s": (0.15, (0.1, 0.8)),
+    "ld_shake_down_s": (0.15, (0.1, 0.8)),
     "ld_tugs": (3, (0, 6)),               # liftdrop: 10 cm tugs of the mouth down along the pillow
     "started_frac": (0.0, (0.0, 0.9)),    # on_started: how much of the pillow the started case covers (0: the spec's)
     "stuff_step": (0.1, (0.03, 0.2)),
@@ -904,6 +910,16 @@ def _stroke_on_liftdrop(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
+def _shake(sim, hs):
+    """Both hands in phase, down then up, ld_shake_amp each way (the human tug: arm_targets.py)."""
+    a = P(sim, "ld_shake_amp")
+    for _ in range(int(P(sim, "ld_shakes"))):
+        sim.reach({h: sim.grasp_point(h) - [0.0, 0.0, a] for h in hs}, P(sim, "ld_shake_down_s"), waist=True,
+                  settle=0.0)
+        sim.reach({h: sim.grasp_point(h) + [0.0, 0.0, a] for h in hs}, P(sim, "ld_shake_up_s"), waist=True,
+                  settle=0.0)
+
+
 def _stroke_on_liftdrop2(sim, result: dict, top_edge):
     """liftdrop with both hands at the pillow's covered end's two corners (as in every YouTube how-to: the hands in the
     case's corners, the pillow's corners through it): each hand holds the pillow (hand_gap through the case) and the
@@ -951,9 +967,7 @@ def _stroke_on_liftdrop2(sim, result: dict, top_edge):
             break
         sim.reach({h: np.array([v[0] - 0.02, v[1], min(lift_to, v[2] + 0.10)]) for h, v in g.items()}, 0.7,
                   waist=True)
-    for _ in range(int(P(sim, "ld_shakes"))):
-        sim.reach({h: sim.grasp_point(h) - [0.0, 0.0, 0.03] for h in hs}, 0.15, waist=True, settle=0.0)
-        sim.reach({h: sim.grasp_point(h) + [0.0, 0.0, 0.03] for h in hs}, 0.15, waist=True, settle=0.0)
+    _shake(sim, hs)
     sim.hold(0.6)
     sim.event("lifted", cover=round(float(cover(sim)), 3),
               end_z=round(float(min(sim.grasp_point(h)[2] for h in hs) - top), 3))
@@ -963,9 +977,7 @@ def _stroke_on_liftdrop2(sim, result: dict, top_edge):
         # held closed end dragged it back as the pillow came down, 2026-11-07)
         for h in hs:
             sim.pinch.open(sim.d, h)
-        for _ in range(int(P(sim, "ld_shakes"))):
-            sim.reach({h: sim.grasp_point(h) - [0.0, 0.0, 0.03] for h in hs}, 0.15, waist=True, settle=0.0)
-            sim.reach({h: sim.grasp_point(h) + [0.0, 0.0, 0.03] for h in hs}, 0.15, waist=True, settle=0.0)
+        _shake(sim, hs)
         sim.hold(0.6)
         sim.event("case freed", cover=round(float(cover(sim)), 3))
     sim.reach({h: np.array([sim.grasp_point(h)[0], sim.grasp_point(h)[1], top + half[2] + 0.04]) for h in hs},

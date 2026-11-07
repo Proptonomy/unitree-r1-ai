@@ -62,3 +62,38 @@ the coverage). Every method either lifts the pillow (upright or tilted) so gravi
 it, or makes the pillow narrower than the mouth (folding: needs a soft pillow, not the foam one). The user's own
 put-ons end the same way ("upright_drop"). For the robot this is the take-off in reverse, and the take-off works:
 `on_mode: liftdrop` (`sim/household/pillow_scenes.py`).
+
+### Arm motion, pose-tracked (2026-11-07)
+
+The four videos tracked with `tools/video_collect/collect.py` on the PC (YOLOv8-pose body + WiLoR hands, ~17 fps;
+the videos and hand files stay in `~/projects/bedmaking-videos/`, never the repo). `tools/video_collect/arm_targets.py`
+measures the put-on phases, labelled from the contact sheets. Lengths: in torso units (shoulder to hip = 0.50 m)
+where the body is in view, else from the hand's own size (first-person AMXcY, UgBD; +-30 %). Heights are the wrist
+relative to the shoulders (negative = below).
+
+| Phase (video, s) | Both hands seen | Hand spacing p10/p50/p90 | Wrist height | Strokes (up/down per hand) | Stroke size, speed | L-R coupling |
+|---|---|---|---|---|---|---|
+| upright pull, 1st pillow (EIf 6-17) | 97 % | 0.06/0.22/0.54 m | -0.48..-0.04 m | 4-6 / 5-7 | 0.17-0.38 m | +0.13 |
+| upright pull, 2nd pillow (EIf 21-33) | 99 % | 0.44/0.52/0.60 m | -0.44..-0.12 m | 12-14 / 13-14 in 12 s | 0.12-0.16 m, 0.8 m/s | **+0.49, lag 0** |
+| upright shake (mV 77-90) | 72 % | 0.30/0.55/1.11 m | -0.46..+0.20 m | 13-15 / 10-17 in 13 s | up 0.12-0.28, down 0.19-0.20 m, 1.0-1.2 m/s | +0.18 |
+| corner flip (mV 64-77) | 24 % | 0.15/0.46/1.13 m | -0.49..+0.29 m | 6-8 / 7-8 | 0.2-0.4 m | +0.17 |
+| lift by covered end (AMXcY 14-30, 67-76) | 6-18 % | 0.25-0.39 m (median) | (camera) | 4-6 / 5-7 per hand | 0.11-0.19 m, 0.5-1.2 m/s | none |
+| case shaken by its top corners (UgBD 49-66) | 21 % | 0.22/0.43/0.92 m | (camera) | 9-11 / 11-12 in 17 s | 0.15-0.20 m, 0.9-1.6 m/s | none |
+| lay down and tuck (EIf 36-54, AMXcY 76-92) | 15-98 % | 0.17-0.32 m | -0.48..-0.16 m | 5-12 / 4-10 | 0.11-0.15 m | none |
+
+Grips (WiLoR thumb-to-index gap): pinches (< 3 cm) are 34-56 % of the seen frames while holding the case's mouth or
+covered end (AMXcY lift: right hand 56 %, gap 2.8 cm), 11-21 % in the upright shake (the hand round the pillow's
+corner through the case, gap 4-6 cm).
+
+What this says for the arm controller:
+
+1. **The decisive move is a repeated tug, both hands together.** In the clearest view (EIf, 2nd pillow) the hands
+   are 0.5 m apart (the pillow's width: one at each side of the mouth), at chest height (0.1-0.45 m below the
+   shoulders), and move up and down in phase (correlation +0.5, no lag): about 13 strokes of 12-16 cm in 12 s,
+   i.e. ~1.1 Hz, 0.4 s a stroke, ~0.8 m/s. The upright shake is the same rhythm with bigger down strokes (~0.2 m).
+2. Our G1 shake was +-3 cm at ~3 Hz (0.15 s a stroke): a fifth of the size at three times the rate. `ld_shake_amp`,
+   `ld_shake_up_s`, `ld_shake_down_s` (`pillow_scenes.py`) now set it; the human preset is 0.07 m / 0.4 s / 0.4 s.
+3. The pillow is held high: the humans' wrists are at chest height with the pillow standing on its end, its bottom
+   at or above the mattress. The G1, crouched 0.38 m from the bed, raises the held end only 0.21 m. Reach, not the
+   shake, is the gap that remains.
+4. Lifting by the covered end (AMXcY) is slow (0.5 m/s) and in 0.1-0.2 m strokes with re-grips, as the 10 cm rule.

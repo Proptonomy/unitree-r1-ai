@@ -241,3 +241,9 @@ pillow 1-7 cm per four 10 cm holds and the put-on reached 0-25 %; at 3x one run 
 (`mj_stackAlloc: out of memory`). So the drag is not limited by the arm's stiffness; the soft weld holding the pillow
 (solref 0.02) or the pillow sinking into the soft mattress are the next suspects. Take-off at 2x: 2/2 (one of them a
 placement that failed at 1x). `case_mu`, when given, now reaches the fine case (it was overridden by 0.5).
+
+**Take-off vs case friction and arm stiffness (2026-11-07 04:23, 32 runs, same 8 placements each):** case friction
+0.3: 5/8, 0.8: 6/8, 1.0: 6/8; friction 0.5 with 2x arm gains: 7/8. No falls. Friction barely matters for the
+gravity lift (the user's worry about too much friction applies to the drag-style methods, not this one). One
+placement fails in all four (robot 0.30 m back, pillow 0.35 m in: the farthest pair, still out of reach after the
+drags). **Take-off total on the recipe: 74/93 (80 %), no falls.**

@@ -47,6 +47,7 @@ PARAMS = {
     "on_dy": (-0.15, (-0.35, 0.1)),
     "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull", "human"]),
     "face_yaw": (0.0, (0.0, 1.2)),        # human: rad the robot turns toward the bed's head before the put-on
+    "keep_heading": (0, (0, 1)),          # hold the held pillow's long axis where it pointed when taken
     "pillow_share": (0.5, (0.0, 1.0)),    # human: share of each step the pillow moves toward the case (the rest: the
                                           # case's mouth drawn over the pillow toward the pillow hand)
     "pull_total": (0.5, (0.2, 0.8)),      # honest_pull: m the case's opening is drawn over the pillow per stroke
@@ -542,6 +543,12 @@ def _hold_pillow(sim, side: str, at) -> bool:
         sim.event("pillow no contact", side=side, gap_m=round(gap, 3))
         return False
     sim.grip("pillow1", side)
+    if P(sim, "keep_heading"):
+        # hold the pillow's long axis where it points now: welded to the hand, the pillow follows the wrist, and in
+        # the turned stance the arm's motion swung it ~90 deg crosswise (try 11); reach(keep_orient) holds this axis
+        Rh = sim.d.site_xmat[sim.pinch.site[side]].reshape(3, 3)
+        Rt = sim.d.xmat[mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")].reshape(3, 3)
+        sim.grip_R[side] = (Rh.T @ Rt[:, 1], Rt[:, 1].copy())
     sim.event("pillow held", side=side, gap_m=round(gap, 3))
     return True
 
@@ -677,22 +684,26 @@ def _stroke_on_human(sim, result: dict, top_edge):
         sim.release("left")
         _withdraw(sim)
         return
+    ko = bool(P(sim, "keep_heading"))
     sim.reach({"right": sim.grasp_point("right") + np.array([0.0, 0.0, P(sim, "raise")]),
-               "left": sim.grasp_point("left")}, 0.6, waist=True)
+               "left": sim.grasp_point("left")}, 0.6, waist=True, keep_orient=ko)
     moved = 0.0
     while moved < P(sim, "pull_total") - 1e-6:
         step = min(P(sim, "on_step"), P(sim, "pull_total") - moved)
         share = P(sim, "pillow_share")          # of each step: the pillow toward the case, the rest the case over it
         sim.reach({"right": sim.grasp_point("right") + np.array([0.0, step * share, 0.0]),
-                   "left": sim.grasp_point("left") - np.array([0.0, step * (1 - share), 0.0])}, 0.8, waist=True)
+                   "left": sim.grasp_point("left") - np.array([0.0, step * (1 - share), 0.0])}, 0.8, waist=True,
+                  keep_orient=ko)
         moved += step
+        yawp = float(np.degrees(np.arctan2(*sim.d.xmat[mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")].reshape(3, 3)[[0, 1], 1])))
         sim.caption = f"case over the pillow, hands together ({inside(sim):.0%} in)"
         sim.event("pulled", total_m=round(moved, 3), inside=round(float(inside(sim)), 3),
-                  hands_apart_m=round(float(np.linalg.norm(sim.grasp_point("left") - sim.grasp_point("right"))), 3))
+                  hands_apart_m=round(float(np.linalg.norm(sim.grasp_point("left") - sim.grasp_point("right"))), 3),
+                  pillow_axis_deg=round(yawp, 1))
         if np.linalg.norm(sim.grasp_point("left") - sim.grasp_point("right")) < 0.12:
             break
     sim.reach({"right": sim.grasp_point("right") - np.array([0.0, 0.0, P(sim, "raise")]),
-               "left": sim.grasp_point("left")}, 0.5, waist=True)
+               "left": sim.grasp_point("left")}, 0.5, waist=True, keep_orient=ko)
     sim.grip("pillow1", "right", on=False)
     sim.release("left")
     sim.event("on after release", inside=round(float(inside(sim)), 3))

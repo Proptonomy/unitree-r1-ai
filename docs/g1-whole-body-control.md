@@ -641,3 +641,10 @@ cloth-carrying hand never lands on the pillow within contact (pillow held in 1 o
 Swap: take-off clean again, put-on 0. Four start methods tried (drape, lift, lift mouth-first, corner): none gets
 a flat case past cover 0.13. The start is the open problem; the next candidates are the ones above that change the
 setup rather than the stroke: fold the (fluffy) pillow narrower than the mouth, or stand at the pillow's end.
+
+**Batch 75 (19:45): holding the case through the early lift-drops (`ld_free_min`) did not start it either.** From
+the drape's state (the mouth lying over the pillow's end, cover 0.1) the lift took the cover to 0 at once (the
+held corner lifts the pillow, the case's top layer lies on it, the bottom layer never gets under). Swap: take-off
+clean, put-on <= 0.13. Batch 76: `start_mode: tent`, the user's insert: the case hand holds the mouth's top layer up
+just above the pillow (a tent over the bottom layer), the other hand holds the pillow behind its middle, lifts it
+4-7 cm off the bed and feeds it 10 cm into the mouth, sets it down, takes a new hold; 3-5 feeds per tent.

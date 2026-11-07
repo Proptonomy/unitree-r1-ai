@@ -290,3 +290,10 @@ near (drag them together, or square the pillow to the case before the put-on); (
 (pillow and case end to end along the bed, 0.6 m out) is the right one, since in the full swap the pillow comes
 from the take-off, ending on the robot's side of the bed; (3) a lifted-pillow put-on (the housekeeper's), which
 needs the pillow held off the bed by its end with the case's mouth pulled over it.
+
+**Put-on try 11, facing along the bed without moving the pillow first (2026-11-07 05:37, 13 runs): 0 % in all 13 (one
+run 25 %).** The hands converged well (0.45-0.59 -> 0.22-0.29 m apart). The video shows why nothing went in:
+held near one end and lifted, **the pillow turns in the hand by ~90 deg about the vertical** (it is welded to the
+hand, so it follows the wrist; in the turned stance the arm's motion yaws the wrist) and ends up crosswise, with the
+case under it rather than around it. `reach(keep_orient=True)` only keeps a held tool's up axis, so it cannot stop
+this. Next: hold the pillow's heading (the wrist's yaw) while it is carried, then rerun try 11.

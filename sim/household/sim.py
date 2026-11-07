@@ -348,6 +348,27 @@ class Sim:
             r.cmd = np.array([vx, vy, 0.0])
             self.tick()
         r.cmd = np.zeros(3)
+        p = r.base_pos(d)[:2]
+        if np.hypot(x - p[0], y - p[1]) >= tol:      # why it stopped short: what the robot is touching
+            self.event("step short", short_m=round(float(np.hypot(x - p[0], y - p[1])), 3), touching=self.touching())
+
+    def touching(self) -> list:
+        """What the robot's body touches apart from the floor under its feet: [(robot body, other body)], unique."""
+        m, d = self.m, self.d
+        pel = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "pelvis")
+        root = m.body_rootid[pel]
+        out = set()
+        for c in d.contact[:d.ncon]:
+            b1, b2 = m.geom_bodyid[c.geom1], m.geom_bodyid[c.geom2]
+            r1, r2 = m.body_rootid[b1] == root and b1 != 0, m.body_rootid[b2] == root and b2 != 0
+            if r1 == r2:
+                continue
+            rb, ob = (b1, b2) if r1 else (b2, b1)
+            name = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, ob) or f"body{ob}"
+            if ob == 0 and "ankle" in (mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, rb) or ""):
+                continue
+            out.add((mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_BODY, rb), name))
+        return sorted(out)[:8]
 
     def turn_to(self, heading: float, tol: float = 0.05, timeout: float = 30.0):
         t0 = self.t

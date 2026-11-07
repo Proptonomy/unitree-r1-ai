@@ -46,7 +46,11 @@ PARAMS = {
     "grip_r": (0.26, (0.06, 0.32)),       # the case's grid is ~10 cm: a 0.15 m grip caught 0-3 points (measured)
     "max_pts": (10, (2, 16)),
     "on_dy": (-0.15, (-0.35, 0.1)),
-    "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull", "human", "drape"]),
+    "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull", "human", "drape", "stuff"]),
+    "stuff_step": (0.1, (0.03, 0.2)),     # stuff: m the held pillow is fed into the case per stroke
+    "stuff_back": (0.08, (0.03, 0.25)),   # stuff: m behind the pillow's entering end where the hand holds it
+    "stuff_squeeze": (0.02, (0.0, 0.05)), # stuff: m the hand presses the pillow down before holding it
+    "stuff_mouth": (0.05, (0.0, 0.2)),    # stuff: m above the pillow's top the mouth's top layer is held
     "drape_dy": (0.15, (0.0, 0.3)),       # drape: m the lifted mouth is carried over the pillow per stroke
     "drape_press": (0.02, (0.0, 0.05)),
     "finish_at": (0.0, (0.0, 0.9)),       # drape: from this much on, push the held pillow deeper while the closed end
@@ -821,6 +825,51 @@ def _stroke_on_human(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
+def _stroke_on_stuff(sim, result: dict, top_edge):
+    """pillow_on by stuffing (the user, 2026-11-07: "stuff the pillow into the case, not push it in"; his put-on
+    videos, docs/human-demos.md: one hand lifts the top layer of the mouth, the other takes the pillow's end, presses it
+    down a little and feeds it in under the lifted layer, the hands close together). Per stroke: the case hand takes
+    the mouth's top layer by contact and lifts it just above the pillow; the pillow hand presses on the pillow
+    stuff_back behind its entering end (squeezing it), eases, holds, and feeds it stuff_step in while the case hand
+    holds the mouth still; both let go. Strokes repeat with new holds (the user's 10 cm rule)."""
+    half = L.S.pillow_half
+    ch, ph = ("left", "right") if DRAPE_DIR < 0 else ("right", "left")   # case hand, pillow hand
+    _crouch(sim)
+    top = sim.layout.mattress_top
+    E = sim.cloth_xyz(ON_CASE)[top_edge]
+    n = _press_grab(sim, ch, top_edge, E.mean(axis=0) + np.array([0.0, 0.0, 0.01]))
+    result.setdefault("pinched", []).append(n)
+    if not n:
+        _withdraw(sim)
+        return
+    p = sim.body_pos("pillow1")
+    pillow_top = p[2] + half[2]
+    gl = sim.grasp_point(ch)
+    sim.reach({ch: np.array([gl[0], gl[1], max(gl[2], pillow_top + P(sim, "stuff_mouth"))])}, 0.5, waist=True)
+    # the pillow's entering end points at the case: -DRAPE_DIR along y from the pillow's middle is its far end
+    ent = p + np.array([0.0, -DRAPE_DIR * (half[1] - P(sim, "stuff_back")), half[2] + 0.01])
+    sim.reach_over({ph: ent + [0.0, 0.0, 0.02]}, 1.0, waist=True, clear=0.05)
+    sim.reach({ph: ent - [0.0, 0.0, P(sim, "stuff_squeeze")]}, 0.5, waist=True)     # press it down a little
+    gap = sim.hand_gap(ph, "pillow1")
+    if gap > P(sim, "pillow_contact"):
+        sim.event("pillow no contact", side=ph, gap_m=round(gap, 3))
+        sim.release(ch)
+        _withdraw(sim)
+        return
+    if P(sim, "ease_press"):     # (welded mid-press, the first move had thrown the pillow: 189 N, try 12)
+        sim.reach({ph: sim.grasp_point(ph) + np.array([0.0, 0.0, P(sim, "ease_press")])}, 0.4, waist=True)
+    sim.grip("pillow1", ph)
+    step = P(sim, "stuff_step")
+    gp = sim.grasp_point(ph)
+    # feed it in: toward the case (-DRAPE_DIR along y), slightly up so its end rides under the lifted top layer
+    sim.reach({ph: gp + np.array([0.0, -DRAPE_DIR * step, 0.01]), ch: sim.grasp_point(ch)}, 0.8, waist=True)
+    sim.grip("pillow1", ph, on=False)
+    sim.release(ch)
+    sim.event("stuffed", inside=round(float(inside(sim)), 3), cover=round(float(cover(sim)), 3),
+              hands_apart_m=round(float(np.linalg.norm(sim.grasp_point(ch) - sim.grasp_point(ph))), 3))
+    _withdraw(sim)
+
+
 def _stroke_on_drape(sim, result: dict, top_edge):
     """pillow_on by draping (found 2026-11-07: with the mouth lifted 0.30-0.36 m and let go, the case came 50 % onto the
     pillow, cloth above and below it, though the pillow was never held): the left hand takes the top layer of the
@@ -997,6 +1046,10 @@ def run_on(opts: dict, summary) -> dict:
             if cover(sim) >= 0.85:
                 break
             sim.caption = f"open the case, push the pillow in ({inside(sim):.0%} in)"
+            if P(sim, "on_mode") == "stuff":
+                _stroke_on_stuff(sim, result, op[:nx])
+                result.setdefault("case_after_stroke", []).append(cover(sim))
+                continue
             if P(sim, "on_mode") == "drape":
                 if P(sim, "finish_at") and inside(sim) >= P(sim, "finish_at"):
                     _stroke_on_finish(sim, result, op[:nx])

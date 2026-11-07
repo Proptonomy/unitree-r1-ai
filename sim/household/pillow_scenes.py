@@ -75,6 +75,7 @@ PARAMS = {
     # edge and as near as the bed allows (the bare end lay 0.9-1.0 m ahead of the base, the hand reaches 0.6:
     # batch 61). 0 = off
     "ld_square": (0, (0, 12)),
+    "ld_square_each": (0, (0, 1)),        # square before every lift-drop stroke too, not only before the push
     "ld_push_step": (0.08, (0.03, 0.15)),
     "ld_tuck_step": (0.08, (0.03, 0.15)),
     # liftdrop2: 2 = both corners; "left"/"right" = that hand alone at its corner (the pillow hangs from one corner,
@@ -949,14 +950,15 @@ def _stroke_on_liftdrop(sim, result: dict, top_edge):
 
 
 def _square_pillow(sim, result: dict) -> bool:
-    """The user's rule, a pillow out of reach is moved: drag the (cased) pillow toward a goal pose, square to the bed's
-    edge (its length along y), centred on the robot, as near the edge as the bed allows. Each step takes the end that
-    is furthest from its goal, holds the pillow at the reachable point nearest that end (honest hold: hand_gap), drags
-    it at most 10 cm toward where that point belongs in the goal pose, lets go. Translation and turning both come out
-    of the same holds."""
+    """The user's rule, a pillow out of reach is moved: move the (cased) pillow toward a goal pose, square to the bed's
+    edge (its length along y), centred on the robot, as near the edge as the bed allows. Both hands hold it, one on
+    each half (honest holds: hand_gap; each also takes the case under the palm), and move together at most 10 cm,
+    the two hold points to where they belong in the goal pose; let go; again. (One hand dragging an off-centre point
+    turned the pillow away from square, 0 -> 50 deg, batch 64: the far end lagged on the mattress.)"""
     half = L.S.pillow_half
     edge = sim.layout.bed_center[0] - sim.layout.bed_size[0] / 2
     b = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
+    bx = P(sim, "ld_box") or 0.06
     moved = False
     for k in range(int(P(sim, "ld_square"))):
         base = sim.r.base_pos(sim.d)[:2].copy()
@@ -964,51 +966,38 @@ def _square_pillow(sim, result: dict) -> bool:
         u = sim.d.xmat[b].reshape(3, 3)[:, 1].copy()
         u[2] = 0.0
         u /= (np.linalg.norm(u) or 1.0)
-        ug = np.array([0.0, 1.0 if u[1] >= 0 else -1.0, 0.0])        # the goal axis: along the edge, nearest turn
-        cg = np.array([edge + half[0] + 0.04, base[1], pc[2]])
-        errs = [(float(np.linalg.norm((pc + f * half[1] * u - (cg + f * half[1] * ug))[:2])), f) for f in (1.0, -1.0)]
-        err, f = max(errs)
-        if err < 0.05:
+        ug = np.array([0.0, 1.0 if u[1] >= 0 else -1.0, 0.0])
+        cg = np.array([max(edge + half[0] + 0.04, min(pc[0], base[0] + 0.75)), base[1], pc[2]])
+        g = 0.5
+        q = {f: pc + f * g * half[1] * u for f in (1.0, -1.0)}
+        qg = {f: cg + f * g * half[1] * ug for f in (1.0, -1.0)}
+        err = max(float(np.linalg.norm((q[f] - qg[f])[:2])) for f in q)
+        if err < 0.04:
             break
-        side = "left" if (pc + f * half[1] * u - np.r_[base, 0.0])[1] > 0 else "right"
-        sh = sim.d.xpos[sim._shoulder[side]]
-        frac = None
-        for g in np.linspace(0.85, 0.0, 10):                           # the reachable point nearest that end
-            q = pc + f * g * half[1] * u
-            if np.linalg.norm((q - sh)[:2]) < REACH_G1:
-                frac = g
-                break
-        if frac is None:                                               # else the nearest point on its half
-            frac = min(np.linspace(0.85, 0.0, 10), key=lambda g: np.linalg.norm((pc + f * g * half[1] * u - sh)[:2]))
-            dist = float(np.linalg.norm((pc + f * frac * half[1] * u - sh)[:2]))
-            if dist > REACH_G1 + 0.25:
-                sim.event("square out of reach", end=f, err_m=round(err, 3), dist_m=round(dist, 3))
-                break
-        hold = pc + f * frac * half[1] * u
-        goal = cg + f * frac * half[1] * ug
-        d = (goal - hold)[:2]
-        d[0] = max(d[0], edge + half[0] + 0.03 - pc[0])                 # never off the bed
-        n = float(np.linalg.norm(d))
-        if n < 0.02:
-            break
-        d *= min(1.0, 0.10 / n)
+        # each hold point to the hand on its side
+        fl = 1.0 if (q[1.0] - q[-1.0]) @ np.array([-np.sin(sim.r.yaw(sim.d)), np.cos(sim.r.yaw(sim.d)), 0.0]) > 0 else -1.0
+        hold = {"left": q[fl], "right": q[-fl]}
+        goal = {"left": qg[fl], "right": qg[-fl]}
+        dmax = max(float(np.linalg.norm((goal[h] - hold[h])[:2])) for h in hold)
+        sc = min(1.0, 0.10 / max(dmax, 1e-6))
         top = pc[2] + half[2] + 0.01
-        sim.reach_over({side: np.array([hold[0], hold[1], top + 0.01])}, 1.0, waist=True, clear=0.06)
-        sim.reach({side: np.array([hold[0], hold[1], top - 0.02])}, 0.5, waist=True)
-        gap = sim.hand_gap(side, "pillow1")
-        if gap > P(sim, "pillow_contact"):
-            sim.event("square no contact", side=side, gap_m=round(gap, 3))
-            _withdraw(sim, (side,))
+        sim.reach_over({h: np.array([v[0], v[1], top + 0.01]) for h, v in hold.items()}, 1.0, waist=True, clear=0.06)
+        sim.reach({h: np.array([v[0], v[1], top - 0.02]) for h, v in hold.items()}, 0.5, waist=True)
+        gaps = {h: sim.hand_gap(h, "pillow1") for h in hold}
+        if max(gaps.values()) > P(sim, "pillow_contact"):
+            sim.event("square no contact", gaps_m={h: round(v, 3) for h, v in gaps.items()})
             break
-        sim.grip("pillow1", side)
-        bx = P(sim, "ld_box") or 0.06     # and the case with it: holding the pillow alone dragged it out of the case
-        nc = int(sim.grab(side, cloths=(ON_CASE,), box=(bx, bx, 0.06)))   # (seed 7: cover 0.77 -> 0, batch 63)
-        g0 = sim.grasp_point(side)
-        sim.reach({side: g0 + np.array([d[0], d[1], 0.01])}, 0.8, waist=True)
-        sim.grip("pillow1", side, on=False)
-        sim.pinch.open(sim.d, side)
-        sim.reach({side: sim.grasp_point(side) + np.array([0.0, 0.0, 0.06])}, 0.4, waist=True)
-        sim.event("squared", side=side, case_points=nc, step_m=[round(float(v), 3) for v in d], err_m=round(err, 3),
+        nc = {}
+        for h in hold:
+            sim.grip("pillow1", h)
+            nc[h] = int(sim.grab(h, cloths=(ON_CASE,), box=(bx, bx, 0.06)))
+        g0 = {h: sim.grasp_point(h) for h in hold}
+        sim.reach({h: g0[h] + np.r_[(goal[h] - hold[h])[:2] * sc, 0.01] for h in hold}, 1.0, waist=True)
+        for h in hold:
+            sim.grip("pillow1", h, on=False)
+            sim.pinch.open(sim.d, h)
+        sim.reach({h: sim.grasp_point(h) + np.array([0.0, 0.0, 0.06]) for h in hold}, 0.4, waist=True)
+        sim.event("squared", case_points=nc, err_m=round(err, 3),
                   yaw_off_deg=round(float(np.degrees(np.arccos(min(1.0, abs(u[1]))))), 1),
                   cover=round(float(cover(sim)), 3))
         moved = True
@@ -1131,7 +1120,7 @@ def _stroke_on_liftdrop2(sim, result: dict, top_edge):
     pillow only 0.16-0.21 m), shake, lay it down."""
     half = L.S.pillow_half
     _crouch(sim)
-    if P(sim, "ld_square"):         # square and near before each lift (the lift-drop turns it up to 34 deg)
+    if P(sim, "ld_square") and P(sim, "ld_square_each"):   # also before each lift (the lift-drop turns it 34 deg)
         _square_pillow(sim, result)
     p = sim.body_pos("pillow1")
     C = sim.cloth_xyz(ON_CASE)

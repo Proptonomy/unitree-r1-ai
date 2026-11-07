@@ -134,6 +134,8 @@ PARAMS = {
                                           # at 13, 18 or 22 cm (2026-11-06)
     "crouch": (0.74, (0.5, 0.74)),        # lift: GR00T base height (m) while the hand goes down to the case
     "lean": (0.0, (-0.5, 0.5)),           # lift: GR00T torso pitch command (rad) meanwhile
+    "swap_gap": (0.12, (0.0, 0.4)),       # pillow_swap: m between the dirty case's closed end and the clean case
+    "on_strokes": (20, (1, 30)),          # pillow_swap: strokes for the put-on (strokes: the take-off's)
     "linen": ("default", ["default", "foam", "fluffy"]),  # the pillow and case: linen.S (a 6 x 8 case grid, ~10 cm
                                           # between points: a pinch caught 0-5 of them, measured on the dynamic G1),
                                           # or the teleop scene's memory-foam / fluffy pillow in the fine 11 x 16 case
@@ -177,13 +179,18 @@ def _layout(params: dict, apart: bool):
     return lay, pillow, (west - g("stand_back"), robot_y, 0.0), off
 
 
-def _scene(opts, apart):
+def _scene(opts, apart, swap: bool = False):
     prm = opts.get("params") or {}
     kind = prm.get("linen", "default")
     mu = float(prm["case_mu"]) if "case_mu" in prm else 0.5      # given explicitly, case_mu reaches the fine case too
     L.S = {"default": _DEFAULT_SPEC, "foam": dataclasses.replace(L.FOAM, case_friction=mu),
            "fluffy": dataclasses.replace(L.FLUFFY, case_friction=mu)}[kind]
     lay, pillow, start, off = _layout(opts.get("params") or {}, apart)
+    global ON_CASE
+    ON_CASE = "case1"
+    # the swap: the clean case lies flat beyond the dirty one's closed end (toward the head), its opening toward the
+    # pillow, swap_gap between the two cases
+    L.EXTRA_CASE = (0.0, L.S.case_size[1] + prm.get("swap_gap", PARAMS["swap_gap"][0])) if swap else None
     L.CASE_ONE = True
     L.CASE_APART = off
     L.PILLOW_XY = pillow
@@ -201,10 +208,13 @@ def _scene(opts, apart):
     return sim
 
 
-def inside(sim) -> float:
+ON_CASE = "case1"     # the case the strokes work on (the swap: case1 off, then case2 on)
+
+
+def inside(sim, case: str | None = None) -> float:
     """Share of the pillow's length the case encloses (bags.enclosed: in the pillow's own frame)."""
     b = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
-    return bags.enclosed(sim.cloth_xyz("case1"), sim.d.xpos[b], sim.d.xmat[b], L.S.pillow_half)
+    return bags.enclosed(sim.cloth_xyz(case or ON_CASE), sim.d.xpos[b], sim.d.xmat[b], L.S.pillow_half)
 
 
 def on_bed(sim) -> bool:
@@ -537,14 +547,14 @@ def _press_grab(sim, side: str, idx, target, clear: float = 0.06) -> int:
     takes only what they touch, contact_r), and close."""
     sim.reach_over({side: target}, 1.2, waist=True, clear=clear)
     for k in range(int(P(sim, "press_tries"))):
-        near = sim.pinch.nearest(sim.d, side, ("case1",), {"case1": idx}, 1)
+        near = sim.pinch.nearest(sim.d, side, (ON_CASE,), {ON_CASE: idx}, 1)
         if not near or sim.pinch.contact_r is None or near[0][0] <= 0.7 * sim.pinch.contact_r:
             break
-        v = sim.cloth_xyz("case1")[near[0][2]]
+        v = sim.cloth_xyz(ON_CASE)[near[0][2]]
         sim.reach({side: v - np.array([0.0, 0.0, 0.01 * k])}, 0.6, waist=True)
     mb = P(sim, "mouth_box")
     box = (mb, 0.03, 0.05) if mb else None      # a strip of the edge one hand wide (the edge runs along x); 5 cm deep: the grasp site sits ~3.5 cm above the cloth
-    return sim.grab(side, cloths=("case1",), verts={"case1": idx}, radius=P(sim, "grip_r"), max_pts=int(P(sim, "max_pts")),
+    return sim.grab(side, cloths=(ON_CASE,), verts={ON_CASE: idx}, radius=P(sim, "grip_r"), max_pts=int(P(sim, "max_pts")),
                     box=box)
 
 
@@ -755,7 +765,7 @@ def _stroke_on_drape(sim, result: dict, top_edge):
     half = L.S.pillow_half
     _crouch(sim)
     top = sim.layout.mattress_top
-    E = sim.cloth_xyz("case1")[top_edge]
+    E = sim.cloth_xyz(ON_CASE)[top_edge]
     n = _press_grab(sim, "left", top_edge, E.mean(axis=0) + np.array([0.0, 0.0, 0.01]))
     result.setdefault("pinched", []).append(n)
     if not n:
@@ -791,7 +801,7 @@ def _stroke_on_finish(sim, result: dict, top_edge=None):
     alone zig-zagged at 60-75 %."""
     half = L.S.pillow_half
     _crouch(sim)
-    C = sim.cloth_xyz("case1")
+    C = sim.cloth_xyz(ON_CASE)
     if P(sim, "finish_hold") == "mouth" and top_edge is not None:
         # the opening's top layer, by now lying on the pillow within reach (the closed end beyond it was not:
         # 0 points, 2026-11-07); held still, the pushed pillow slides in under it
@@ -818,6 +828,51 @@ def _stroke_on_finish(sim, result: dict, top_edge=None):
     sim.release("left")
     sim.event("finished", inside=round(float(inside(sim)), 3))
     _withdraw(sim)
+
+
+def run_swap(opts: dict, summary) -> dict:
+    """The whole job in one run: the take-off (lift: crouch_at, drag the pillow near, lift the dirty case by its
+    closed end), then the robot steps to where the pillow's end meets the clean case's opening and drapes the clean
+    case on (lift the mouth high, carry it over the pillow's end 10 cm, lower, let go, again)."""
+    global ON_CASE
+    sim = _scene(opts, apart=False, swap=True)
+    sim.tint("case1", DIRTY)
+    sim.tint("case2", CLEAN)
+    result = {"task": "pillow_swap", "robot": sim.robot, "params": {k: P(sim, k) for k in PARAMS}}
+    op = bags.opening(L.S.case_count)
+    nx = L.S.case_count[0]
+    try:
+        sim.caption = "a pillow in a dirty pillowcase, a clean one beside it"
+        sim.hold(1.5)
+        ON_CASE = "case1"
+        for s in range(int(P(sim, "strokes"))):
+            if inside(sim) <= 0.08:
+                break
+            sim.caption = f"take the dirty case off ({inside(sim):.0%} still on)"
+            _stroke_lift(sim, result)
+        result["dirty_after"] = inside(sim, "case1")
+        sim.event("dirty case off", inside=round(float(result["dirty_after"]), 3))
+        ON_CASE = "case2"
+        # step to where the pillow's end meets the clean case's opening (the put-on stood there)
+        edge = sim.layout.bed_center[0] - sim.layout.bed_size[0] / 2
+        E = sim.cloth_xyz("case2")[op[:nx]]
+        pe = sim.body_pos("pillow1")[1] + L.S.pillow_half[1]
+        jy = 0.5 * (pe + float(E[:, 1].mean()))
+        sim.posture(height=0.74, pitch=0.0, ramp=0.5)
+        sim.step_to(edge - (P(sim, "crouch_at") or 0.38), jy + P(sim, "on_dy"), tol=0.04, timeout=12.0)
+        sim.hold(0.5)
+        sim.event("to the clean case", junction_y=round(jy, 3))
+        for s in range(int(P(sim, "on_strokes"))):
+            if inside(sim) >= 0.9:
+                break
+            sim.caption = f"put the clean case on ({inside(sim):.0%} on)"
+            _stroke_on_drape(sim, result, op[:nx])
+        result["fell"] = False
+    except Fell as e:
+        result["fell"] = True
+        result["error"] = str(e)
+    result["dirty_inside"] = inside(sim, "case1")
+    return _finish(sim, result, summary)
 
 
 def run_on(opts: dict, summary) -> dict:

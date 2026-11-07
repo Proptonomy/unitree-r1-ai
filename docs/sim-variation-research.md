@@ -122,3 +122,7 @@ mid-batch (both were synced while it ran), so the batch mixes them; read it as:
   along the bed with its opening toward the foot;
 - put-on (drape), any angle: 0/24 (the drape's earlier "passes" were a measuring error anyway).
 Next: stuffing as the put-on, and a turn-the-pillow step for pillows lying turned.
+
+**Randomized, pillow any way round (2026-11-07 11:00-12:20, seeds 101-124, yaw +-180):** take-off **13/24 (54 %)**:
+|yaw| 0-30: 3/4, 30-90: 2/5, 90-150: 6/13, 150-180: 2/2 (the lift finds the closed end from the cloth, so a turned or
+reversed pillow is often fine); put-on (drape) 0/24.

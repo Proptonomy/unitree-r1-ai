@@ -45,7 +45,9 @@ PARAMS = {
     "grip_r": (0.26, (0.06, 0.32)),       # the case's grid is ~10 cm: a 0.15 m grip caught 0-3 points (measured)
     "max_pts": (10, (2, 16)),
     "on_dy": (-0.15, (-0.35, 0.1)),
-    "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull", "human"]),
+    "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull", "human", "drape"]),
+    "drape_dy": (0.15, (0.0, 0.3)),       # drape: m the lifted mouth is carried over the pillow per stroke
+    "drape_press": (0.02, (0.0, 0.05)),   # drape: m the right hand presses on the pillow's far end (0: no press)
     "face_yaw": (0.0, (0.0, 1.2)),        # human: rad the robot turns toward the bed's head before the put-on
     "mouth_box": (0.0, (0.0, 0.06)),      # put-on: take the opening's top layer along +-this much of the edge (a hand's
                                           # width: Dex5 ~0.09 m) instead of the points within contact_r of one spot
@@ -737,6 +739,38 @@ def _stroke_on_human(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
+def _stroke_on_drape(sim, result: dict, top_edge):
+    """pillow_on by draping (found 2026-11-07: with the mouth lifted 0.30-0.36 m and let go, the case came 50 % onto the
+    pillow, cloth above and below it, though the pillow was never held): the left hand takes the top layer of the
+    opening, lifts it high (a tall mouth), carries it drape_dy along the pillow over its end, lowers it onto the
+    pillow and lets go; the right hand meanwhile presses on the pillow's far end (a press, no hold) so the pillow
+    stays put and its near end lifts a little for the bottom layer. One stroke per 10-20 cm, a new hold each."""
+    half = L.S.pillow_half
+    _crouch(sim)
+    top = sim.layout.mattress_top
+    E = sim.cloth_xyz("case1")[top_edge]
+    n = _press_grab(sim, "left", top_edge, E.mean(axis=0) + np.array([0.0, 0.0, 0.01]))
+    result.setdefault("pinched", []).append(n)
+    if not n:
+        _withdraw(sim)
+        return
+    gl = sim.grasp_point("left")
+    sim.reach({"left": np.array([gl[0], gl[1], top + P(sim, "on_lift")])}, 0.6, waist=True)
+    if P(sim, "drape_press"):
+        p = sim.body_pos("pillow1")
+        far = p + np.array([0.0, -half[1] + 0.08, half[2]])
+        sim.reach_over({"right": far + [0.0, 0.0, 0.01]}, 1.0, waist=True, clear=0.06)
+        sim.reach({"right": far - [0.0, 0.0, P(sim, "drape_press")]}, 0.5, waist=True)
+    gl = sim.grasp_point("left")
+    sim.reach({"left": gl - np.array([0.0, P(sim, "drape_dy"), 0.0])}, 0.8, waist=True)
+    pt = sim.body_pos("pillow1")[2] + half[2] + 0.03
+    gl = sim.grasp_point("left")
+    sim.reach({"left": np.array([gl[0], gl[1], max(pt, top + 0.05)])}, 0.6, waist=True)
+    sim.release("left")
+    sim.event("draped", inside=round(float(inside(sim)), 3))
+    _withdraw(sim)
+
+
 def run_on(opts: dict, summary) -> dict:
     sim = _scene(opts, apart=True)
     sim.tint("case1", CLEAN)
@@ -752,6 +786,10 @@ def run_on(opts: dict, summary) -> dict:
             if inside(sim) >= 0.9:
                 break
             sim.caption = f"open the case, push the pillow in ({inside(sim):.0%} in)"
+            if P(sim, "on_mode") == "drape":
+                _stroke_on_drape(sim, result, op[:nx])
+                result.setdefault("case_after_stroke", []).append(inside(sim))
+                continue
             if P(sim, "on_mode") == "human":
                 _stroke_on_human(sim, result, op[:nx])
                 result.setdefault("case_after_stroke", []).append(inside(sim))

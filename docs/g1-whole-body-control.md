@@ -174,3 +174,10 @@ the first press, the hand 6-15 cm off), and one or two points cannot draw the ca
 the grasp site ~3.5 cm above the cloth, contact_r 0.05 m covers ~3.5 cm sideways, less than the Dex5's ~8 cm of
 fingers. Next: contact_r 0.065 (~5.5 cm sideways), 5 cm draws, and pushing the held pillow into the held mouth
 (`on_dir: push`, the user's own method).
+
+**Put-on, second and third honest tries (2026-11-07 02:00 and 02:22).** Holding the pillow while the other arm reached
+across the bed for the opening dragged the pillow off the bed (14/19, 0 % in). Reordered per move (take the opening
+and lift the mouth, then hold the pillow, one 10 cm move, let go of both): the pillow stayed on the bed in 16/16, the
+opening grips took 2-3 points, and pushing the held pillow into the held mouth got 8-25 % in (best: the pillow held at
+its middle, its end raised 3 cm); drawing the mouth over the pillow got 0-8 %. Both sit 0.61-0.71 m ahead of the
+crouched robot, and the case slides along with the pushed pillow (only the mouth's top layer is held).

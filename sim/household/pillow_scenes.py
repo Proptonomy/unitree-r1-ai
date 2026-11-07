@@ -46,7 +46,12 @@ PARAMS = {
     "grip_r": (0.26, (0.06, 0.32)),       # the case's grid is ~10 cm: a 0.15 m grip caught 0-3 points (measured)
     "max_pts": (10, (2, 16)),
     "on_dy": (-0.15, (-0.35, 0.1)),
-    "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull", "human", "drape", "stuff"]),
+    "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull", "human", "drape", "stuff", "liftdrop"]),
+    "ld_back": (0.06, (0.02, 0.15)),      # liftdrop: m in from the pillow's covered end where it is held
+    "ld_lift": (0.35, (0.15, 0.6)),       # liftdrop: m above the mattress the held end is lifted to
+    "ld_shakes": (3, (0, 6)),
+    "ld_tugs": (3, (0, 6)),               # liftdrop: 10 cm tugs of the mouth down along the pillow
+    "started_frac": (0.0, (0.0, 0.9)),    # on_started: how much of the pillow the started case covers (0: the spec's)
     "stuff_step": (0.1, (0.03, 0.2)),
     "stuff_hold": ("entering", ["entering", "exposed"]),  # stuff: hold the pillow by its entering end or its bare end
     "on_started": (0, (0, 1)),            # pillow_on: start with the case already started over the pillow     # stuff: m the held pillow is fed into the case per stroke
@@ -229,6 +234,8 @@ def _scene(opts, apart, swap: bool = False, prepared: bool = False):
     mu = float(prm["case_mu"]) if "case_mu" in prm else 0.5      # given explicitly, case_mu reaches the fine case too
     L.S = {"default": _DEFAULT_SPEC, "foam": dataclasses.replace(L.FOAM, case_friction=mu),
            "fluffy": dataclasses.replace(L.FLUFFY, case_friction=mu)}[kind]
+    if prm.get("started_frac"):
+        L.S = dataclasses.replace(L.S, case_started=float(prm["started_frac"]))
     if draws:
         S = L.S
         L.S = dataclasses.replace(S, case_friction=(S.case_friction or mu) * draws["case_friction_x"],
@@ -831,6 +838,69 @@ def _stroke_on_human(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
+def _stroke_on_liftdrop(sim, result: dict, top_edge):
+    """pillow_on as in YouTube how-tos (AMXcY-TLuNE "the easy way", mV_LghqhtWg Carol Fitzgerald; analysed
+    2026-11-07, docs/g1-whole-body-control.md): the case's closed end over the pillow's end, the pillow's corners
+    gripped through it, the pillow lifted by that end so the case slides down over it, shaken, the mouth tugged down,
+    laid back down. Nobody slides a pillow along the bed. Here: one hand (the pillow hand) holds the pillow's covered
+    end and the case's closed end together (the pillow by hand_gap through the case, the case points the fingers touch
+    pinned), lifts that end in 10 cm steps (the far end stays on the bed: the pillow tilts up), shakes; the other hand
+    tugs the mouth's top layer down along the pillow 10 cm at a time with new grips; then the pillow is laid down."""
+    half = L.S.pillow_half
+    ch, ph = ("left", "right") if DRAPE_DIR < 0 else ("right", "left")
+    _crouch(sim)
+    p = sim.body_pos("pillow1")
+    C = sim.cloth_xyz(ON_CASE)
+    closed_i = bags.closed_end(L.S.case_count)
+    cl = C[closed_i].mean(axis=0)
+    ax = cl - p
+    ax[2] = 0.0
+    ax /= (np.linalg.norm(ax) or 1.0)                     # from the pillow's middle toward the covered end
+    hold = p + ax * (half[1] - P(sim, "ld_back")) + np.array([0.0, 0.0, half[2] + 0.01])
+    sim.reach_over({ph: hold + [0.0, 0.0, 0.02]}, 1.0, waist=True, clear=0.05)
+    sim.reach({ph: hold - [0.0, 0.0, 0.02]}, 0.5, waist=True)
+    gap = sim.hand_gap(ph, "pillow1")
+    if gap > P(sim, "pillow_contact"):
+        sim.event("pillow no contact", side=ph, gap_m=round(gap, 3))
+        _withdraw(sim)
+        return
+    if P(sim, "ease_press"):
+        sim.reach({ph: sim.grasp_point(ph) + np.array([0.0, 0.0, P(sim, "ease_press")])}, 0.4, waist=True)
+    sim.grip("pillow1", ph)
+    n = sim.grab(ph, cloths=(ON_CASE,), radius=P(sim, "grip_r"), max_pts=int(P(sim, "max_pts")))   # the case with it
+    top = sim.layout.mattress_top
+    lift_to = top + P(sim, "ld_lift")
+    for k in range(8):                                    # up 10 cm a step, a little toward the robot
+        g = sim.grasp_point(ph)
+        if g[2] >= lift_to - 0.02:
+            break
+        sim.reach({ph: np.array([g[0] - 0.02, g[1], min(lift_to, g[2] + 0.10)])}, 0.7, waist=True)
+    for _ in range(int(P(sim, "ld_shakes"))):
+        sim.reach({ph: sim.grasp_point(ph) - [0.0, 0.0, 0.03]}, 0.15, waist=True, settle=0.0)
+        sim.reach({ph: sim.grasp_point(ph) + [0.0, 0.0, 0.03]}, 0.15, waist=True, settle=0.0)
+    sim.hold(0.5)
+    tugs = 0
+    for k in range(int(P(sim, "ld_tugs"))):              # the other hand tugs the mouth down along the pillow
+        E = sim.cloth_xyz(ON_CASE)[top_edge]
+        m = _press_grab(sim, ch, top_edge, E.mean(axis=0) + np.array([0.0, 0.0, 0.01]))
+        if not m:
+            break
+        pc = sim.body_pos("pillow1")
+        down = pc - sim.grasp_point(ph)                   # from the held end toward the far end
+        down /= (np.linalg.norm(down) or 1.0)
+        sim.reach({ch: sim.grasp_point(ch) + 0.10 * down, ph: sim.grasp_point(ph)}, 0.7, waist=True)
+        sim.release(ch)
+        tugs += 1
+    sim.event("lifted", cover=round(float(cover(sim)), 3), case_points=int(n), tugs=tugs,
+              end_z=round(float(sim.grasp_point(ph)[2] - top), 3))
+    g = sim.grasp_point(ph)
+    sim.reach({ph: np.array([g[0], g[1], top + half[2] + 0.04])}, 1.2, waist=True)   # lay it down
+    sim.release(ph)
+    sim.grip("pillow1", ph, on=False)
+    sim.event("laid down", cover=round(float(cover(sim)), 3))
+    _withdraw(sim)
+
+
 def _stroke_on_stuff(sim, result: dict, top_edge):
     """pillow_on by stuffing (the user, 2026-11-07: "stuff the pillow into the case, not push it in"; his put-on
     videos, docs/human-demos.md: one hand lifts the top layer of the mouth, the other takes the pillow's end, presses it
@@ -1070,6 +1140,10 @@ def run_on(opts: dict, summary) -> dict:
             sim.caption = f"open the case, push the pillow in ({inside(sim):.0%} in)"
             if P(sim, "on_mode") == "stuff":
                 _stroke_on_stuff(sim, result, op[:nx])
+                result.setdefault("case_after_stroke", []).append(cover(sim))
+                continue
+            if P(sim, "on_mode") == "liftdrop":
+                _stroke_on_liftdrop(sim, result, op[:nx])
                 result.setdefault("case_after_stroke", []).append(cover(sim))
                 continue
             if P(sim, "on_mode") == "drape":

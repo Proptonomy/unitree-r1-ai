@@ -318,7 +318,9 @@ def prepare(kind: str, layout, spec: Spec = S) -> dict:
 def _prepare_side(kind: str, layout, spec: Spec, support: dict) -> dict:
     s = _side_model(kind, spec, support)
     # connect constraints from the two helpers to every cloth vertex body (and the pillows), inactive
-    names = [f"{c}{k}" for k in support["ids"] for c in ("duvet", "cover")] if kind == "cover" else list(CLOTHS[kind])
+    n_case = len(support["places"]) if kind == "case" else 0       # the single-pillow scenes place one (CASE_ONE)
+    names = ([f"{c}{k}" for k in support["ids"] for c in ("duvet", "cover")] if kind == "cover"
+             else [f"case{k + 1}" for k in range(n_case)])
     m0 = s.compile()
     for nm in names:
         f = mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_FLEX, nm)
@@ -327,7 +329,7 @@ def _prepare_side(kind: str, layout, spec: Spec, support: dict) -> dict:
                 s.add_equality(name=f"{h}_{nm}_{k}", type=mujoco.mjtEq.mjEQ_CONNECT, name1=h, name2=f"{nm}_{k}",
                                objtype=mujoco.mjtObj.mjOBJ_BODY, active=False, solref=[0.02, 1], data=np.zeros(12))
     if kind == "case":
-        for k in (1, 2):
+        for k in range(1, n_case + 1):
             s.add_equality(name=f"pin_pillow{k}", type=mujoco.mjtEq.mjEQ_WELD, name1="pin", name2=f"pillow{k}",
                            objtype=mujoco.mjtObj.mjOBJ_BODY, active=False, data=np.zeros(11 + 1))
     m = s.compile()
@@ -404,7 +406,7 @@ def _prepare_side(kind: str, layout, spec: Spec, support: dict) -> dict:
         P, _ = _verts(m, d, nm)
         out[nm] = P.round(5).tolist()
     if kind == "case":
-        for k in (1, 2):
+        for k in range(1, n_case + 1):
             b = m.body(f"pillow{k}").id
             out[f"pillow{k}"] = [d.xpos[b].round(5).tolist(), d.xquat[b].round(6).tolist()]
     return out

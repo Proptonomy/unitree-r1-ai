@@ -582,3 +582,9 @@ a drape-started case (cover 0.1, `inside` 0.5): the case came off at once (cover
 Batch 69: `start_mode: lift`, the user's own "insert the end" (docs/human-demos.md): one hand holds the pillow and
 lifts it level 0.10-0.15 m off the bed, the other carries the mouth's top layer over its near end 0.15-0.25 m onto
 it in 10 cm moves, the bottom layer staying under; then lift-drops.
+
+**Batch 69 (17:20): the lift start got nothing.** Holding the pillow first, the case hand then took 0 points of the
+mouth in every attempt (8/8 runs; the shared waist pulls the free hand back toward the held pillow), and the
+pillow hand later lost contact (gaps growing 0.07 -> 0.16 m: the pillow was pushed away). Batch 70: the same stroke
+in the drape's order, mouth first (the drape does get points), then the pillow held and lifted, then the mouth
+carried over its end.

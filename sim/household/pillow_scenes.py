@@ -46,6 +46,7 @@ PARAMS = {
     "max_pts": (10, (2, 16)),
     "on_dy": (-0.15, (-0.35, 0.1)),
     "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull", "human"]),
+    "face_yaw": (0.0, (0.0, 1.2)),        # human: rad the robot turns toward the bed's head before the put-on
     "pillow_share": (0.5, (0.0, 1.0)),    # human: share of each step the pillow moves toward the case (the rest: the
                                           # case's mouth drawn over the pillow toward the pillow hand)
     "pull_total": (0.5, (0.2, 0.8)),      # honest_pull: m the case's opening is drawn over the pillow per stroke
@@ -648,10 +649,20 @@ def _stroke_on_human(sim, result: dict, top_edge):
     case drawn over the pillow and the pillow into the case at once; the pillow is set down before the case is let
     go."""
     half = L.S.pillow_half
-    _crouch(sim)
     if P(sim, "on_bring") and not getattr(sim, "_on_brought", False):
+        _crouch(sim)
         sim._on_brought = True
         _on_bring_near(sim, result, top_edge)
+    if P(sim, "face_yaw") and not getattr(sim, "_faced", False):
+        # face partly along the bed (toward the head, where the case lies): the hands then come together along the
+        # pillow's axis by moving forward and back, the G1's strong directions (across the body an arm moved 1 cm per
+        # 10 cm commanded; converging along the bed, 11 cm in 50: measured 2026-11-07)
+        sim._faced = True
+        sim.posture(height=0.74, pitch=0.0, ramp=0.5)
+        sim.turn_to(P(sim, "face_yaw"), tol=0.05, timeout=10.0)
+        sim.hold(0.5)
+        sim.event("faced", yaw=round(float(sim.r.yaw(sim.d)), 3))
+    _crouch(sim)
     top = sim.layout.mattress_top
     E = sim.cloth_xyz("case1")[top_edge]
     n = _press_grab(sim, "left", top_edge, E.mean(axis=0) + np.array([0.0, 0.0, 0.01]))

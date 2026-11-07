@@ -270,3 +270,10 @@ together, never letting go**; tries 2-8 let go after every 10 cm and the top lay
 `on_mode: human`: the left hand holds the mouth's top layer above the pillow's height, the right holds the pillow at
 its far end just off the mattress, and the hands converge in 10 cm steps without releasing; the pillow is set down
 before the case is let go.
+
+**Put-on try 9, human mode (2026-11-07 05:12, 19 runs): 0-33 % at the end, 50 % mid-run.** Holding the pillow at
+its far end (0.2 m from its middle) never made contact (out of reach); at 0.12 m it held, and with the hands
+converging without letting go the case rose to 42-50 % on, then fell to 0-33 % when let go (half on, it slides
+back). The hands converged only 11 cm in 50 cm commanded (0.44 -> 0.33 m apart): along the bed is across the body
+for both arms, the G1's weak direction (1 cm per 10 cm commanded, measured). A person at the bed side converges
+sideways; the G1 should turn partly along the bed so converging is forward and back: `face_yaw`.

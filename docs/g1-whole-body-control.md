@@ -148,3 +148,22 @@ from wherever the robot ended up after that shove, and the 0.28 m starts (which 
 the pillow was dragged near. The method is now: stand back to `crouch_at` (0.34-0.42 m), crouch, drag the pillow
 near in 10 cm holds, lift. (Earlier per-drag logs reported "base moved 0.0": `base_pos` returns a view into qpos;
 fixed.)
+
+**Take-off works on the dynamic G1 with honest grips (2026-11-07 01:18, 29 runs):** stand back to `crouch_at`, crouch
+(blended over 1 s), drag the pillow near in 10 cm holds, lift the case by its closed end.
+
+| crouch_at | Passed (foam, starts 0.15-0.35 m, pillow 0.25 / 0.30 m in) | Fluffy |
+|---|---|---|
+| 0.34 m | 7/8 | |
+| **0.38 m** | **8/8** (+ the video run) | **4/4** |
+| 0.42 m | 6/8 | |
+
+No falls. In every 0.38 m run every cloth grip held points at most 5 cm from the hand (`farthest_m`), every pillow
+drag had the hand within 2.8 cm of the pillow through the case (`hand_gap`), and the crouch moved the robot 3-7 cm
+(it was 42 cm). Video: `sim/household/out/videos/g1_crouch_at.mp4` (3.5 min, not committed): 3-5 drag-and-lift
+rounds take the pillow 100 -> 92 -> 80 -> 50 -> 0 % in, and it ends on the bed. Settings: `{"off_mode": "lift",
+"reposition": 1, "crouch_at": 0.38, "posture_ramp": 1.0, "crouch": 0.52, "lean": 0.27, "press_tries": 5, "linen":
+"foam"}`, `R1AI_G1_POLICY=groot`.
+
+Next: the put-on on the dynamic G1 with the same lessons (contact-only grips, stand back before crouching, bring the
+pillow and case near rather than reaching), then both in one run.

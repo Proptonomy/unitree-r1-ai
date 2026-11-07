@@ -157,9 +157,11 @@ def _layout(params: dict, apart: bool):
 
 
 def _scene(opts, apart):
-    kind = (opts.get("params") or {}).get("linen", "default")
-    L.S = {"default": _DEFAULT_SPEC, "foam": dataclasses.replace(L.FOAM, case_friction=0.5),
-           "fluffy": dataclasses.replace(L.FLUFFY, case_friction=0.5)}[kind]
+    prm = opts.get("params") or {}
+    kind = prm.get("linen", "default")
+    mu = float(prm["case_mu"]) if "case_mu" in prm else 0.5      # given explicitly, case_mu reaches the fine case too
+    L.S = {"default": _DEFAULT_SPEC, "foam": dataclasses.replace(L.FOAM, case_friction=mu),
+           "fluffy": dataclasses.replace(L.FLUFFY, case_friction=mu)}[kind]
     lay, pillow, start, off = _layout(opts.get("params") or {}, apart)
     L.CASE_ONE = True
     L.CASE_APART = off

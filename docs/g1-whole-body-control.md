@@ -235,3 +235,9 @@ friction is the spec's own 0.5 (`pillow_scenes._scene` sets `case_friction=0.5`)
 are 8 more placements of the same recipe (starts 0.15-0.35 m, pillow 0.25 / 0.30 m in): **take-off total 45/53
 since the recipe (13/13, 24/32, 8/8)**, no falls. A real friction sweep needs `case_mu` to reach the fine case. Run
 logs now 2 MB each instead of ~25 MB.
+
+**Stiffer arms (`R1AI_ARM_GAIN`, 2026-11-07 04:13):** at 2x the arm-override gains the pillow drag still moved the
+pillow 1-7 cm per four 10 cm holds and the put-on reached 0-25 %; at 3x one run crashed the solver
+(`mj_stackAlloc: out of memory`). So the drag is not limited by the arm's stiffness; the soft weld holding the pillow
+(solref 0.02) or the pillow sinking into the soft mattress are the next suspects. Take-off at 2x: 2/2 (one of them a
+placement that failed at 1x). `case_mu`, when given, now reaches the fine case (it was overridden by 0.5).

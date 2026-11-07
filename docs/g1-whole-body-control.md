@@ -370,3 +370,14 @@ grip in both held points at most 6.5 cm from the hand, the pillow was never grip
 on the bed. The other 12 swung between 0 and 75 % (the drape is not monotone). Settings: `{"on_mode": "drape",
 "on_lift": 0.4, "drape_dy": 0.1, "drape_press": 0.02, "strokes": 20, "crouch_at": 0.38, "crouch": 0.52, "lean":
 0.27, "contact_r": 0.065, "max_pts": 16, "on_dy": -0.15, "in_x": 0.23}`, `R1AI_G1_POLICY=groot`, `R1AI_ARM_GAIN=2`.
+
+**Put-on passes reproduce (2026-11-07 08:04):** rerun with video, the two passing settings gave 100 % and 92 % again
+(the simulation is deterministic); nearby settings (lift 0.38 / 0.42, 8-9 cm strokes) gave 25-67 %, so the drape is
+sensitive. Videos: `sim/household/out/videos/g1_puton_pass_40.mp4`, `g1_puton_pass_36.mp4`.
+
+**The swap in one run, first try (`pillow_swap`, clean case at the head, 2026-11-07 08:07, 12 runs):** the take-off
+part worked in **12/12** (dirty case 0 % on, carried off the bed and dropped), the put-on part reached 0-8 %. The
+video shows why: the take-off slides the pillow out toward the foot (its case's opening) and leaves it at the edge,
+turned 30-40 deg, so the clean case at the head lay 0.3-0.4 m past the pillow's end and the drape only bunched it.
+Next: the clean case at the foot, turned to face the pillow (`swap_side: foot`), the drape mirrored (right hand on
+the mouth, carried toward the head; the left presses the pillow's far end).

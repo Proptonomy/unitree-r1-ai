@@ -513,3 +513,11 @@ pillow's mouth end rests on the mattress, and the case cannot slide past a end t
 hold the whole pillow in the air; the G1 raises the end 0.25 m). Next (batch 59), the finishing move for that:
 `ld_push`, one hand holds the case's closed end (palm-sized grip), the other pushes the pillow's bare end in, 8 cm a
 stroke with new grips. `case freed` now also logs `bare_m`, to see the bare end in the air.
+
+**Batch 59 (15:00).** Fixed scene 2/3 strict (bare 0.02); randomized 0/8 strict, near misses at cover 0.92-1.0 with
+bare 0.08-0.14. With `bare_m` now logged in the air: after the case is let go and shaken the bare end is 0.02-0.07
+in the good runs and 0.17-0.18 in the others; laying down adds 0-0.03. So the gap is mostly made in the air. The
+push never happened: the closed-end grip took 0 points and the right hand was 0.16-0.36 m from the bare end (the
+robot stands left of the pillow; the right hand also misses its corner by 4-8 cm in the lift). Batch 60: the push
+side-steps first, to centre the robot between the closed end and the bare end (the user's rule: reposition when
+out of reach).

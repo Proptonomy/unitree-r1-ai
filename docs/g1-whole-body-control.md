@@ -261,3 +261,12 @@ m ahead) and the opening after it. But each run ends at 0 %: the per-move log ri
 0.25 -> 0.25 -> 0.0): the top layer is stretched over the pillow's end and springs back, while the bottom layer,
 flat on the mattress, butts against the end. Every try so far held the pillow at its middle (raise 3-10 cm). Next:
 hold it at the entering end and raise that end 12-18 cm so the bottom layer can pass under, as a person does.
+
+**Put-on try 8, end lifted (2026-11-07 05:00, 11 runs): 8-33 % (42 % mid-run).** Holding the pillow at its
+entering end often failed the contact test. Back to the user's videos (docs/human-demos.md,
+docs/pillowcase-hands.md): the person lifts the pillow off the bed, pinches only the top layer of the opening
+(lifted 5-10 cm), and draws the case over the pillow's leading end in **one 0.3-0.5 m motion with the hands coming
+together, never letting go**; tries 2-8 let go after every 10 cm and the top layer sprang back each time. New
+`on_mode: human`: the left hand holds the mouth's top layer above the pillow's height, the right holds the pillow at
+its far end just off the mattress, and the hands converge in 10 cm steps without releasing; the pillow is set down
+before the case is let go.

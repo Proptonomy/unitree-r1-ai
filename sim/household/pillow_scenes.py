@@ -47,7 +47,9 @@ PARAMS = {
     "max_pts": (10, (2, 16)),
     "on_dy": (-0.15, (-0.35, 0.1)),
     "on_mode": ("pull_over", ["push", "pull_over", "lift_pull", "honest_pull", "human", "drape", "stuff", "liftdrop", "liftdrop2"]),
-    "ld_box": (0.05, (0.0, 0.08)),        # liftdrop2: half size of the palm-sized case grip at each corner
+    "ld_box": (0.05, (0.0, 0.08)),
+    "ld_free_case": (0, (0, 1)),          # liftdrop2: let go of the case (not the pillow) at the top, shake, then lay down
+    "ld_lay_s": (1.2, (0.5, 4.0)),        # liftdrop2: seconds to lay the pillow back down        # liftdrop2: half size of the palm-sized case grip at each corner
     "ld_back": (0.06, (0.02, 0.15)),      # liftdrop: m in from the pillow's covered end where it is held
     "ld_lift": (0.35, (0.15, 0.6)),       # liftdrop: m above the mattress the held end is lifted to
     "ld_shakes": (3, (0, 6)),
@@ -955,8 +957,19 @@ def _stroke_on_liftdrop2(sim, result: dict, top_edge):
     sim.hold(0.6)
     sim.event("lifted", cover=round(float(cover(sim)), 3),
               end_z=round(float(min(sim.grasp_point(h)[2] for h in hs) - top), 3))
-    sim.reach({h: np.array([sim.grasp_point(h)[0], sim.grasp_point(h)[1], top + half[2] + 0.04]) for h in hs}, 1.2,
-              waist=True)
+    if P(sim, "ld_free_case"):
+        # let go of the case, keep the pillow: its closed end rests on the raised end and gravity takes it further
+        # down (laid down with the case still pinned, the coverage fell from 0.45-0.70 in the air to 0-0.27: the
+        # held closed end dragged it back as the pillow came down, 2026-11-07)
+        for h in hs:
+            sim.pinch.open(sim.d, h)
+        for _ in range(int(P(sim, "ld_shakes"))):
+            sim.reach({h: sim.grasp_point(h) - [0.0, 0.0, 0.03] for h in hs}, 0.15, waist=True, settle=0.0)
+            sim.reach({h: sim.grasp_point(h) + [0.0, 0.0, 0.03] for h in hs}, 0.15, waist=True, settle=0.0)
+        sim.hold(0.6)
+        sim.event("case freed", cover=round(float(cover(sim)), 3))
+    sim.reach({h: np.array([sim.grasp_point(h)[0], sim.grasp_point(h)[1], top + half[2] + 0.04]) for h in hs},
+              P(sim, "ld_lay_s"), waist=True)
     for h in hs:
         sim.release(h)
         sim.grip("pillow1", h, on=False)

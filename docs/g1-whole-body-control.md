@@ -451,3 +451,10 @@ one end, at reach); the mouth tugs never happened (the other hand's mouth grips 
 radius: the closed end lies on top of the pillow, 2-3 cm from the grasp site, under the palm), (2) more lift: the
 G1's arm with the pillow at 0.55 m out cannot raise it far; holding it nearer its middle or with both hands
 (the YouTube people use both hands at the corners) is the next try.
+
+**Two hands at the corners (`liftdrop2`, 2026-11-07 13:25, 14 runs): the first put-on that raises the coverage, but
+only in the air.** Each hand holds the pillow and the case under its palm, both lift: with the pillow lifted the
+case covered **0.45-0.70** of it (started at 0.35-0.5): gravity slides it down, as in the YouTube videos. Laid back
+down with the case still pinned it fell to 0-0.27 (the held closed end dragged it back). The end still rose only
+0.21 m, and the right hand took 0-1 case points (left 3). Next: let go of the case at the top (keep the pillow),
+shake, lay down slowly (`ld_free_case`, `ld_lay_s`).

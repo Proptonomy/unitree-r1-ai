@@ -45,3 +45,20 @@ Total 25-35 s. Three things the scripted bots never do:
 
 For the robot this means a grip that holds a pillow corner *through* the case (in the sim: weld the pillow and pin
 the case points around the hand at once) and a stage with the pillow lifted off the bed.
+
+## YouTube put-ons (analysed 2026-11-07; videos not in the repo, `~/projects/bedmaking-videos/<id>/`)
+
+Four short how-to videos, read off frame sheets (20 frames each):
+
+| Video | Method |
+|---|---|
+| AMXcY-TLuNE "How to put on a pillowcase the easy way" (100 s) | the case gathered, its closed end put over the pillow's end on the bed; the pillow lifted by that end, the case slides down over it; the mouth tugged, the pillow laid down and flattened |
+| mV_LghqhtWg "How to Put on a Pillowcase" (Carol Fitzgerald, 108 s) | the case turned inside out over the arm, the hands in its corners take the pillow's corners through it, flip; the pillow held upright, the case shaken and pulled down over it |
+| UgBDZJU8GHs "Quick and easy way ... put on and remove" (hotel housekeeping, 228 s) | "chop the middle": the pillow folded in half, the folded pillow put in the case, it springs open; the case lifted by its top corners and shaken down |
+| EIfJFXNmdyo "Changing the pillow cases & tucking the ends" (70 s) | the pillow stood upright, the case pulled down over it; laid down, the loose end tucked |
+
+**Nobody slides a pillow along the bed into a flat case**, which is all our scripted G1 put-ons did (and none raised
+the coverage). Every method either lifts the pillow (upright or tilted) so gravity and a tug take the case down over
+it, or makes the pillow narrower than the mouth (folding: needs a soft pillow, not the foam one). The user's own
+put-ons end the same way ("upright_drop"). For the robot this is the take-off in reverse, and the take-off works:
+`on_mode: liftdrop` (`sim/household/pillow_scenes.py`).

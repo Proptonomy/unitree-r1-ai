@@ -187,3 +187,9 @@ entering: pushing it shoves the light case ahead, which bunches up at the pillow
 bunched cloth over the pillow's end). And the mouth was held 8-14 cm above the mattress while the foam pillow is 11 cm
 thick: the opening's edge was at or below the pillow's top. Next: draw the mouth over the pillow with it held 16-24
 cm up and the pillow's near end raised 3-10 cm, so the bottom layer can pass under it.
+
+**Put-on try 5 (2026-11-07 02:51, 21 runs, mouth 16-24 cm up): 8-33 % again.** Per-move logs give the reason the
+mouth height could not: the right hand never reached the pillow on the first move (`reach limited` 10-11 cm,
+`reached` err 0.20-0.23 m, `pillow no contact`); the pillow was held only on the second move and the single move
+then is all the progress. Out of reach, so per the user's rule it is brought near first (`on_bring`: the pillow
+dragged in 10 cm holds, the case's opening drawn after it by the same amount).

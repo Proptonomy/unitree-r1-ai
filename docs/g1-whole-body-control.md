@@ -442,3 +442,12 @@ Mean area covered: stuff 1 % (max 12 %), hands-together 1 % (8 %), drape 0 % (2 
 on), so on a started case the strokes lowered it (to 0-7 % in the runs that kept going). No scripted put-on method
 has raised the coverage on the dynamic G1. The take-off works (74/89 fixed, 13/18 randomized within +-10 deg, 13/24 at
 any angle, 35/35 in the swap runs).
+
+**Put-on by lift-drop, the YouTube method (2026-11-07 13:13, 14 runs): 0-3 % covered, the pillow off the bed in
+9/13.** The hand held the pillow's end (honest, through the case) but its case pinch took 0 points, so the lift
+carried the pillow and left the case; the end rose 0.16-0.21 m of the 0.30-0.45 commanded (a 0.9 kg pillow held at
+one end, at reach); the mouth tugs never happened (the other hand's mouth grips took 0 points). The method needs
+(1) a combined grip that really holds the case's closed end with the pillow (more than the fingertip contact
+radius: the closed end lies on top of the pillow, 2-3 cm from the grasp site, under the palm), (2) more lift: the
+G1's arm with the pillow at 0.55 m out cannot raise it far; holding it nearer its middle or with both hands
+(the YouTube people use both hands at the corners) is the next try.

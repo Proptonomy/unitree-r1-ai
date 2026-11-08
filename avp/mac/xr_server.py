@@ -8,6 +8,9 @@ watch at http://localhost:<port+1>/. WebXR on this headset is VR only, so the ro
 not for recording real tasks (that is AVPCapture).
 
 WebXR's 25 hand joints have the same order as ARKit's first 25; there is no forearm, so the elbow is left to the IK.
+
+With --app the hands come from AVPCapture instead (room visible, the elbow known) and the page on the Mac shows the robot
+copying the person live.
 """
 
 from __future__ import annotations
@@ -64,7 +67,8 @@ def to_arkit(joints25: list | None) -> tuple[np.ndarray | None, bool]:
 
 
 class Session:
-    def __init__(self, record: str | None):
+    def __init__(self, record: str | None, rx=None):
+        self.rx = rx             # receiver.AvpReceiver: AVPCapture's stream instead of the page's
         self.mirror = g1_live.G1Mirror(RT.Geometry(), anchor="head")
         self.mirror.settle()
         self.head: np.ndarray | None = None
@@ -114,6 +118,11 @@ class Session:
     def tick(self):
         """One 20 ms step, from another thread: the physics takes most of that."""
         m = self.mirror
+        if self.rx is not None and "head" in self.rx.latest:
+            self.head = self.rx.latest["head"][1]
+            self.last_input = self.rx.last_heard
+            self.hands = {s: (self.rx.latest[s][1], self.rx.latest[s][2]) if s in self.rx.latest else (None, False)
+                          for s in ("left", "right")}
         if m.fell():
             self.resets += 1
             m.reset()
@@ -176,7 +185,7 @@ def make_app(session: Session) -> FastAPI:
                     m = json.loads(await sock.receive_text())
                 except json.JSONDecodeError:
                     continue
-                if isinstance(m, dict) and m.get("type") == "pose":
+                if isinstance(m, dict) and m.get("type") == "pose" and session.rx is None:
                     session.receive(m)
         except (WebSocketDisconnect, RuntimeError):
             pass
@@ -189,7 +198,9 @@ def make_app(session: Session) -> FastAPI:
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=5450)
-    ap.add_argument("--record", help="save the hands and head in this folder")
+    ap.add_argument("--record", help="save the hands and head from the page in this folder")
+    ap.add_argument("--app", action="store_true", help="take the hands from AVPCapture, not the page")
+    ap.add_argument("--app-port", type=int, default=5444)
     args = ap.parse_args()
     lan_ips, certificate = demo_recorder_certs()
     ips = lan_ips()
@@ -203,6 +214,10 @@ def main():
     local = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=args.port + 1, **common))
 
     async def serve():
+        if args.app:
+            from receiver import AvpReceiver
+            session.rx = await AvpReceiver(args.app_port).start()
+            print(f"AVPCapture: UDP {session.rx.port}", flush=True)
         await asyncio.gather(tls.serve(), local.serve(), session.run())
     try:
         asyncio.run(serve())

@@ -728,3 +728,11 @@ one real drag, x 1.564 -> 1.527 for a 10 cm command, then the second hold missed
 gave up; the pillow then went back to 1.669 with no grip on it, so the failed hold or the withdraw shoved it. The pillow
 after the take-off lies at about (1.56, 6.02), 31 deg off square, 0.36 m in. Batch 97: nearer, narrower holds
 (`place_near`, `place_g`), up to two lower presses and three misses, the pillow logged per phase.
+
+**Batch 97 (11:40): placement only, pillow logged per phase: reach solved at height 0.56, the pillow turns.** At `place_h`
+0.62 the descent shoved the pillow about 9 cm deeper before each grip, more than the drag gained (5 cm), and holds kept
+missing. At 0.56 (0.10 m from the edge, `place_near` 0.14, `place_g` 0.25): 13 holds out of 13, all in contact, the shove
+down to about 3 cm, x 1.564 -> 1.436. It ended 8.6 cm from the goal but 73 deg off square (31 at the start): holding beside
+the centre and pulling on a diagonal tows the pillow round. Batch 99 splits the drag: straight in, in line with the
+centre, keeping the heading; then wide holds turn it square and shift it along the bed (`place_g2`, `place_near2`,
+`place_x2`). Placement must end within 4 cm with the pillow near square (`placed_err_m`, `placed_yaw_deg`).

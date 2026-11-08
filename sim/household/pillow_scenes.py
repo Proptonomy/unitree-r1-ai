@@ -109,6 +109,12 @@ PARAMS = {
     # anchor at the pillow's centre; 0.01: nearly a pivot, as a palm on a soft pillow)
     "place_ts": (0.02, (0.0, 1.0)),
     "place_anchor": (1, (0, 1)),
+    "place_friction": (0, (0, 1)),        # 1: no weld, the hands drag by contact friction alone (needs place_press)
+    "place_noise_xy": (0.0, (0.0, 0.05)), # the robot's estimate of the pillow: m and deg of error (one sigma)
+    "place_noise_yaw": (0.0, (0.0, 15.0)),
+    # pillow_on tolerance tests, no randomization: the bare pillow this far off its place at the start (deg, m along)
+    "test_yaw": (0.0, (-90.0, 90.0)),
+    "test_dy": (0.0, (-0.4, 0.4)),
     # "drag": holds and let-gos (straight pull, pivot, tow); "hold": straight pull until within place_x1 of the goal's
     # depth, then one continuous two-handed hold moves it rigidly to its pose (lifted place_lift: the humans lift)
     "place_mode": ("drag", None),
@@ -307,11 +313,11 @@ def _layout(params: dict, apart: bool):
     y0 = cy - 0.3                                             # clear of the bedside table at the head
     if apart:                                                 # pillow then case, the robot square to the junction
         y0 += g("on_shift")
-        pillow = (west + g("in_x"), y0 - GAP / 2 - hy)
+        pillow = (west + g("in_x"), y0 - GAP / 2 - hy + g("test_dy"))
         robot_y = y0 + g("on_dy")       # at the junction the pillow's middle was 0.57 m to the side: out of reach
         # the case no nearer the mattress edge than its own half width + 2 cm (with the pillow at the edge, in_x 0.18,
         # the 0.40 m case overhung it and slid off: the mouth 0.55 m from the hand, batch 79)
-        off = (_case_dx(g("in_x"), 2 * hy + GAP), 2 * hy + GAP)
+        off = (_case_dx(g("in_x"), 2 * hy + GAP), 2 * hy + GAP - g("test_dy"))     # (the case stays where it was)
     else:
         if g("off_mode") == "reach_in":
             y0 += g("pillow_dy")
@@ -365,7 +371,7 @@ def _scene(opts, apart, swap: bool = False, prepared: bool = False):
                                   case_size=(S.case_size[0] + draws["case_size_d"], S.case_size[1] + draws["case_size_d"]))
         import g1 as _g1
         _g1.ARM_GAIN = float(os.environ.get("R1AI_ARM_GAIN", "1.0")) * draws["arm_gain_x"]
-    L.PILLOW_YAW = np.radians(draws.get("pillow_yaw_deg", 0.0))
+    L.PILLOW_YAW = np.radians(draws.get("pillow_yaw_deg", prm.get("test_yaw", 0.0)))
     L.CASE_TURNS = bool(prm.get("case_turn", PARAMS["case_turn"][0]))
     lay, pillow, start, off = _layout(prm, apart)
     # the user's call (2026-11-07): move the bed edge closer: a frame tucked under the mattress, so the G1 can crouch
@@ -1098,7 +1104,30 @@ def _square_pillow(sim, result: dict) -> bool:
 
 
 def _pgrip(sim, h: str):
+    if P(sim, "place_friction"):      # no weld at all: only the contact between the pressed hand and the pillow drags it
+        sim.hand(h, 0.7)
+        return
     sim.grip("pillow1", h, at=sim.grasp_point(h) if P(sim, "place_anchor") else None, torque_scale=P(sim, "place_ts"))
+
+
+def _prelease(sim, h: str):
+    if P(sim, "place_friction"):
+        sim.hand(h, 0.0)
+        return
+    sim.grip("pillow1", h, on=False)
+    sim.pinch.open(sim.d, h)
+
+
+def _pseen(sim, pc, u):
+    """The pillow as the robot would see it: ground truth plus place_noise_xy (m) and place_noise_yaw (deg) of
+    estimation error (a pale, soft pillow on a pale bed has no sharp corners). 0: ground truth."""
+    nxy, ny = P(sim, "place_noise_xy"), P(sim, "place_noise_yaw")
+    if not (nxy or ny):
+        return pc, u
+    rng = sim.__dict__.setdefault("_place_rng", np.random.default_rng(int(P(sim, "seed")) + 77))
+    a = np.radians(float(rng.normal(0.0, ny))) if ny else 0.0
+    c, s = np.cos(a), np.sin(a)
+    return pc + np.r_[rng.normal(0.0, nxy, 2), 0.0] if nxy else pc, np.array([c * u[0] - s * u[1], s * u[0] + c * u[1], 0.0])
 
 
 def _place_hold(sim, pc, u, gx: float, gy: float) -> bool:
@@ -1151,8 +1180,7 @@ def _place_hold(sim, pc, u, gx: float, gy: float) -> bool:
         R = np.array([[c, -s, 0.0], [s, c, 0.0], [0.0, 0.0, 1.0]])
         sim.reach({h: cg + R @ (g0[h] - p0) + np.array([0.0, 0.0, 0.01]) for h in hold}, 0.8, waist=True)
     for h in hold:
-        sim.grip("pillow1", h, on=False)
-        sim.pinch.open(sim.d, h)
+        _prelease(sim, h)
     sim.reach({h: sim.grasp_point(h) + np.array([0.0, 0.0, 0.08]) for h in hold}, 0.5, waist=True)
     sim.event("place hold", start=[round(float(v), 3) for v in p0[:2]], turn_deg=round(float(np.degrees(da)), 1), waypoints=n,
               held=held, pillow=[round(float(v), 3) for v in sim.d.xpos[b][:2]], gaps_m=rg)
@@ -1230,6 +1258,7 @@ def _place_pillow(sim, result: dict, gx: float, gy: float):
         u = sim.d.xmat[b].reshape(3, 3)[:, 1].copy()
         u[2] = 0.0
         u /= (np.linalg.norm(u) or 1.0)
+        pc, u = _pseen(sim, pc, u)
         off = float(np.degrees(np.arctan2(abs(u[0]), abs(u[1]))))
         dx, dy = float(pc[0] - gx), float(gy - pc[1])
         yaw = float(sim.r.yaw(sim.d))
@@ -1299,8 +1328,7 @@ def _place_pillow(sim, result: dict, gx: float, gy: float):
             _pgrip(sim, h)
         sim.reach({h: g0[h] + np.r_[move[h], 0.01] for h in hold}, 1.0, waist=True)
         for h in hold:
-            sim.grip("pillow1", h, on=False)
-            sim.pinch.open(sim.d, h)
+            _prelease(sim, h)
         sim.reach({h: sim.grasp_point(h) + np.array([0.0, 0.0, 0.06]) for h in hold}, 0.4, waist=True)
         sim.event("place move", phase=phase, start=[round(float(v), 3) for v in pc[:2]], held_at=before, pillow=pp(),
                   yaw_off_deg=round(off, 1), gaps_m=rgaps)

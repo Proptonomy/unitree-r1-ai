@@ -97,10 +97,11 @@ PARAMS = {
     "place_g": (0.25, (0.1, 0.6)),
     # done within place_x2 of the goal's depth, place_yaw of square, 4 cm along the bed
     "place_x2": (0.04, (0.0, 0.2)),
+    "place_x1": (0.12, (0.0, 0.3)),       # the straight pull stops this far short of the goal's depth until it is square
     "place_yaw": (10.0, (2.0, 30.0)),
     "place_pivot_g": (0.6, (0.2, 0.9)),   # the pivot's hold along the pillow, share of the half length
     "place_press": (0.0, (0.0, 0.03)),    # m below the pillow's top the hand first comes down to (then lower until in contact)
-    "place_steps": (16, (1, 30)),
+    "place_steps": (22, (1, 40)),
     # liftdrop2: let go of the case at the top only if it covers at least this much in the air (a barely started
     # case, cover 0.1, let go slid straight off: batch 68); below it the case stays held through the lay-down
     "ld_free_min": (0.0, (0.0, 1.0)),
@@ -1071,9 +1072,10 @@ def _square_pillow(sim, result: dict) -> bool:
 def _place_pillow(sim, result: dict, gx: float, gy: float):
     """The swap's hand-off: the take-off leaves the bare pillow about 0.2 m too deep and 31 deg off square. Drag it to
     the put-on's start in three kinds of move, each an honest hold (hand_gap), at most 10 cm, let go, again:
-    1. both hands, close together in line with its centre, straight toward the robot: its heading stays (batch 99);
-    2. one hand on its deeper end, pulled toward the robot: it pivots square (wide two-handed holds turned it further
-       off, 33 -> 74 deg: each hand coming down on an end shoved it 6-8 cm, batch 99);
+    1. both hands, close together in line with its centre, straight toward or away from the robot: its heading stays
+       (batch 99);
+    2. one hand on an end, the deep one pulled in or the near one pushed out: it pivots square (wide two-handed holds
+       turned it further off, 33 -> 74 deg: each hand coming down on an end shoved it 6-8 cm, batch 99);
     3. one hand on its centre line, towed along the bed."""
     half = L.S.pillow_half
     b = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
@@ -1090,20 +1092,25 @@ def _place_pillow(sim, result: dict, gx: float, gy: float):
         dx, dy = float(pc[0] - gx), float(gy - pc[1])
         yaw = float(sim.r.yaw(sim.d))
         left = np.array([-np.sin(yaw), np.cos(yaw), 0.0])
-        if dx > P(sim, "place_x2"):
+        turn = off > P(sim, "place_yaw")
+        if dx > P(sim, "place_x1") or (not turn and abs(dx) > P(sim, "place_x2")):
             phase = 1
             near = np.array([-P(sim, "place_near"), 0.0, 0.0])
             ends = {1.0: pc + P(sim, "place_g") * half[1] * u + near, -1.0: pc - P(sim, "place_g") * half[1] * u + near}
             fl = 1.0 if u @ left > 0 else -1.0
             hold = {"left": ends[fl], "right": ends[-fl]}
-            move = {h: np.array([-min(dx, 0.10), 0.0]) for h in hold}
-        elif off > P(sim, "place_yaw"):
+            lim = dx - P(sim, "place_x1") if turn else dx
+            move = {h: np.array([-float(np.clip(lim, -0.10, 0.10)), 0.0]) for h in hold}
+        elif turn:
+            # still too deep: the deep end comes in; at or past the goal's depth: the near end goes out (same turn)
+            # (only pulling the deep end took the centre 0.21 m in over the pivot, past the mattress edge: batch 100)
             phase = 2
             f = 1.0 if u[0] > 0 else -1.0
-            side = "left" if f * (u @ left) > 0 else "right"
+            sg = 1.0 if dx > 0 else -1.0
+            side = "left" if sg * f * (u @ left) > 0 else "right"
             arm = P(sim, "place_pivot_g") * half[1]
-            hold = {side: pc + f * arm * u + np.array([-0.02, 0.0, 0.0])}
-            move = {side: np.array([-min(0.10, arm * abs(u[0])), 0.0])}
+            hold = {side: pc + sg * f * arm * u + np.array([-0.02, 0.0, 0.0])}
+            move = {side: np.array([-sg * min(0.10, arm * abs(u[0])), 0.0])}
         elif abs(dy) > 0.04:
             phase = 3
             side = "left" if dy * (left[1]) > 0 else "right"

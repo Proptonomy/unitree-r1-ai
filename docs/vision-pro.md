@@ -111,13 +111,15 @@ disk, fetched afterwards with `xcrun devicectl device copy from`. Live data stee
 
 ## Robot control
 
-Sim first. Tracking data → `avp/mac/retarget.py` → G1 arm joints in MuJoCo through `sim/teleop/g1arms.py`.
+Sim first. Tracking data → `avp/mac/retarget.py` → G1 arm joints in MuJoCo by IK on the robot's actual pose (`avp/mac/g1_live.py`).
 
 For the real R1 AIR, `rt/arm_sdk` at 100 Hz works from on-robot code only (docs/robot.md), reached today through the
 modified `arm_server.py` UDP 8891, which has no watchdog. Before anything drives the real arms from a headset:
 
-- it goes through the bridge and its limits (AGENTS.md invariants), with the self-collision filter;
-- a watchdog on the robot side, since a Wi-Fi drop must not freeze the arms mid-motion, or a dead-man on the sender;
+- it goes through the bridge and its limits (AGENTS.md invariants), with the self-collision filter: `avp/mac/r1_teleop.py`
+  posts to `/api/arms`, sends nothing for a hand it can't see, and refuses a non-simulator bridge without `--robot`;
+- a watchdog on the robot side: the bridge lets go when targets stop, but if the link between the bridge and the robot
+  drops, `arm_server.py` on UDP 8891 holds the last packet up to its 20 s timeout. That has to be fixed on the robot first;
 - a rate limit, a soft start from the current pose, a person with the remote, `L2 + B` in reach;
 - the R1 AIR has 5-DOF arms, so a wrist pose is only partly reachable: `R1_A5_ArmIK` in xr_teleoperate is the reference.
 
@@ -134,8 +136,11 @@ IK and motors with Unitree's effort limits.
 |---|---|
 | Shoulder centre from the head alone vs EgoDex's body estimate, 14 episodes | 4.6 cm median, 8.3 cm p95 (the fixed head-to-shoulder offsets came from 3 of them) |
 | Body heading from the head vs the shoulder line | 8 deg median, 16 deg p95; smoothing barely matters |
-| G1 wrist vs target, folding, 7 and 16 s | 1.1-1.2 cm median, 4-7 cm p95 |
-| Balance on those | 4.9 deg max tilt, under 4 cm drift, no falls |
+| G1 wrist vs target, 14 episodes, 7 to 66 s, each arm's own median | 1.1 cm typical, 3.5 cm worst; p95 4.3 cm typical, 11 cm worst |
+| Balance on those | 0 falls of 14, 5.4 deg worst tilt, 5 cm worst drift |
+| A hand ARKit doesn't see (2 episodes, the whole time; others up to 21 %) | holds its last target, no fall. Excluded from the wrist numbers |
+| R1 arm directions through the bridge, simulator, 14 s of folding | 3.5-5 deg median; 15-33 deg p95 where the speed limit or the self-collision filter steps in |
+| Exported dataset: `action` joints vs the person's scaled wrist | 2 mm median, 3 cm p95 |
 | Speed | 1.5x real time on the M5 Pro with an mp4 being written |
 
 Three failures that shaped this, each of which looked like a working robot until measured:
@@ -150,8 +155,9 @@ Three failures that shaped this, each of which looked like a working robot until
   is not usable for arms. It's the plainest argument for the headset's own tracking. Next candidate for video:
   several synced cameras, or WiLoR + YOLO-pose from `tools/video_collect`.
 
-Not shown by any of this: how far it holds with a pillow in hand (no object in the sim here), and the headset's real
-rate and dropouts.
+Not shown by any of this: how far it holds with a pillow in hand (no object in the sim here), standing people (these are
+mostly seated) and the headset's real rate and dropouts. Wrist error says the robot goes where it's told, not that the
+result would fold anything.
 
 ## What the dataset is
 

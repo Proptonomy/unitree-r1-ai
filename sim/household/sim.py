@@ -125,7 +125,9 @@ class Sim:
         self.log: list[dict] = []
         self.events: list[dict] = []
         self.grip_R: dict[str, tuple] = {}
-        self.tool_held: dict[str, str] = {}      # side -> tool held (force-limited, TOOL_SLIP_N)
+        self.tool_held: dict[str, str] = {}      # side -> tool held (force-limited, TOOL_SLIP_N or params grip_slip_n)
+        self._grip_peak: dict[str, float] = {}   # side -> largest force this hold has needed (N)
+        self.grip_peaks: list[float] = []        # the peak of every finished hold, for what a real hand would have to do
         self._in_reflex = False
         self._shoulder = {side: mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, f"{side}_shoulder_pitch_link")
                           for side in ("left", "right")}
@@ -173,7 +175,8 @@ class Sim:
             self.event("slipped", side=side, force_n=f, still_held=len(self.pinch.held[side]))
         for side, tool in list(self.tool_held.items()):
             f = self._eq_force(f"grip_{side}_{tool}")
-            if f > TOOL_SLIP_N:
+            self._grip_peak[side] = max(self._grip_peak.get(side, 0.0), f)
+            if f > float(self.params.get("grip_slip_n", TOOL_SLIP_N)):
                 # a hand cannot hold on with unlimited force: welded to a pillow lying on the mattress, the arm
                 # pushed against the bed itself and the G1 fell (measured); let go like a real grip would
                 self.grip(tool, side, on=False)
@@ -590,7 +593,13 @@ class Sim:
         grip_tool(self.m, self.d, tool, side, on=on, at=at, torque_scale=torque_scale)
         if not on:
             self.hand(side, 0.0)
-        self.event("grip" if on else "let go", tool=tool, side=side)
+        if on:
+            self._grip_peak[side] = 0.0
+            self.event("grip", tool=tool, side=side)
+        else:
+            peak = round(float(self._grip_peak.pop(side, 0.0)), 1)
+            self.grip_peaks.append(peak)
+            self.event("let go", tool=tool, side=side, peak_n=peak)
 
     def bed_views(self, size=(640, 480)) -> list[bytes]:
         """Still frames of the bed for the judge (judge.py): from above and from the foot, PNG bytes."""

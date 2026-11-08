@@ -109,6 +109,7 @@ PARAMS = {
     # anchor at the pillow's centre; 0.01: nearly a pivot, as a palm on a soft pillow)
     "place_ts": (0.02, (0.0, 1.0)),
     "place_anchor": (1, (0, 1)),
+    "grip_slip_n": (80.0, (1.0, 200.0)),  # a hold on a rigid thing lets go above this force (sim.TOOL_SLIP_N)
     "place_pull_rigid": (0, (0, 1)),      # the straight pull grips with the rigid lock, the final hold with place_flat
     # aim this far past the goal toward the mouth: the put-on fails from further away (5-10 cm: cover 0) and passes from
     # nearer (10 cm: pass, batch 106); the placement's own error is about 4 cm the bad way (batch 107)
@@ -494,6 +495,9 @@ def _stroke_apart(sim, result: dict):
 
 
 def _finish(sim, result, summary):
+    pk = sorted(getattr(sim, "grip_peaks", []))
+    if pk:
+        result["grip_peak_n"] = {"max": pk[-1], "p90": pk[int(0.9 * (len(pk) - 1))], "median": pk[len(pk) // 2], "holds": len(pk)}
     result["case_inside"] = inside(sim)
     result["case_cover"] = cover(sim)
     result["case_bare_m"] = bare_end(sim)

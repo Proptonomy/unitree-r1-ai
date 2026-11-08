@@ -86,22 +86,21 @@ PARAMS = {
     # the swap: after the take-off, drag the bare pillow (two hands, 10 cm moves) to the put-on's start: its centre
     # in_x from the mattress edge, its end GAP from the clean case's mouth (the take-off left it 0.15-0.35 m deeper)
     "swap_place": (0, (0, 1)),
-    # the drag holds no weight, so it needs no crouch (crouched 0.435 m from the edge the hands stopped 0.24-0.33 m
-    # short, batch 95): stand this far from the mattress edge, at this height, leaning `lean`
+    # the drag holds no weight, so it needs no full crouch (crouched 0.435 m from the edge the hands stopped 0.24-0.33 m
+    # short, batch 95; at height 0.62 the descent shoved the pillow 9 cm a hold, at 0.56 about 3, batch 97): stand this
+    # far from the mattress edge, at this height, leaning `lean`, between the pillow (0) and its goal (1) along the bed
     "place_at": (0.10, (-0.05, 0.4)),
-    "place_h": (0.74, (0.52, 0.74)),
-    # hold the pillow this far toward the robot of its centre line (half width 0.16-0.17)
-    "place_near": (0.08, (0.0, 0.14)),
-    # the hold points' spread along the pillow, as a share of its half length (0.5: the far end of a turned pillow is
-    # out of reach) and where the robot stands between the pillow (0) and its goal (1) along the bed
-    "place_g": (0.5, (0.1, 0.6)),
+    "place_h": (0.56, (0.52, 0.74)),
     "place_mid": (0.5, (0.0, 1.0)),
-    # the drag's second phase, once the pillow is within place_x2 of its goal's depth: wide holds nearer its centre
-    # line turn it square and shift it along the bed (the first pulls straight in, in line with the centre: towing
-    # from a point beside the centre on a diagonal turned it 31 -> 73 deg, batch 97)
-    "place_g2": (0.5, (0.1, 0.8)),
-    "place_near2": (0.03, (0.0, 0.14)),
-    "place_x2": (0.05, (0.0, 0.2)),
+    # the straight pull: hold this far toward the robot of the centre line, the hands this share of the half length apart
+    "place_near": (0.10, (0.0, 0.14)),
+    "place_g": (0.25, (0.1, 0.6)),
+    # done within place_x2 of the goal's depth, place_yaw of square, 4 cm along the bed
+    "place_x2": (0.04, (0.0, 0.2)),
+    "place_yaw": (10.0, (2.0, 30.0)),
+    "place_pivot_g": (0.6, (0.2, 0.9)),   # the pivot's hold along the pillow, share of the half length
+    "place_press": (0.0, (0.0, 0.03)),    # m below the pillow's top the hand first comes down to (then lower until in contact)
+    "place_steps": (16, (1, 30)),
     # liftdrop2: let go of the case at the top only if it covers at least this much in the air (a barely started
     # case, cover 0.1, let go slid straight off: batch 68); below it the case stays held through the lay-down
     "ld_free_min": (0.0, (0.0, 1.0)),
@@ -1012,7 +1011,7 @@ def _stroke_on_liftdrop(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
-def _square_pillow(sim, result: dict, place=None, steps=None, with_case: bool = True) -> bool:
+def _square_pillow(sim, result: dict) -> bool:
     """The user's rule, a pillow out of reach is moved: move the (cased) pillow toward a goal pose, square to the bed's
     edge (its length along y), centred on the robot, as near the edge as the bed allows. Both hands hold it, one on
     each half (honest holds: hand_gap; each also takes the case under the palm), and move together at most 10 cm,
@@ -1023,9 +1022,7 @@ def _square_pillow(sim, result: dict, place=None, steps=None, with_case: bool = 
     b = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
     bx = P(sim, "ld_box") or 0.06
     moved = False
-    misses = 0
-    pp = lambda: [round(float(v), 3) for v in sim.d.xpos[b][:2]]
-    for k in range(int(steps if steps is not None else P(sim, "ld_square"))):
+    for k in range(int(P(sim, "ld_square"))):
         base = sim.r.base_pos(sim.d)[:2].copy()
         pc = sim.d.xpos[b].copy()
         u = sim.d.xmat[b].reshape(3, 3)[:, 1].copy()
@@ -1033,57 +1030,29 @@ def _square_pillow(sim, result: dict, place=None, steps=None, with_case: bool = 
         u /= (np.linalg.norm(u) or 1.0)
         ug = np.array([0.0, 1.0 if u[1] >= 0 else -1.0, 0.0])
         cg = np.array([max(edge + half[0] + 0.04, min(pc[0], base[0] + 0.75)), base[1], pc[2]])
-        if place is not None:      # (named apart from the per-hand `goal` below, which overwrote it: KeyError, batch 94)
-            cg = np.array([place[0], place[1], pc[2]])
-        g = P(sim, "place_g") if place is not None else 0.5
+        g = 0.5
         q = {f: pc + f * g * half[1] * u for f in (1.0, -1.0)}
         qg = {f: cg + f * g * half[1] * ug for f in (1.0, -1.0)}
         err = max(float(np.linalg.norm((q[f] - qg[f])[:2])) for f in q)
-        near = 0.0
-        phase = 0
-        if place is not None:
-            g = P(sim, "place_g2")
-            err = max(float(np.linalg.norm((pc + f * g * half[1] * u - cg - f * g * half[1] * ug)[:2])) for f in (1.0, -1.0))
-            near = P(sim, "place_near2")
-            phase = 2
-            if pc[0] - cg[0] > P(sim, "place_x2"):     # straight in first, keeping its heading
-                cg, ug, g, near, phase = np.array([cg[0], pc[1], pc[2]]), u, P(sim, "place_g"), P(sim, "place_near"), 1
-            q = {f: pc + f * g * half[1] * u for f in (1.0, -1.0)}
-            qg = {f: cg + f * g * half[1] * ug for f in (1.0, -1.0)}
         if err < 0.04:
             break
         # each hold point to the hand on its side
         fl = 1.0 if (q[1.0] - q[-1.0]) @ np.array([-np.sin(sim.r.yaw(sim.d)), np.cos(sim.r.yaw(sim.d)), 0.0]) > 0 else -1.0
-        nr = np.array([-near, 0.0, 0.0])   # (hold and goal both shift: the same move)
-        hold = {"left": q[fl] + nr, "right": q[-fl] + nr}
-        goal = {"left": qg[fl] + nr, "right": qg[-fl] + nr}
+        hold = {"left": q[fl], "right": q[-fl]}
+        goal = {"left": qg[fl], "right": qg[-fl]}
         dmax = max(float(np.linalg.norm((goal[h] - hold[h])[:2])) for h in hold)
         sc = min(1.0, 0.10 / max(dmax, 1e-6))
         top = pc[2] + half[2] + 0.01
         sim.reach_over({h: np.array([v[0], v[1], top + 0.01]) for h, v in hold.items()}, 1.0, waist=True, clear=0.06)
         sim.reach({h: np.array([v[0], v[1], top - 0.02]) for h, v in hold.items()}, 0.5, waist=True)
         gaps = {h: sim.hand_gap(h, "pillow1") for h in hold}
-        for t in range(2 if place is not None else 0):    # a hand just above the top (3.3 cm vs 3.0 ended batch 96's drag)
-            if max(gaps.values()) <= P(sim, "pillow_contact"):
-                break
-            sim.reach({h: sim.grasp_point(h) - np.array([0.0, 0.0, 0.015]) if gaps[h] > P(sim, "pillow_contact")
-                       else sim.grasp_point(h) for h in hold}, 0.4, waist=True)
-            gaps = {h: sim.hand_gap(h, "pillow1") for h in hold}
-        if place is not None:
-            sim.event("square hold", phase=phase, pillow=pp(), gaps_m={h: round(v, 3) for h, v in gaps.items()})
         if max(gaps.values()) > P(sim, "pillow_contact"):
             sim.event("square no contact", gaps_m={h: round(v, 3) for h, v in gaps.items()})
-            misses += 1
-            if place is None or misses >= 3:
-                break
-            sim.reach({h: sim.grasp_point(h) + np.array([0.0, 0.0, 0.08]) for h in hold}, 0.4, waist=True)
-            sim.event("square miss lifted", pillow=pp())
-            continue
-        misses = 0
+            break
         nc = {}
         for h in hold:
             sim.grip("pillow1", h)
-            nc[h] = int(sim.grab(h, cloths=(ON_CASE,), box=(bx, bx, 0.06))) if with_case else 0
+            nc[h] = int(sim.grab(h, cloths=(ON_CASE,), box=(bx, bx, 0.06)))
         g0 = {h: sim.grasp_point(h) for h in hold}
         sim.reach({h: g0[h] + np.r_[(goal[h] - hold[h])[:2] * sc, 0.01] for h in hold}, 1.0, waist=True)
         for h in hold:
@@ -1092,17 +1061,92 @@ def _square_pillow(sim, result: dict, place=None, steps=None, with_case: bool = 
         sim.reach({h: sim.grasp_point(h) + np.array([0.0, 0.0, 0.06]) for h in hold}, 0.4, waist=True)
         sim.event("squared", case_points=nc, err_m=round(err, 3),
                   yaw_off_deg=round(float(np.degrees(np.arccos(min(1.0, abs(u[1]))))), 1),
-                  cover=round(float(cover(sim)), 3),
-                  gaps_m={h: round(float(v), 3) for h, v in gaps.items()},
-                  pillow_before=[round(float(v), 3) for v in pc[:2]],
-                  pillow=[round(float(v), 3) for v in sim.d.xpos[b][:2]])
+                  cover=round(float(cover(sim)), 3))
         moved = True
-    before = pp()
     _withdraw(sim)
-    if place is not None:
-        sim.event("square withdrawn", pillow_before=before, pillow=pp())
     result.setdefault("squared", []).append(moved)
     return moved
+
+
+def _place_pillow(sim, result: dict, gx: float, gy: float):
+    """The swap's hand-off: the take-off leaves the bare pillow about 0.2 m too deep and 31 deg off square. Drag it to
+    the put-on's start in three kinds of move, each an honest hold (hand_gap), at most 10 cm, let go, again:
+    1. both hands, close together in line with its centre, straight toward the robot: its heading stays (batch 99);
+    2. one hand on its deeper end, pulled toward the robot: it pivots square (wide two-handed holds turned it further
+       off, 33 -> 74 deg: each hand coming down on an end shoved it 6-8 cm, batch 99);
+    3. one hand on its centre line, towed along the bed."""
+    half = L.S.pillow_half
+    b = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
+    pp = lambda: [round(float(v), 3) for v in sim.d.xpos[b][:2]]
+    contact = P(sim, "pillow_contact")
+    misses = 0
+    last = 0
+    for k in range(int(P(sim, "place_steps"))):
+        pc = sim.d.xpos[b].copy()
+        u = sim.d.xmat[b].reshape(3, 3)[:, 1].copy()
+        u[2] = 0.0
+        u /= (np.linalg.norm(u) or 1.0)
+        off = float(np.degrees(np.arctan2(abs(u[0]), abs(u[1]))))
+        dx, dy = float(pc[0] - gx), float(gy - pc[1])
+        yaw = float(sim.r.yaw(sim.d))
+        left = np.array([-np.sin(yaw), np.cos(yaw), 0.0])
+        if dx > P(sim, "place_x2"):
+            phase = 1
+            near = np.array([-P(sim, "place_near"), 0.0, 0.0])
+            ends = {1.0: pc + P(sim, "place_g") * half[1] * u + near, -1.0: pc - P(sim, "place_g") * half[1] * u + near}
+            fl = 1.0 if u @ left > 0 else -1.0
+            hold = {"left": ends[fl], "right": ends[-fl]}
+            move = {h: np.array([-min(dx, 0.10), 0.0]) for h in hold}
+        elif off > P(sim, "place_yaw"):
+            phase = 2
+            f = 1.0 if u[0] > 0 else -1.0
+            side = "left" if f * (u @ left) > 0 else "right"
+            arm = P(sim, "place_pivot_g") * half[1]
+            hold = {side: pc + f * arm * u + np.array([-0.02, 0.0, 0.0])}
+            move = {side: np.array([-min(0.10, arm * abs(u[0])), 0.0])}
+        elif abs(dy) > 0.04:
+            phase = 3
+            side = "left" if dy * (left[1]) > 0 else "right"
+            hold = {side: pc + np.array([-0.05, 0.0, 0.0])}
+            move = {side: np.array([0.0, float(np.clip(dy, -0.10, 0.10))])}
+        else:
+            break
+        if phase != last and last:      # the free arm off the pillow before a one-handed move
+            _withdraw(sim)
+        last = phase
+        top = pc[2] + half[2] + 0.01
+        sim.reach_over({h: np.array([v[0], v[1], top + 0.01]) for h, v in hold.items()}, 1.0, waist=True, clear=0.06)
+        sim.reach({h: np.array([v[0], v[1], top - P(sim, "place_press")]) for h, v in hold.items()}, 0.5, waist=True)
+        gaps = {h: sim.hand_gap(h, "pillow1") for h in hold}
+        for t in range(3):
+            if max(gaps.values()) <= contact:
+                break
+            sim.reach({h: sim.grasp_point(h) - np.array([0.0, 0.0, 0.015 if gaps[h] > contact else 0.0]) for h in hold},
+                      0.4, waist=True)
+            gaps = {h: sim.hand_gap(h, "pillow1") for h in hold}
+        before = pp()
+        rgaps = {h: round(float(v), 3) for h, v in gaps.items()}
+        if max(gaps.values()) > contact:
+            sim.event("place miss", phase=phase, pillow=before, gaps_m=rgaps)
+            misses += 1
+            if misses >= 3:
+                break
+            sim.reach({h: sim.grasp_point(h) + np.array([0.0, 0.0, 0.08]) for h in hold}, 0.4, waist=True)
+            continue
+        misses = 0
+        for h in hold:
+            sim.grip("pillow1", h)
+        g0 = {h: sim.grasp_point(h) for h in hold}
+        sim.reach({h: g0[h] + np.r_[move[h], 0.01] for h in hold}, 1.0, waist=True)
+        for h in hold:
+            sim.grip("pillow1", h, on=False)
+            sim.pinch.open(sim.d, h)
+        sim.reach({h: sim.grasp_point(h) + np.array([0.0, 0.0, 0.06]) for h in hold}, 0.4, waist=True)
+        sim.event("place move", phase=phase, start=[round(float(v), 3) for v in pc[:2]], held_at=before, pillow=pp(),
+                  yaw_off_deg=round(off, 1), gaps_m=rgaps)
+    before = pp()
+    _withdraw(sim)
+    sim.event("place withdrawn", pillow_before=before, pillow=pp())
 
 
 REACH_G1 = 0.62     # m, shoulder to a hold point, horizontal (sim.REACH 0.53 straight + waist and lean)
@@ -1732,7 +1776,7 @@ def run_swap(opts: dict, summary) -> dict:
             sim.step_to(edge - P(sim, "place_at"), py + P(sim, "place_mid") * (gy - py), tol=0.04, timeout=10.0)
             sim.posture(height=P(sim, "place_h"), pitch=P(sim, "lean"), ramp=0.5)
             sim.hold(0.5)
-            _square_pillow(sim, result, place=(gx, gy), steps=14, with_case=False)
+            _place_pillow(sim, result, gx, gy)
             pb = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
             pu = sim.d.xmat[pb].reshape(3, 3)[:, 1]
             result["placed_yaw_deg"] = round(float(np.degrees(np.arctan2(abs(pu[0]), abs(pu[1])))), 1)

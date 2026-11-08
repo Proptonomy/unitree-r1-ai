@@ -736,3 +736,10 @@ down to about 3 cm, x 1.564 -> 1.436. It ended 8.6 cm from the goal but 73 deg o
 the centre and pulling on a diagonal tows the pillow round. Batch 99 splits the drag: straight in, in line with the
 centre, keeping the heading; then wide holds turn it square and shift it along the bed (`place_g2`, `place_near2`,
 `place_x2`). Placement must end within 4 cm with the pillow near square (`placed_err_m`, `placed_yaw_deg`).
+
+**Batch 99 (11:51): the two-phase drag: the straight pull works, squaring does not.** Pulling straight in, in line with
+the centre (`place_near` 0.10): x 1.564 -> 1.444 -> 1.347 in two drags, heading 31 -> 33 deg, gaps honest. The wide
+two-handed squaring then turned it to 74 deg and moved it the wrong way along the bed (y 6.02 -> 5.89, goal 6.14):
+each hand coming down on an end shoved it 6-8 cm before the grip, and the drag won back 2-4. Height 0.52 was worse (a
+shove of 8-15 cm a hold; the pillow ended at x 1.86). Batch 100: `_place_pillow`: straight pull; one hand pulls the
+deeper end in to pivot it square; one hand tows it along the bed; a softer first press (`place_press`).

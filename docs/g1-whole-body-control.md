@@ -843,3 +843,8 @@ a real hand must earn with a real grasp (batch 110), and the pillow is a rigid b
 ([Robotics 24/7](https://www.robotics247.com/article/unitree-releases-new-dex5-1-humanoid-robot-hand), [RoboStore](https://robostore.com/products/unitree-dex5-1)); the sim had allowed 80 N (`TOOL_SLIP_N`). The batch-114 pass with a limit of 200 N: 30 holds, peak 28.1 N, p90 25.9, median 6.9 (the
 pillow's own weight): take-off and placement 23-28 N, feeds median 6.5, at most 12.7. At 35 N: the identical run, no slip. At 20 N: 11 slips, cover 0.05. At 10 N: 47 slips, placement 49 cm off. So the swap
 needs 20-28 N per hand and has about 6 N of margin on a palm-down rating. What this does not show: that fingers can apply it to a soft pillow without a handle; that remains the assumption of batch 110.
+
+**Batch 118 (14:04, PC): the pass reproduced on video, but random scenes 0/4.** Fixed scene: identical pass, `sim/household/out/videos/g1_swap_full_pass.mp4` (306 s: dirty case off onto the floor, pillow placed, the
+clean case on, cover 1.0). Seeds 1-4 fail, the pillow off the bed in all four. Seed 1 and 4: the placement holds it at x 1.37-1.39, then it is knocked to 1.29 on the withdraw and 1.22 in the next crouch: the arms at home reach over the
+edge. Seeds 2, 3: the take-off itself fails (inside 0.83, 0.5) with the pillow on the floor: the swap now started the cased pillow at `in_x` 0.17, right at the edge, a value only the put-on needs. So: `place_in_x` (the put-on's start
+apart from the swap's), `hands_clear` (hands up before the body or the arms move). Batch 119 stopped for this.

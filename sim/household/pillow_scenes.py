@@ -109,6 +109,7 @@ PARAMS = {
     # anchor at the pillow's centre; 0.01: nearly a pivot, as a palm on a soft pillow)
     "place_ts": (0.02, (0.0, 1.0)),
     "place_anchor": (1, (0, 1)),
+    "place_pull_rigid": (0, (0, 1)),      # the straight pull grips with the rigid lock, the final hold with place_flat
     # aim this far past the goal toward the mouth: the put-on fails from further away (5-10 cm: cover 0) and passes from
     # nearer (10 cm: pass, batch 106); the placement's own error is about 4 cm the bad way (batch 107)
     "place_bias": (0.0, (-0.1, 0.15)),
@@ -1362,7 +1363,12 @@ def _place_pillow(sim, result: dict, gx: float, gy: float):
         misses = 0
         g0 = {h: sim.grasp_point(h) for h in hold}
         for h in hold:
-            _pgrip(sim, h)
+            if phase == 1 and P(sim, "place_pull_rigid"):
+                # the straight pull with the old lock to the wrist: 12 cm a pull, its heading kept (batch 99); under
+                # the flat grip it stalled and went deeper (batches 109, 110). The flat grip is for the final hold
+                sim.grip("pillow1", h)
+            else:
+                _pgrip(sim, h)
         sim.reach({h: g0[h] + np.r_[move[h], 0.01] for h in hold}, 1.0, waist=True)
         for h in hold:
             _prelease(sim, h)

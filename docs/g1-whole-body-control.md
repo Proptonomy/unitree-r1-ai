@@ -810,3 +810,9 @@ point x 1.07, 13 cm past it), then slides off; the next strokes pinch it further
 edge to be in reach (`in_x` 0.17) and the 0.54 m case must stay on the mattress, so the case's centre sits about 12 cm deeper than the
 pillow's: the pillow goes in off-centre, past the mouth's near corner. Batch 112: the lift-drop sooner (`tent_finish` 0), a higher feed
 lift (`tent_lift` 0.07), the mouth held nearer the case's centre (`tent_near` 0.04).
+
+**Batch 109 (13:03, PC): the full swap with the new placement: 0/6, the placement did not carry over.** All six took the dirty case off
+(inside 0.0, t 76 s). Runs 0, 2, 4 are identical to each other and 1, 3, 5 likewise, so `place_lift` and `place_bias` never mattered: the
+straight pull under the flat grip stalled and went deeper (x up to 1.83, misses; the other group 37.9 deg), the continuous hold never
+started. The placement ended 20-47 cm off and the put-on got at most 0.55. In the fast scene the same pull had crept in: the two are not
+interchangeable on this. Batch 113: the straight pull with the rigid lock (it moved 12 cm a pull, batch 99), the final hold flat.

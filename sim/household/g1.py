@@ -76,7 +76,11 @@ def groot_policies():
     out = []
     for f in GROOT_FILES:
         if not (d / f).exists():
-            urllib.request.urlretrieve(GROOT_REPO + f, d / f)
+            # whole or not at all: runs started side by side read each other's half-written file (InvalidProtobuf,
+            # 9 of 12 runs on a fresh machine)
+            tmp = d / f"{f}.{os.getpid()}.tmp"
+            urllib.request.urlretrieve(GROOT_REPO + f, tmp)
+            os.replace(tmp, d / f)
         out.append(d / f)
     return out
 HAND_EFFORT = 2.45   # Dex3-1 finger joints

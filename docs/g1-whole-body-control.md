@@ -659,3 +659,16 @@ too. Real cases are a few cm larger than their pillow. The lift-drop works becau
 already inside; every flat-case start pushes against that squeeze. The user's rule: if the force needed is too
 high, adjust. New `case_w_d` / `case_l_d`; batch 77 runs the three start methods with the case 8-14 cm wider and
 6 cm longer, and the swap with it.
+
+**Batch 77 (20:45): a bigger case on the robot: worse** (the mouth's edge moved further out; every pinch 0 points).
+That mixed reach into the case-size question, so:
+
+**The free-hand bench answers it (`sim/household/bench_start.py`, 20:55): the cloth is fine, the robot is the
+problem.** On pillow_bench (two mocap hands, no robot, no reach limit), the flat case beside the pillow, the tent
+start (the left hand pinches the mouth's top layer in its middle and holds it 5-12 cm above the pillow; the right
+hand holds the pillow behind its middle, lifts it 4-8 cm, feeds it 10 cm into the mouth, sets it down, new hold):
+**17/17 runs put the case fully on (cover 1.0, or 0.95 once) in 5 feeds**, for the fluffy and the foam pillow, the
+case as it is or 6-12 cm wider, case friction 0.3-0.8. Cover per feed ~0.2, 0.42, 0.62, 0.84, 1.0; the mouth does
+not move. No lift-drop needed. So every flat-start failure on the G1 is execution: holding the mouth still with one
+hand while the other feeds, from where the robot stands. Batch 78 logs the robot's tent per feed (pillow, mouth,
+both hands) to find where it departs from the bench.

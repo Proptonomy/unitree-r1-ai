@@ -838,3 +838,8 @@ continuous hold places the pillow 7 mm from its goal at 2.3 deg (t 100 s), seven
 pinch within contact (farthest 6.5 cm), no reflex, no reach limit, no slip. The same with `place_clear` 0.06: placed to 4 cm and 1.2 deg, tent cover 1.0, then a later stroke
 loosened it: 0.88 / 0.12. `off_shift` 0 and 0.25 miss the placement (31-33 deg). One run on a fixed scene: not yet a rate. What it rests on: the hold on the pillow is a weld that
 a real hand must earn with a real grasp (batch 110), and the pillow is a rigid box. Batches 118-119: the same over random scenes, with video.
+
+**Batch 120 (14:10, PC): how hard must the hands grip? Peak 28.1 N, within the real hand's rating.** The Dex5-1's published numbers: 10 N per fingertip, 3.5 kg palm-down (about 34 N)
+([Robotics 24/7](https://www.robotics247.com/article/unitree-releases-new-dex5-1-humanoid-robot-hand), [RoboStore](https://robostore.com/products/unitree-dex5-1)); the sim had allowed 80 N (`TOOL_SLIP_N`). The batch-114 pass with a limit of 200 N: 30 holds, peak 28.1 N, p90 25.9, median 6.9 (the
+pillow's own weight): take-off and placement 23-28 N, feeds median 6.5, at most 12.7. At 35 N: the identical run, no slip. At 20 N: 11 slips, cover 0.05. At 10 N: 47 slips, placement 49 cm off. So the swap
+needs 20-28 N per hand and has about 6 N of margin on a palm-down rating. What this does not show: that fingers can apply it to a soft pillow without a handle; that remains the assumption of batch 110.

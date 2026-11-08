@@ -249,7 +249,9 @@ def _layout(params: dict, apart: bool):
         y0 += g("on_shift")
         pillow = (west + g("in_x"), y0 - GAP / 2 - hy)
         robot_y = y0 + g("on_dy")       # at the junction the pillow's middle was 0.57 m to the side: out of reach
-        off = (0.0, 2 * hy + GAP)
+        # the case no nearer the mattress edge than its own half width + 2 cm (with the pillow at the edge, in_x 0.18,
+        # the 0.40 m case overhung it and slid off: the mouth 0.55 m from the hand, batch 79)
+        off = (max(0.0, L.S.case_size[0] / 2 + 0.02 - g("in_x")), 2 * hy + GAP)
     else:
         if g("off_mode") == "reach_in":
             y0 += g("pillow_dy")

@@ -35,7 +35,7 @@ DIRTY = (0.55, 0.53, 0.48, 1.0)       # a used, greyish-yellow case
 CLEAN = (0.45, 0.62, 0.86, 1.0)       # a fresh blue case
 PARAMS = {
     "stand_back": (0.22, (0.12, 0.35)),   # m from the robot's base to the mattress edge
-    "in_x": (0.25, (0.17, 0.4)),          # m from the mattress edge to the pillow's centre line (0.17-0.2: at the edge,
+    "in_x": (0.25, (0.1, 0.4)),          # m from the mattress edge to the pillow's centre line (0.17-0.2: at the edge,
     # where the user works with it, right in front: the G1's hand stopped 0.25 m short of a pillow centred 0.25 in)
     "hold_dy": (0.0, (-0.2, 0.3)),        # pillow_on: m from the pillow's centre (toward the head) where the left hand holds it
     "take_in": (0.12, (0.0, 0.3)),         # pillow_off: m in from the case's closed end where the left hand takes it

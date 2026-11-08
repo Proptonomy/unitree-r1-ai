@@ -693,3 +693,15 @@ the mattress edge (`in_x`), and `tent_near` holds the pillow and pinches the mou
   **the pillow goes in on the robot** for the first time: cover 0.02 -> 0.28 over 5 feeds (`inside` up to 0.42),
   lean 0.2. Each 10 cm feed moves the pillow only ~3 cm (the bench: 10 cm). Next: more feeds, tent until half on,
   then the lift-drop.
+
+**Batches 90-93 (00:00-01:30): the first full put-on from a flat case on the robot.** 90-91: the tent took the
+cover to 0.40-0.43 but each 10 cm feed moved the pillow ~3-4 cm, and the lift-drop started from 0.3 lost it.
+92: the pillow hand was reach limited (45 "reach limited" a run, no slips): holding behind the pillow's middle,
+the hold point travelled with the pillow away from the right shoulder. 93: `tent_back` 0.18 (the hold near the
+pillow's rear end, which comes toward the shoulder as the pillow goes in): **cover 0.05, 0.23, 0.42, 0.55, 0.77,
+0.90, 1.0 in seven 10 cm feeds; the lift-drop (side-step to the held end, one corner, stand up, shake, case let go,
+laid down) left it at cover 1.0, bare 0.0. Strict pass** (`sim/household/out/videos/g1_puton_tent_back.mp4`: the
+case goes on the pillow from flat, step by step). Settings: fluffy, `in_x` 0.17, `frame_inset` 0.15, `crouch_at`
+0.22, `lean` 0.2, `start_mode` tent, `tent_near` 0.08, `tent_mouth_h` 0.10, `tent_back` 0.18, `tent_keep` 1,
+`tent_pushes` 12, `drape_until` 0.5, `ld_follow` 0.12, liftdrop2 as before. With `crouch_at` 0.28 the tent reached
+0.85-0.92 and the lift-drops then lost some (0.83, 0.68).

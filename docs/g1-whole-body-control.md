@@ -831,3 +831,10 @@ its hold point in failures (r -0.36); the mouth slides more. `tent_track`: extra
 
 **Batch 111 (M5, 24 runs, corrected random starts): `place_x1` 0.12 gives 4/8 good placements;** 0.20 and 0.32 are worse (2/8, 3/8). The failing
 seeds never start the hold: the flat-grip straight pull pushes the pillow out of reach. Batch 116: the rigid pull on the same scenes.
+
+**Batch 114 (13:39, PC): the first complete swap on the G1.** `off_shift` 0.15 (the clean case's closed end on the mattress, the placement in reach),
+`place_mode` hold, `place_flat`, `place_pull_rigid`, `place_clear` 0.14, `place_bias` 0.05, `tent_steer` 1, `tent_finish` 1: dirty case off (inside 0.0, t 74 s), one
+continuous hold places the pillow 7 mm from its goal at 2.3 deg (t 100 s), seven-odd feeds and it is in: **cover 1.0, bare 0.0, rating pass, score 1.0, t 307 s**, every
+pinch within contact (farthest 6.5 cm), no reflex, no reach limit, no slip. The same with `place_clear` 0.06: placed to 4 cm and 1.2 deg, tent cover 1.0, then a later stroke
+loosened it: 0.88 / 0.12. `off_shift` 0 and 0.25 miss the placement (31-33 deg). One run on a fixed scene: not yet a rate. What it rests on: the hold on the pillow is a weld that
+a real hand must earn with a real grasp (batch 110), and the pillow is a rigid box. Batches 118-119: the same over random scenes, with video.

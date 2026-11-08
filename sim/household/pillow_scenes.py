@@ -156,7 +156,12 @@ PARAMS = {
     "lift_toward": (0.02, (0.0, 0.08)),   # pillow_off lift: m each 10 cm step comes back toward the robot (close to
                                           # the body: lifting the cased pillow at arm's length tilted the robot 12 deg
                                           # and its balance reflex let go, measured)
-    "case_mu": (0.8, (0.2, 0.8)),         # the case's friction (linen.CASE_FRICTION)
+    "case_mu": (0.8, (0.2, 0.8)),
+    # the case's size against the pillow (m added to width, length). The fluffy pillow's girth (~0.9 m) is more than the
+    # case's (0.80): it can only be squeezed in. Real cases are made a few cm larger than the pillow; flat-case
+    # starts never passed cover 0.13 (batches 67-76), so the size is a candidate for "too much force" (the user)
+    "case_w_d": (0.0, (-0.05, 0.2)),
+    "case_l_d": (0.0, (-0.05, 0.2)),         # the case's friction (linen.CASE_FRICTION)
     "edge_tc": (0.008, (0.008, 0.02)),    # the case's edge-constraint time constant (bags.EDGE_SOLREF)
     "pillow_dy": (0.3, (0.0, 0.5)),       # reach_in: m the pillow (and robot) sit further toward the head, so the
                                           # pillow is still on the bed after coming out
@@ -283,6 +288,9 @@ def _scene(opts, apart, swap: bool = False, prepared: bool = False):
     mu = float(prm["case_mu"]) if "case_mu" in prm else 0.5      # given explicitly, case_mu reaches the fine case too
     L.S = {"default": _DEFAULT_SPEC, "foam": dataclasses.replace(L.FOAM, case_friction=mu),
            "fluffy": dataclasses.replace(L.FLUFFY, case_friction=mu)}[kind]
+    if prm.get("case_w_d") or prm.get("case_l_d"):
+        L.S = dataclasses.replace(L.S, case_size=(L.S.case_size[0] + float(prm.get("case_w_d", 0.0)),
+                                                  L.S.case_size[1] + float(prm.get("case_l_d", 0.0))))
     if prm.get("started_frac"):
         L.S = dataclasses.replace(L.S, case_started=float(prm["started_frac"]))
     if draws:

@@ -98,7 +98,39 @@ prompts for permission (`NSMainCameraUsageDescription`). Since visionOS 26 it no
 | [CLONE](https://arxiv.org/pdf/2506.08931) | G1 whole-body teleop with Vision Pro global pose closing the drift | whole-body later |
 | [TWIST](https://arxiv.org/abs/2505.02833) / [TWIST2](https://arxiv.org/html/2511.02832v1), [GMR](https://arxiv.org/abs/2510.02252) | whole-body tracking policy on G1 + real-time retargeting on CPU | retargeting reference, policy route if arms alone are not enough |
 
-More in the survey below, added once it is finished.
+### What the evidence says about cloth (surveyed 2026-11-08)
+
+Nobody has shown a pillowcase, or a humanoid folding real cloth from human data alone. Numbers are the authors' own. The
+first two were checked against the papers; the others come from a survey that read them, and three are from search snippets
+or abstracts, marked.
+
+| Work | Result | Read it as |
+|---|---|---|
+| [EgoScale](https://arxiv.org/html/2602.16710) | Fold Shirt 0.88 from **1 robot + 100 aligned human demos**, 10 trials per checkpoint. But on 20,854 h of human pretraining and about 50 h human + 4 h robot mid-training, 22-DoF hands, Vive trackers and Manus gloves. The paper contradicts itself on whether folding was in mid-training; no released code found | the recipe to copy at small scale: human and robot doing the same demos, aligned |
+| [EgoHumanoid](https://arxiv.org/html/2602.10106v2) ([code](https://github.com/OpenDriveLab/EgoHumanoid), Apache 2.0) | Pillow Placement on a G1: human-only 100/95 %, robot-only 0/0 (locomotion, placement), 20 trials. The robot **starts holding the pillow and there's no cloth**; PICO, 5 trackers, ZED Mini | closest public humanoid pipeline to fork, weak evidence for our hard part |
+| [TCAM](https://arxiv.org/html/2608.10718) | 22/25 T-shirts smoothed, dual-arm robot, ~400 robot + ~200 handheld-gripper episodes, custom gripper | **plan on robot demos for cloth** |
+| [ContactBC](https://github.com/shiv207/ContactBC) | G1 sim from EgoDex: best 14 ± 4 %, and its cloth grasp is a weld | human-only on cloth is far off; the same trap as our assumed grasps |
+| [HumanEgo](https://arxiv.org/html/2605.24934) | 92.5 % on parallel-jaw arms from 30 min of human video, no robot data, vs 51.2 % for ACT on 30 min of teleop; rigid objects | what good hand-pose capture buys |
+| [Glove + head camera](https://arxiv.org/abs/2610.27622) (abstract only) | $22 passive gripper glove, 6.5 mm label error; co-training 20/25 from a head camera, 15/25 wrist, 12/25 fixed | **head camera wins**; a person using a robot-like gripper is a cheap add-on |
+| Sunday, Tesla, 1X, Figure | moved to wearables, thin public evidence ([Sunday](https://www.sunday.ai/journal/no-robot-data), [1X](https://1x.tech/discover/world-model-self-learning), [Figure](https://www.figure.ai/news/project-go-big); Tesla from a search snippet) | direction only |
+| [OSMO tactile glove](https://arxiv.org/html/2512.08920) | 71.7 ± 27 vs 55.8 ± 30 % over vision alone, 12 wiping rollouts, no cloth | defer tactile |
+
+For a 5-DOF arm: Unitree's `R1_A5_ArmIK` weights translation 50 and rotation 0.5, so position first and orientation soft.
+Filter demos the arm can't reach and train on achieved poses (inference, untested).
+
+Platform risk: MacRumors reported in June 2026, from an analyst, that Apple cancelled the next Vision Pro. Unconfirmed, but keep
+the data format independent of the headset: `wire.py` already takes other sources, and EgoHumanoid's PICO is the fallback.
+
+### The plan these lead to
+
+1. **Prove the headset:** install, measure hand rate and dropouts with a hand in a pillowcase, and test passthrough in WebXR.
+2. **Small aligned set before scale:** 10-20 pillowcase swaps with the headset, chest or head camera and a side camera. A head
+   camera comes up in every result above, so get a real one: Developer Strap + UVC camera now, licence if it comes.
+3. **Retarget and replay:** each demo on the dynamic G1 in `sim/household`, with the bed and the pillow, not in empty space. That
+   tells us which human motions a G1 can reproduce, and it's the first test with an object in the scene.
+4. **Robot demos:** teleoperate the G1 sim from the headset (`xr_server.py`) doing the same task with the same pillow, as the
+   robot half of the aligned pairs. Real R1 AIR arm demos only after the robot-side watchdog; note its 5-DOF arms.
+5. **First policy:** fork EgoHumanoid's pipeline, human + sim robot, then measure what the human data adds against sim alone.
 
 ## Connecting to the Mac
 

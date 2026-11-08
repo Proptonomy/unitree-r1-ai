@@ -996,7 +996,7 @@ def _stroke_on_liftdrop(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
-def _square_pillow(sim, result: dict, goal=None, steps=None, with_case: bool = True) -> bool:
+def _square_pillow(sim, result: dict, place=None, steps=None, with_case: bool = True) -> bool:
     """The user's rule, a pillow out of reach is moved: move the (cased) pillow toward a goal pose, square to the bed's
     edge (its length along y), centred on the robot, as near the edge as the bed allows. Both hands hold it, one on
     each half (honest holds: hand_gap; each also takes the case under the palm), and move together at most 10 cm,
@@ -1015,8 +1015,8 @@ def _square_pillow(sim, result: dict, goal=None, steps=None, with_case: bool = T
         u /= (np.linalg.norm(u) or 1.0)
         ug = np.array([0.0, 1.0 if u[1] >= 0 else -1.0, 0.0])
         cg = np.array([max(edge + half[0] + 0.04, min(pc[0], base[0] + 0.75)), base[1], pc[2]])
-        if goal is not None:
-            cg = np.array([goal[0], goal[1], pc[2]])
+        if place is not None:      # (named apart from the per-hand `goal` below, which overwrote it: KeyError, batch 94)
+            cg = np.array([place[0], place[1], pc[2]])
         g = 0.5
         q = {f: pc + f * g * half[1] * u for f in (1.0, -1.0)}
         qg = {f: cg + f * g * half[1] * ug for f in (1.0, -1.0)}
@@ -1680,7 +1680,7 @@ def run_swap(opts: dict, summary) -> dict:
             sim.posture(height=0.74, pitch=0.0, ramp=0.5)
             sim.step_to(edge - (P(sim, "crouch_at") or 0.38), float(sim.body_pos("pillow1")[1]), tol=0.04, timeout=10.0)
             _crouch(sim)
-            _square_pillow(sim, result, goal=(gx, gy), steps=10, with_case=False)
+            _square_pillow(sim, result, place=(gx, gy), steps=10, with_case=False)
             sim.event("pillow placed", pillow=[round(float(v), 3) for v in sim.body_pos("pillow1")], goal=[round(gx, 3), round(gy, 3)])
             E = sim.cloth_xyz("case2")[op[:nx]]
             pe = sim.body_pos("pillow1")[1] - DRAPE_DIR * L.S.pillow_half[1]

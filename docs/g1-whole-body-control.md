@@ -790,3 +790,13 @@ pillow lying flat under its present heading: it cannot tip about the hand, it ma
 without `place_flat`: 16-58 cm or 37 deg off or off the bed; `place_mode` drag stays bad with or without it (yaw 45-90 deg). What
 is left is 3-4 cm on the far side of the goal, the put-on's bad side: `place_bias` aims 5 cm toward the mouth. Realism note:
 a grip by touching the top of a pillow is still an assumption (`place_friction` tests it without a weld).
+
+**Batch 110 (13:05, M5): robustness of the placement.** Perception error passes: with 1, 2, 3 cm and 3, 5, 8 deg of error in the
+robot's estimate of the pillow it ends 2.9, 7.2, 6.0 cm and 9, 8, 12 deg off, inside the put-on's turn tolerance. **Contact friction
+alone fails, which is the finding that matters for the real robot** (`place_friction` 1: no weld, press 1-3 cm): the pillow is
+shoved away, x 1.56 -> 1.75, and no pull moves it; gaps stay "honest" all the way. So a hand on top of a pillow cannot pull it in this
+model, and the sim's hold has to be read as a real grasp, a handful of soft pillow between fingers and thumb. A rigid-box pillow
+cannot test that; it stays an assumption until the pillow is soft or the hand is tried on a real one. Random starts: the run was
+partly invalid (the scene's `yaw_range` stayed 180 deg, swinging the case round the pillow: seeds 1 and 4 had the goal off the
+bed). Valid signal: the straight pull under the flat grip stalls at x 1.535 (seeds 6, 8: 22 moves, no progress) while the
+continuous hold keeps working. Batch 111: `place_x1` larger (earlier hand-over to the hold), `yaw_range` 10, `case_turn` 0.

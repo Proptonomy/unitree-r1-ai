@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>G1 in Vision Pro</title>
+<link rel="icon" href="data:,">
+<style>
+  :root { color-scheme: dark; --bg: #1a1a19; --fg: #eeeae2; --muted: #a09a8e; --accent: #d9794a; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--fg); font: 15px/1.45 -apple-system, system-ui, sans-serif; }
+  canvas { display: block; }
+  #ui { position: fixed; left: 16px; top: 16px; max-width: min(420px, calc(100vw - 32px)); padding: 14px 16px; border-radius: 12px; background: #000a; backdrop-filter: blur(8px); }
+  h1 { margin: 0 0 6px; font-size: 18px; }
+  button { margin: 8px 0; padding: 12px 20px; min-height: 44px; font: inherit; font-weight: 600; color: #fff; background: var(--accent); border: 0; border-radius: 10px; cursor: pointer; }
+  button:disabled { background: #555; cursor: default; }
+  #status, #note { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+</style>
+<script type="importmap">{"imports": {"three": "__THREE__", "three/addons/": "__ADDONS__"}}</script>
+</head>
+<body>
+<div id="ui">
+  <h1>G1 in Vision Pro</h1>
+  <button id="enter" disabled>Enter VR</button>
+  <div id="note">Checking for WebXR…</div>
+  <div id="status">Connecting…</div>
+</div>
+<script type="module">
+import * as THREE from "three";
+import { OrbitControls } from "three/addons/controls/OrbitControls.js";
+
+const $ = (id) => document.getElementById(id);
+const JOINTS = ["wrist",
+  "thumb-metacarpal", "thumb-phalanx-proximal", "thumb-phalanx-distal", "thumb-tip",
+  ...["index-finger", "middle-finger", "ring-finger", "pinky-finger"].flatMap((f) =>
+    ["metacarpal", "phalanx-proximal", "phalanx-intermediate", "phalanx-distal", "tip"].map((p) => `${f}-${p}`))];
+const SEND_HZ = 45;
+
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.setSize(innerWidth, innerHeight);
+renderer.xr.enabled = true;
+document.body.appendChild(renderer.domElement);
+
+const scene3 = new THREE.Scene();
+scene3.background = new THREE.Color(0x24262a);
+scene3.add(new THREE.HemisphereLight(0xffffff, 0x665a4c, 1.7));
+const sun = new THREE.DirectionalLight(0xffffff, 1.8);
+sun.position.set(1.5, 3, 1);
+scene3.add(sun);
+const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.03, 60);
+camera.position.set(1.4, 1.45, 0.5);
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.target.set(0, 1.0, -1.1);
+controls.update();
+addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+
+// The simulator is x forward, y left, z up; WebXR is x right, y up, -z forward. The robot's feet are 1.1 m ahead of the
+// place you started, facing the way you face, so its left is your left.
+const world = new THREE.Group();
+world.matrixAutoUpdate = false;
+world.matrix.makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0));
+world.matrix.setPosition(0, 0, -1.1);
+scene3.add(world);
+let bodies = [];
+
+const b64 = (s, T) => { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new T(u.buffer); };
+
+function buildScene(sc) {
+  world.clear();
+  bodies = sc.bodies.map(() => { const g = new THREE.Group(); world.add(g); return g; });
+  const meshes = {};
+  for (const [id, m] of Object.entries(sc.meshes)) {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(b64(m.v, Float32Array), 3));
+    g.setIndex(new THREE.BufferAttribute(b64(m.f, Uint32Array), 1));
+    g.computeVertexNormals();
+    meshes[id] = g;
+  }
+  for (const e of sc.geoms) {
+    const [a, b, c] = e.size;
+    let geo, axisZ = false;
+    if (e.type === "mesh") geo = meshes[e.mesh];
+    else if (e.type === "plane") geo = new THREE.PlaneGeometry(2 * Math.min(a || 10, 10), 2 * Math.min(b || 10, 10));
+    else if (e.type === "box") geo = new THREE.BoxGeometry(2 * a, 2 * b, 2 * c);
+    else if (e.type === "sphere") geo = new THREE.SphereGeometry(a, 20, 14);
+    else if (e.type === "ellipsoid") { geo = new THREE.SphereGeometry(1, 20, 14); geo.scale(a, b, c); }
+    else if (e.type === "capsule") { geo = new THREE.CapsuleGeometry(a, 2 * b, 6, 14); axisZ = true; }
+    else if (e.type === "cylinder") { geo = new THREE.CylinderGeometry(a, a, 2 * b, 20); axisZ = true; }
+    else continue;
+    const [r, g, bl, al] = e.rgba;
+    const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: new THREE.Color(r, g, bl), roughness: 0.7, metalness: 0.2, transparent: al < 1, opacity: al }));
+    mesh.position.set(...e.pos);
+    mesh.quaternion.set(e.quat[1], e.quat[2], e.quat[3], e.quat[0]);
+    if (axisZ) mesh.geometry.rotateX(Math.PI / 2);     // three's capsule and cylinder run along y, MuJoCo's along z
+    (e.body >= 0 ? bodies[e.body] : world).add(mesh);
+  }
+}
+
+function applyFrame(fr) {
+  const b = fr.b;
+  for (let i = 0; i < bodies.length; i++) {
+    const k = 7 * i;
+    bodies[i].position.set(b[k], b[k + 1], b[k + 2]);
+    bodies[i].quaternion.set(b[k + 4], b[k + 5], b[k + 6], b[k + 3]);
+  }
+}
+
+// your own hands: VR hides them, and you have to see what the robot is copying
+const handDots = new THREE.InstancedMesh(new THREE.SphereGeometry(0.008, 10, 8), new THREE.MeshStandardMaterial({ color: 0xd9794a }), 50);
+handDots.frustumCulled = false;
+handDots.count = 0;
+scene3.add(handDots);
+
+let ws, wsOpen = false;
+function connect() {
+  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  ws.onopen = () => { wsOpen = true; $("status").textContent = "Connected. Waiting for your hands."; };
+  ws.onclose = () => { wsOpen = false; $("status").textContent = "Lost the Mac, retrying…"; setTimeout(connect, 1000); };
+  ws.onmessage = (ev) => {
+    const m = JSON.parse(ev.data);
+    if (m.type === "scene") buildScene(m);
+    else if (m.type === "frame") applyFrame(m);
+    else if (m.type === "status") {
+      const w = m.wrist && m.wrist.left ? `wrist error ${(m.wrist.left.median * 100).toFixed(1)} cm` : "";
+      $("status").textContent = `${m.seen ? "Following your hands" : "No hands"}${w ? " · " + w : ""} · resets ${m.resets}`;
+    }
+  };
+}
+connect();
+
+let session = null, ref = null, lastSend = 0;
+const poses = new Float32Array(16 * 25);
+const mat = new THREE.Matrix4(), v = new THREE.Vector3(), q = new THREE.Quaternion(), s1 = new THREE.Vector3(1, 1, 1);
+
+function handOut(frame, hand) {
+  // 25 joints as x y z qx qy qz qw, or null if any is lost this frame
+  if (!frame.fillPoses([...hand.values()], ref, poses)) return null;
+  const out = new Array(25 * 7);
+  for (let j = 0; j < 25; j++) {
+    mat.fromArray(poses, j * 16);
+    mat.decompose(v, q, s1.set(1, 1, 1));
+    out.splice(j * 7, 7, +v.x.toFixed(4), +v.y.toFixed(4), +v.z.toFixed(4), +q.x.toFixed(4), +q.y.toFixed(4), +q.z.toFixed(4), +q.w.toFixed(4));
+  }
+  return out;
+}
+
+function xrFrame(time, frame) {
+  if (!frame || !ref) return;
+  const pose = frame.getViewerPose(ref);
+  if (!pose) return;
+  const hands = {};
+  let dots = 0;
+  for (const src of frame.session.inputSources) {
+    if (!src.hand || (src.handedness !== "left" && src.handedness !== "right")) continue;
+    const out = handOut(frame, src.hand);
+    if (!out) continue;
+    hands[src.handedness] = out;
+    for (let j = 0; j < 25 && dots < 50; j++) {
+      handDots.setMatrixAt(dots++, mat.makeTranslation(out[j * 7], out[j * 7 + 1], out[j * 7 + 2]));
+    }
+  }
+  handDots.count = dots;
+  handDots.instanceMatrix.needsUpdate = true;
+  window.__xrStats = { frames: (window.__xrStats?.frames || 0) + 1, hands: Object.keys(hands).length };
+  if (wsOpen && time - lastSend >= 1000 / SEND_HZ) {
+    lastSend = time;
+    const p = pose.transform.position, o = pose.transform.orientation;
+    ws.send(JSON.stringify({ type: "pose", head: [p.x, p.y, p.z, o.x, o.y, o.z, o.w], left: hands.left ?? null, right: hands.right ?? null }));
+  }
+}
+
+renderer.setAnimationLoop((time, frame) => {
+  xrFrame(time, frame);
+  renderer.render(scene3, camera);
+});
+
+async function enter() {
+  try {
+    session = await navigator.xr.requestSession("immersive-vr", { requiredFeatures: ["local-floor"], optionalFeatures: ["hand-tracking"] });
+    await renderer.xr.setSession(session);
+    ref = await session.requestReferenceSpace("local-floor");
+    session.addEventListener("end", () => { session = null; ref = null; handDots.count = 0; });
+    $("note").textContent = "In VR. Pinch and hold, or use the Digital Crown, to leave.";
+  } catch (e) {
+    $("note").textContent = `Could not enter VR: ${e.message}`;
+  }
+}
+$("enter").onclick = enter;
+
+(async () => {
+  const ok = navigator.xr && await navigator.xr.isSessionSupported("immersive-vr").catch(() => false);
+  $("enter").disabled = !ok;
+  $("note").textContent = ok ? "Press Enter VR and allow hand tracking." : "No WebXR here: this view only watches the robot.";
+  if (navigator.xr) {
+    const ar = await navigator.xr.isSessionSupported("immersive-ar").catch(() => false);
+    window.__arSupported = ar;
+    if (ok) $("note").textContent += ar ? " This browser also reports immersive-ar." : "";
+  }
+})();
+</script>
+</body>
+</html>

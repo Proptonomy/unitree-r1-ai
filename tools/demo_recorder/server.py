@@ -13,6 +13,9 @@ camera <cam>.mp4|.webm (uploaded in 1 s pieces while recording, so a page that d
 <cam>.pose.jsonl (one row per processed frame: server time in ms, both hands' 21 landmarks, the body's 33) and
 <cam>.json (device, resolution, codec, recording start/stop in server time, clock offset). All devices share the
 server's clock (ping-measured offsets), so the cameras line up to a few ms; a clap at the start of a take checks it.
+
+A Vision Pro running AVPCapture (avp/README.md) joins too: it finds this server by Bonjour, and Record starts and stops
+it with the cameras. Its hands and head go in the take folder as avp.tracks.avp, avp.sync.jsonl (the clock) and avp.json.
 """
 
 from __future__ import annotations
@@ -27,6 +30,8 @@ import subprocess
 import time
 from pathlib import Path
 
+import sys
+
 import uvicorn
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import FileResponse, JSONResponse
@@ -34,6 +39,8 @@ from fastapi.staticfiles import StaticFiles
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
+sys.path.insert(0, str(REPO / "avp" / "mac"))
+from receiver import DEFAULT_PORT as AVP_PORT, AvpReceiver  # noqa: E402
 CERTS = Path.home() / ".cache" / "r1ai" / "demo_recorder"
 TASKS = {
     "case_on": "put the pillowcase on (case flat on the bed beside the pillow)",
@@ -88,6 +95,17 @@ class Hub:
         self.take: dict | None = None            # the running take
         self.parts: dict[tuple[str, str], int] = {}   # (take, cam) -> next expected piece
         self.n = 0
+        self.avp: AvpReceiver | None = None      # the Vision Pro, if one is around
+
+    def avp_state(self) -> dict:
+        a = self.avp
+        if a is None or not a.connected():
+            return {"type": "avp", "connected": False}
+        st = a.status
+        return {"type": "avp", "connected": True, "source": a.source or a.hello.get("source"), "hand_hz": st.get("hand_hz", 0),
+                "head_hz": st.get("head_hz", 0), "space_open": st.get("space_open", False),
+                "recording": st.get("recording", False), "packets": a.take_packets,
+                "rtt_ms": None if a.best_rtt == float("inf") else round(a.best_rtt, 1)}
 
     def take_dir(self, take: str) -> Path:
         take = SAFE.sub("_", take)
@@ -121,6 +139,8 @@ class Hub:
                 "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "cameras": cams, "outcome": None, "note": ""}
         (d / "meta.json").write_text(json.dumps(meta, indent=1))
         self.take = {"take": take, "at": at, "task": task}
+        if self.avp:
+            self.avp.start_take(d, name=f"{day}-{take}")   # it needn't wait for `at`: the cameras' start is inside its take
         return {"type": "start", "take": take, "at": at, "task": task}
 
     def stop(self) -> dict:
@@ -134,6 +154,9 @@ class Hub:
         (d / "meta.json").write_text(json.dumps(meta, indent=1))
         msg = {"type": "stop", "take": self.take["take"], "at": at}
         self.take = None
+        if self.avp and (avp := self.avp.stop_take()):
+            meta["avp"] = {k: avp[k] for k in ("source", "seconds", "rates_hz", "lost_packets")}
+            (d / "meta.json").write_text(json.dumps(meta, indent=1))
         return msg
 
     def takes(self, limit: int = 30) -> list[dict]:
@@ -249,6 +272,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=5443)
     ap.add_argument("--data", default=str(REPO / "sim" / "household" / "data" / "human_demos"))
+    ap.add_argument("--avp-port", type=int, default=AVP_PORT, help="UDP port for the Vision Pro, 0 for none")
     a = ap.parse_args()
     data = Path(a.data).resolve()
     data.mkdir(parents=True, exist_ok=True)
@@ -258,14 +282,23 @@ def main():
           flush=True)
     # phones need HTTPS for their camera; the Mac's own page also gets plain HTTP on localhost (a secure context too),
     # so it opens without a certificate warning. Both serve the same hub.
-    app = make_app(Hub(data, a.port))
+    hub = Hub(data, a.port)
+    app = make_app(hub)
     common = {"log_level": "warning", "ws_max_size": 8 * 1024 * 1024}
     tls = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=a.port, ssl_certfile=str(cert), ssl_keyfile=str(key),
                                         **common))
     local = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=a.port - 1, **common))
 
+    async def avp_status():
+        hub.avp = await AvpReceiver(a.avp_port).start()
+        print(f"Vision Pro: UDP {hub.avp.port}, found by Bonjour (AVPCapture on the same Wi-Fi)", flush=True)
+        while True:
+            await asyncio.sleep(1.0)
+            await hub.send(hub.avp_state(), kind="ctl")
+
     async def serve():
-        await asyncio.gather(tls.serve(), local.serve())
+        extra = [avp_status()] if a.avp_port else []
+        await asyncio.gather(tls.serve(), local.serve(), *extra)
     asyncio.run(serve())
 
 

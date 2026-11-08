@@ -89,7 +89,10 @@ PARAMS = {
     "start_mode": ("drape", ["drape", "lift", "corner", "tent"]),
     "tent_pushes": (3, (1, 6)),           # tent start: 10 cm feeds of the pillow per held mouth
     "tent_lift": (0.04, (0.0, 0.1)),
-    "tent_near": (0.0, (0.0, 0.15)),      # tent: hold the pillow and pinch the mouth this far toward the robot of centre      # tent start: how far the pillow is lifted off the case's bottom layer to feed it
+    "tent_near": (0.0, (0.0, 0.2)),
+    # tent: 1 = the mouth hand's point is held fixed while the pillow hand reaches (both arms on one waist: the pillow
+    # hand then stopped 0.1-0.2 m short, batches 81-83); 0 = its arm keeps its joint pose and rides with the torso
+    "tent_keep": (1, (0, 1)),      # tent: hold the pillow and pinch the mouth this far toward the robot of centre      # tent start: how far the pillow is lifted off the case's bottom layer to feed it
     "cs_carry": (0.15, (0.05, 0.3)),      # corner start: how far the pillow's end is carried over the case's bottom layer
     "st_raise": (0.10, (0.03, 0.25)),
     "st_over": (0.15, (0.05, 0.3)),        # square before every lift-drop stroke too, not only before the push
@@ -1502,8 +1505,9 @@ def _stroke_on_tent(sim, result: dict, top_edge):
         p = sim.body_pos("pillow1")
         hold = p + near + np.array([0.0, DRAPE_DIR * 0.06, half[2] + 0.01])
         keep = sim.grasp_point(ch)
+        kp = {ch: keep} if P(sim, "tent_keep") else {}
         sim.reach_over({ph: hold + [0.0, 0.0, 0.01]}, 1.0, waist=True, clear=0.06)
-        sim.reach({ph: hold - [0.0, 0.0, 0.02], ch: keep}, 0.5, waist=True)
+        sim.reach({ph: hold - [0.0, 0.0, 0.02], **kp}, 0.5, waist=True)
         sim.event("tent phase", phase="pillow hand down", pillow=pp(), hand=[round(float(v), 3) for v in sim.grasp_point(ph)],
                   target=[round(float(v), 3) for v in hold])
         if sim.hand_gap(ph, "pillow1") > P(sim, "pillow_contact"):
@@ -1512,14 +1516,14 @@ def _stroke_on_tent(sim, result: dict, top_edge):
         sim.grip("pillow1", ph)
         p_before = sim.body_pos("pillow1").copy()
         g = sim.grasp_point(ph)
-        sim.reach({ph: g + np.array([0.0, 0.0, P(sim, "tent_lift")]), ch: keep}, 0.5, waist=True)
+        sim.reach({ph: g + np.array([0.0, 0.0, P(sim, "tent_lift")]), **kp}, 0.5, waist=True)
         g = sim.grasp_point(ph)
-        sim.reach({ph: g + np.array([0.0, -DRAPE_DIR * 0.10, 0.0]), ch: keep}, 0.8, waist=True)
+        sim.reach({ph: g + np.array([0.0, -DRAPE_DIR * 0.10, 0.0]), **kp}, 0.8, waist=True)
         g = sim.grasp_point(ph)
-        sim.reach({ph: g - np.array([0.0, 0.0, P(sim, "tent_lift")]), ch: keep}, 0.5, waist=True)
+        sim.reach({ph: g - np.array([0.0, 0.0, P(sim, "tent_lift")]), **kp}, 0.5, waist=True)
         sim.grip("pillow1", ph, on=False)
         sim.release(ph)
-        sim.reach({ph: sim.grasp_point(ph) + np.array([0.0, 0.0, 0.06]), ch: keep}, 0.4, waist=True)
+        sim.reach({ph: sim.grasp_point(ph) + np.array([0.0, 0.0, 0.06]), **kp}, 0.4, waist=True)
         fed += 0.10
         C = sim.cloth_xyz(ON_CASE)
         sim.event("tent fed", fed_m=round(fed, 2), cover=round(float(cover(sim)), 3), inside=round(float(inside(sim)), 3),

@@ -94,7 +94,7 @@ prompts for permission (`NSMainCameraUsageDescription`). Since visionOS 26 it no
 | [EgoDex](https://arxiv.org/abs/2505.11709) (Apple) | 829 hours, 338k demos, 194 tabletop tasks recorded on Vision Pro: video + the same ARKit joints | proof that this data trains policies; format reference |
 | [Humanoid Policy ~ Human Policy / PH2D](https://9to5mac.com/2025/05/21/new-apple-study-teaches-robots-how-to-act/) (Apple, MIT, CMU, UCSD) | 25k human + 1.5k robot demos; one transformer on a shared format; Vision Pro records the bottom-left camera + ARKit; human demos slowed 4x | the training recipe to copy: **a little robot data, a lot of human data** |
 | [CLONE](https://arxiv.org/pdf/2506.08931) | G1 whole-body teleop with Vision Pro global pose closing the drift | whole-body later |
-| [TWIST / TWIST2](https://arxiv.org/html/2511.02832v1), [GMR](https://arxiv.org/abs/2505.02833) | whole-body tracking policy on G1 + real-time retargeting on CPU | retargeting reference, policy route if arms alone are not enough |
+| [TWIST](https://arxiv.org/abs/2505.02833) / [TWIST2](https://arxiv.org/html/2511.02832v1), [GMR](https://arxiv.org/abs/2510.02252) | whole-body tracking policy on G1 + real-time retargeting on CPU | retargeting reference, policy route if arms alone are not enough |
 
 More in the survey below, added once it is finished.
 
@@ -127,7 +127,7 @@ Nothing in this project commands real hardware.
 
 | Part | Source | Rate |
 |---|---|---|
-| Hands (27 joints), head | headset, `avp.jsonl` | about 90 Hz *unverified* |
+| Hands (27 joints), head | headset, `avp.tracks.avp` (live) and `tracks.avp` (on the headset, lossless) | about 90 Hz *unverified* |
 | Arm | `forearmArm` + IK, side camera through `tools/video_collect` (WiLoR + YOLO-pose) | 15-90 Hz |
 | Video | `tools/demo_recorder` cameras: Mac and phones, a phone strapped to the chest as the robot's view | 30 Hz |
 | What the hand holds, when hidden | model labels at 2 Hz, as in human-demos.md | 2 Hz |

@@ -1,0 +1,5 @@
+xcuserdata/
+*.xcuserstate
+*.license
+__pycache__/
+out/

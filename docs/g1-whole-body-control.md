@@ -881,3 +881,6 @@ closed loop without give, tracking errors turning into internal force. Batch 129
 So most of those loads were the closed loop of two stiff holds on one rigid body fighting itself, not what the task asks for. The median torque is near what a finger grip might hold (about 1 N m; some placements still need 4). Batch 130: the whole swap with soft holds and realistic limits.
 
 **Batch 123 (M5, 28 runs): `case_margin` does not help.** 0.05: 4/14, 0.08: 3/14 (one run lost), against 7/14 at 0.02 (batch 117). More margin keeps the case on the bed more often but takes the mouth further from the hand. Left at 0.02.
+
+**Batch 127 (16:16, PC, stiff holds, `tent_lift` 0.02, 12 swaps): no strict pass.** Fixed scene at `in_x` 0.17: cover 1.0, 7 cm bare. Take-off 12/12. The placement mostly misses at the deeper starts and on seeds: the far hand stops 7-13 cm above the pillow, the near hand on it: the robot stands midway to the goal, the pillow 20-30 cm to its side (a real take-off leaves it 35-40 cm along the bed from its goal,
+while the fast `pillow_place` scene started it 12 cm away, so that scene had been too easy). Batch 132: `place_restep` (over the pillow again before each hold), `from_dy` -0.35.

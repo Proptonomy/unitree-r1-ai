@@ -109,6 +109,7 @@ PARAMS = {
     # anchor at the pillow's centre; 0.01: nearly a pivot, as a palm on a soft pillow)
     "place_ts": (0.02, (0.0, 1.0)),
     "place_anchor": (1, (0, 1)),
+    "place_restep": (0.0, (0.0, 0.3)),    # before a hold, step along the bed if this far from over the pillow (0: off)
     "grip_soft": (0.0, (0.0, 1.0)),       # s, the time constant of a hold on the pillow (0: the stiff 0.02): the give of fingers on something soft
     "grip_slip_nm": (1e9, (0.1, 1e9)),    # a hold also lets go above this torque about the hand (N m)
     "case_margin": (0.02, (0.0, 0.2)),    # m the flat case's edge lies in from the mattress edge
@@ -1352,6 +1353,20 @@ def _place_pillow(sim, result: dict, gx: float, gy: float):
             if stale >= 3:
                 sim.event("place stale", score=round(float(score), 3))
                 break
+        if P(sim, "place_restep"):
+            # stand over the pillow again before a new hold: left behind 20-30 cm to one side, the far hand stopped 7-13
+            # cm above it, reaching across the body, three misses and no placement (batch 127)
+            want = float(pc[1] + P(sim, "place_mid") * (gy - pc[1]))
+            if abs(float(sim.r.base_pos(sim.d)[1]) - want) > P(sim, "place_restep"):
+                edge = sim.layout.bed_center[0] - sim.layout.bed_size[0] / 2
+                if not _hands_clear(sim):
+                    _withdraw(sim)
+                last = 0
+                sim.posture(height=0.74, pitch=0.0, ramp=0.5)
+                sim.step_to(edge - P(sim, "place_at"), want, tol=0.04, timeout=8.0)
+                sim.posture(height=P(sim, "place_h"), pitch=P(sim, "lean"), ramp=0.5)
+                sim.hold(0.5)
+                pc = sim.d.xpos[b].copy()
         yaw = float(sim.r.yaw(sim.d))
         left = np.array([-np.sin(yaw), np.cos(yaw), 0.0])
         turn = off > P(sim, "place_yaw")

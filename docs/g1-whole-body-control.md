@@ -875,3 +875,7 @@ So the feed can stay within the wrist's rating; still far above what fingers hol
 
 **Batch 128 (16:20, PC, `pillow_place`, 24 runs): the placement is robust but heavy.** Without a limit, rigid pull plus flat hold (`place_clear` 0.14, no lift): 5/6 random starts good. But peaks of 34-80 N and 10-17 N m (one 80 N slip). At the wrist's 5 N m: 1/6, at 3 N m: 0/6. Likely in large part an artifact: two position-controlled hands, one rigid body, a stiff weld: a
 closed loop without give, tracking errors turning into internal force. Batch 129: `grip_soft`, the holds' time constant, for the give of fingers on something soft.
+
+**Batch 129 (16:36, PC, `pillow_place`): a compliant grip cuts the loads 3-5 times, and the placement still works.** The time constant of the hold (`grip_soft`), seeds 3, 6, 10:
+0.05 s: peak 25-32 N, 3-10 N m. 0.1 s: 15-19 N, 1.4-5.7 N m. **0.2 s: 9-16 N, 1.4-4.2 N m (median 0.84-3.6), good placements 2/3 and the third 8.2 cm / 8.8 deg, and with the wrist's 5 N m limit the same runs: no slip.** 0.4 s: 6-17 N, but the placement goes (13-25 cm off). The stiff weld: 34-80 N, 10-17 N m.
+So most of those loads were the closed loop of two stiff holds on one rigid body fighting itself, not what the task asks for. The median torque is near what a finger grip might hold (about 1 N m; some placements still need 4). Batch 130: the whole swap with soft holds and realistic limits.

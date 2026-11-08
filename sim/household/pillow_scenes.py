@@ -115,6 +115,7 @@ PARAMS = {
     "place_bias": (0.0, (-0.1, 0.15)),
     "tent_steer": (0.0, (0.0, 1.5)),      # tent feed: gain of the pull toward the mouth's depth, at most 5 cm a feed
     "tent_flat": (0, (0, 1)),             # tent feed: the held pillow stays flat and may twist under the hand
+    "tent_track": (0, (0, 4)),            # tent feed: up to this many extra moves until the pillow itself has gone 10 cm
     "place_flat": (0, (0, 1)),            # the held pillow stays flat and may twist under the hands (_flat_hook)
     "place_clear": (0.06, (0.02, 0.3)),   # m the hands travel above the pillow before coming down on it
     "place_friction": (0, (0, 1)),        # 1: no weld, the hands drag by contact friction alone (needs place_press)
@@ -1887,6 +1888,13 @@ def _stroke_on_tent(sim, result: dict, top_edge):
         Cm = sim.cloth_xyz(ON_CASE)[bags.opening(L.S.case_count)].mean(axis=0)
         sx = -P(sim, "tent_steer") * float(np.clip(sim.body_pos("pillow1")[0] - Cm[0], -0.05, 0.05))
         sim.reach({ph: g + np.array([sx, -DRAPE_DIR * 0.10, 0.0]), **kp}, 0.8, waist=True)
+        # the pillow, not the hand, has to go 10 cm: passes advanced it 9.3 cm on the second feed, failures 6.0 (batch 108)
+        for t in range(int(P(sim, "tent_track"))):
+            short = 0.10 - float(-DRAPE_DIR * (sim.body_pos("pillow1")[1] - p_before[1]))
+            if short < 0.02:
+                break
+            g = sim.grasp_point(ph)
+            sim.reach({ph: g + np.array([0.0, -DRAPE_DIR * min(short, 0.06), 0.0]), **kp}, 0.5, waist=True)
         g = sim.grasp_point(ph)
         sim.reach({ph: g - np.array([0.0, 0.0, P(sim, "tent_lift")]), **kp}, 0.5, waist=True)
         sim.grip("pillow1", ph, on=False)

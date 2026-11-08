@@ -872,3 +872,6 @@ grip has been shown to make.** Next: how little torque can the task be done with
 
 **Batch 126 (16:00, PC, the put-on alone): how little torque can it use?** **`tent_lift` 0.02 passes at the wrist motor's limit: `grip_slip_nm` 5: cover 1.0, bare 3 cm, 4 slips, peak 5.5 N m**, and without a limit: 1.0 / 0.001 at the lowest median of the passing runs (2.56 N m, against 3.14 at 4 cm). `tent_lift` 0 fails, `tent_back` 0.10 fails, `tent_ko` fails, `tent_flat` nearly (0.53, tent 0.95).
 So the feed can stay within the wrist's rating; still far above what fingers hold (about 1 N m at 10 N, 10 cm). The placement (6.8 N m) and the take-off (up to 9.3) remain the heavy parts.
+
+**Batch 128 (16:20, PC, `pillow_place`, 24 runs): the placement is robust but heavy.** Without a limit, rigid pull plus flat hold (`place_clear` 0.14, no lift): 5/6 random starts good. But peaks of 34-80 N and 10-17 N m (one 80 N slip). At the wrist's 5 N m: 1/6, at 3 N m: 0/6. Likely in large part an artifact: two position-controlled hands, one rigid body, a stiff weld: a
+closed loop without give, tracking errors turning into internal force. Batch 129: `grip_soft`, the holds' time constant, for the give of fingers on something soft.

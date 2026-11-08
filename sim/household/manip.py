@@ -279,7 +279,7 @@ def add_tool_weld(spec: mujoco.MjSpec, tool: str, side: str, prefix: str = ""):
 
 
 def grip_tool(m: mujoco.MjModel, d: mujoco.MjData, tool: str, side: str, prefix: str = "", on: bool = True,
-              at=None, torque_scale: float = 1.0):
+              at=None, torque_scale: float = 1.0, soft: float = 0.0):
     """Hold (or let go of) a tool at the hand and tool's current relative pose: no jump. A weld by default locks the
     tool's centre rigidly to the wrist. `at` (world point) anchors it where the hand touches instead, and a small
     torque_scale lets the tool turn in the hand as it would in a palm on something soft: the rigid lock copied every
@@ -317,4 +317,8 @@ def grip_tool(m: mujoco.MjModel, d: mujoco.MjData, tool: str, side: str, prefix:
         m.eq_data[e, 3:6] = Rw.T @ (at - d.xpos[w])
     m.eq_data[e, 6:10] = rel_q
     m.eq_data[e, 10] = float(torque_scale)
+    # soft > 0: the constraint's time constant (s; the default 0.02 is stiff). Two position-controlled hands on one rigid
+    # body with a stiff weld are a closed loop with no give: tracking errors became 34-80 N and 10-17 N m (batch 128).
+    # Fingers on a soft pillow do give.
+    m.eq_solref[e, 0] = float(soft) if soft > 0 else 0.02
     d.eq_active[e] = 1

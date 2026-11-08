@@ -672,3 +672,10 @@ case as it is or 6-12 cm wider, case friction 0.3-0.8. Cover per feed ~0.2, 0.42
 not move. No lift-drop needed. So every flat-start failure on the G1 is execution: holding the mouth still with one
 hand while the other feeds, from where the robot stands. Batch 78 logs the robot's tent per feed (pillow, mouth,
 both hands) to find where it departs from the bench.
+
+**Batch 78 (21:15): where the robot departs from the bench: depth.** Logged per feed: the pillow's centre at
+x 1.58-1.59 (0.25 m into the bed), the pillow hand at x 1.31-1.34, "reach limited" 0.05-0.13 m on every feed; the
+pillow never moved (y 5.54-5.58 across three feeds). The mouth hand held the mouth's near part (x 1.43 vs its
+middle 1.47-1.49). The bench's hands had no such limit. The user's rule applies (pillow out of reach: move it; he
+works with the pillow at the bed's edge, right in front of him): the pillow may now lie with its centre 0.17 m from
+the mattress edge (`in_x`), and `tent_near` holds the pillow and pinches the mouth on their near halves. Batch 79.

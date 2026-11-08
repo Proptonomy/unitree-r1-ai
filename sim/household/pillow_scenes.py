@@ -87,7 +87,7 @@ PARAMS = {
     # "lift" (the user's "insert the end": one hand holds the pillow and lifts it st_raise off the bed, the other
     # carries the mouth's top layer over its end, st_over onto it, in 10 cm moves; the bottom layer stays under)
     "start_mode": ("drape", ["drape", "lift", "corner", "tent"]),
-    "tent_pushes": (3, (1, 6)),           # tent start: 10 cm feeds of the pillow per held mouth
+    "tent_pushes": (3, (1, 12)),           # tent start: 10 cm feeds of the pillow per held mouth
     "tent_lift": (0.04, (0.0, 0.1)),
     "tent_near": (0.0, (0.0, 0.2)),
     # tent: 1 = the mouth hand's point is held fixed while the pillow hand reaches (both arms on one waist: the pillow

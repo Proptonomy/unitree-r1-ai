@@ -777,3 +777,16 @@ a 10 cm pull). The continuous hold (`place_mode` hold) reaches yaw 0.3 deg once,
 along the bed. Gemini 4 Argon's independent read (opencode) agrees on the weld and puts lift-and-place first; its point
 for later: a palm on a pillow is not a grip at all ("magic flypaper"), to be tested with `place_friction` 1 and perception
 noise (`place_noise_xy`, `place_noise_yaw`). Batch 107: `place_flat` (flat, free to twist under the palm), `place_clear`.
+
+**Batch 106 (12:40, PC): how precise must the placement be?** The put-on from a flat case, the pillow started off its place
+(`case_turn` 0): yaw -15, -10, +5, +10, +15 deg pass, -5 just misses (0.9 / 0.118), +-25 fail (0.0): **about +-15 deg, not my
+guessed 10.** Along the bed it is one-sided: 5-10 cm further from the mouth fails (0.0), +5 cm 0.83, +10 cm passes (1.0 / 0.0, the
+pillow's end already under the mouth). Depth: `in_x` 0.17 and 0.25 pass, 0.21 fails: chaotic rather than a limit, so judge by pass
+rates over seeds, not single runs.
+
+**Batch 107 (12:50, M5, `pillow_place`): the placement works.** `place_flat` (each tick the grip's rotation is re-aimed at the
+pillow lying flat under its present heading: it cannot tip about the hand, it may twist under the palm) with `place_mode` hold
+(one continuous two-handed hold moves it rigidly): **all four variants within 4.5-6.1 cm and 1.7-8.2 deg, no missed hold**; the same
+without `place_flat`: 16-58 cm or 37 deg off or off the bed; `place_mode` drag stays bad with or without it (yaw 45-90 deg). What
+is left is 3-4 cm on the far side of the goal, the put-on's bad side: `place_bias` aims 5 cm toward the mouth. Realism note:
+a grip by touching the top of a pillow is still an assumption (`place_friction` tests it without a weld).

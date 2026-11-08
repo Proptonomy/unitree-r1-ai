@@ -109,6 +109,9 @@ PARAMS = {
     # anchor at the pillow's centre; 0.01: nearly a pivot, as a palm on a soft pillow)
     "place_ts": (0.02, (0.0, 1.0)),
     "place_anchor": (1, (0, 1)),
+    # aim this far past the goal toward the mouth: the put-on fails from further away (5-10 cm: cover 0) and passes from
+    # nearer (10 cm: pass, batch 106); the placement's own error is about 4 cm the bad way (batch 107)
+    "place_bias": (0.0, (-0.1, 0.15)),
     "tent_steer": (0.0, (0.0, 1.5)),      # tent feed: gain of the pull toward the mouth's depth, at most 5 cm a feed
     "tent_flat": (0, (0, 1)),             # tent feed: the held pillow stays flat and may twist under the hand
     "place_flat": (0, (0, 1)),            # the held pillow stays flat and may twist under the hands (_flat_hook)
@@ -1228,7 +1231,7 @@ def _go_place(sim, result: dict, edge: float, gx: float, gy: float):
     sim.step_to(edge - P(sim, "place_at"), py + P(sim, "place_mid") * (gy - py), tol=0.04, timeout=10.0)
     sim.posture(height=P(sim, "place_h"), pitch=P(sim, "lean"), ramp=0.5)
     sim.hold(0.5)
-    _place_pillow(sim, result, gx, gy)
+    _place_pillow(sim, result, gx, gy - DRAPE_DIR * P(sim, "place_bias"))
     b = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
     u = sim.d.xmat[b].reshape(3, 3)[:, 1]
     p = sim.body_pos("pillow1")

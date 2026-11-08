@@ -127,6 +127,7 @@ PARAMS = {
     "place_bias": (0.0, (-0.1, 0.15)),
     "tent_steer": (0.0, (0.0, 1.5)),      # tent feed: gain of the pull toward the mouth's depth, at most 5 cm a feed
     "tent_flat": (0, (0, 1)),             # tent feed: the held pillow stays flat and may twist under the hand
+    "tent_ko": (0, (0, 1)),               # tent feed: the IK also keeps the held pillow's up axis (no fight with the wrist)
     "tent_track": (0, (0, 4)),            # tent feed: up to this many extra moves until the pillow itself has gone 10 cm
     "place_flat": (0, (0, 1)),            # the held pillow stays flat and may twist under the hands (_flat_hook)
     "place_clear": (0.06, (0.02, 0.3)),   # m the hands travel above the pillow before coming down on it
@@ -1938,22 +1939,23 @@ def _stroke_on_tent(sim, result: dict, top_edge):
             sim.grip("pillow1", ph)
         p_before = sim.body_pos("pillow1").copy()
         g = sim.grasp_point(ph)
-        sim.reach({ph: g + np.array([0.0, 0.0, P(sim, "tent_lift")]), **kp}, 0.5, waist=True)
+        ko = bool(P(sim, "tent_ko"))
+        sim.reach({ph: g + np.array([0.0, 0.0, P(sim, "tent_lift")]), **kp}, 0.5, waist=True, keep_orient=ko)
         g = sim.grasp_point(ph)
         # steer: toward where the mouth is now, not straight along the bed (it drifts toward the robot; every failing
         # run left the pillow up to 0.25 m beside it, every pass stayed within 0.04 at the first feed: batch 103)
         Cm = sim.cloth_xyz(ON_CASE)[bags.opening(L.S.case_count)].mean(axis=0)
         sx = -P(sim, "tent_steer") * float(np.clip(sim.body_pos("pillow1")[0] - Cm[0], -0.05, 0.05))
-        sim.reach({ph: g + np.array([sx, -DRAPE_DIR * 0.10, 0.0]), **kp}, 0.8, waist=True)
+        sim.reach({ph: g + np.array([sx, -DRAPE_DIR * 0.10, 0.0]), **kp}, 0.8, waist=True, keep_orient=ko)
         # the pillow, not the hand, has to go 10 cm: passes advanced it 9.3 cm on the second feed, failures 6.0 (batch 108)
         for t in range(int(P(sim, "tent_track"))):
             short = 0.10 - float(-DRAPE_DIR * (sim.body_pos("pillow1")[1] - p_before[1]))
             if short < 0.02:
                 break
             g = sim.grasp_point(ph)
-            sim.reach({ph: g + np.array([0.0, -DRAPE_DIR * min(short, 0.06), 0.0]), **kp}, 0.5, waist=True)
+            sim.reach({ph: g + np.array([0.0, -DRAPE_DIR * min(short, 0.06), 0.0]), **kp}, 0.5, waist=True, keep_orient=ko)
         g = sim.grasp_point(ph)
-        sim.reach({ph: g - np.array([0.0, 0.0, P(sim, "tent_lift")]), **kp}, 0.5, waist=True)
+        sim.reach({ph: g - np.array([0.0, 0.0, P(sim, "tent_lift")]), **kp}, 0.5, waist=True, keep_orient=ko)
         sim.grip("pillow1", ph, on=False)
         if getattr(sim, "_flat_sides", None) is not None:
             sim._flat_sides.discard(ph)

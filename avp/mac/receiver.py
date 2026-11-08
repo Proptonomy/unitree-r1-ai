@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -60,8 +61,11 @@ class AvpReceiver(asyncio.DatagramProtocol):
         self.transport, _ = await loop.create_datagram_endpoint(lambda: self, local_addr=("0.0.0.0", self.port))
         self.port = self.transport.get_extra_info("sockname")[1]
         if self.advertise and shutil.which("dns-sd"):
-            self._dns_sd = subprocess.Popen(["dns-sd", "-R", "AVP Mac", SERVICE, "local", str(self.port)],
-                                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            # A wrapper that ends the advertisement when this process goes, however it goes: a stale one sends the headset
+            # to a dead port. (`kill -9` included, so no atexit.)
+            watch = (f'dns-sd -R "AVP Mac" {SERVICE} local {self.port} >/dev/null 2>&1 & d=$!; trap "kill $d" EXIT; '
+                     f'while kill -0 {os.getpid()} 2>/dev/null; do sleep 1; done')
+            self._dns_sd = subprocess.Popen(["/bin/sh", "-c", watch], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self._ping_task = asyncio.create_task(self._pings())
         return self
 

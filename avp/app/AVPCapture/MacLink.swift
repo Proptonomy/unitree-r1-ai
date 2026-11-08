@@ -14,6 +14,8 @@ final class MacLink: @unchecked Sendable {
     private var seq: UInt32 = 0
     private var manualHost: String?
     private var endpointName = ""
+    private var connectedAt = Date.distantPast
+    private var nextResult = 0
 
     var onCommand: (@Sendable ([String: Any]) -> Void)?
     var onState: (@Sendable (_ connected: Bool, _ name: String) -> Void)?
@@ -54,6 +56,7 @@ final class MacLink: @unchecked Sendable {
 
     private func connect(to endpoint: NWEndpoint, name: String) {
         endpointName = name
+        connectedAt = Date()
         let c = NWConnection(to: endpoint, using: .udp)
         c.stateUpdateHandler = { [weak self] state in
             guard let self else { return }
@@ -97,10 +100,19 @@ final class MacLink: @unchecked Sendable {
         let alive = Date().timeIntervalSince(lastHeard) < 3
         onState?(connection != nil && alive, endpointName)
         sendHello()
-        if connection == nil, manualHost == nil, let results = browser?.browseResults.first {
+        // UDP has no connection to lose: a Mac that went away, or a stale advertisement, is only silence. After 5 s of it
+        // try the next one found. A typed address stays as it is: it was chosen.
+        if connection != nil, manualHost == nil, !alive, Date().timeIntervalSince(connectedAt) > 5 {
+            connection?.cancel()
+            connection = nil
+        }
+        if connection == nil, manualHost == nil, let results = browser?.browseResults, !results.isEmpty {
+            let sorted = results.map(\.endpoint).sorted { "\($0)" < "\($1)" }
+            let endpoint = sorted[nextResult % sorted.count]
+            nextResult += 1
             var name = "mac"
-            if case let .service(n, _, _, _) = results.endpoint { name = n }
-            connect(to: results.endpoint, name: name)
+            if case let .service(n, _, _, _) = endpoint { name = n }
+            connect(to: endpoint, name: name)
         }
     }
 

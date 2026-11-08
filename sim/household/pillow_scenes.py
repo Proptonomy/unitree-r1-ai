@@ -1500,13 +1500,14 @@ def _stroke_on_tent(sim, result: dict, top_edge):
         return
     g = sim.grasp_point(ch)
     pz = sim.body_pos("pillow1")[2] + half[2]
-    sim.reach({ch: np.array([g[0], g[1], pz + P(sim, "tent_mouth_h")])}, 0.6, waist=True)
+    mouth_at = np.array([g[0], g[1], pz + P(sim, "tent_mouth_h")])
+    sim.reach({ch: mouth_at}, 0.6, waist=True)
     fed = 0.0
     for k in range(int(P(sim, "tent_pushes"))):
         p = sim.body_pos("pillow1")
         hold = p + near + np.array([0.0, DRAPE_DIR * 0.06, half[2] + 0.01])
-        keep = sim.grasp_point(ch)
-        kp = {ch: keep} if P(sim, "tent_keep") else {}
+        keep = mouth_at          # the commanded point, not where the hand sagged to (re-reading it sank the mouth
+        kp = {ch: keep}          # 5 cm a feed, below the pillow's top: batch 88) if P(sim, "tent_keep") else {}
         sim.reach_over({ph: hold + [0.0, 0.0, 0.01]}, 1.0, waist=True, clear=0.06)
         sim.reach({ph: hold - [0.0, 0.0, 0.02], **kp}, 0.5, waist=True)
         sim.event("tent phase", phase="pillow hand down", pillow=pp(), hand=[round(float(v), 3) for v in sim.grasp_point(ph)],

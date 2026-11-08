@@ -611,7 +611,7 @@ class Sim:
             self.grip_R[side] = (Rh.T @ Rt[:, 2], np.array([0.0, 0.0, 1.0]))
         else:
             self.grip_R.pop(side, None)
-        grip_tool(self.m, self.d, tool, side, on=on, at=at, torque_scale=torque_scale)
+        grip_tool(self.m, self.d, tool, side, on=on, at=at, torque_scale=torque_scale, soft=float(self.params.get("grip_soft", 0.0)))
         if not on:
             self.hand(side, 0.0)
         if on:

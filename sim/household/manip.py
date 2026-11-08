@@ -278,8 +278,12 @@ def add_tool_weld(spec: mujoco.MjSpec, tool: str, side: str, prefix: str = ""):
                       active=False, solref=[0.02, 1.0], data=np.zeros(12))
 
 
-def grip_tool(m: mujoco.MjModel, d: mujoco.MjData, tool: str, side: str, prefix: str = "", on: bool = True):
-    """Hold (or let go of) a tool at the hand and tool's current relative pose: no jump."""
+def grip_tool(m: mujoco.MjModel, d: mujoco.MjData, tool: str, side: str, prefix: str = "", on: bool = True,
+              at=None, torque_scale: float = 1.0):
+    """Hold (or let go of) a tool at the hand and tool's current relative pose: no jump. A weld by default locks the
+    tool's centre rigidly to the wrist. `at` (world point) anchors it where the hand touches instead, and a small
+    torque_scale lets the tool turn in the hand as it would in a palm on something soft: the rigid lock copied every
+    swing of the forearm onto a pillow lying on the bed (position-only IK: 33 -> 74 deg, batch 99)."""
     e = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_EQUALITY, f"grip_{side}_{tool}")
     if not on:
         d.eq_active[e] = 0
@@ -307,6 +311,10 @@ def grip_tool(m: mujoco.MjModel, d: mujoco.MjData, tool: str, side: str, prefix:
     mujoco.mju_mulQuat(rel_q, qw_inv, d.xquat[t])
     m.eq_data[e, 0:3] = 0.0
     m.eq_data[e, 3:6] = rel_pos
+    if at is not None:
+        at = np.asarray(at, dtype=float)
+        m.eq_data[e, 0:3] = d.xmat[t].reshape(3, 3).T @ (at - d.xpos[t])
+        m.eq_data[e, 3:6] = Rw.T @ (at - d.xpos[w])
     m.eq_data[e, 6:10] = rel_q
-    m.eq_data[e, 10] = 1.0
+    m.eq_data[e, 10] = float(torque_scale)
     d.eq_active[e] = 1

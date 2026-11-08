@@ -573,7 +573,7 @@ class Sim:
         ft = np.zeros(6)
         return float(min(mujoco.mj_geomDistance(m, d, g1, g2, 0.5, ft) for g1 in cache[side] for g2 in tg))
 
-    def grip(self, tool: str, side: str, on: bool = True):
+    def grip(self, tool: str, side: str, on: bool = True, at=None, torque_scale: float = 1.0):
         """Close the hand on a rigid tool and hold it (weld at the current relative pose), or let go."""
         if on:
             self.tool_held[side] = tool
@@ -587,7 +587,7 @@ class Sim:
             self.grip_R[side] = (Rh.T @ Rt[:, 2], np.array([0.0, 0.0, 1.0]))
         else:
             self.grip_R.pop(side, None)
-        grip_tool(self.m, self.d, tool, side, on=on)
+        grip_tool(self.m, self.d, tool, side, on=on, at=at, torque_scale=torque_scale)
         if not on:
             self.hand(side, 0.0)
         self.event("grip" if on else "let go", tool=tool, side=side)

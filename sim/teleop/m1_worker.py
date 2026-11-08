@@ -16,6 +16,7 @@ import json
 import shlex
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -48,7 +49,14 @@ def sync() -> str:
     pushed = subprocess.run(["git", "branch", "-r", "--contains", sha], cwd=ROOT, capture_output=True, text=True).stdout
     if "origin/main" not in pushed:
         raise SystemExit(f"{sha[:7]} is not on origin/main: push it first")
-    got = ssh(f"cd {REPO} && git pull -q --ff-only origin main && git rev-parse HEAD", 180).strip()
+    # a bundle from here: over ssh the M1's keychain is locked, so it cannot fetch from GitHub itself
+    have = ssh(f"cd {REPO} && git rev-parse HEAD").strip()
+    if have != sha:
+        with tempfile.TemporaryDirectory() as tmp:
+            subprocess.run(["git", "bundle", "create", "-q", f"{tmp}/s.bundle", "HEAD", f"^{have}"], cwd=ROOT, check=True)
+            subprocess.run(["scp", "-q", "-o", "BatchMode=yes", f"{tmp}/s.bundle", f"{HOST}:r1ai-sync.bundle"], check=True, timeout=300)
+        ssh(f"cd {REPO} && git pull -q --ff-only ~/r1ai-sync.bundle HEAD && rm ~/r1ai-sync.bundle", 180)
+    got = ssh(f"cd {REPO} && git rev-parse HEAD").strip()
     if got != sha:
         raise SystemExit(f"M1 is at {got[:7]}, this checkout at {sha[:7]}")
     return sha

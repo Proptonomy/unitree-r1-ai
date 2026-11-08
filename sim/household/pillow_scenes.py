@@ -96,7 +96,11 @@ PARAMS = {
     # tent: 1 = the mouth hand's point is held fixed while the pillow hand reaches (both arms on one waist: the pillow
     # hand then stopped 0.1-0.2 m short, batches 81-83); 0 = its arm keeps its joint pose and rides with the torso
     "tent_keep": (1, (0, 1)),
-    "tent_mouth_h": (0.05, (0.0, 0.25)),  # tent: the mouth's top layer held this far above the pillow's top      # tent: hold the pillow and pinch the mouth this far toward the robot of centre      # tent start: how far the pillow is lifted off the case's bottom layer to feed it
+    "tent_mouth_h": (0.05, (0.0, 0.25)),
+    # tent: the pillow hand holds this far behind the pillow's middle (toward its rear end). Behind the middle by 0.06
+    # the hold point travelled with the pillow away from the right shoulder: the hand moved ~4 cm a 10 cm feed
+    # (reach limited), batch 92
+    "tent_back": (0.06, (0.0, 0.24)),  # tent: the mouth's top layer held this far above the pillow's top      # tent: hold the pillow and pinch the mouth this far toward the robot of centre      # tent start: how far the pillow is lifted off the case's bottom layer to feed it
     "cs_carry": (0.15, (0.05, 0.3)),      # corner start: how far the pillow's end is carried over the case's bottom layer
     "st_raise": (0.10, (0.03, 0.25)),
     "st_over": (0.15, (0.05, 0.3)),        # square before every lift-drop stroke too, not only before the push
@@ -1518,7 +1522,7 @@ def _stroke_on_tent(sim, result: dict, top_edge):
     fed = 0.0
     for k in range(int(P(sim, "tent_pushes"))):
         p = sim.body_pos("pillow1")
-        hold = p + near + np.array([0.0, DRAPE_DIR * 0.06, half[2] + 0.01])
+        hold = p + near + np.array([0.0, DRAPE_DIR * P(sim, "tent_back"), half[2] + 0.01])
         keep = mouth_at          # the commanded point, not where the hand sagged to (re-reading it sank the mouth
         kp = {ch: keep}          # 5 cm a feed, below the pillow's top: batch 88) if P(sim, "tent_keep") else {}
         sim.reach_over({ph: hold + [0.0, 0.0, 0.01]}, 1.0, waist=True, clear=0.06)

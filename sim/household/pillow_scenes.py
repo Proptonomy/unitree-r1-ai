@@ -1480,12 +1480,16 @@ def _stroke_on_tent(sim, result: dict, top_edge):
     middle, lifts it tent_lift off the bed and feeds it 10 cm toward and into the mouth, sets it down, lets go and takes
     a new hold, tent_pushes times; then the case hand lets go."""
     half = L.S.pillow_half
+    pp = lambda: [round(float(v), 3) for v in sim.body_pos("pillow1")]
+    sim.event("tent phase", phase="before crouch", pillow=pp())
     _crouch(sim)
+    sim.event("tent phase", phase="crouched", pillow=pp())
     ch, ph = ("left", "right") if DRAPE_DIR < 0 else ("right", "left")
     E = sim.cloth_xyz(ON_CASE)[top_edge]
     near = np.array([-P(sim, "tent_near"), 0.0, 0.0])
     n = _press_grab(sim, ch, top_edge, E.mean(axis=0) + near + np.array([0.0, 0.0, 0.01]))
     result.setdefault("pinched", []).append(n)
+    sim.event("tent phase", phase="mouth pinched", pillow=pp(), points=int(n))
     if not n:
         sim.event("tent", points=0, cover=round(float(cover(sim)), 3))
         _withdraw(sim)
@@ -1500,6 +1504,8 @@ def _stroke_on_tent(sim, result: dict, top_edge):
         keep = sim.grasp_point(ch)
         sim.reach_over({ph: hold + [0.0, 0.0, 0.01]}, 1.0, waist=True, clear=0.06)
         sim.reach({ph: hold - [0.0, 0.0, 0.02], ch: keep}, 0.5, waist=True)
+        sim.event("tent phase", phase="pillow hand down", pillow=pp(), hand=[round(float(v), 3) for v in sim.grasp_point(ph)],
+                  target=[round(float(v), 3) for v in hold])
         if sim.hand_gap(ph, "pillow1") > P(sim, "pillow_contact"):
             sim.event("tent no pillow", gap_m=round(sim.hand_gap(ph, "pillow1"), 3))
             break

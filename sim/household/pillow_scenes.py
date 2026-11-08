@@ -62,6 +62,9 @@ PARAMS = {
     # rises with the body (the humans hold the pillow upright at chest height; the crouched G1's arms lift it 0.21 m)
     "ld_stand": (0.0, (0.0, 0.74)),
     "ld_relatch": (0, (0, 1)),
+    # liftdrop2: side-step first when the held end is more than this far to the side of the base (after a tent start
+    # the case's closed end lay ~0.5 m to the side: no corner reached, batch 91); 0 = never
+    "ld_follow": (0.0, (0.0, 0.5)),
     # lay down along an arc round the pillow's resting end (straight down slid that end 6-13 cm out along the mattress,
     # out of the case's mouth, which the mattress held: bare_m 0.13 after every lay-down, batch 57)
     "ld_lay_arc": (0, (0, 1)),            # liftdrop2: grab the case again (box grip) before laying the pillow down
@@ -1161,6 +1164,16 @@ def _stroke_on_liftdrop2(sim, result: dict, top_edge):
     ax /= (np.linalg.norm(ax) or 1.0)
     side_v = np.array([-ax[1], ax[0], 0.0])               # across the pillow
     end = p + ax * (half[1] - P(sim, "ld_back")) + np.array([0.0, 0.0, half[2] + 0.01])
+    if P(sim, "ld_follow"):
+        here = sim.r.base_pos(sim.d)[:2].copy()
+        if abs(end[1] - here[1]) > P(sim, "ld_follow"):
+            sim.posture(height=0.74, pitch=0.0, ramp=0.5)
+            sim.step_to(here[0], float(end[1] - np.sign(end[1] - here[1]) * 0.08), tol=0.04, timeout=10.0)
+            sim.hold(0.3)
+            sim.event("ld side-step", dy=round(float(end[1] - here[1]), 3))
+            _crouch(sim)
+            p = sim.body_pos("pillow1")
+            end = p + ax * (half[1] - P(sim, "ld_back")) + np.array([0.0, 0.0, half[2] + 0.01])
     w = half[0] - 0.05
     # which hand takes which corner: the one on its own side of the robot
     yaw = float(sim.r.yaw(sim.d))

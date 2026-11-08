@@ -317,14 +317,15 @@ def P(sim: Sim, name: str):
 CASE_MARGIN = 0.02    # m a flat case's edge stays in from the mattress edge (scene param case_margin; cloth bulges past its size)
 
 
-def _case_dx(in_x: float, dy: float) -> float:
+def _case_dx(in_x: float, dy: float, clamp: bool = True) -> float:
     """How far in from the pillow a flat case lying dy along the bed must lie to stay on the mattress, 2 cm clear of
     the edge. Its offset and its corners turn with the pillow: a turn of +5.5 to +9.5 deg swung it over the edge and it
     was on the floor before the robot moved, every positive turn in batch 102 (4 of 4), no negative one (0 of 2)."""
     a = float(L.PILLOW_YAW) if L.CASE_TURNS else 0.0
     c, s = np.cos(a), np.sin(a)
     w, l = L.S.case_size
-    return max(0.0, (CASE_MARGIN - in_x + dy * s + 0.5 * w * c + 0.5 * l * abs(s)) / c)
+    dx = (CASE_MARGIN - in_x + dy * s + 0.5 * w * c + 0.5 * l * abs(s)) / c
+    return max(0.0, dx) if clamp else dx
 
 
 def _layout(params: dict, apart: bool):
@@ -411,7 +412,9 @@ def _scene(opts, apart, swap: bool = False, prepared: bool = False):
     d2 = L.S.case_size[1] + prm.get("swap_gap", PARAMS["swap_gap"][0])
     # the clean case kept on the mattress when the pillow lies near the edge (at in_x 0.17 it overhung and slid off:
     # case_on_bed False, the mouth 0.33-0.75 m from the hand, batch 94)
-    cdx = _case_dx(float(prm.get("in_x", PARAMS["in_x"][0])), d2)
+    # (measured from the pillow's start, so a deeper start must not push the case out of reach: at in_x 0.30 the mouth
+    # went to x 1.51, batch 121; negative: the case lies nearer the edge than the pillow)
+    cdx = _case_dx(float(prm.get("in_x", PARAMS["in_x"][0])), d2, clamp=False) if swap else _case_dx(float(prm.get("in_x", PARAMS["in_x"][0])), d2)
     if swap and prm.get("swap_side", PARAMS["swap_side"][0]) == "foot":
         # at the foot, turned round so its opening faces the pillow: the take-off slides the pillow out of the dirty
         # case's opening toward the foot, toward this one (at the head it ended 0.3-0.4 m beyond the pillow's end)
@@ -795,10 +798,12 @@ def _crouch(sim):
             sim.step_to(edge - P(sim, "crouch_at"), here[1], tol=0.03, timeout=10.0)
             sim.hold(0.5)
     b0 = sim.r.base_pos(sim.d)[:2].copy()
-    if P(sim, "hands_clear"):        # the arms at home reach over the mattress edge: crouching would bring them down on it
+    if P(sim, "hands_clear"):
+        # the arms at home reach over the mattress edge: crouching would bring them down on it. Tucked in by the body,
+        # short of the edge (raised high instead, they tipped the robot: 16.5 deg, balance reflex, no reach: batch 121)
         r = sim.r.base_pos(sim.d)
-        sim.reach({"left": np.array([r[0] + 0.15, r[1] + 0.22, sim.layout.mattress_top + 0.35]),
-                   "right": np.array([r[0] + 0.15, r[1] - 0.22, sim.layout.mattress_top + 0.35])}, 0.8)
+        sim.reach({"left": np.array([r[0] + 0.12, r[1] + 0.24, sim.layout.mattress_top + 0.12]),
+                   "right": np.array([r[0] + 0.12, r[1] - 0.24, sim.layout.mattress_top + 0.12])}, 0.8)
     sim.posture(height=crouch, pitch=pitch, ramp=P(sim, "posture_ramp"))
     sim.hold(1.0)
     b = sim.r.base_pos(sim.d)[:2]
@@ -1333,6 +1338,7 @@ def _place_pillow(sim, result: dict, gx: float, gy: float):
     contact = P(sim, "pillow_contact")
     misses = 0
     last = 0
+    best, stale = 1e9, 0
     for k in range(int(P(sim, "place_steps"))):
         pc = sim.d.xpos[b].copy()
         u = sim.d.xmat[b].reshape(3, 3)[:, 1].copy()
@@ -1341,6 +1347,15 @@ def _place_pillow(sim, result: dict, gx: float, gy: float):
         pc, u = _pseen(sim, pc, u)
         off = float(np.degrees(np.arctan2(abs(u[0]), abs(u[1]))))
         dx, dy = float(pc[0] - gx), float(gy - pc[1])
+        # no longer improving: stop (a goal past the mouth can't be reached, the pillow meets the case: 20 holds at 1 cm)
+        score = abs(dx) + abs(dy) + np.radians(off) * half[1]
+        if score < best - 0.01:
+            best, stale = score, 0
+        else:
+            stale += 1
+            if stale >= 3:
+                sim.event("place stale", score=round(float(score), 3))
+                break
         yaw = float(sim.r.yaw(sim.d))
         left = np.array([-np.sin(yaw), np.cos(yaw), 0.0])
         turn = off > P(sim, "place_yaw")

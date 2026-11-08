@@ -799,12 +799,6 @@ def _crouch(sim):
             sim.step_to(edge - P(sim, "crouch_at"), here[1], tol=0.03, timeout=10.0)
             sim.hold(0.5)
     b0 = sim.r.base_pos(sim.d)[:2].copy()
-    if P(sim, "hands_clear"):
-        # the arms at home reach over the mattress edge: crouching would bring them down on it. Tucked in by the body,
-        # short of the edge (raised high instead, they tipped the robot: 16.5 deg, balance reflex, no reach: batch 121)
-        r = sim.r.base_pos(sim.d)
-        sim.reach({"left": np.array([r[0] + 0.12, r[1] + 0.24, sim.layout.mattress_top + 0.12]),
-                   "right": np.array([r[0] + 0.12, r[1] - 0.24, sim.layout.mattress_top + 0.12])}, 0.8)
     sim.posture(height=crouch, pitch=pitch, ramp=P(sim, "posture_ramp"))
     sim.hold(1.0)
     b = sim.r.base_pos(sim.d)[:2]

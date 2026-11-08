@@ -83,6 +83,9 @@ PARAMS = {
     # liftdrop2 from a flat case (the swap, or pillow_on not started): drape strokes until the case covers this much,
     # then lift-drops (the lift-drop needs the case's closed end over the pillow's end: every pass started there)
     "drape_until": (0.3, (0.05, 0.8)),
+    # the swap: after the take-off, drag the bare pillow (two hands, 10 cm moves) to the put-on's start: its centre
+    # in_x from the mattress edge, its end GAP from the clean case's mouth (the take-off left it 0.15-0.35 m deeper)
+    "swap_place": (0, (0, 1)),
     # liftdrop2: let go of the case at the top only if it covers at least this much in the air (a barely started
     # case, cover 0.1, let go slid straight off: batch 68); below it the case stays held through the lay-down
     "ld_free_min": (0.0, (0.0, 1.0)),
@@ -100,7 +103,10 @@ PARAMS = {
     # tent: the pillow hand holds this far behind the pillow's middle (toward its rear end). Behind the middle by 0.06
     # the hold point travelled with the pillow away from the right shoulder: the hand moved ~4 cm a 10 cm feed
     # (reach limited), batch 92
-    "tent_back": (0.06, (0.0, 0.24)),  # tent: the mouth's top layer held this far above the pillow's top      # tent: hold the pillow and pinch the mouth this far toward the robot of centre      # tent start: how far the pillow is lifted off the case's bottom layer to feed it
+    "tent_back": (0.06, (0.0, 0.24)),
+    # tent: 1 = finish with tent strokes too (more feeds close the bare end); the lift-drop after a tent that had the
+    # case fully on lost it in 3 of 4 runs (cover 1.0 -> 0.72, 0.03, 0.0, batch 94)
+    "tent_finish": (0, (0, 1)),  # tent: the mouth's top layer held this far above the pillow's top      # tent: hold the pillow and pinch the mouth this far toward the robot of centre      # tent start: how far the pillow is lifted off the case's bottom layer to feed it
     "cs_carry": (0.15, (0.05, 0.3)),      # corner start: how far the pillow's end is carried over the case's bottom layer
     "st_raise": (0.10, (0.03, 0.25)),
     "st_over": (0.15, (0.05, 0.3)),        # square before every lift-drop stroke too, not only before the push
@@ -326,12 +332,15 @@ def _scene(opts, apart, swap: bool = False, prepared: bool = False):
     # the swap: the clean case lies flat beyond the dirty one's closed end (toward the head), its opening toward the
     # pillow, swap_gap between the two cases
     d2 = L.S.case_size[1] + prm.get("swap_gap", PARAMS["swap_gap"][0])
+    # the clean case kept on the mattress when the pillow lies near the edge (at in_x 0.17 it overhung and slid off:
+    # case_on_bed False, the mouth 0.33-0.75 m from the hand, batch 94)
+    cdx = max(0.0, L.S.case_size[0] / 2 + 0.02 - float(prm.get("in_x", PARAMS["in_x"][0])))
     if swap and prm.get("swap_side", PARAMS["swap_side"][0]) == "foot":
         # at the foot, turned round so its opening faces the pillow: the take-off slides the pillow out of the dirty
         # case's opening toward the foot, toward this one (at the head it ended 0.3-0.4 m beyond the pillow's end)
-        L.EXTRA_CASE = (0.0, -d2, np.pi)
+        L.EXTRA_CASE = (cdx, -d2, np.pi)
     else:
-        L.EXTRA_CASE = (0.0, d2) if swap else None
+        L.EXTRA_CASE = (cdx, d2) if swap else None
     L.CASE_ONE = True
     L.CASE_APART = off
     L.PILLOW_XY = pillow
@@ -987,7 +996,7 @@ def _stroke_on_liftdrop(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
-def _square_pillow(sim, result: dict) -> bool:
+def _square_pillow(sim, result: dict, goal=None, steps=None, with_case: bool = True) -> bool:
     """The user's rule, a pillow out of reach is moved: move the (cased) pillow toward a goal pose, square to the bed's
     edge (its length along y), centred on the robot, as near the edge as the bed allows. Both hands hold it, one on
     each half (honest holds: hand_gap; each also takes the case under the palm), and move together at most 10 cm,
@@ -998,7 +1007,7 @@ def _square_pillow(sim, result: dict) -> bool:
     b = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
     bx = P(sim, "ld_box") or 0.06
     moved = False
-    for k in range(int(P(sim, "ld_square"))):
+    for k in range(int(steps if steps is not None else P(sim, "ld_square"))):
         base = sim.r.base_pos(sim.d)[:2].copy()
         pc = sim.d.xpos[b].copy()
         u = sim.d.xmat[b].reshape(3, 3)[:, 1].copy()
@@ -1006,6 +1015,8 @@ def _square_pillow(sim, result: dict) -> bool:
         u /= (np.linalg.norm(u) or 1.0)
         ug = np.array([0.0, 1.0 if u[1] >= 0 else -1.0, 0.0])
         cg = np.array([max(edge + half[0] + 0.04, min(pc[0], base[0] + 0.75)), base[1], pc[2]])
+        if goal is not None:
+            cg = np.array([goal[0], goal[1], pc[2]])
         g = 0.5
         q = {f: pc + f * g * half[1] * u for f in (1.0, -1.0)}
         qg = {f: cg + f * g * half[1] * ug for f in (1.0, -1.0)}
@@ -1028,7 +1039,7 @@ def _square_pillow(sim, result: dict) -> bool:
         nc = {}
         for h in hold:
             sim.grip("pillow1", h)
-            nc[h] = int(sim.grab(h, cloths=(ON_CASE,), box=(bx, bx, 0.06)))
+            nc[h] = int(sim.grab(h, cloths=(ON_CASE,), box=(bx, bx, 0.06))) if with_case else 0
         g0 = {h: sim.grasp_point(h) for h in hold}
         sim.reach({h: g0[h] + np.r_[(goal[h] - hold[h])[:2] * sc, 0.01] for h in hold}, 1.0, waist=True)
         for h in hold:
@@ -1662,7 +1673,19 @@ def run_swap(opts: dict, summary) -> dict:
         E = sim.cloth_xyz("case2")[op[:nx]]
         pe = sim.body_pos("pillow1")[1] - DRAPE_DIR * L.S.pillow_half[1]
         jy = 0.5 * (pe + float(E[:, 1].mean()))
-        if P(sim, "carry_pillow"):
+        if P(sim, "swap_place"):
+            mouth = E.mean(axis=0)
+            gy = float(mouth[1] + DRAPE_DIR * (L.S.pillow_half[1] + GAP))
+            gx = float(edge + P(sim, "in_x"))
+            sim.posture(height=0.74, pitch=0.0, ramp=0.5)
+            sim.step_to(edge - (P(sim, "crouch_at") or 0.38), float(sim.body_pos("pillow1")[1]), tol=0.04, timeout=10.0)
+            _crouch(sim)
+            _square_pillow(sim, result, goal=(gx, gy), steps=10, with_case=False)
+            sim.event("pillow placed", pillow=[round(float(v), 3) for v in sim.body_pos("pillow1")], goal=[round(gx, 3), round(gy, 3)])
+            E = sim.cloth_xyz("case2")[op[:nx]]
+            pe = sim.body_pos("pillow1")[1] - DRAPE_DIR * L.S.pillow_half[1]
+            jy = 0.5 * (pe + float(E[:, 1].mean()))
+        elif P(sim, "carry_pillow"):
             _carry_pillow_to_case(sim, result, E, edge)
             E = sim.cloth_xyz("case2")[op[:nx]]
             pe = sim.body_pos("pillow1")[1] - DRAPE_DIR * L.S.pillow_half[1]
@@ -1677,6 +1700,8 @@ def run_swap(opts: dict, summary) -> dict:
             sim.caption = f"put the clean case on ({cover(sim):.0%} covered)"
             if P(sim, "on_mode") == "stuff":
                 _stroke_on_stuff(sim, result, op[:nx])
+            elif P(sim, "on_mode") == "liftdrop2" and P(sim, "start_mode") == "tent" and P(sim, "tent_finish"):
+                _stroke_on_tent(sim, result, op[:nx])
             elif P(sim, "on_mode") == "liftdrop2" and cover(sim) >= P(sim, "drape_until"):
                 _stroke_on_liftdrop2(sim, result, op[:nx])
             elif P(sim, "on_mode") == "liftdrop2" and P(sim, "start_mode") == "tent":
@@ -1720,7 +1745,8 @@ def run_on(opts: dict, summary) -> dict:
                 _stroke_on_stuff(sim, result, op[:nx])
                 result.setdefault("case_after_stroke", []).append(cover(sim))
                 continue
-            if P(sim, "on_mode") == "liftdrop2" and cover(sim) < P(sim, "drape_until"):
+            if P(sim, "on_mode") == "liftdrop2" and (cover(sim) < P(sim, "drape_until") or
+                                                       (P(sim, "start_mode") == "tent" and P(sim, "tent_finish"))):
                 if P(sim, "start_mode") == "tent":
                     _stroke_on_tent(sim, result, op[:nx])
                 elif P(sim, "start_mode") == "corner":

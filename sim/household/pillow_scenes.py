@@ -107,6 +107,7 @@ PARAMS = {
     # the grip while placing: anchored at the hand, torque scale of the weld (1: the old rigid lock to the wrist, its
     # anchor at the pillow's centre; 0.01: nearly a pivot, as a palm on a soft pillow)
     "place_ts": (0.02, (0.0, 1.0)),
+    "place_anchor": (1, (0, 1)),
     # "drag": holds and let-gos (straight pull, pivot, tow); "hold": straight pull until within place_x1 of the goal's
     # depth, then one continuous two-handed hold moves it rigidly to its pose (lifted place_lift: the humans lift)
     "place_mode": ("drag", None),
@@ -1096,7 +1097,7 @@ def _square_pillow(sim, result: dict) -> bool:
 
 
 def _pgrip(sim, h: str):
-    sim.grip("pillow1", h, at=sim.grasp_point(h), torque_scale=P(sim, "place_ts"))
+    sim.grip("pillow1", h, at=sim.grasp_point(h) if P(sim, "place_anchor") else None, torque_scale=P(sim, "place_ts"))
 
 
 def _place_hold(sim, pc, u, gx: float, gy: float) -> bool:

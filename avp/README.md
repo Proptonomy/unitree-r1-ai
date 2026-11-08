@@ -11,6 +11,8 @@ someone passes `--robot` to `r1_teleop.py` by hand.
 | Retargeting and the dynamic G1 | `mac/retarget.py`, `mac/g1_live.py` | measured on EgoDex: 1.2 cm wrist error |
 | G1 sim in the headset, nothing to install | `mac/xr_server.py` | run in Chrome with an emulated headset; **not yet in Safari on a headset** |
 | R1's arms through the bridge | `mac/r1_teleop.py` | run on the simulator bridge only |
+| Printed markers for the pillow's pose | `app/make_markers.py`, `app/markers_print.pdf` | in the app; **not yet on a headset** |
+| Takes to a training dataset | `mac/export_lerobot.py` | run on EgoDex: exported joints match the scaled wrist to 2 mm median |
 | Tracking Streamer without the App Store | `tracking_streamer/sideload.sh` | see its header |
 
 ## First time, about 15 minutes
@@ -38,6 +40,15 @@ open with the space open. Record starts both; clap once; do the task. Afterwards
 ```bash
 sim/household/.venv/bin/python avp/mac/g1_live.py --tracks <take>/avp.tracks.avp --out /tmp/g1.mp4
 ```
+
+To a dataset (the headset's own tracking only, unless told otherwise):
+
+```bash
+sim/household/.venv/bin/python avp/mac/export_lerobot.py <take> <take> ... --out sim/household/data/avp_lerobot
+```
+
+Pillow's pose: print `app/markers_print.pdf` at 100 %, check 8 cm with a ruler, glue to the foam pillow or stiff card. They appear as
+`marker0..3` in the tracks when ARKit sees them.
 
 ## Drive the G1 sim
 

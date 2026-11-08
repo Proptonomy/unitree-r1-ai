@@ -3,6 +3,7 @@
     header (20 bytes): magic "AVP1", kind u8, source u8, side u8, tracked u8, seq u32, t f64
     hand (760 bytes):  joint tracked mask u32, then 27 joints of px py pz qx qy qz qw (f32), ARKit world frame
     head (28 bytes):   px py pz qx qy qz qw (f32)
+    marker (28 bytes): the same, for a printed marker; side is its number (avp/app/make_markers.py)
     json:              UTF-8 status, hello or command
     ping, pong:        the Mac sends ping with its clock (ms) in t; pong echoes it as f64 and carries the headset's in t
 
@@ -20,7 +21,7 @@ import numpy as np
 
 MAGIC = b"AVP1"
 HEADER = struct.Struct("<4sBBBBId")
-HAND, HEAD, STATUS, HELLO, PING, PONG, COMMAND = 1, 2, 3, 4, 5, 6, 7
+HAND, HEAD, STATUS, HELLO, PING, PONG, COMMAND, MARKER = 1, 2, 3, 4, 5, 6, 7, 8
 # video: pose tracking from a camera (from_video.py). dataset: someone else's recording (from_egodex.py). webxr: Safari
 ARKIT, SYNTHETIC, VIDEO, DATASET, WEBXR = 0, 1, 2, 3, 4
 SOURCE_NAMES = {ARKIT: "arkit", SYNTHETIC: "synthetic", VIDEO: "video", DATASET: "dataset", WEBXR: "webxr"}
@@ -65,7 +66,7 @@ def decode(data: bytes) -> Packet | None:
     payload = data[HEADER.size:]
     if kind == HAND and len(payload) != HAND_PAYLOAD:
         return None
-    if kind == HEAD and len(payload) != HEAD_PAYLOAD:
+    if kind in (HEAD, MARKER) and len(payload) != HEAD_PAYLOAD:
         return None
     return Packet(kind, source, side, tracked, seq, t, payload)
 
@@ -108,7 +109,7 @@ class Tracks:
     """One take. Times are the headset's clock in seconds; `to_server_ms` maps them to the recorder's clock."""
     source: str = "unknown"
     t: dict = field(default_factory=dict)        # "left"/"right"/"head" -> times (N)
-    pose: dict = field(default_factory=dict)     # "left"/"right" -> (N, 27, 7), "head" -> (N, 7)
+    pose: dict = field(default_factory=dict)     # "left"/"right" -> (N, 27, 7), "head" and "marker<n>" -> (N, 7)
     tracked: dict = field(default_factory=dict)  # "left"/"right"/"head" -> bool (N)
     mask: dict = field(default_factory=dict)     # "left"/"right" -> per-joint tracked bits (N)
     lost: int = 0                                # gaps in seq: packets the network dropped (live copy only)
@@ -137,7 +138,7 @@ def load(path: Path, sync: Path | None = None) -> Tracks:
     sources = set()
     last_seq = None
     for p in iter_file(path):
-        if p.kind in (HAND, HEAD):
+        if p.kind in (HAND, HEAD, MARKER):
             sources.add(p.source)
             if last_seq is not None and p.seq > last_seq + 1:
                 out.lost += p.seq - last_seq - 1
@@ -147,10 +148,12 @@ def load(path: Path, sync: Path | None = None) -> Tracks:
             rows["left" if p.side == LEFT else "right"].append((p.t, joints, bool(p.tracked), mask))
         elif p.kind == HEAD:
             rows["head"].append((p.t, head_pose(p), bool(p.tracked), 0))
+        elif p.kind == MARKER:
+            rows.setdefault(f"marker{p.side}", []).append((p.t, head_pose(p), bool(p.tracked), 0))
     for k, r in rows.items():
         r.sort(key=lambda x: x[0])      # UDP may reorder; the file from the headset doesn't
         out.t[k] = np.array([x[0] for x in r])
-        out.pose[k] = np.array([x[1] for x in r]) if r else np.zeros((0, 27, 7) if k != "head" else (0, 7))
+        out.pose[k] = np.array([x[1] for x in r]) if r else np.zeros((0, 27, 7) if k in ("left", "right") else (0, 7))
         out.tracked[k] = np.array([x[2] for x in r], bool)
         out.mask[k] = np.array([x[3] for x in r], np.int64)
     # the weakest source names the take: one synthetic packet and it is no person's data

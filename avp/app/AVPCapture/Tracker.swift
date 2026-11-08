@@ -1,5 +1,6 @@
 import ARKit
 import Foundation
+import ImageIO
 import QuartzCore
 import simd
 
@@ -20,6 +21,7 @@ final class Tracker: @unchecked Sendable {
     private let session = ARKitSession()
     private let hands = HandTrackingProvider()
     private let world = WorldTrackingProvider()
+    private var markers: ImageTrackingProvider?
     private var seq: UInt32 = 0
     private let seqLock = NSLock()
 
@@ -36,19 +38,41 @@ final class Tracker: @unchecked Sendable {
         return seq
     }
 
+    /// marker_N.png in the bundle, 8 cm wide when printed (avp/app/make_markers.py).
+    private static func referenceImages() -> [ReferenceImage] {
+        (0..<4).compactMap { i -> ReferenceImage? in
+            guard let url = Bundle.main.url(forResource: "marker_\(i)", withExtension: "png"),
+                  let src = CGImageSourceCreateWithURL(url as CFURL, nil),
+                  let image = CGImageSourceCreateImageAtIndex(src, 0, nil) else { return nil }
+            var ref = ReferenceImage(cgimage: image, physicalSize: CGSize(width: 0.08, height: 0.08))
+            ref.name = "\(i)"
+            return ref
+        }
+    }
+
     func run() async {
         guard HandTrackingProvider.isSupported else {
             note?("No hand tracking here (simulator). Streaming SYNTHETIC hands, labelled as such in every packet.")
             await runSynthetic()
             return
         }
-        let auth = await session.requestAuthorization(for: [.handTracking])
+        let auth = await session.requestAuthorization(for: [.handTracking, .worldSensing])
         if auth[.handTracking] != .allowed {
             note?("Hand tracking permission denied. Settings → Privacy & Security → Hand Structure & Movements.")
             return
         }
+        var providers: [any DataProvider] = [hands, world]
+        // Markers are extra: without surroundings permission the hands and head still record.
+        if auth[.worldSensing] == .allowed, ImageTrackingProvider.isSupported {
+            let images = Self.referenceImages()
+            if !images.isEmpty {
+                let p = ImageTrackingProvider(referenceImages: images)
+                markers = p
+                providers.append(p)
+            }
+        }
         do {
-            try await session.run([hands, world])
+            try await session.run(providers)
         } catch {
             note?("ARKit failed to start: \(error)")
             return
@@ -57,6 +81,7 @@ final class Tracker: @unchecked Sendable {
         await withTaskGroup(of: Void.self) { group in
             group.addTask { await self.handLoop() }
             group.addTask { await self.headLoop() }
+            if self.markers != nil { group.addTask { await self.markerLoop() } }
         }
     }
 
@@ -82,6 +107,16 @@ final class Tracker: @unchecked Sendable {
             let tracked: UInt8 = (anchor.isTracked && anchor.handSkeleton != nil) ? 1 : 0
             emit?(encode(Header(kind: .hand, source: .arkit, side: side, tracked: tracked, seq: nextSeq(), t: update.timestamp), payload: payload))
             counted?(.hand)
+        }
+    }
+
+    private func markerLoop() async {
+        guard let markers else { return }
+        for await update in markers.anchorUpdates {
+            let a = update.anchor
+            guard let n = UInt8(a.referenceImage.name ?? "") else { continue }
+            emit?(encode(Header(kind: .marker, source: .arkit, side: n, tracked: a.isTracked ? 1 : 0, seq: nextSeq(), t: update.timestamp),
+                         payload: floatData(pose7(a.originFromAnchorTransform))))
         }
     }
 

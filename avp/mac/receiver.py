@@ -138,7 +138,7 @@ class AvpReceiver(asyncio.DatagramProtocol):
             self.counts["other_peer"] += 1
             return
         self.last_heard = time.monotonic()
-        if p.kind in (wire.HAND, wire.HEAD):
+        if p.kind in (wire.HAND, wire.HEAD, wire.MARKER):
             self.source = wire.SOURCE_NAMES.get(p.source, "unknown")
             if self._file:
                 self._file.write(len(data).to_bytes(2, "little") + data)
@@ -151,6 +151,8 @@ class AvpReceiver(asyncio.DatagramProtocol):
         elif p.kind == wire.HEAD:
             self.counts["head"] += 1
             self.latest["head"] = (p.t, wire.head_pose(p), bool(p.tracked))
+        elif p.kind == wire.MARKER:
+            self.latest[f"marker{p.side}"] = (p.t, wire.head_pose(p), bool(p.tracked))
         elif p.kind == wire.STATUS:
             self.status = wire.json_body(p)
         elif p.kind == wire.PONG and len(p.payload) >= 8:

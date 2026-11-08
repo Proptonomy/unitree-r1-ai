@@ -109,6 +109,8 @@ PARAMS = {
     # anchor at the pillow's centre; 0.01: nearly a pivot, as a palm on a soft pillow)
     "place_ts": (0.02, (0.0, 1.0)),
     "place_anchor": (1, (0, 1)),
+    "place_flat": (0, (0, 1)),            # the held pillow stays flat and may twist under the hands (_flat_hook)
+    "place_clear": (0.06, (0.02, 0.3)),   # m the hands travel above the pillow before coming down on it
     "place_friction": (0, (0, 1)),        # 1: no weld, the hands drag by contact friction alone (needs place_press)
     "place_noise_xy": (0.0, (0.0, 0.05)), # the robot's estimate of the pillow: m and deg of error (one sigma)
     "place_noise_yaw": (0.0, (0.0, 15.0)),
@@ -1108,6 +1110,33 @@ def _pgrip(sim, h: str):
         sim.hand(h, 0.7)
         return
     sim.grip("pillow1", h, at=sim.grasp_point(h) if P(sim, "place_anchor") else None, torque_scale=P(sim, "place_ts"))
+    if P(sim, "place_flat"):
+        _flat_hook(sim)
+
+
+def _flat_hook(sim):
+    """place_flat: the weld's rotation is re-aimed every tick at the pillow lying flat under its present heading: it
+    cannot tip about the hand (a top-anchored soft grip tipped it instead of sliding it, batch 104), and it may twist
+    under the palm (the rigid lock copied the forearm's swing onto it). As a palm pressed on something soft lying on a bed."""
+    if getattr(sim, "_flat_on", False):
+        return
+    sim._flat_on = True
+    b = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
+
+    def fn(sm):
+        y = sm.d.xmat[b].reshape(3, 3)[:, 1]
+        a = float(np.arctan2(-y[0], y[1]))
+        qt = np.array([np.cos(a / 2), 0.0, 0.0, np.sin(a / 2)])
+        for side, tool in list(sm.tool_held.items()):
+            if tool != "pillow1":
+                continue
+            e = mujoco.mj_name2id(sm.m, mujoco.mjtObj.mjOBJ_EQUALITY, f"grip_{side}_pillow1")
+            w = mujoco.mj_name2id(sm.m, mujoco.mjtObj.mjOBJ_BODY, f"{side}_wrist_yaw_link")
+            inv, q = np.zeros(4), np.zeros(4)
+            mujoco.mju_negQuat(inv, sm.d.xquat[w])
+            mujoco.mju_mulQuat(q, inv, qt)
+            sm.m.eq_data[e, 6:10] = q
+    sim.on_tick.append(fn)
 
 
 def _prelease(sim, h: str):
@@ -1142,7 +1171,7 @@ def _place_hold(sim, pc, u, gx: float, gy: float) -> bool:
     fl = 1.0 if u @ left > 0 else -1.0
     hold = {"left": pc + fl * g * u + near, "right": pc - fl * g * u + near}
     top = pc[2] + half[2] + 0.01
-    sim.reach_over({h: np.array([v[0], v[1], top + 0.01]) for h, v in hold.items()}, 1.0, waist=True, clear=0.06)
+    sim.reach_over({h: np.array([v[0], v[1], top + 0.01]) for h, v in hold.items()}, 1.0, waist=True, clear=P(sim, "place_clear"))
     sim.reach({h: np.array([v[0], v[1], top - P(sim, "place_press")]) for h, v in hold.items()}, 0.5, waist=True)
     contact = P(sim, "pillow_contact")
     gaps = {h: sim.hand_gap(h, "pillow1") for h in hold}
@@ -1304,7 +1333,7 @@ def _place_pillow(sim, result: dict, gx: float, gy: float):
             _withdraw(sim)
         last = phase
         top = pc[2] + half[2] + 0.01
-        sim.reach_over({h: np.array([v[0], v[1], top + 0.01]) for h, v in hold.items()}, 1.0, waist=True, clear=0.06)
+        sim.reach_over({h: np.array([v[0], v[1], top + 0.01]) for h, v in hold.items()}, 1.0, waist=True, clear=P(sim, "place_clear"))
         sim.reach({h: np.array([v[0], v[1], top - P(sim, "place_press")]) for h, v in hold.items()}, 0.5, waist=True)
         gaps = {h: sim.hand_gap(h, "pillow1") for h in hold}
         for t in range(3):

@@ -86,6 +86,7 @@ PARAMS = {
     # the swap: after the take-off, drag the bare pillow (two hands, 10 cm moves) to the put-on's start: its centre
     # in_x from the mattress edge, its end GAP from the clean case's mouth (the take-off left it 0.15-0.35 m deeper)
     "swap_place": (0, (0, 1)),
+    "swap_teleport": (0, (0, 1)),         # test only: the pillow put at the put-on's start by hand after the take-off
     # a case lying apart turns with the pillow (and is moved in to stay on the mattress), or (0) lies square to the bed
     "case_turn": (1, (0, 1)),
     # the drag holds no weight, so it needs no full crouch (crouched 0.435 m from the edge the hands stopped 0.24-0.33 m
@@ -1935,7 +1936,18 @@ def run_swap(opts: dict, summary) -> dict:
             mouth = E.mean(axis=0)
             gy = float(mouth[1] + DRAPE_DIR * (L.S.pillow_half[1] + GAP))
             gx = float(edge + P(sim, "in_x"))
-            _go_place(sim, result, edge, gx, gy)
+            if P(sim, "swap_teleport"):     # TEST ONLY: is the rest of the swap sound if the pillow lands right? Never a pass
+                pb = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
+                ja = sim.m.jnt_qposadr[sim.m.body_jntadr[pb]]
+                sim.d.qpos[ja:ja + 2] = [gx, gy]
+                sim.d.qpos[ja + 3:ja + 7] = [1.0, 0.0, 0.0, 0.0]
+                sim.d.qvel[sim.m.jnt_dofadr[sim.m.body_jntadr[pb]]:sim.m.jnt_dofadr[sim.m.body_jntadr[pb]] + 6] = 0.0
+                mujoco.mj_forward(sim.m, sim.d)
+                result["teleported"] = True
+                sim.event("TELEPORTED (test only)", goal=[round(gx, 3), round(gy, 3)])
+                sim.hold(1.0)
+            else:
+                _go_place(sim, result, edge, gx, gy)
             E = sim.cloth_xyz("case2")[op[:nx]]
             pe = sim.body_pos("pillow1")[1] - DRAPE_DIR * L.S.pillow_half[1]
             jy = 0.5 * (pe + float(E[:, 1].mean()))

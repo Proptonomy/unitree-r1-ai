@@ -32,7 +32,16 @@ DRIVER = r"""#!/bin/bash
 cd "$HOME/REPO/sim/household" || exit 1
 export OMP_NUM_THREADS=1 R1AI_MJ_THREADS=1 PYTHONUNBUFFERED=1
 D="$HOME/r1ai-runs/STAMP"
-seq 0 LAST | xargs -P PARALLEL -I{} sh -c ".venv/bin/python $D/run_cfg.py $D/cfgs.json {} > $D/{}.log 2>&1; echo {} \$? >> $D/done.txt"
+# no new run under 25 % battery (on a weak charger 7 runs took it from 96 % to 28 % in 70 minutes, plugged in)
+cat > "$D/one.sh" <<'ONE'
+#!/bin/bash
+D="$1"; i="$2"
+while [ "$(pmset -g batt | grep -Eo '[0-9]+%' | head -1 | tr -d %)" -lt 25 ]; do sleep 120; done
+.venv/bin/python "$D/run_cfg.py" "$D/cfgs.json" "$i" > "$D/$i.log" 2>&1
+echo "$i $?" >> "$D/done.txt"
+ONE
+chmod +x "$D/one.sh"
+seq 0 LAST | xargs -P PARALLEL -I{} "$D/one.sh" "$D" {}
 echo finished > "$D/finished"
 nohup caffeinate -i -t 7200 > /dev/null 2>&1 &     # awake for the next batch (it slept minutes after the first ended)
 """
@@ -101,7 +110,7 @@ def fetch(stamp: str) -> Path:
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--cfgs-file")
-    ap.add_argument("--parallel", type=int, default=6)
+    ap.add_argument("--parallel", type=int, default=4)
     ap.add_argument("--fetch")
     ap.add_argument("--wait", action="store_true", help="stay until all runs are done, then fetch")
     ap.add_argument("--timeout", type=int, default=14400)

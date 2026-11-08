@@ -743,3 +743,10 @@ two-handed squaring then turned it to 74 deg and moved it the wrong way along th
 each hand coming down on an end shoved it 6-8 cm before the grip, and the drag won back 2-4. Height 0.52 was worse (a
 shove of 8-15 cm a hold; the pillow ended at x 1.86). Batch 100: `_place_pillow`: straight pull; one hand pulls the
 deeper end in to pivot it square; one hand tows it along the bed; a softer first press (`place_press`).
+
+**Batch 100 (12:04): `_place_pillow`: square, but too near.** All four: 0.3-1.0 deg off square, within 3 cm along the bed,
+no missed hold, every grip in contact (gap <= 0). But the pivot also drags the centre in, x 1.345 -> 1.137 over nine moves,
+after the straight pull had already reached the goal's depth: the pillow ends at x 1.105, 9 cm past the mattress edge
+(edge 1.20, goal 1.37), tipping (z 0.617 -> 0.582). `place_press` and `place_pivot_g` changed nothing much. Batch 101: the
+straight pull stops 12 cm short (`place_x1`); the pivot takes the deep end in while too deep and the near end out once
+past the goal's depth; depth corrected both ways. Full swaps, two with video.

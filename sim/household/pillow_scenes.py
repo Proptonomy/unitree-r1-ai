@@ -92,6 +92,10 @@ PARAMS = {
     "place_h": (0.74, (0.52, 0.74)),
     # hold the pillow this far toward the robot of its centre line (half width 0.16-0.17)
     "place_near": (0.08, (0.0, 0.14)),
+    # the hold points' spread along the pillow, as a share of its half length (0.5: the far end of a turned pillow is
+    # out of reach) and where the robot stands between the pillow (0) and its goal (1) along the bed
+    "place_g": (0.5, (0.1, 0.6)),
+    "place_mid": (0.5, (0.0, 1.0)),
     # liftdrop2: let go of the case at the top only if it covers at least this much in the air (a barely started
     # case, cover 0.1, let go slid straight off: batch 68); below it the case stays held through the lay-down
     "ld_free_min": (0.0, (0.0, 1.0)),
@@ -1013,6 +1017,8 @@ def _square_pillow(sim, result: dict, place=None, steps=None, with_case: bool = 
     b = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
     bx = P(sim, "ld_box") or 0.06
     moved = False
+    misses = 0
+    pp = lambda: [round(float(v), 3) for v in sim.d.xpos[b][:2]]
     for k in range(int(steps if steps is not None else P(sim, "ld_square"))):
         base = sim.r.base_pos(sim.d)[:2].copy()
         pc = sim.d.xpos[b].copy()
@@ -1023,7 +1029,7 @@ def _square_pillow(sim, result: dict, place=None, steps=None, with_case: bool = 
         cg = np.array([max(edge + half[0] + 0.04, min(pc[0], base[0] + 0.75)), base[1], pc[2]])
         if place is not None:      # (named apart from the per-hand `goal` below, which overwrote it: KeyError, batch 94)
             cg = np.array([place[0], place[1], pc[2]])
-        g = 0.5
+        g = P(sim, "place_g") if place is not None else 0.5
         q = {f: pc + f * g * half[1] * u for f in (1.0, -1.0)}
         qg = {f: cg + f * g * half[1] * ug for f in (1.0, -1.0)}
         err = max(float(np.linalg.norm((q[f] - qg[f])[:2])) for f in q)
@@ -1040,9 +1046,23 @@ def _square_pillow(sim, result: dict, place=None, steps=None, with_case: bool = 
         sim.reach_over({h: np.array([v[0], v[1], top + 0.01]) for h, v in hold.items()}, 1.0, waist=True, clear=0.06)
         sim.reach({h: np.array([v[0], v[1], top - 0.02]) for h, v in hold.items()}, 0.5, waist=True)
         gaps = {h: sim.hand_gap(h, "pillow1") for h in hold}
+        for t in range(2 if place is not None else 0):    # a hand just above the top (3.3 cm vs 3.0 ended batch 96's drag)
+            if max(gaps.values()) <= P(sim, "pillow_contact"):
+                break
+            sim.reach({h: sim.grasp_point(h) - np.array([0.0, 0.0, 0.015]) if gaps[h] > P(sim, "pillow_contact")
+                       else sim.grasp_point(h) for h in hold}, 0.4, waist=True)
+            gaps = {h: sim.hand_gap(h, "pillow1") for h in hold}
+        if place is not None:
+            sim.event("square hold", pillow=pp(), gaps_m={h: round(v, 3) for h, v in gaps.items()})
         if max(gaps.values()) > P(sim, "pillow_contact"):
             sim.event("square no contact", gaps_m={h: round(v, 3) for h, v in gaps.items()})
-            break
+            misses += 1
+            if place is None or misses >= 3:
+                break
+            sim.reach({h: sim.grasp_point(h) + np.array([0.0, 0.0, 0.08]) for h in hold}, 0.4, waist=True)
+            sim.event("square miss lifted", pillow=pp())
+            continue
+        misses = 0
         nc = {}
         for h in hold:
             sim.grip("pillow1", h)
@@ -1060,7 +1080,10 @@ def _square_pillow(sim, result: dict, place=None, steps=None, with_case: bool = 
                   pillow_before=[round(float(v), 3) for v in pc[:2]],
                   pillow=[round(float(v), 3) for v in sim.d.xpos[b][:2]])
         moved = True
+    before = pp()
     _withdraw(sim)
+    if place is not None:
+        sim.event("square withdrawn", pillow_before=before, pillow=pp())
     result.setdefault("squared", []).append(moved)
     return moved
 
@@ -1688,8 +1711,8 @@ def run_swap(opts: dict, summary) -> dict:
             gy = float(mouth[1] + DRAPE_DIR * (L.S.pillow_half[1] + GAP))
             gx = float(edge + P(sim, "in_x"))
             sim.posture(height=0.74, pitch=0.0, ramp=0.5)
-            # between the pillow and its goal, so both ends of the drag stay in reach
-            sim.step_to(edge - P(sim, "place_at"), 0.5 * (float(sim.body_pos("pillow1")[1]) + gy), tol=0.04, timeout=10.0)
+            py = float(sim.body_pos("pillow1")[1])
+            sim.step_to(edge - P(sim, "place_at"), py + P(sim, "place_mid") * (gy - py), tol=0.04, timeout=10.0)
             sim.posture(height=P(sim, "place_h"), pitch=P(sim, "lean"), ramp=0.5)
             sim.hold(0.5)
             _square_pillow(sim, result, place=(gx, gy), steps=10, with_case=False)

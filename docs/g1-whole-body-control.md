@@ -720,3 +720,11 @@ balance reflex at 12 deg; the second hold failed its contact check (right hand 4
 up. Every tent feed then found no pillow (gap 0.13-0.26 m): cover 0.0. Runs 0 and 1 were identical (`tent_finish` never
 engaged), and run 2 tilted 13 deg with 0 points. The chain breaks at the hand-off: the put-on alone works (batches
 93-94), but the take-off leaves the pillow about 0.3 m deeper than it can start from.
+
+**Batch 96 (11-08 11:32): standing to drag, placement only (`on_strokes` 0): 0/4.** Standing and leaning 0.03-0.10 m from
+the edge did not get the robot closer: the knees touch the bed and stop it at x 0.97, 0.23 m from the edge (`step short`,
+`left_knee_link`/`bed`). At height 0.74 the first hold failed its contact check (right hand 9-11 cm off). At 0.62, 0.10 m:
+one real drag, x 1.564 -> 1.527 for a 10 cm command, then the second hold missed by 3 mm (3.3 cm vs 3.0) and the drag
+gave up; the pillow then went back to 1.669 with no grip on it, so the failed hold or the withdraw shoved it. The pillow
+after the take-off lies at about (1.56, 6.02), 31 deg off square, 0.36 m in. Batch 97: nearer, narrower holds
+(`place_near`, `place_g`), up to two lower presses and three misses, the pillow logged per phase.

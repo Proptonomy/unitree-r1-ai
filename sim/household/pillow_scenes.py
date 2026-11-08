@@ -1499,6 +1499,7 @@ def _stroke_on_tent(sim, result: dict, top_edge):
             sim.event("tent no pillow", gap_m=round(sim.hand_gap(ph, "pillow1"), 3))
             break
         sim.grip("pillow1", ph)
+        p_before = sim.body_pos("pillow1").copy()
         g = sim.grasp_point(ph)
         sim.reach({ph: g + np.array([0.0, 0.0, P(sim, "tent_lift")]), ch: keep}, 0.5, waist=True)
         g = sim.grasp_point(ph)
@@ -1509,7 +1510,12 @@ def _stroke_on_tent(sim, result: dict, top_edge):
         sim.release(ph)
         sim.reach({ph: sim.grasp_point(ph) + np.array([0.0, 0.0, 0.06]), ch: keep}, 0.4, waist=True)
         fed += 0.10
-        sim.event("tent fed", fed_m=round(fed, 2), cover=round(float(cover(sim)), 3), inside=round(float(inside(sim)), 3))
+        C = sim.cloth_xyz(ON_CASE)
+        sim.event("tent fed", fed_m=round(fed, 2), cover=round(float(cover(sim)), 3), inside=round(float(inside(sim)), 3),
+                  pillow=[round(float(v), 3) for v in sim.body_pos("pillow1")],
+                  mouth=[round(float(v), 3) for v in C[bags.opening(L.S.case_count)].mean(axis=0)],
+                  case_hand=[round(float(v), 3) for v in sim.grasp_point(ch)],
+                  pillow_hand=[round(float(v), 3) for v in sim.grasp_point(ph)])
     g = sim.grasp_point(ch)
     sim.reach({ch: np.array([g[0], g[1], sim.body_pos("pillow1")[2] + half[2] + 0.02])}, 0.5, waist=True)
     sim.release(ch)

@@ -711,3 +711,12 @@ settings: fixed scene 1.0 / bare 0.038 (pass) and 0.93 / 0.11 with `tent_finish`
 0 (never started). The three full swaps took the dirty case off (inside 0.0) and then crashed placing the pillow:
 `_square_pillow`'s new `goal` argument was overwritten by its own per-hand `goal` dict on the second step
 (KeyError). Renamed to `place`; batch 95 reruns the three swaps (two with video).
+
+**Batch 95 (22:33, read 2026-11-08): the full swap: take-off 3/3, placement 0/3, the put-on never started.** All three
+took the dirty case off (inside 0.0, t 76 s). `swap_place` then barely moved the pillow: (1.683, 6.0) -> (1.677, 5.99),
+goal (1.37, 6.14), so it stayed 0.48 m into the bed and 32 deg off square. The crouch shoved the robot to 0.435 m from
+the edge, about 0.9 m from the pillow: the hands stopped 0.24-0.33 m short of their holds, reach limited up to 0.17 m,
+balance reflex at 12 deg; the second hold failed its contact check (right hand 4.8 cm from the pillow) and the drag gave
+up. Every tent feed then found no pillow (gap 0.13-0.26 m): cover 0.0. Runs 0 and 1 were identical (`tent_finish` never
+engaged), and run 2 tilted 13 deg with 0 points. The chain breaks at the hand-off: the put-on alone works (batches
+93-94), but the take-off leaves the pillow about 0.3 m deeper than it can start from.

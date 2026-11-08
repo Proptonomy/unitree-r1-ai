@@ -109,6 +109,12 @@ PARAMS = {
     # anchor at the pillow's centre; 0.01: nearly a pivot, as a palm on a soft pillow)
     "place_ts": (0.02, (0.0, 1.0)),
     "place_anchor": (1, (0, 1)),
+    # the put-on's start: this far in from the mattress edge. in_x is where the cased pillow starts the swap: at the
+    # edge too (0.17) the take-off threw it off the bed (batch 118, seeds 2, 3), and nobody leaves a pillow there
+    "place_in_x": (0.0, (0.0, 0.3)),      # 0: the same as in_x
+    # hands lifted this far clear of the pillow before the body stands, crouches or the arms go home (held at x 1.37,
+    # the pillow was knocked to 1.29 on the withdraw and 1.22 in the next crouch, and fell: batch 118, seed 1). 0: off
+    "hands_clear": (0.0, (0.0, 0.4)),
     "grip_slip_n": (80.0, (1.0, 200.0)),  # a hold on a rigid thing lets go above this force (sim.TOOL_SLIP_N)
     "place_pull_rigid": (0, (0, 1)),      # the straight pull grips with the rigid lock, the final hold with place_flat
     # aim this far past the goal toward the mouth: the put-on fails from further away (5-10 cm: cover 0) and passes from
@@ -776,6 +782,10 @@ def _crouch(sim):
             sim.step_to(edge - P(sim, "crouch_at"), here[1], tol=0.03, timeout=10.0)
             sim.hold(0.5)
     b0 = sim.r.base_pos(sim.d)[:2].copy()
+    if P(sim, "hands_clear"):        # the arms at home reach over the mattress edge: crouching would bring them down on it
+        r = sim.r.base_pos(sim.d)
+        sim.reach({"left": np.array([r[0] + 0.15, r[1] + 0.22, sim.layout.mattress_top + 0.35]),
+                   "right": np.array([r[0] + 0.15, r[1] - 0.22, sim.layout.mattress_top + 0.35])}, 0.8)
     sim.posture(height=crouch, pitch=pitch, ramp=P(sim, "posture_ramp"))
     sim.hold(1.0)
     b = sim.r.base_pos(sim.d)[:2]
@@ -1230,6 +1240,20 @@ def _place_hold(sim, pc, u, gx: float, gy: float) -> bool:
     return True
 
 
+def _hands_clear(sim, stand: bool = True):
+    """Both hands straight up, the body up, then the arms home: nothing sweeps across the pillow on the way out."""
+    h = P(sim, "hands_clear")
+    if not h:
+        return False
+    sides = ("left", "right")
+    sim.reach({s_: sim.grasp_point(s_) + np.array([0.0, 0.0, h]) for s_ in sides}, 0.8, waist=True)
+    if stand:
+        sim.posture(height=0.74, pitch=0.0, ramp=0.8)
+        sim.hold(0.3)
+    sim.arms_home(0.8)
+    return True
+
+
 def _go_place(sim, result: dict, edge: float, gx: float, gy: float):
     """Stand near enough (no full crouch: the drag holds no weight) and place the pillow."""
     sim.posture(height=0.74, pitch=0.0, ramp=0.5)
@@ -1381,7 +1405,8 @@ def _place_pillow(sim, result: dict, gx: float, gy: float):
         sim.event("place move", phase=phase, start=[round(float(v), 3) for v in pc[:2]], held_at=before, pillow=pp(),
                   yaw_off_deg=round(off, 1), gaps_m=rgaps)
     before = pp()
-    _withdraw(sim)
+    if not _hands_clear(sim):
+        _withdraw(sim)
     sim.event("place withdrawn", pillow_before=before, pillow=pp())
 
 
@@ -2028,7 +2053,7 @@ def run_swap(opts: dict, summary) -> dict:
         if P(sim, "swap_place"):
             mouth = E.mean(axis=0)
             gy = float(mouth[1] + DRAPE_DIR * (L.S.pillow_half[1] + GAP))
-            gx = float(edge + P(sim, "in_x"))
+            gx = float(edge + (P(sim, "place_in_x") or P(sim, "in_x")))
             if P(sim, "swap_teleport"):     # TEST ONLY: is the rest of the swap sound if the pillow lands right? Never a pass
                 pb = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
                 ja = sim.m.jnt_qposadr[sim.m.body_jntadr[pb]]

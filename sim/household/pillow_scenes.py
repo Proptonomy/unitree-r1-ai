@@ -86,6 +86,12 @@ PARAMS = {
     # the swap: after the take-off, drag the bare pillow (two hands, 10 cm moves) to the put-on's start: its centre
     # in_x from the mattress edge, its end GAP from the clean case's mouth (the take-off left it 0.15-0.35 m deeper)
     "swap_place": (0, (0, 1)),
+    # the drag holds no weight, so it needs no crouch (crouched 0.435 m from the edge the hands stopped 0.24-0.33 m
+    # short, batch 95): stand this far from the mattress edge, at this height, leaning `lean`
+    "place_at": (0.10, (-0.05, 0.4)),
+    "place_h": (0.74, (0.52, 0.74)),
+    # hold the pillow this far toward the robot of its centre line (half width 0.16-0.17)
+    "place_near": (0.08, (0.0, 0.14)),
     # liftdrop2: let go of the case at the top only if it covers at least this much in the air (a barely started
     # case, cover 0.1, let go slid straight off: batch 68); below it the case stays held through the lay-down
     "ld_free_min": (0.0, (0.0, 1.0)),
@@ -1025,8 +1031,9 @@ def _square_pillow(sim, result: dict, place=None, steps=None, with_case: bool = 
             break
         # each hold point to the hand on its side
         fl = 1.0 if (q[1.0] - q[-1.0]) @ np.array([-np.sin(sim.r.yaw(sim.d)), np.cos(sim.r.yaw(sim.d)), 0.0]) > 0 else -1.0
-        hold = {"left": q[fl], "right": q[-fl]}
-        goal = {"left": qg[fl], "right": qg[-fl]}
+        nr = np.array([-P(sim, "place_near") if place is not None else 0.0, 0.0, 0.0])   # (both shift: same move)
+        hold = {"left": q[fl] + nr, "right": q[-fl] + nr}
+        goal = {"left": qg[fl] + nr, "right": qg[-fl] + nr}
         dmax = max(float(np.linalg.norm((goal[h] - hold[h])[:2])) for h in hold)
         sc = min(1.0, 0.10 / max(dmax, 1e-6))
         top = pc[2] + half[2] + 0.01
@@ -1048,7 +1055,10 @@ def _square_pillow(sim, result: dict, place=None, steps=None, with_case: bool = 
         sim.reach({h: sim.grasp_point(h) + np.array([0.0, 0.0, 0.06]) for h in hold}, 0.4, waist=True)
         sim.event("squared", case_points=nc, err_m=round(err, 3),
                   yaw_off_deg=round(float(np.degrees(np.arccos(min(1.0, abs(u[1]))))), 1),
-                  cover=round(float(cover(sim)), 3))
+                  cover=round(float(cover(sim)), 3),
+                  gaps_m={h: round(float(v), 3) for h, v in gaps.items()},
+                  pillow_before=[round(float(v), 3) for v in pc[:2]],
+                  pillow=[round(float(v), 3) for v in sim.d.xpos[b][:2]])
         moved = True
     _withdraw(sim)
     result.setdefault("squared", []).append(moved)
@@ -1678,8 +1688,10 @@ def run_swap(opts: dict, summary) -> dict:
             gy = float(mouth[1] + DRAPE_DIR * (L.S.pillow_half[1] + GAP))
             gx = float(edge + P(sim, "in_x"))
             sim.posture(height=0.74, pitch=0.0, ramp=0.5)
-            sim.step_to(edge - (P(sim, "crouch_at") or 0.38), float(sim.body_pos("pillow1")[1]), tol=0.04, timeout=10.0)
-            _crouch(sim)
+            # between the pillow and its goal, so both ends of the drag stay in reach
+            sim.step_to(edge - P(sim, "place_at"), 0.5 * (float(sim.body_pos("pillow1")[1]) + gy), tol=0.04, timeout=10.0)
+            sim.posture(height=P(sim, "place_h"), pitch=P(sim, "lean"), ramp=0.5)
+            sim.hold(0.5)
             _square_pillow(sim, result, place=(gx, gy), steps=10, with_case=False)
             sim.event("pillow placed", pillow=[round(float(v), 3) for v in sim.body_pos("pillow1")], goal=[round(gx, 3), round(gy, 3)])
             E = sim.cloth_xyz("case2")[op[:nx]]

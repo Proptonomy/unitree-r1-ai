@@ -679,3 +679,17 @@ pillow never moved (y 5.54-5.58 across three feeds). The mouth hand held the mou
 middle 1.47-1.49). The bench's hands had no such limit. The user's rule applies (pillow out of reach: move it; he
 works with the pillow at the bed's edge, right in front of him): the pillow may now lie with its centre 0.17 m from
 the mattress edge (`in_x`), and `tent_near` holds the pillow and pinches the mouth on their near halves. Batch 79.
+
+**Batches 79-89 (21:30-23:30): the flat-case start on the robot, step by step to the bench's numbers.**
+- 79-80: the pillow at the bed's edge (`in_x` down to 0.10; the case kept on the mattress, it had slid off) - the
+  pillow hand still stopped 0.1-0.2 m short (x 1.10-1.16): both arms on one waist, the robot crouched 0.45 m back.
+- 81-84: nearer holds (`tent_near`), the mouth arm riding (`tent_keep` 0): no change. 85: standing and leaning
+  reaches, but the arm holding the pillow sags (it cannot hold up under gravity stretched down from standing).
+- 86: **a recessed bed frame** (`frame_inset` 0.15: the frame 15 cm in under the mattress, a platform bed; the
+  user's "move the bed edge closer") lets the crouched knees go under the mattress: the robot crouches 0.31-0.38 m
+  from the edge, the mouth pinch takes 3 points, the pillow hand reaches within 3 cm of its targets.
+- 87-88: the mouth hand sank below the pillow's top (z 0.60), blocking the pillow: the tent re-read the hand's
+  sagged position as its target every feed. 89: holding the commanded point: the mouth stays at z 0.74-0.85 and
+  **the pillow goes in on the robot** for the first time: cover 0.02 -> 0.28 over 5 feeds (`inside` up to 0.42),
+  lean 0.2. Each 10 cm feed moves the pillow only ~3 cm (the bench: 10 cm). Next: more feeds, tent until half on,
+  then the lift-drop.

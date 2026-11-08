@@ -896,3 +896,5 @@ What the passes rest on, plainly: the pillow is a rigid box (three hinged sectio
 the robot reads the true state. 3/12 is not a rate to build on, and the two 0.1 s passes need more force and torque than the 0.2 s one.
 
 **Batch 131 (M5, 28 runs, the put-on alone, `tent_lift` 0.02, 35 N, 5 N m): soft holds cost no pass rate.** `grip_soft` 0.2: 5/14; 0.1: 6/13 (one run did not report), against 6-7/14 with stiff holds and no limit. Most peaks 7-15 N and 2-4 N m (median 1.5-3), almost no slips. So the stiffness was not helping. Seeds 3, 4, 6, 8, 9, 10, 11 fail at both, stalling in the tent at 0.7 or below: the feed's stall is now what limits the rate.
+
+**Batch 132 (17:37, PC, `pillow_place`, realistic start 35 cm along the bed, 35 N, 5 N m, `grip_soft` 0.2): `place_restep` does not help.** Without: 4/6 good placements, no reflex, no slip. With, `place_mid` 0.5: 3/6; 0.25: 2/6; 0: 2/6 (slips, one 107.6 N). Small numbers, but no case for it: left off.

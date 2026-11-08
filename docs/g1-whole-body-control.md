@@ -816,3 +816,10 @@ lift (`tent_lift` 0.07), the mouth held nearer the case's centre (`tent_near` 0.
 straight pull under the flat grip stalled and went deeper (x up to 1.83, misses; the other group 37.9 deg), the continuous hold never
 started. The placement ended 20-47 cm off and the put-on got at most 0.55. In the fast scene the same pull had crept in: the two are not
 interchangeable on this. Batch 113: the straight pull with the rigid lock (it moved 12 cm a pull, batch 99), the final hold flat.
+
+**Batch 105 (12:39, PC, the pillow teleported after the take-off; test only, never a pass): a second scene bug.** Best run: cover 1.0, 9 cm
+bare, score 0.987, just short. But the tent stalled at 0.80 where the standalone put-on reaches 1.0: from about fed 0.4 the pillow gains 1 cm a
+feed. The clean case's closed end sits at y 6.992, unmoving across the logged stages, past the mattress's head end (6.88) and against the
+headboard (the standalone put-on: 6.565): `off_shift` 0.45 had pushed everything toward the head, so the case had nowhere to go. A lift-drop from
+0.72 loses the case (0.02). So batches 95-113 could not have passed however good the placement. Batch 114: full swaps at `off_shift` 0, 0.15,
+0.25 with the rigid pull and the flat hold; batch 115: the teleport control at the same shifts. Batch 113 stopped: it had the same jam.

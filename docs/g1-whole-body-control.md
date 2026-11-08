@@ -800,3 +800,13 @@ cannot test that; it stays an assumption until the pillow is soft or the hand is
 partly invalid (the scene's `yaw_range` stayed 180 deg, swinging the case round the pillow: seeds 1 and 4 had the goal off the
 bed). Valid signal: the straight pull under the flat grip stalls at x 1.535 (seeds 6, 8: 22 moves, no progress) while the
 continuous hold keeps working. Batch 111: `place_x1` larger (earlier hand-over to the hold), `yaw_range` 10, `case_turn` 0.
+
+**Batch 108 (12:50, M1, 42 runs, `case_turn` 0): closed-loop feed.** `tent_steer` 1: 6/14 against the 5/14 baseline, within noise.
+`tent_steer` 1 + `tent_flat`: 4/14. `tent_flat` alone: 1/14. So the flat grip that makes the placement work hurts the feed (one hand
+lifting a pillow must control it). Over 42 runs only cover after three feeds predicts the outcome (pass 0.48, fail 0.28; r 0.54);
+heavier pillows do better (r 0.30), the early geometry predicts almost nothing. Runs split: tent cover 1.0 passes, a stall below
+about 0.85 ends at 0. **How a stalled run loses everything:** on letting go the case's near side hangs over the mattress edge (lowest
+point x 1.07, 13 cm past it), then slides off; the next strokes pinch it further. **The structural cause:** the pillow must lie at the
+edge to be in reach (`in_x` 0.17) and the 0.54 m case must stay on the mattress, so the case's centre sits about 12 cm deeper than the
+pillow's: the pillow goes in off-centre, past the mouth's near corner. Batch 112: the lift-drop sooner (`tent_finish` 0), a higher feed
+lift (`tent_lift` 0.07), the mouth held nearer the case's centre (`tent_near` 0.04).

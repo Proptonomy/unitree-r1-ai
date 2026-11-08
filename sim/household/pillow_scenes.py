@@ -86,6 +86,8 @@ PARAMS = {
     # the swap: after the take-off, drag the bare pillow (two hands, 10 cm moves) to the put-on's start: its centre
     # in_x from the mattress edge, its end GAP from the clean case's mouth (the take-off left it 0.15-0.35 m deeper)
     "swap_place": (0, (0, 1)),
+    # a case lying apart turns with the pillow (and is moved in to stay on the mattress), or (0) lies square to the bed
+    "case_turn": (1, (0, 1)),
     # the drag holds no weight, so it needs no full crouch (crouched 0.435 m from the edge the hands stopped 0.24-0.33 m
     # short, batch 95; at height 0.62 the descent shoved the pillow 9 cm a hold, at 0.56 about 3, batch 97): stand this
     # far from the mattress edge, at this height, leaning `lean`, between the pillow (0) and its goal (1) along the bed
@@ -270,6 +272,16 @@ def P(sim: Sim, name: str):
     return sim.params.get(name, PARAMS[name][0])
 
 
+def _case_dx(in_x: float, dy: float) -> float:
+    """How far in from the pillow a flat case lying dy along the bed must lie to stay on the mattress, 2 cm clear of
+    the edge. Its offset and its corners turn with the pillow: a turn of +5.5 to +9.5 deg swung it over the edge and it
+    was on the floor before the robot moved, every positive turn in batch 102 (4 of 4), no negative one (0 of 2)."""
+    a = float(L.PILLOW_YAW) if L.CASE_TURNS else 0.0
+    c, s = np.cos(a), np.sin(a)
+    w, l = L.S.case_size
+    return max(0.0, (0.02 - in_x + dy * s + 0.5 * w * c + 0.5 * l * abs(s)) / c)
+
+
 def _layout(params: dict, apart: bool):
     """Pillow centre, robot spot (x, y, yaw) and the case's offset from the pillow (None: over it)."""
     lay = SMALL
@@ -284,7 +296,7 @@ def _layout(params: dict, apart: bool):
         robot_y = y0 + g("on_dy")       # at the junction the pillow's middle was 0.57 m to the side: out of reach
         # the case no nearer the mattress edge than its own half width + 2 cm (with the pillow at the edge, in_x 0.18,
         # the 0.40 m case overhung it and slid off: the mouth 0.55 m from the hand, batch 79)
-        off = (max(0.0, L.S.case_size[0] / 2 + 0.02 - g("in_x")), 2 * hy + GAP)
+        off = (_case_dx(g("in_x"), 2 * hy + GAP), 2 * hy + GAP)
     else:
         if g("off_mode") == "reach_in":
             y0 += g("pillow_dy")
@@ -339,6 +351,7 @@ def _scene(opts, apart, swap: bool = False, prepared: bool = False):
         import g1 as _g1
         _g1.ARM_GAIN = float(os.environ.get("R1AI_ARM_GAIN", "1.0")) * draws["arm_gain_x"]
     L.PILLOW_YAW = np.radians(draws.get("pillow_yaw_deg", 0.0))
+    L.CASE_TURNS = bool(prm.get("case_turn", PARAMS["case_turn"][0]))
     lay, pillow, start, off = _layout(prm, apart)
     # the user's call (2026-11-07): move the bed edge closer: a frame tucked under the mattress, so the G1 can crouch
     # nearer (with the frame 4 cm proud its knees met it and it had to crouch 0.38 m out)
@@ -350,7 +363,7 @@ def _scene(opts, apart, swap: bool = False, prepared: bool = False):
     d2 = L.S.case_size[1] + prm.get("swap_gap", PARAMS["swap_gap"][0])
     # the clean case kept on the mattress when the pillow lies near the edge (at in_x 0.17 it overhung and slid off:
     # case_on_bed False, the mouth 0.33-0.75 m from the hand, batch 94)
-    cdx = max(0.0, L.S.case_size[0] / 2 + 0.02 - float(prm.get("in_x", PARAMS["in_x"][0])))
+    cdx = _case_dx(float(prm.get("in_x", PARAMS["in_x"][0])), d2)
     if swap and prm.get("swap_side", PARAMS["swap_side"][0]) == "foot":
         # at the foot, turned round so its opening faces the pillow: the take-off slides the pillow out of the dirty
         # case's opening toward the foot, toward this one (at the head it ended 0.3-0.4 m beyond the pillow's end)

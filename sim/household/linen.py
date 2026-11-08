@@ -210,6 +210,7 @@ CASE_FRICTION = 0.8   # the case's friction (scenes may lower it: pillow_scenes'
 PILLOW_XY = None      # (x, y): where the one pillow lies (CASE_ONE), instead of the middle of the foot end
 EXTRA_CASE = None     # (dx, dy): also a second, flat case (case2) this far from the first pillow (the pillow swap)
 PILLOW_YAW = 0.0      # rad: the one pillow (and its cases, their offsets turned with it) turned about the vertical
+CASE_TURNS = True     # a case lying apart turns with the pillow (False: it stays square to the bed)
 
 
 def case_places(layout) -> list[tuple]:

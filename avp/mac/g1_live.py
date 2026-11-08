@@ -1,0 +1,250 @@
+"""The dynamic G1 in MuJoCo copying a person's arms, from a recorded take or live from the headset. Simulation only:
+nothing here talks to a robot.
+
+    R1AI_G1_POLICY=groot sim/household/.venv/bin/python avp/mac/g1_live.py --tracks <take>/avp.tracks.avp --out g1.mp4
+    R1AI_G1_POLICY=groot sim/household/.venv/bin/python avp/mac/g1_live.py --live --seconds 60 --out g1.mp4
+
+GR00T's lower-body policy balances; the arms get joint targets from G1Arms' IK on Mapper's wrist and elbow targets, with
+a joint speed limit, through the arm-override motors with Unitree's effort limits. Prints how well it followed.
+"""
+
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import os
+import sys
+import time
+from pathlib import Path
+
+os.environ.setdefault("R1AI_G1_POLICY", "groot")
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(ROOT / "sim/teleop"), str(ROOT / "sim/household")]
+
+import mujoco  # noqa: E402
+import numpy as np  # noqa: E402
+
+import g1 as G1M  # noqa: E402
+from g1arms import ARM, G1Arms  # noqa: E402
+
+import retarget as RT  # noqa: E402
+import wire  # noqa: E402
+
+MAX_JOINT_SPEED = 3.0   # rad/s on arm targets: a person can outrun the arm, the robot should lag and not jerk
+STAND_HEIGHT = 0.74     # GR00T's base height command when standing
+MAX_CROUCH = 0.16       # m. Lower tipped the robot with arms out in the pillow runs (docs/g1-whole-body-control.md)
+CROUCH_RATE = 0.15      # m/s on the height command
+SIDES = ("left", "right")
+
+
+def build_scene() -> mujoco.MjModel:
+    spec = G1M.g1_spec()
+    spec.visual.global_.offwidth, spec.visual.global_.offheight = 1920, 1440
+    spec.worldbody.add_geom(name="floor", type=mujoco.mjtGeom.mjGEOM_PLANE, size=[10, 10, 0.1],
+                            rgba=[0.32, 0.34, 0.36, 1], condim=3, friction=[1.0, 0.005, 0.0001])
+    spec.worldbody.add_light(pos=[1, -1, 3], dir=[-0.3, 0.3, -1], diffuse=[0.9, 0.9, 0.9])
+    spec.worldbody.add_light(pos=[-1, 1, 3], dir=[0.3, -0.3, -1], diffuse=[0.4, 0.4, 0.4])
+    return spec.compile()
+
+
+class Replay:
+    """A take as a function of time: nearest earlier sample of each stream."""
+
+    def __init__(self, tracks: wire.Tracks):
+        self.tr = tracks
+        self.t0 = min(v[0] for v in tracks.t.values() if len(v))
+        self.duration = tracks.duration()
+
+    def at(self, t: float):
+        hands = {}
+        now = self.t0 + t
+        for side in SIDES:
+            ts = self.tr.t[side]
+            i = int(np.searchsorted(ts, now, side="right")) - 1
+            # a hand older than 0.2 s is not seen now, even if its last packet said tracked
+            if i >= 0 and now - ts[i] < 0.2:
+                hands[side] = (self.tr.pose[side][i], bool(self.tr.tracked[side][i]))
+            else:
+                hands[side] = (None, False)
+        ts = self.tr.t["head"]
+        i = max(0, int(np.searchsorted(ts, now, side="right")) - 1)
+        return self.tr.pose["head"][i], hands
+
+
+class G1Mirror:
+    def __init__(self, geometry: RT.Geometry | None = None, anchor: str = "head", crouch: bool = True, size=(960, 720), video: str | None = None,
+                 fps: int = 30):
+        self.m = build_scene()
+        self.d = mujoco.MjData(self.m)
+        self.r = G1M.G1(self.m)
+        self.ik = G1Arms()
+        self.map = RT.Mapper(geometry, anchor=anchor)
+        self.r.place(self.d, 0.0, 0.0, 0.0)
+        self.d.qpos[self.r.qadr] = self.r.default
+        mujoco.mj_forward(self.m, self.d)
+        self.dec = int(round(self.r.step_dt / self.m.opt.timestep))
+        self.arm_q = {s: np.array(self.d.qpos[self.r.qadr[self.r.arms[s]]]) for s in SIDES}
+        self.t = 0.0
+        self.crouch = crouch
+        self.height = STAND_HEIGHT
+        self.err: list = []
+        self.max_tilt = 0.0
+        self.base0 = None
+        self.renderer = mujoco.Renderer(self.m, size[1], size[0]) if video else None
+        self.writer = None
+        self.fps = fps
+        self.next_frame = 0.0
+        if video:
+            import imageio.v2 as imageio
+            self.writer = imageio.get_writer(video, fps=fps, codec="libx264", quality=7, macro_block_size=8)
+        self.cam = mujoco.MjvCamera()
+        self.cam.type = mujoco.mjtCamera.mjCAMERA_FREE
+        self.cam.distance, self.cam.elevation, self.cam.azimuth = 2.3, -14, 145
+        self.cam.lookat[:] = (0.1, 0, 0.95)
+
+    def settle(self, seconds: float = 1.0):
+        for _ in range(int(seconds / self.r.step_dt)):
+            self.r.policy_step(self.d)
+            for _ in range(self.dec):
+                self.r.apply_pd(self.d)
+                mujoco.mj_step(self.m, self.d)
+        self.base0 = self.d.qpos[self.r.root_q:self.r.root_q + 3].copy()
+
+    def step(self, head: np.ndarray, hands: dict):
+        """One 20 ms policy tick with the person's latest pose."""
+        tg = self.map.update(head, hands, self.r.step_dt)
+        if self.crouch and hasattr(self.r, "g_height"):
+            want = STAND_HEIGHT - min(MAX_CROUCH, tg.crouch)
+            self.height += float(np.clip(want - self.height, -CROUCH_RATE * self.r.step_dt, CROUCH_RATE * self.r.step_dt))
+            self.r.g_height = self.height
+        base = self.d.qpos[self.r.root_q:self.r.root_q + 3].copy()
+        # the IK's copy stands where the dynamic robot stands; Mapper's z is for the model's standing pelvis, 0.793
+        stance = base.copy()
+        wrists = {s: tg.wrist_pose(s) for s in SIDES}
+        shift = base - np.array([0, 0, 0.793])       # the arms ride on the pelvis as it crouches
+        wrists = {s: (w[0] + shift, w[1]) for s, w in wrists.items()}
+        elbows = {s: (tg.elbow[s] + shift if tg.elbow[s] is not None else None) for s in SIDES}
+        for s in SIDES:      # warm start from where the dynamic arm's targets are
+            self.ik.d.qpos[self.ik.qa[s]] = self.arm_q[s]
+        self.ik.solve(stance, 0.0, wrists, elbows, iters=6)
+        lim = MAX_JOINT_SPEED * self.r.step_dt
+        for s in SIDES:
+            want = self.ik.d.qpos[self.ik.qa[s]]
+            self.arm_q[s] = self.arm_q[s] + np.clip(want - self.arm_q[s], -lim, lim)
+            for i, q in zip(self.r.arms[s], self.arm_q[s]):
+                self.r.arm_override[i] = float(q)
+            self.r.hand_target[s] = G1M.hand_pose(s, tg.closed[s])
+        self.r.policy_step(self.d)
+        for _ in range(self.dec):
+            self.r.apply_pd(self.d)
+            mujoco.mj_step(self.m, self.d)
+        self.t += self.r.step_dt
+        # how well the real (dynamic) wrist follows the target; the base moved with the shift above
+        row = {"t": round(self.t, 3)}
+        for s in SIDES:
+            actual = self.d.xpos[self.m.body(f"{s}_wrist_yaw_link").id]
+            row[s] = float(np.linalg.norm(actual - wrists[s][0]))
+            row[f"{s}_seen"] = tg.tracked[s]
+        self.err.append(row)
+        R = self.d.xmat[self.r.pelvis].reshape(3, 3)
+        self.max_tilt = max(self.max_tilt, float(np.degrees(np.arccos(np.clip(R[2, 2], -1, 1)))))
+        if self.writer and self.t >= self.next_frame:
+            self.next_frame += 1.0 / self.fps
+            self.renderer.update_scene(self.d, self.cam)
+            self.writer.append_data(self.renderer.render())
+
+    def fell(self) -> bool:
+        return self.d.qpos[self.r.root_q + 2] < 0.45
+
+    def report(self) -> dict:
+        e = {s: np.array([r[s] for r in self.err if r[f"{s}_seen"]]) for s in SIDES}
+        drift = None
+        if self.base0 is not None:
+            drift = float(np.linalg.norm(self.d.qpos[self.r.root_q:self.r.root_q + 2] - self.base0[:2]))
+        return {"seconds": round(self.t, 2), "fell": bool(self.fell()), "max_tilt_deg": round(self.max_tilt, 1),
+                "base_drift_m": None if drift is None else round(drift, 3),
+                "wrist_error_m": {s: {"median": round(float(np.median(v)), 3), "p95": round(float(np.percentile(v, 95)), 3),
+                                      "seen_fraction": round(len(v) / max(1, len(self.err)), 3)} if len(v) else None
+                                  for s, v in e.items()},
+                "scale": round(self.map.g.scale, 3)}
+
+    def close(self):
+        if self.writer:
+            self.writer.close()
+
+
+def run_replay(args):
+    tr = wire.load(Path(args.tracks))
+    rp = Replay(tr)
+    g = RT.Geometry()
+    if args.arm:
+        g.human_arm_m = args.arm
+    elif len(tr.t["left"]) and len(tr.t["right"]):
+        n = min(len(tr.t["left"]), len(tr.t["right"]), len(tr.t["head"]))
+        idx = np.linspace(0, n - 1, min(n, 500)).astype(int)
+        g.human_arm_m = RT.fit_arm_length(tr.pose["left"][idx], tr.pose["right"][idx], tr.pose["head"][idx], g)
+    mirror = G1Mirror(g, anchor=args.anchor, crouch=not args.no_crouch, video=args.out)
+    mirror.settle()
+    dur = min(rp.duration, args.seconds or rp.duration)
+    t0 = time.perf_counter()
+    while mirror.t < dur and not mirror.fell():
+        head, hands = rp.at(mirror.t)
+        mirror.step(head, hands)
+    wall = time.perf_counter() - t0
+    mirror.close()
+    out = {"source": tr.source, **mirror.report(), "realtime_factor": round(mirror.t / wall, 2), "human_arm_m": round(g.human_arm_m, 3)}
+    print(json.dumps(out, indent=1))
+    return out
+
+
+async def run_live(args):
+    from receiver import AvpReceiver
+    rx = await AvpReceiver(args.port).start()
+    print(f"Waiting for the headset on UDP {rx.port} …")
+    while "head" not in rx.latest:
+        await asyncio.sleep(0.1)
+    print(f"Connected, source={rx.source}")
+    g = RT.Geometry()
+    if args.arm:
+        g.human_arm_m = args.arm
+    mirror = G1Mirror(g, anchor=args.anchor, crouch=not args.no_crouch, video=args.out)
+    mirror.settle()
+    start = time.perf_counter()
+    try:
+        while (not args.seconds or mirror.t < args.seconds) and not mirror.fell():
+            head = rx.latest["head"][1]
+            hands = {}
+            for s in SIDES:
+                got = rx.latest.get(s)
+                hands[s] = (got[1], got[2]) if got else (None, False)
+            mirror.step(head, hands)
+            # real time: the physics may be faster than the person
+            await asyncio.sleep(max(0.0, mirror.t - (time.perf_counter() - start)))
+    finally:
+        mirror.close()
+        rx.close()
+    print(json.dumps({"source": rx.source, **mirror.report()}, indent=1))
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--tracks", help="a tracks.avp file")
+    ap.add_argument("--live", action="store_true", help="from the headset")
+    ap.add_argument("--out", help="write an mp4")
+    ap.add_argument("--seconds", type=float, default=0)
+    ap.add_argument("--anchor", choices=["start", "head"], default="head")
+    ap.add_argument("--no-crouch", action="store_true", help="don't carry the person's bend over to the robot")
+    ap.add_argument("--arm", type=float, help="the person's shoulder to wrist length in m (default: fitted from the take)")
+    ap.add_argument("--port", type=int, default=5444)
+    args = ap.parse_args()
+    if args.live:
+        asyncio.run(run_live(args))
+    elif args.tracks:
+        run_replay(args)
+    else:
+        ap.error("--tracks or --live")
+
+
+if __name__ == "__main__":
+    main()

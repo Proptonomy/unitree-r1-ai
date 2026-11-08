@@ -13,7 +13,7 @@ someone passes `--robot` to `r1_teleop.py` by hand.
 | R1's arms through the bridge | `mac/r1_teleop.py` | run on the simulator bridge only |
 | Printed markers for the pillow's pose | `app/make_markers.py`, `app/markers_print.pdf` | in the app; **not yet on a headset** |
 | Takes to a training dataset | `mac/export_lerobot.py` | run on EgoDex: exported joints match the scaled wrist to 2 mm median |
-| Tracking Streamer without the App Store | `tracking_streamer/sideload.sh` | see its header |
+| Tracking Streamer without the App Store | `tracking_streamer/sideload.sh` | not built: stopped on the capped hotel Wi-Fi; try `sideload.sh check` on a fast line |
 
 ## First time, about 15 minutes
 
@@ -75,6 +75,9 @@ uv run pytest tests/test_avp_wire.py tests/test_avp_r1.py
 sim/household/.venv/bin/python avp/tests/test_roundtrip.py
 uv run --no-project --with numpy python avp/mac/receiver.py --record /tmp/t --seconds 5 & avp/app/fake_headset/run.sh 8
 ```
+
+The simulator (`xcodebuild -downloadPlatform visionOS`, 7.65 GB; stopped on the hotel Wi-Fi) adds only a look at the app's window with
+synthetic hands, labelled as such in every packet: it has no hand tracking. `avp/app/build.sh sim`, then run it from Xcode.
 
 ## Camera on the headset
 

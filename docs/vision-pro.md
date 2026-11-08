@@ -171,6 +171,8 @@ IK and motors with Unitree's effort limits.
 | Shoulder centre from the head alone vs EgoDex's body estimate, 14 episodes | 4.6 cm median, 8.3 cm p95 (the fixed head-to-shoulder offsets came from 3 of them) |
 | Body heading from the head vs the shoulder line | 8 deg median, 16 deg p95; smoothing barely matters |
 | G1 wrist vs target, 14 episodes, 7 to 66 s, each arm's own median | 1.1 cm typical, 3.5 cm worst; p95 4.3 cm typical, 11 cm worst |
+| Hand orientation achieved vs target, same episodes | 3.4-4.2 deg median, 22-24 deg p95 (the IK weights it at 0.3) |
+| Hands mirrored? Person's palm vs the Dex3's finger curl | no: same side on both hands, every frame. The Dex3's thumb opposes from the palm side rather than beside the fingers, so a human grip maps to it only roughly |
 | Balance on those | 0 falls of 14, 5.4 deg worst tilt, 5 cm worst drift |
 | A hand ARKit doesn't see (2 episodes, the whole time; others up to 21 %) | holds its last target, no fall. Excluded from the wrist numbers |
 | R1 arm directions through the bridge, simulator, 14 s of folding | 3.5-5 deg median; 15-33 deg p95 where the speed limit or the self-collision filter steps in |

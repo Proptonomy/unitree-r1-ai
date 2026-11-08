@@ -139,7 +139,7 @@ class Hub:
                 "created": time.strftime("%Y-%m-%dT%H:%M:%S%z"), "cameras": cams, "outcome": None, "note": ""}
         (d / "meta.json").write_text(json.dumps(meta, indent=1))
         self.take = {"take": take, "at": at, "task": task}
-        if self.avp:
+        if self.avp and self.avp.connected():              # a take without a headset gets no empty headset files
             self.avp.start_take(d, name=f"{day}-{take}")   # it needn't wait for `at`: the cameras' start is inside its take
         return {"type": "start", "take": take, "at": at, "task": task}
 
@@ -154,6 +154,7 @@ class Hub:
         (d / "meta.json").write_text(json.dumps(meta, indent=1))
         msg = {"type": "stop", "take": self.take["take"], "at": at}
         self.take = None
+        # not `connected()`: a headset lost mid-take still has a file to close and keep
         if self.avp and (avp := self.avp.stop_take()):
             meta["avp"] = {k: avp[k] for k in ("source", "seconds", "rates_hz", "lost_packets")}
             (d / "meta.json").write_text(json.dumps(meta, indent=1))

@@ -504,6 +504,8 @@ def _finish(sim, result, summary):
     pk = sorted(getattr(sim, "grip_peaks", []))
     if pk:
         result["grip_peak_n"] = {"max": pk[-1], "p90": pk[int(0.9 * (len(pk) - 1))], "median": pk[len(pk) // 2], "holds": len(pk)}
+        tk = sorted(getattr(sim, "grip_taus", []))
+        result["grip_peak_nm"] = {"max": tk[-1], "p90": tk[int(0.9 * (len(tk) - 1))], "median": tk[len(tk) // 2]}
     result["case_inside"] = inside(sim)
     result["case_cover"] = cover(sim)
     result["case_bare_m"] = bare_end(sim)

@@ -128,6 +128,8 @@ class Sim:
         self.tool_held: dict[str, str] = {}      # side -> tool held (force-limited, TOOL_SLIP_N or params grip_slip_n)
         self._grip_peak: dict[str, float] = {}   # side -> largest force this hold has needed (N)
         self.grip_peaks: list[float] = []        # the peak of every finished hold, for what a real hand would have to do
+        self._grip_tau: dict[str, float] = {}    # side -> largest torque about the hand this hold has needed (N m)
+        self.grip_taus: list[float] = []
         self._in_reflex = False
         self._shoulder = {side: mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, f"{side}_shoulder_pitch_link")
                           for side in ("left", "right")}
@@ -176,6 +178,7 @@ class Sim:
         for side, tool in list(self.tool_held.items()):
             f = self._eq_force(f"grip_{side}_{tool}")
             self._grip_peak[side] = max(self._grip_peak.get(side, 0.0), f)
+            self._grip_tau[side] = max(self._grip_tau.get(side, 0.0), self._grip_torque(side, tool))
             if f > float(self.params.get("grip_slip_n", TOOL_SLIP_N)):
                 # a hand cannot hold on with unlimited force: welded to a pillow lying on the mattress, the arm
                 # pushed against the bed itself and the G1 fell (measured); let go like a real grip would
@@ -555,6 +558,22 @@ class Sim:
         rows = (self.d.efc_type[:n] == mujoco.mjtConstraint.mjCNSTR_EQUALITY) & (self.d.efc_id[:n] == e)
         return float(np.linalg.norm(self.d.efc_force[:n][rows][:3]))
 
+    def _grip_torque(self, side: str, tool: str) -> float:
+        """The torque a hold puts on the hand, about the grasp point: the weld's own torque plus its force at the arm
+        from the hand to the weld's anchor. A hand on top of a 0.7 kg pillow has to resist this as well as the force."""
+        e = mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_EQUALITY, f"grip_{side}_{tool}")
+        if e < 0 or not self.d.eq_active[e]:
+            return 0.0
+        n = self.d.nefc
+        rows = (self.d.efc_type[:n] == mujoco.mjtConstraint.mjCNSTR_EQUALITY) & (self.d.efc_id[:n] == e)
+        v = self.d.efc_force[:n][rows]
+        if v.size < 6:
+            return 0.0
+        b = mujoco.mj_name2id(self.m, mujoco.mjtObj.mjOBJ_BODY, tool)
+        anchor = self.d.xpos[b] + self.d.xmat[b].reshape(3, 3) @ self.m.eq_data[e, 0:3]
+        arm = anchor - self.grasp_point(side)
+        return float(np.linalg.norm(v[3:6] * self.m.eq_data[e, 10] + np.cross(arm, v[:3])))
+
     def hand_gap(self, side: str, body: str) -> float:
         """Shortest distance (m) between the hand (the wrist yaw link and everything below it: palm, fingers) and a
         body's geoms; negative when they overlap. The honest test for holding a rigid thing: grip() welds at any
@@ -598,8 +617,10 @@ class Sim:
             self.event("grip", tool=tool, side=side)
         else:
             peak = round(float(self._grip_peak.pop(side, 0.0)), 1)
+            tau = round(float(self._grip_tau.pop(side, 0.0)), 2)
             self.grip_peaks.append(peak)
-            self.event("let go", tool=tool, side=side, peak_n=peak)
+            self.grip_taus.append(tau)
+            self.event("let go", tool=tool, side=side, peak_n=peak, peak_nm=tau)
 
     def bed_views(self, size=(640, 480)) -> list[bytes]:
         """Still frames of the bed for the judge (judge.py): from above and from the foot, PNG bytes."""

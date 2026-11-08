@@ -848,3 +848,7 @@ needs 20-28 N per hand and has about 6 N of margin on a palm-down rating. What t
 clean case on, cover 1.0). Seeds 1-4 fail, the pillow off the bed in all four. Seed 1 and 4: the placement holds it at x 1.37-1.39, then it is knocked to 1.29 on the withdraw and 1.22 in the next crouch: the arms at home reach over the
 edge. Seeds 2, 3: the take-off itself fails (inside 0.83, 0.5) with the pillow on the floor: the swap now started the cased pillow at `in_x` 0.17, right at the edge, a value only the put-on needs. So: `place_in_x` (the put-on's start
 apart from the swap's), `hands_clear` (hands up before the body or the arms move). Batch 119 stopped for this.
+
+**Gemini 4 Argon, second read (opencode), asked to attack the result.** Its numbers are estimates and some of its "known" labels are unsourced (the Dex5's finger lengths), and it misreads the feed as going away from the robot; what it adds and is worth testing: (1) the 6.5 cm pinch radius and the selection of top-layer
+points only are generous, a fingertip touches about 1 cm and nothing singles out a layer of flat cloth; (2) force limits ignore the torque at the hand, a hold on top of a 0.7 kg pillow; (3) a rigid box cannot buckle, a pillow pushed against a snag folds; (4) the top-of-pillow hold is not a grasp
+a hand can make, the real one slides fingers under an edge. So: `contact_r` swept down, torque logged per hold (`peak_nm`), an articulated pillow next.

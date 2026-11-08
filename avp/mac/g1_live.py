@@ -4,8 +4,10 @@ nothing here talks to a robot.
     R1AI_G1_POLICY=groot sim/household/.venv/bin/python avp/mac/g1_live.py --tracks <take>/avp.tracks.avp --out g1.mp4
     R1AI_G1_POLICY=groot sim/household/.venv/bin/python avp/mac/g1_live.py --live --seconds 60 --out g1.mp4
 
-GR00T's lower-body policy balances; the arms get joint targets from G1Arms' IK on Mapper's wrist and elbow targets, with
-a joint speed limit, through the arm-override motors with Unitree's effort limits. Prints how well it followed.
+GR00T's lower-body policy balances and owns the waist; the arms get joint targets from IK on the robot's actual pose
+(base and waist as they are right now: it bends the waist up to 0.5 rad, which an IK with an upright torso misses by
+30-50 cm) with a joint speed limit, through the arm-override motors with Unitree's effort limits. Prints how well it
+followed.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ import mujoco  # noqa: E402
 import numpy as np  # noqa: E402
 
 import g1 as G1M  # noqa: E402
-from g1arms import ARM, G1Arms  # noqa: E402
+from g1arms import ARM  # noqa: E402
 
 import retarget as RT  # noqa: E402
 import wire  # noqa: E402
@@ -72,13 +74,59 @@ class Replay:
         return self.tr.pose["head"][i], hands
 
 
+class ArmIK:
+    """Damped least squares on each arm's 7 joints, in the dynamic model, from the robot's current base and waist."""
+    ROT_W, ELBOW_W, LAM = 0.3, 0.4, 0.05
+
+    def __init__(self, m: mujoco.MjModel):
+        self.m = m
+        self.kin = mujoco.MjData(m)
+        jid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)  # noqa: E731
+        self.qa = {s: np.array([m.jnt_qposadr[jid(f"{s}_{j}_joint")] for j in ARM]) for s in SIDES}
+        self.va = {s: np.array([m.jnt_dofadr[jid(f"{s}_{j}_joint")] for j in ARM]) for s in SIDES}
+        self.lo = {s: m.jnt_range[[jid(f"{s}_{j}_joint") for j in ARM], 0].copy() for s in SIDES}
+        self.hi = {s: m.jnt_range[[jid(f"{s}_{j}_joint") for j in ARM], 1].copy() for s in SIDES}
+        self.wrist = {s: m.body(f"{s}_wrist_yaw_link").id for s in SIDES}
+        self.elbow = {s: m.body(f"{s}_elbow_link").id for s in SIDES}
+        self.err = {s: 0.0 for s in SIDES}
+
+    def solve(self, qpos: np.ndarray, start: dict, wrists: dict, elbows: dict, iters: int = 8) -> dict:
+        m, d = self.m, self.kin
+        d.qpos[:] = qpos
+        for s in SIDES:
+            d.qpos[self.qa[s]] = start[s]
+        jp, jr, je = np.zeros((3, m.nv)), np.zeros((3, m.nv)), np.zeros((3, m.nv))
+        for _ in range(iters):
+            mujoco.mj_kinematics(m, d)
+            mujoco.mj_comPos(m, d)
+            for s in SIDES:
+                p, q = wrists[s]
+                b = self.wrist[s]
+                e_pos = p - d.xpos[b]
+                qc, qe, e_rot = np.zeros(4), np.zeros(4), np.zeros(3)
+                mujoco.mju_negQuat(qc, d.xquat[b])
+                mujoco.mju_mulQuat(qe, q, qc)
+                mujoco.mju_quat2Vel(e_rot, qe, 1.0)
+                mujoco.mj_jacBody(m, d, jp, jr, b)
+                va = self.va[s]
+                J, e = np.vstack([jp[:, va], self.ROT_W * jr[:, va]]), np.concatenate([e_pos, self.ROT_W * e_rot])
+                if elbows.get(s) is not None:
+                    mujoco.mj_jacBody(m, d, je, None, self.elbow[s])
+                    J = np.vstack([J, self.ELBOW_W * je[:, va]])
+                    e = np.concatenate([e, self.ELBOW_W * (elbows[s] - d.xpos[self.elbow[s]])])
+                dq = J.T @ np.linalg.solve(J @ J.T + self.LAM ** 2 * np.eye(len(e)), e)
+                d.qpos[self.qa[s]] = np.clip(d.qpos[self.qa[s]] + dq, self.lo[s], self.hi[s])
+                self.err[s] = float(np.linalg.norm(e_pos))
+        return {s: d.qpos[self.qa[s]].copy() for s in SIDES}
+
+
 class G1Mirror:
     def __init__(self, geometry: RT.Geometry | None = None, anchor: str = "head", crouch: bool = True, size=(960, 720), video: str | None = None,
                  fps: int = 30):
         self.m = build_scene()
         self.d = mujoco.MjData(self.m)
         self.r = G1M.G1(self.m)
-        self.ik = G1Arms()
+        self.ik = ArmIK(self.m)
         self.map = RT.Mapper(geometry, anchor=anchor)
         self.r.place(self.d, 0.0, 0.0, 0.0)
         self.d.qpos[self.r.qadr] = self.r.default
@@ -118,20 +166,24 @@ class G1Mirror:
             want = STAND_HEIGHT - min(MAX_CROUCH, tg.crouch)
             self.height += float(np.clip(want - self.height, -CROUCH_RATE * self.r.step_dt, CROUCH_RATE * self.r.step_dt))
             self.r.g_height = self.height
+        # Mapper's frame is the robot's feet at the origin, pelvis at the model's 0.793, facing +x. Carry it to where the
+        # robot's base stands and faces now; the arms ride on the pelvis as it crouches or drifts.
         base = self.d.qpos[self.r.root_q:self.r.root_q + 3].copy()
-        # the IK's copy stands where the dynamic robot stands; Mapper's z is for the model's standing pelvis, 0.793
-        stance = base.copy()
-        wrists = {s: tg.wrist_pose(s) for s in SIDES}
-        shift = base - np.array([0, 0, 0.793])       # the arms ride on the pelvis as it crouches
-        wrists = {s: (w[0] + shift, w[1]) for s, w in wrists.items()}
-        elbows = {s: (tg.elbow[s] + shift if tg.elbow[s] is not None else None) for s in SIDES}
-        for s in SIDES:      # warm start from where the dynamic arm's targets are
-            self.ik.d.qpos[self.ik.qa[s]] = self.arm_q[s]
-        self.ik.solve(stance, 0.0, wrists, elbows, iters=6)
+        Rz = RT.rotz(self.r.yaw(self.d))
+        def place(p):
+            return base + Rz @ (p - np.array([0, 0, 0.793]))
+        qz = RT.mat_to_quat_wxyz(Rz)
+        wrists, elbows = {}, {}
+        for s in SIDES:
+            p, q = tg.wrist_pose(s)
+            qw = np.zeros(4)
+            mujoco.mju_mulQuat(qw, qz, q)
+            wrists[s] = (place(p), qw)
+            elbows[s] = place(tg.elbow[s]) if tg.elbow[s] is not None else None
+        want = self.ik.solve(self.d.qpos, self.arm_q, wrists, elbows)
         lim = MAX_JOINT_SPEED * self.r.step_dt
         for s in SIDES:
-            want = self.ik.d.qpos[self.ik.qa[s]]
-            self.arm_q[s] = self.arm_q[s] + np.clip(want - self.arm_q[s], -lim, lim)
+            self.arm_q[s] = self.arm_q[s] + np.clip(want[s] - self.arm_q[s], -lim, lim)
             for i, q in zip(self.r.arms[s], self.arm_q[s]):
                 self.r.arm_override[i] = float(q)
             self.r.hand_target[s] = G1M.hand_pose(s, tg.closed[s])

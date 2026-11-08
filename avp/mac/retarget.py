@@ -92,12 +92,15 @@ class Geometry:
     """The robot's side of the mapping (G1 measured from the model, sim/teleop/g1arms.py) and the person's."""
     robot_shoulder_z: float = 1.085     # with the pelvis at its standing height in the model
     robot_shoulder_x: float = 0.0
-    human_arm_m: float = 0.58           # shoulder to wrist, measure or fit it (fit_arm_length)
+    human_arm_m: float = 0.57           # shoulder to wrist, EgoDex's body model: 0.305 + 0.265. Measure or fit it (fit_arm_length)
     robot_arm_m: float = 0.39           # G1: 0.19 upper arm + 0.20 forearm to the wrist_yaw_link
     robot_forearm_m: float = 0.184
     neck_back_m: float = 0.09           # in the head's frame, from the point between the eyes
     neck_down_m: float = 0.08
     shoulder_down_m: float = 0.12       # neck to the line between the shoulders
+    # The head leans ahead of the shoulders when looking at the hands. Measured against EgoDex's body estimate on three
+    # seated cloth-folding episodes: 0.09-0.11 m forward of them without this. In the heading's frame, not the head's.
+    shoulder_back_m: float = 0.10
 
     @property
     def scale(self) -> float:
@@ -136,11 +139,12 @@ class Mapper:
         R = quat_xyzw_to_mat(head[3:7])
         eye = AR2R @ head[:3]
         neck = eye + AR2R @ (R @ np.array([0, -self.g.neck_down_m, self.g.neck_back_m]))
-        center = neck - np.array([0, 0, self.g.shoulder_down_m])
         # looking straight down the forward axis has no heading left; the head's up axis has tipped forward then
         fwd, up = AR2R @ (R @ np.array([0, 0, -1.0])), AR2R @ (R @ np.array([0, 1.0, 0]))
         v = fwd[:2] + up[:2]
-        return center, float(np.arctan2(v[1], v[0])) if np.linalg.norm(v) > 1e-6 else (self.yaw or 0.0)
+        yaw = float(np.arctan2(v[1], v[0])) if np.linalg.norm(v) > 1e-6 else (self.yaw or 0.0)
+        center = neck - np.array([0, 0, self.g.shoulder_down_m]) - rotz(yaw) @ np.array([self.g.shoulder_back_m, 0, 0])
+        return center, yaw
 
     def update(self, head: np.ndarray, hands: dict, dt: float = 0.02) -> Targets:
         """head: 7 (position + quaternion xyzw) in ARKit frame. hands: side -> (27x7 joints, tracked)."""

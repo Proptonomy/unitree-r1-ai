@@ -105,7 +105,7 @@ def convert(rows: list) -> tuple[list, dict]:
         # no head landmark is used: a level head at the place that puts Mapper's shoulder centre on the real shoulders.
         center = (pts[L_SHOULDER] + pts[R_SHOULDER]) / 2
         g = RT.Geometry()
-        eye = center + np.array([g.neck_back_m, 0.0, g.neck_down_m + g.shoulder_down_m])
+        eye = center + np.array([g.neck_back_m + g.shoulder_back_m, 0.0, g.neck_down_m + g.shoulder_down_m])
         head = np.concatenate([to_ar @ eye, [0.0, 0.0, 0.0, 1.0]]).astype("<f4")
         seq += 1
         packets.append(wire.encode(wire.HEAD, t, head.tobytes(), source=wire.VIDEO, tracked=1, seq=seq))

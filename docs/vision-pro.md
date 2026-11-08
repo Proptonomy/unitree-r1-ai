@@ -123,6 +123,36 @@ modified `arm_server.py` UDP 8891, which has no watchdog. Before anything drives
 
 Nothing in this project commands real hardware.
 
+### Measured: from tracking to the G1 (2026-11-08)
+
+No headset yet, so measured on [EgoDex](https://arxiv.org/abs/2505.11709)'s test set (real people, ARKit on Vision Pro,
+cloth folding and wrapping; `avp/mac/from_egodex.py`; CC-BY-NC-ND, so kept in `~/.cache/r1ai/egodex_sample`, never the
+repo, and not for training a product without checking the licence). The G1 is the dynamic one: GR00T balances, arms by
+IK and motors with Unitree's effort limits.
+
+| Check | Result |
+|---|---|
+| Shoulder centre from the head alone vs EgoDex's body estimate, 14 episodes | 4.6 cm median, 8.3 cm p95 (the fixed head-to-shoulder offsets came from 3 of them) |
+| Body heading from the head vs the shoulder line | 8 deg median, 16 deg p95; smoothing barely matters |
+| G1 wrist vs target, folding, 7 and 16 s | 1.1-1.2 cm median, 4-7 cm p95 |
+| Balance on those | 4.9 deg max tilt, under 4 cm drift, no falls |
+| Speed | 1.5x real time on the M5 Pro with an mp4 being written |
+
+Three failures that shaped this, each of which looked like a working robot until measured:
+
+- **Anchoring the targets to the room** (where the shoulders started): a person bending to a bed leaves a shorter
+  robot's reach, wrist error 0.5 m. Anchored to the live shoulders a target is always reachable, and the bend becomes
+  a crouch.
+- **IK that assumes an upright torso:** GR00T bends the waist by up to 0.5 rad, which cost 30 cm. The IK now starts from
+  the robot's actual base and waist.
+- **MediaPipe's single-camera 3D ("world") pose as input, on our Nov 4 pillowcase take:** the framing cuts off the head
+  and the shoulder centre jumps by 1 m between frames, so the robot copies noise. `from_video.py` exists but this input
+  is not usable for arms. It's the plainest argument for the headset's own tracking. Next candidate for video:
+  several synced cameras, or WiLoR + YOLO-pose from `tools/video_collect`.
+
+Not shown by any of this: how far it holds with a pillow in hand (no object in the sim here), and the headset's real
+rate and dropouts.
+
 ## What the dataset is
 
 | Part | Source | Rate |

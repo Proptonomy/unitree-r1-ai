@@ -109,6 +109,9 @@ PARAMS = {
     # anchor at the pillow's centre; 0.01: nearly a pivot, as a palm on a soft pillow)
     "place_ts": (0.02, (0.0, 1.0)),
     "place_anchor": (1, (0, 1)),
+    # a pillow that can buckle: three hinged sections, spring N m/rad (0: the rigid block) and damping
+    "pillow_k": (0.0, (0.0, 50.0)),
+    "pillow_b": (0.2, (0.0, 5.0)),
     # the put-on's start: this far in from the mattress edge. in_x is where the cased pillow starts the swap: at the
     # edge too (0.17) the take-off threw it off the bed (batch 118, seeds 2, 3), and nobody leaves a pillow there
     "place_in_x": (0.0, (0.0, 0.3)),      # 0: the same as in_x
@@ -389,6 +392,7 @@ def _scene(opts, apart, swap: bool = False, prepared: bool = False):
         _g1.ARM_GAIN = float(os.environ.get("R1AI_ARM_GAIN", "1.0")) * draws["arm_gain_x"]
     L.PILLOW_YAW = np.radians(draws.get("pillow_yaw_deg", prm.get("test_yaw", 0.0)))
     L.CASE_TURNS = bool(prm.get("case_turn", PARAMS["case_turn"][0]))
+    L.PILLOW_LINKS = (float(prm["pillow_k"]), float(prm.get("pillow_b", PARAMS["pillow_b"][0]))) if prm.get("pillow_k") else None
     lay, pillow, start, off = _layout(prm, apart)
     # the user's call (2026-11-07): move the bed edge closer: a frame tucked under the mattress, so the G1 can crouch
     # nearer (with the frame 4 cm proud its knees met it and it had to crouch 0.38 m out)

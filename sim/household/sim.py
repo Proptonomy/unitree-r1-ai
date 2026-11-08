@@ -591,7 +591,8 @@ class Sim:
                 return False
             cache[side] = [g for g in range(m.ngeom) if under(m.geom_bodyid[g])]
         tb = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, body)
-        tg = [g for g in range(m.ngeom) if m.geom_bodyid[g] == tb]
+        # (the body and any section hinged to it: an articulated pillow, linen.PILLOW_LINKS)
+        tg = [g for g in range(m.ngeom) if m.geom_bodyid[g] == tb or m.body_parentid[m.geom_bodyid[g]] == tb]
         ft = np.zeros(6)
         return float(min(mujoco.mj_geomDistance(m, d, g1, g2, 0.5, ft) for g1 in cache[side] for g2 in tg))
 

@@ -884,3 +884,13 @@ So most of those loads were the closed loop of two stiff holds on one rigid body
 
 **Batch 127 (16:16, PC, stiff holds, `tent_lift` 0.02, 12 swaps): no strict pass.** Fixed scene at `in_x` 0.17: cover 1.0, 7 cm bare. Take-off 12/12. The placement mostly misses at the deeper starts and on seeds: the far hand stops 7-13 cm above the pillow, the near hand on it: the robot stands midway to the goal, the pillow 20-30 cm to its side (a real take-off leaves it 35-40 cm along the bed from its goal,
 while the fast `pillow_place` scene started it 12 cm away, so that scene had been too easy). Batch 132: `place_restep` (over the pillow again before each hold), `from_dy` -0.35.
+
+**Batch 112 (M1, 13:34, stopped at the client's limit, 43 of 56 read):** the lift-drop sooner (`tent_finish` 0): 0/14 and 1/12. `tent_lift` 0.07: 6/14, no change. `tent_near` 0.04: 0/3 so far.
+
+**Batch 130 (16:48, PC, 12 full swaps): the swap passes at realistic limits, on a random scene too.** `grip_soft` 0.2 and 0.1, `grip_slip_n` 35 (the Dex5's 3.5 kg palm-down), `grip_slip_nm` 5 (the wrist motor's rating), `tent_lift` 0.02, `in_x` 0.21, `place_in_x` 0.17, `hands_clear` 0.2, `off_shift` 0.15. **3/12 pass; the take-off 12/12.**
+- Seed 3, 0.2 s: cover 1.0, bare 0.0, **peak 16.5 N, 2.96 N m (median 1.65), no slip**. Pinches within contact (farthest 6 cm). Nine balance reflexes at t 116-123 (tilt about 13 deg), no fall.
+- Fixed scene, 0.1 s: pass, peak 34.9 N, 4.77 N m, 16 holds. Seed 3, 0.1 s: pass, 23.4 N, 5.69 N m, 4 slips.
+- The failures are placements: the far hand misses (batch 127), the pillow out of reach (37-61 cm off); batch 132 tests `place_restep`.
+
+What the passes rest on, plainly: the pillow is a rigid box (three hinged sections pass less often, batch 122); a hold is a weld given by touch, with force, torque and now a give that are plausible for a hand but no grasp that a hand has been shown to make on it (batch 110); pinches take cloth within 6.5 cm and the top layer only (batch 122);
+the robot reads the true state. 3/12 is not a rate to build on, and the two 0.1 s passes need more force and torque than the 0.2 s one.

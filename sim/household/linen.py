@@ -183,6 +183,24 @@ def add_pillow(s: mujoco.MjSpec, spec: Spec, name, pos, yaw=0.0):
         common["solref"] = list(spec.pillow_solref)
     if spec.pillow_solimp:
         common["solimp"] = list(spec.pillow_solimp) + [0.5, 2.0]
+    if PILLOW_LINKS and name == "pillow1":
+        # articulated: the named body is the middle third, an end section hinged to each side (pitch and yaw) with a
+        # spring: pushed against a snag it folds, as a real pillow does and a rigid box cannot. The sim keeps using the
+        # one name; hand_gap also sees the end sections.
+        k, damp = PILLOW_LINKS
+        hx, hy, hz = spec.pillow_half
+        part = (hx, hy / 3.0, hz)
+        cmn = dict(common, mass=spec.pillow_mass / 3.0)
+        s.add_mesh(name=f"{name}_shape", uservert=rounded_box(part, min(spec.pillow_round, hy / 3.0 - 0.005)).ravel().tolist())
+        b.add_geom(type=mujoco.mjtGeom.mjGEOM_MESH, meshname=f"{name}_shape", **cmn)
+        for sign, tag in ((1.0, "a"), (-1.0, "b")):
+            c = b.add_body(name=f"{name}_{tag}", pos=[0.0, sign * 2.0 * hy / 3.0, 0.0])
+            for jn, axis in (("pitch", [1.0, 0.0, 0.0]), ("yaw", [0.0, 0.0, 1.0])):
+                c.add_joint(name=f"{name}_{tag}_{jn}", type=mujoco.mjtJoint.mjJNT_HINGE, axis=axis,
+                            pos=[0.0, -sign * hy / 3.0, 0.0], stiffness=[k], damping=[damp],
+                            range=[-1.3, 1.3], limited=mujoco.mjtLimited.mjLIMITED_TRUE)
+            c.add_geom(type=mujoco.mjtGeom.mjGEOM_MESH, meshname=f"{name}_shape", **dict(cmn, name=f"{name}_{tag}"))
+        return b
     if spec.pillow_round > 0:
         s.add_mesh(name=f"{name}_shape", uservert=rounded_box(spec.pillow_half, spec.pillow_round).ravel().tolist())
         b.add_geom(type=mujoco.mjtGeom.mjGEOM_MESH, meshname=f"{name}_shape", **common)
@@ -211,6 +229,7 @@ PILLOW_XY = None      # (x, y): where the one pillow lies (CASE_ONE), instead of
 EXTRA_CASE = None     # (dx, dy): also a second, flat case (case2) this far from the first pillow (the pillow swap)
 PILLOW_YAW = 0.0      # rad: the one pillow (and its cases, their offsets turned with it) turned about the vertical
 CASE_TURNS = True     # a case lying apart turns with the pillow (False: it stays square to the bed)
+PILLOW_LINKS = None   # (stiffness N m/rad, damping): pillow1 as three hinged sections instead of a rigid block
 
 
 def case_places(layout) -> list[tuple]:

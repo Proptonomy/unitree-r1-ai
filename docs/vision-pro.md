@@ -1,0 +1,145 @@
+# Apple Vision Pro: real-life demonstrations and teleoperation
+
+Goal: use the Vision Pro to record how people really do bed tasks (pillowcase swap first), get arm and hand motion out
+of that, drive the G1 simulator with it, and later send control data to a real robot over Wi-Fi. Working code and the
+quickstart live in [`avp/`](../avp/README.md). Researched 2026-11-08; items marked *unverified* have not been run on
+the headset yet, because it was not paired when this was written.
+
+## What the headset gives, and what it doesn't
+
+| Signal | How | Gate |
+|---|---|---|
+| Head pose | ARKit `WorldTrackingProvider` | none (native app, immersive space) |
+| 27 joints per hand including `forearmWrist` and `forearmArm` | ARKit `HandTrackingProvider` | none, one usage string (`NSHandsTrackingUsageDescription`) |
+| Room mesh, planes, image and object tracking | ARKit | none |
+| Main camera, stereo left and right, two resolutions, rectified or not, intrinsics, extrinsics, timestamps | ARKit `CameraFrameProvider` | **enterprise licence** (`com.apple.developer.arkit.main-camera-access.allow` + `.license` file) |
+| Composite of what the wearer sees | `com.apple.developer.screen-capture.include-passthrough` | enterprise licence |
+| USB camera (UVC) through the Developer Strap | `AVCaptureDevice.DiscoverySession(deviceTypes: [.external])` | **no licence**, a strap (about $300, Developer Program members) |
+| Shoulders, elbows, torso | not provided | use the external cameras, or IK from head + wrist + forearm |
+
+Three things follow:
+
+1. **No ordinary app gets the headset's cameras.** Apple's engineer, May 2026: `CameraFrameProvider` "exposes the main
+   passthrough stereo camera pair (left + right). No other sensors or cameras." Another answer: visionOS 27 "does not
+   change this". "Pose tracking from the camera feed" on the headset itself therefore needs the licence or the strap.
+2. **The headset's own hand tracking needs no camera feed.** It is better than anything we run on video (below), but
+   it stops seeing a hand inside a pillowcase, as MediaPipe did at 12 of the 16 inside-the-case keyframes in
+   [human-demos.md](human-demos.md). The side camera stays necessary.
+3. **Elbow:** `forearmArm` gives the forearm's direction, the first direct arm signal we have had from a person
+   without a camera looking at them. Shoulder position has to be estimated from the head.
+
+## The two tracks
+
+The two uses have different gates, because a person folding a pillowcase has to see it.
+
+| Track | Needs | Path | Install |
+|---|---|---|---|
+| **Real-world capture** | passthrough | native app in a `.mixed` immersive space: our `avp/app` (AVPCapture), or Tracking Streamer | Xcode sign-in + Developer Mode (ours), or App Store region fix (Tracking Streamer) |
+| **G1 sim from the headset** | no passthrough | WebXR `immersive-vr` in Safari, on-page physics view from the Mac | nothing |
+
+**WebXR on this headset is VR only.** Hand input has been on by default since visionOS 2, but `immersive-ar` has been
+unavailable from 2.x through 26.5: the flag exists, `isSessionSupported("immersive-ar")` returned false, and threads
+asking Apple about it have no answer ([1](https://developer.apple.com/forums/thread/756850),
+[2](https://developer.apple.com/forums/thread/743655), [tag](https://developer.apple.com/forums/tags/webxr)). So
+[televuer](https://github.com/unitreerobotics/televuer)'s "pass-through" mode cannot be assumed to work here, and a
+WebXR hand session is blind. First test when the headset is on: does any session show the room?
+
+## The App Store message
+
+"App Store not available in your region" means the **Apple Account's** region is not a Vision Pro country, not that
+the app or your location is blocked. Norway is not on the list; the latest one found (Nov 2025) has 13: Australia,
+Canada, China, France, Germany, Hong Kong, Japan, Korea, Singapore, Taiwan, UAE, UK, US
+([9to5Mac](https://9to5mac.com/2025/11/20/m5-vision-pro-goes-on-sale-in-two-more-countries-as-gradual-global-rollout-continues/)).
+Tracking Streamer itself is listed for Norway: `itunes.apple.com/lookup?id=6478969032&country=no` returns it (v2.5.1,
+2026-01-02). What blocks it is the headset's store for this account.
+
+Options, best first:
+
+1. **Don't need it.** Development builds from Xcode are not affected: a person who developed from an unsupported
+   region reports a regular iCloud account was fine for development, provisioning, deployment and internal testing,
+   and only App Store access needed another account ([forum thread](https://developer.apple.com/forums/thread/826306),
+   one community answer, no Apple statement). AVPCapture and a re-signed Tracking Streamer both go this way.
+2. **A second Apple Account in a supported country, for Media & Purchases only.** On the headset: Settings → your name
+   → Media & Purchases → sign out, sign in with the other account. iCloud stays on the Norwegian account. Reported by
+   forum users, not documented by Apple. The weak point is creating the account: Apple says you "may be required" to
+   enter a payment method for the region. Free apps need nothing further, but subscriptions on the main account are
+   not usable while the other one is signed in.
+3. **Change the main account's region**
+   ([Apple's page](https://support.apple.com/en-us/118283)): spend the balance, cancel subscriptions and wait out the
+   period, finish pre-orders, possibly leave Family Sharing, add a payment method for the new region. Not recommended,
+   since it disrupts a personal account for one free app.
+
+Apple's terms expect an account's region to match where you live, so 2 and 3 are the owner's decision to make. No
+account was created or changed here.
+
+## Headset main camera: applying
+
+Only the **Account Holder of an organisation's** Apple Developer Program can request it; individual enrolments
+cannot. Proptonomy ships `ai.proptonomy.app`, so an organisation account exists. Ask for
+**Development Only**: "A Development Only license applies at the team level and works across your team's apps", and
+it runs on registered test devices with development profiles, which is all we need. Request form:
+<https://developer.apple.com/go/?id=69613ca716fe11ef8ec848df370857f4>. Stated rule: "Be for use in a business setting
+only" and meet each API's criteria. Draft answer for the form: `avp/enterprise-request.md`.
+
+After approval: download the `.license` from Certificates, Identifiers & Profiles → Services, add it to the app with
+the entitlement, and check with `EnterpriseLicenseDetails.shared.isApproved(for: .mainCameraAccess)`. The camera
+prompts for permission (`NSMainCameraUsageDescription`). Since visionOS 26 it no longer needs an immersive space.
+
+## Open source and what others do
+
+| Project | What | Use to us |
+|---|---|---|
+| [VisionProTeleop / avp_stream](https://github.com/Improbable-AI/VisionProTeleop) (MIT, last push 2025-12-28) | Tracking Streamer app + Python: 27 joints, head, ArUco markers, stylus, recording to iCloud/Drive/Dropbox, video and MuJoCo/Isaac scenes **to** the headset (RealityKit renders the scene, poses over WebRTC). Latency: under 100 ms wireless at 720p or less, about 50 ms wired at stereo 4K | fastest route to a G1 scene in the room (`configure_mujoco`) and to ArUco on the pillow; source is in the repo but signed for team ATTMC2WVK2 with iCloud entitlements: strip them to sideload |
+| [xr_teleoperate](https://github.com/unitreerobotics/xr_teleoperate) + [televuer](https://github.com/unitreerobotics/televuer) (Unitree, v1.6 2026-07-29) | Official: WebXR in Safari with a root CA, Pinocchio IK, G1/H1/H2 and **R1 (`R1_A5`, `R1_A7`)**, Dex3/Inspire/BrainCo, `--sim` on Isaac Lab, `--record` | the reference for R1 arm IK and frames; needs Ubuntu + DDS + Isaac, so not run on the Mac |
+| [EgoDex](https://arxiv.org/abs/2505.11709) (Apple) | 829 hours, 338k demos, 194 tabletop tasks recorded on Vision Pro: video + the same ARKit joints | proof that this data trains policies; format reference |
+| [Humanoid Policy ~ Human Policy / PH2D](https://9to5mac.com/2025/05/21/new-apple-study-teaches-robots-how-to-act/) (Apple, MIT, CMU, UCSD) | 25k human + 1.5k robot demos; one transformer on a shared format; Vision Pro records the bottom-left camera + ARKit; human demos slowed 4x | the training recipe to copy: **a little robot data, a lot of human data** |
+| [CLONE](https://arxiv.org/pdf/2506.08931) | G1 whole-body teleop with Vision Pro global pose closing the drift | whole-body later |
+| [TWIST / TWIST2](https://arxiv.org/html/2511.02832v1), [GMR](https://arxiv.org/abs/2505.02833) | whole-body tracking policy on G1 + real-time retargeting on CPU | retargeting reference, policy route if arms alone are not enough |
+
+More in the survey below, added once it is finished.
+
+## Connecting to the Mac
+
+Same Wi-Fi network, nothing else. A hotel or guest network may block device-to-device traffic: if the app cannot find
+the Mac, use a phone hotspot for both. Xcode pairing: on the headset Settings → General → Remote Devices, then Xcode →
+Devices and Simulators → Pair. Developer Mode: Settings → Privacy & Security → Developer Mode (appears after the first
+build, or once paired).
+
+Transport for live data: UDP, one packet per hand update (27 joints × 7 floats = 756 bytes plus a header, under the
+MTU), so a lost packet is one late hand and never a stalled stream. The headset also keeps the full lossless copy on
+disk, fetched afterwards with `xcrun devicectl device copy from`. Live data steers; the file is the dataset.
+
+## Robot control
+
+Sim first. Tracking data → `avp/mac/retarget.py` → G1 arm joints in MuJoCo through `sim/teleop/g1arms.py`.
+
+For the real R1 AIR, `rt/arm_sdk` at 100 Hz works from on-robot code only (docs/robot.md), reached today through the
+modified `arm_server.py` UDP 8891, which has no watchdog. Before anything drives the real arms from a headset:
+
+- it goes through the bridge and its limits (AGENTS.md invariants), with the self-collision filter;
+- a watchdog on the robot side, since a Wi-Fi drop must not freeze the arms mid-motion, or a dead-man on the sender;
+- a rate limit, a soft start from the current pose, a person with the remote, `L2 + B` in reach;
+- the R1 AIR has 5-DOF arms, so a wrist pose is only partly reachable: `R1_A5_ArmIK` in xr_teleoperate is the reference.
+
+Nothing in this project commands real hardware.
+
+## What the dataset is
+
+| Part | Source | Rate |
+|---|---|---|
+| Hands (27 joints), head | headset, `avp.jsonl` | about 90 Hz *unverified* |
+| Arm | `forearmArm` + IK, side camera through `tools/video_collect` (WiLoR + YOLO-pose) | 15-90 Hz |
+| Video | `tools/demo_recorder` cameras: Mac and phones, a phone strapped to the chest as the robot's view | 30 Hz |
+| What the hand holds, when hidden | model labels at 2 Hz, as in human-demos.md | 2 Hz |
+| Pillow pose | ArUco on the pillow's corners *unverified*, ARKit object tracking is rigid only | to test |
+| Egocentric video | enterprise licence, or strap + UVC, or the chest phone until then | 30 Hz |
+
+All of it shares the demo recorder's server clock, one folder per take.
+
+## Sources
+
+- Apple: [enterprise APIs](https://developer.apple.com/documentation/visionos/building-spatial-experiences-for-business-apps-with-enterprise-apis),
+  [accessing the main camera](https://developer.apple.com/documentation/visionos/accessing-the-main-camera),
+  [connected devices](https://developer.apple.com/documentation/visionos/displaying-video-from-connected-devices),
+  forum threads [826508](https://developer.apple.com/forums/thread/826508), [831745](https://developer.apple.com/forums/thread/831745),
+  [826306](https://developer.apple.com/forums/thread/826306), [Developer Strap](https://www.macrumors.com/2025/10/22/apple-releases-new-vision-pro-developer-strap/)

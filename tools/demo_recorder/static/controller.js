@@ -23,6 +23,7 @@ function onMessage(m) {
   else if (m.type === "_closed") { $("conn").textContent = "server not running"; $("conn").className = "pill warn"; }
   else if (m.type === "roster") roster(m);
   else if (m.type === "preview" || m.type === "status") update(m);
+  else if (m.type === "avp") avpState(m);
   else if (m.type === "start") started(m);
   else if (m.type === "stop") stopped(m);
 }
@@ -62,6 +63,16 @@ function update(m) {
     st === "rec" ? `REC · ${t.last.mb ?? 0} MB sent` : st === "saved" ? `saved · ${t.last.msg || ""}` : (t.last.msg ? `${st} · ${t.last.msg}` : st);
   if (m.type === "preview")
     t.el.querySelector(".stats").textContent = `${m.res} · ${m.fps} fps · pose ${m.pose_fps}/s · hands ${m.hands}${m.body ? " + body" : ""} · clock ±${m.rtt == null ? "?" : Math.round(m.rtt / 2)} ms`;
+}
+
+// ---- the Vision Pro ----
+function avpState(m) {
+  const el = $("avp");
+  el.classList.toggle("muted", !m.connected);
+  if (!m.connected) { el.textContent = "not connected: open AVP Capture on the headset, same Wi-Fi"; return; }
+  const fake = m.source && m.source !== "arkit" ? ` · ${esc(m.source.toUpperCase())}, not a person` : "";
+  const space = m.space_open ? "" : " · capture space closed, no hands";
+  el.textContent = `hands ${Math.round(m.hand_hz)}/s · head ${Math.round(m.head_hz)}/s · round trip ${m.rtt_ms ?? "?"} ms${m.recording ? " · REC" : ""}${space}${fake}`;
 }
 
 // ---- takes ----
@@ -105,7 +116,7 @@ async function loadTakes() {
     const poses = Object.entries(t.files).filter(([n]) => n.endsWith(".pose.jsonl"));
     return `<div class="take"><div><b>${esc(t.take)}</b> <span class="tag ${t.outcome || ""}">${t.outcome || "no outcome"}</span></div>
       <div class="muted">${esc(t.task_text)}${t.duration_s ? ` · ${t.duration_s} s` : ""}${t.note ? ` · ${esc(t.note)}` : ""}</div>
-      <div class="mono">${vids.map(([n, b]) => `${esc(n)} ${(b / 1e6).toFixed(1)} MB`).join(" · ") || "no video yet"} · pose: ${poses.length}</div></div>`;
+      <div class="mono">${vids.map(([n, b]) => `${esc(n)} ${(b / 1e6).toFixed(1)} MB`).join(" · ") || "no video yet"} · pose: ${poses.length}${t.avp ? ` · Vision Pro ${esc(t.avp.source)}, ${t.avp.seconds} s, ${t.avp.lost_packets} lost` : ""}</div></div>`;
   }).join("") : `<div class="muted">No takes yet.</div>`;
 }
 

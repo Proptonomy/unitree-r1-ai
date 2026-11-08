@@ -159,6 +159,27 @@ class G1Mirror:
                 mujoco.mj_step(self.m, self.d)
         self.base0 = self.d.qpos[self.r.root_q:self.r.root_q + 3].copy()
 
+    def idle_step(self):
+        """Stand, nobody driving."""
+        self.r.policy_step(self.d)
+        for _ in range(self.dec):
+            self.r.apply_pd(self.d)
+            mujoco.mj_step(self.m, self.d)
+        self.t += self.r.step_dt
+
+    def reset(self):
+        """Up again after a fall. The arm targets go with it."""
+        mujoco.mj_resetData(self.m, self.d)
+        self.r.arm_override.clear()
+        self.r.place(self.d, 0.0, 0.0, 0.0)
+        self.d.qpos[self.r.qadr] = self.r.default
+        mujoco.mj_forward(self.m, self.d)
+        self.arm_q = {s: np.array(self.d.qpos[self.r.qadr[self.r.arms[s]]]) for s in SIDES}
+        self.height = STAND_HEIGHT
+        self.r.g_height = STAND_HEIGHT
+        self.map.top_z = None
+        self.settle()
+
     def step(self, head: np.ndarray, hands: dict):
         """One 20 ms policy tick with the person's latest pose."""
         tg = self.map.update(head, hands, self.r.step_dt)

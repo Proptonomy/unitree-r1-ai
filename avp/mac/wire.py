@@ -21,9 +21,9 @@ import numpy as np
 MAGIC = b"AVP1"
 HEADER = struct.Struct("<4sBBBBId")
 HAND, HEAD, STATUS, HELLO, PING, PONG, COMMAND = 1, 2, 3, 4, 5, 6, 7
-# video: pose tracking from a camera (from_video.py). dataset: someone else's recording (from_egodex.py)
-ARKIT, SYNTHETIC, VIDEO, DATASET = 0, 1, 2, 3
-SOURCE_NAMES = {ARKIT: "arkit", SYNTHETIC: "synthetic", VIDEO: "video", DATASET: "dataset"}
+# video: pose tracking from a camera (from_video.py). dataset: someone else's recording (from_egodex.py). webxr: Safari
+ARKIT, SYNTHETIC, VIDEO, DATASET, WEBXR = 0, 1, 2, 3, 4
+SOURCE_NAMES = {ARKIT: "arkit", SYNTHETIC: "synthetic", VIDEO: "video", DATASET: "dataset", WEBXR: "webxr"}
 LEFT, RIGHT = 0, 1
 JOINTS = [
     "wrist",
@@ -154,7 +154,7 @@ def load(path: Path, sync: Path | None = None) -> Tracks:
         out.tracked[k] = np.array([x[2] for x in r], bool)
         out.mask[k] = np.array([x[3] for x in r], np.int64)
     # the weakest source names the take: one synthetic packet and it is no person's data
-    out.source = next((SOURCE_NAMES[s] for s in (SYNTHETIC, DATASET, VIDEO, ARKIT) if s in sources), "unknown")
+    out.source = next((SOURCE_NAMES[s] for s in (SYNTHETIC, DATASET, VIDEO, WEBXR, ARKIT) if s in sources), "unknown")
     if sync and Path(sync).exists():
         lines = [json.loads(x) for x in Path(sync).read_text().splitlines() if x.strip()]
         if lines:

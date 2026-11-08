@@ -1,0 +1,4 @@
+# On top of sim/household's requirements, for xr_server.py: uv pip install --python sim/household/.venv/bin/python -r avp/mac/requirements.txt
+fastapi>=0.95
+uvicorn>=0.24
+websockets>=12

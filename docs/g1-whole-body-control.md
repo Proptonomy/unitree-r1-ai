@@ -894,3 +894,5 @@ while the fast `pillow_place` scene started it 12 cm away, so that scene had bee
 
 What the passes rest on, plainly: the pillow is a rigid box (three hinged sections pass less often, batch 122); a hold is a weld given by touch, with force, torque and now a give that are plausible for a hand but no grasp that a hand has been shown to make on it (batch 110); pinches take cloth within 6.5 cm and the top layer only (batch 122);
 the robot reads the true state. 3/12 is not a rate to build on, and the two 0.1 s passes need more force and torque than the 0.2 s one.
+
+**Batch 131 (M5, 28 runs, the put-on alone, `tent_lift` 0.02, 35 N, 5 N m): soft holds cost no pass rate.** `grip_soft` 0.2: 5/14; 0.1: 6/13 (one run did not report), against 6-7/14 with stiff holds and no limit. Most peaks 7-15 N and 2-4 N m (median 1.5-3), almost no slips. So the stiffness was not helping. Seeds 3, 4, 6, 8, 9, 10, 11 fail at both, stalling in the tent at 0.7 or below: the feed's stall is now what limits the rate.

@@ -34,6 +34,7 @@ export OMP_NUM_THREADS=1 R1AI_MJ_THREADS=1 PYTHONUNBUFFERED=1
 D="$HOME/r1ai-runs/STAMP"
 seq 0 LAST | xargs -P PARALLEL -I{} sh -c ".venv/bin/python $D/run_cfg.py $D/cfgs.json {} > $D/{}.log 2>&1; echo {} \$? >> $D/done.txt"
 echo finished > "$D/finished"
+nohup caffeinate -i -t 7200 > /dev/null 2>&1 &     # awake for the next batch (it slept minutes after the first ended)
 """
 
 
@@ -60,6 +61,16 @@ def sync() -> str:
     if got != sha:
         raise SystemExit(f"M1 is at {got[:7]}, this checkout at {sha[:7]}")
     return sha
+
+
+def preflight():
+    """The policies whole before anything starts (a half-written file failed every run started after it)."""
+    check = ("import onnxruntime as ort, g1; [ort.InferenceSession(str(p)) for p in g1.groot_policies()]; print('policies ok')")
+    cmd = f"cd {REPO}/sim/household && .venv/bin/python -W ignore -c {shlex.quote(check)}"
+    r = subprocess.run(SSH + [cmd], capture_output=True, text=True, timeout=600)
+    if "policies ok" not in r.stdout:
+        ssh("rm -rf .cache/r1ai/household/groot_wbc")
+        print(ssh(cmd, 600).strip(), "(fetched again)", flush=True)
 
 
 def launch(cfgs: list, parallel: int) -> str:
@@ -102,6 +113,7 @@ def main():
         sys.exit("--cfgs-file or --fetch")
     cfgs = json.load(open(a.cfgs_file))
     print("synced", sync()[:7], flush=True)
+    preflight()
     stamp = launch(cfgs, a.parallel)
     print("launched", stamp, len(cfgs), "configs", flush=True)
     if a.wait:

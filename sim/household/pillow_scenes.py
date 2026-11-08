@@ -1614,9 +1614,14 @@ def _stroke_on_tent(sim, result: dict, top_edge):
     a new hold, tent_pushes times; then the case hand lets go."""
     half = L.S.pillow_half
     pp = lambda: [round(float(v), 3) for v in sim.body_pos("pillow1")]
-    sim.event("tent phase", phase="before crouch", pillow=pp())
+
+    def where():    # where the case lies: it slid off the mattress on some random scenes (batch 98)
+        C = sim.cloth_xyz(ON_CASE)
+        return {"mouth": [round(float(v), 3) for v in C[top_edge].mean(axis=0)],
+                "lo": [round(float(v), 3) for v in C.min(axis=0)], "hi": [round(float(v), 3) for v in C.max(axis=0)]}
+    sim.event("tent phase", phase="before crouch", pillow=pp(), case=where())
     _crouch(sim)
-    sim.event("tent phase", phase="crouched", pillow=pp())
+    sim.event("tent phase", phase="crouched", pillow=pp(), case=where())
     ch, ph = ("left", "right") if DRAPE_DIR < 0 else ("right", "left")
     E = sim.cloth_xyz(ON_CASE)[top_edge]
     near = np.array([-P(sim, "tent_near"), 0.0, 0.0])

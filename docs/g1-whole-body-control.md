@@ -750,3 +750,8 @@ after the straight pull had already reached the goal's depth: the pillow ends at
 (edge 1.20, goal 1.37), tipping (z 0.617 -> 0.582). `place_press` and `place_pivot_g` changed nothing much. Batch 101: the
 straight pull stops 12 cm short (`place_x1`); the pivot takes the deep end in while too deep and the near end out once
 past the goal's depth; depth corrected both ways. Full swaps, two with video.
+
+**Batch 98 (11:44, first run on the M1): the flat put-on on 12 new random scenes: inconclusive.** 9 of 12 crashed at start:
+several runs fetched the GR00T policy at once onto a fresh machine and read each other's half-written file (fixed: atomic
+download, a check before launch). The other 3 (seeds 4, 6, 7) ended at cover 0.0, `case_on_bed` False, nearest cloth up to
+0.78 m from the hand at the first pinch; PC seed 2 failed alike in batch 94. Batch 102 logs where the case lies.

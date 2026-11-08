@@ -48,6 +48,17 @@ for d in sys.argv[1:]:
             row["case_hand_x"] = fed[0]["case_hand"][0]
             row["hand_mouth_y"] = fed[0]["mouth"][1] - fed[0]["case_hand"][1]
             row["mouth_dy3"] = fed[min(2, len(fed) - 1)]["mouth"][1] - fed[0]["mouth"][1]
+        ph = [e for e in tp if e["phase"] == "pillow hand down"]
+        for k, e in enumerate(ph[:3]):
+            row[f"hand_err{k+1}"] = float(np.hypot(e["hand"][0] - e["target"][0], e["hand"][1] - e["target"][1]))
+        if len(fed) >= 3:
+            row["dy1"] = fed[1]["pillow"][1] - fed[0]["pillow"][1]
+            row["dy2"] = fed[2]["pillow"][1] - fed[1]["pillow"][1]
+            base = next((e["base"] for e in ev if e["event"] == "posture" and e["height"] < 0.6), [np.nan, np.nan])
+            row["base_to_pillow_y"] = pinched["pillow"][1] - base[1] if pinched else np.nan
+            row["base_to_mouth_y"] = fed[0]["mouth"][1] - base[1]
+            row["mouth_slide3"] = fed[2]["mouth"][1] - fed[0]["mouth"][1]
+            row["hand_mouth_y3"] = fed[2]["case_hand"][1] - fed[2]["mouth"][1]
         rows.append(row)
 print(len(rows), "runs,", int(sum(r["pass"] for r in rows)), "pass")
 keys = sorted({k for r in rows for k in r} - {"pass"})

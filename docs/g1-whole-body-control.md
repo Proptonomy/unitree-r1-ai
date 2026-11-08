@@ -823,3 +823,11 @@ feed. The clean case's closed end sits at y 6.992, unmoving across the logged st
 headboard (the standalone put-on: 6.565): `off_shift` 0.45 had pushed everything toward the head, so the case had nowhere to go. A lift-drop from
 0.72 loses the case (0.02). So batches 95-113 could not have passed however good the placement. Batch 114: full swaps at `off_shift` 0, 0.15,
 0.25 with the rigid pull and the flat hold; batch 115: the teleport control at the same shifts. Batch 113 stopped: it had the same jam.
+
+**Batch 115 (M5): the teleport control without the jam: 0/3 (cover 0).** One run each and chaos dominates, so this says little alone, but the
+jammed run had reached 1.0: the headboard may have helped by keeping the closed end from sliding with the pillow. Mining batches 103 and 108 (42
+runs): on the second feed passes advance the pillow 9.3 cm, failures 6.0, for the same 10 cm command (r 0.48); the hand is twice as far from
+its hold point in failures (r -0.36); the mouth slides more. `tent_track`: extra moves until the pillow itself has gone 10 cm.
+
+**Batch 111 (M5, 24 runs, corrected random starts): `place_x1` 0.12 gives 4/8 good placements;** 0.20 and 0.32 are worse (2/8, 3/8). The failing
+seeds never start the hold: the flat-grip straight pull pushes the pillow out of reach. Batch 116: the rigid pull on the same scenes.

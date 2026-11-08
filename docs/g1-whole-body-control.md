@@ -867,3 +867,8 @@ Batch 125: hands tucked by the body before the crouch, the case where it was wha
 **Batch 124 (15:30, PC): the torque limit breaks the pass.** No limit: pass, peak 9.3 N m about the hand (take-off up to 9.3, placement 6.8, feeds median 3.5, max 7.3). 8 N m: fail (10 slips, placement 49 cm off, no feed). 5 N m (the wrist motor's rating in this model): fail, 21 slips. 3 N m: fail, 46 slips. 1.8 N m: fail. The
 take-off still gets the case off in all of them. Part of this may be an artifact (the weld locks orientation against a wrist the position-only IK lets swing, so they fight, and a palm on something soft would not), so the limit may be stricter than the task needs. But the honest reading stands: **the swap passes in the sim on a hold that no real
 grip has been shown to make.** Next: how little torque can the task be done with: lower feed lift, holds nearer the centre.
+
+**Batch 125 (15:33, PC): swap across scenes 0/10:** tucking the hands before the crouch tips the robot too (29-79 balance reflexes a run, none in the pass). Removed: with the withdraw fixed the crouch does not need it.
+
+**Batch 126 (16:00, PC, the put-on alone): how little torque can it use?** **`tent_lift` 0.02 passes at the wrist motor's limit: `grip_slip_nm` 5: cover 1.0, bare 3 cm, 4 slips, peak 5.5 N m**, and without a limit: 1.0 / 0.001 at the lowest median of the passing runs (2.56 N m, against 3.14 at 4 cm). `tent_lift` 0 fails, `tent_back` 0.10 fails, `tent_ko` fails, `tent_flat` nearly (0.53, tent 0.95).
+So the feed can stay within the wrist's rating; still far above what fingers hold (about 1 N m at 10 N, 10 cm). The placement (6.8 N m) and the take-off (up to 9.3) remain the heavy parts.

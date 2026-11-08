@@ -648,3 +648,14 @@ held corner lifts the pillow, the case's top layer lies on it, the bottom layer 
 clean, put-on <= 0.13. Batch 76: `start_mode: tent`, the user's insert: the case hand holds the mouth's top layer up
 just above the pillow (a tent over the bottom layer), the other hand holds the pillow behind its middle, lifts it
 4-7 cm off the bed and feeds it 10 cm into the mouth, sets it down, takes a new hold; 3-5 feeds per tent.
+
+**Batch 76 (20:15): the tent start fed the pillow 0.3-0.5 m without it entering** (`inside` 0 after most feeds,
+best cover 0.1): in the video the case is a crumpled lump by the time the pillow arrives, and the pillow's end
+pushes it rather than going between its layers. Swap: take-off clean, put-on 0.
+
+**Is the case too small?** The fluffy pillow is 0.34 x 0.15 m in section (girth ~0.9 m with the rounding), the case
+0.40 m wide (girth 0.80): the pillow has to be squeezed in (a note in `linen.py` says so), and the foam one (0.86)
+too. Real cases are a few cm larger than their pillow. The lift-drop works because it starts with the pillow's end
+already inside; every flat-case start pushes against that squeeze. The user's rule: if the force needed is too
+high, adjust. New `case_w_d` / `case_l_d`; batch 77 runs the three start methods with the case 8-14 cm wider and
+6 cm longer, and the swap with it.

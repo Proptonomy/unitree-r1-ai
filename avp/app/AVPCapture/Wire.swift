@@ -6,9 +6,10 @@ import simd
 ///   header (20 bytes): magic "AVP1", kind u8, source u8, side u8, tracked u8, seq u32, t f64
 ///   hand (760 bytes):  joint tracked mask u32, then 27 joints of px py pz qx qy qz qw (f32), in world (ARKit) frame
 ///   head (28 bytes):   px py pz qx qy qz qw (f32)
+///   marker (28 bytes): the same, for a printed marker; side is its number
 ///   json:              UTF-8 status, hello or command
 ///   ping, pong:        the Mac sends ping with its clock in t; pong echoes it as f64 and carries the headset's in t
-enum Kind: UInt8 { case hand = 1, head = 2, status = 3, hello = 4, ping = 5, pong = 6, command = 7 }
+enum Kind: UInt8 { case hand = 1, head = 2, status = 3, hello = 4, ping = 5, pong = 6, command = 7, marker = 8 }
 
 /// Every packet says where it came from, so a test stream can never be mistaken for a person.
 enum Source: UInt8 { case arkit = 0, synthetic = 1 }

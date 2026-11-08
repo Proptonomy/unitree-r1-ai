@@ -62,6 +62,15 @@ def test_load_counts_losses_and_keeps_a_torn_file(tmp_path):
     assert len(tr.t["left"]) == 1 and len(tr.t["right"]) == 1 and len(tr.t["head"]) == 1
 
 
+def test_markers_load_as_their_own_streams(tmp_path):
+    f = tmp_path / "t.avp"
+    pose = np.array([0.1, 0.5, -0.4, 0, 0, 0, 1], "<f4").tobytes()
+    write(f, [head_packet(seq=1), wire.encode(wire.MARKER, 10.0, pose, side=2, tracked=1, seq=2)])
+    tr = wire.load(f)
+    assert tr.pose["marker2"].shape == (1, 7) and tr.tracked["marker2"][0]
+    assert wire.decode(wire.encode(wire.MARKER, 1.0, b"short")) is None
+
+
 def test_any_synthetic_packet_marks_the_take(tmp_path):
     f = tmp_path / "t.avp"
     write(f, [hand_packet(seq=1), hand_packet(seq=2, source=wire.SYNTHETIC)])

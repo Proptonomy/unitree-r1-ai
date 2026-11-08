@@ -35,7 +35,8 @@ DIRTY = (0.55, 0.53, 0.48, 1.0)       # a used, greyish-yellow case
 CLEAN = (0.45, 0.62, 0.86, 1.0)       # a fresh blue case
 PARAMS = {
     "stand_back": (0.22, (0.12, 0.35)),   # m from the robot's base to the mattress edge
-    "in_x": (0.25, (0.23, 0.4)),          # m from the mattress edge to the pillow's centre line
+    "in_x": (0.25, (0.17, 0.4)),          # m from the mattress edge to the pillow's centre line (0.17-0.2: at the edge,
+    # where the user works with it, right in front: the G1's hand stopped 0.25 m short of a pillow centred 0.25 in)
     "hold_dy": (0.0, (-0.2, 0.3)),        # pillow_on: m from the pillow's centre (toward the head) where the left hand holds it
     "take_in": (0.12, (0.0, 0.3)),         # pillow_off: m in from the case's closed end where the left hand takes it
     "hold_in": (0.12, (0.05, 0.35)),      # pillow_off: m in from the pillow's foot end where the right hand holds it
@@ -87,7 +88,8 @@ PARAMS = {
     # carries the mouth's top layer over its end, st_over onto it, in 10 cm moves; the bottom layer stays under)
     "start_mode": ("drape", ["drape", "lift", "corner", "tent"]),
     "tent_pushes": (3, (1, 6)),           # tent start: 10 cm feeds of the pillow per held mouth
-    "tent_lift": (0.04, (0.0, 0.1)),      # tent start: how far the pillow is lifted off the case's bottom layer to feed it
+    "tent_lift": (0.04, (0.0, 0.1)),
+    "tent_near": (0.0, (0.0, 0.15)),      # tent: hold the pillow and pinch the mouth this far toward the robot of centre      # tent start: how far the pillow is lifted off the case's bottom layer to feed it
     "cs_carry": (0.15, (0.05, 0.3)),      # corner start: how far the pillow's end is carried over the case's bottom layer
     "st_raise": (0.10, (0.03, 0.25)),
     "st_over": (0.15, (0.05, 0.3)),        # square before every lift-drop stroke too, not only before the push
@@ -1479,7 +1481,8 @@ def _stroke_on_tent(sim, result: dict, top_edge):
     _crouch(sim)
     ch, ph = ("left", "right") if DRAPE_DIR < 0 else ("right", "left")
     E = sim.cloth_xyz(ON_CASE)[top_edge]
-    n = _press_grab(sim, ch, top_edge, E.mean(axis=0) + np.array([0.0, 0.0, 0.01]))
+    near = np.array([-P(sim, "tent_near"), 0.0, 0.0])
+    n = _press_grab(sim, ch, top_edge, E.mean(axis=0) + near + np.array([0.0, 0.0, 0.01]))
     result.setdefault("pinched", []).append(n)
     if not n:
         sim.event("tent", points=0, cover=round(float(cover(sim)), 3))
@@ -1491,7 +1494,7 @@ def _stroke_on_tent(sim, result: dict, top_edge):
     fed = 0.0
     for k in range(int(P(sim, "tent_pushes"))):
         p = sim.body_pos("pillow1")
-        hold = p + np.array([0.0, DRAPE_DIR * 0.06, half[2] + 0.01])
+        hold = p + near + np.array([0.0, DRAPE_DIR * 0.06, half[2] + 0.01])
         keep = sim.grasp_point(ch)
         sim.reach_over({ph: hold + [0.0, 0.0, 0.01]}, 1.0, waist=True, clear=0.06)
         sim.reach({ph: hold - [0.0, 0.0, 0.02], ch: keep}, 0.5, waist=True)

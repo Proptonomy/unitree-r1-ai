@@ -58,19 +58,21 @@ Options, best first:
 1. **Don't need it.** Development builds from Xcode are not affected: a person who developed from an unsupported
    region reports a regular iCloud account was fine for development, provisioning, deployment and internal testing,
    and only App Store access needed another account ([forum thread](https://developer.apple.com/forums/thread/826306),
-   one community answer, no Apple statement). AVPCapture and a re-signed Tracking Streamer both go this way.
-2. **A second Apple Account in a supported country, for Media & Purchases only.** On the headset: Settings → your name
-   → Media & Purchases → sign out, sign in with the other account. iCloud stays on the Norwegian account. Reported by
-   forum users, not documented by Apple. The weak point is creating the account: Apple says you "may be required" to
-   enter a payment method for the region. Free apps need nothing further, but subscriptions on the main account are
-   not usable while the other one is signed in.
-3. **Change the main account's region**
-   ([Apple's page](https://support.apple.com/en-us/118283)): spend the balance, cancel subscriptions and wait out the
-   period, finish pre-orders, possibly leave Family Sharing, add a payment method for the new region. Not recommended,
-   since it disrupts a personal account for one free app.
+   one community answer, no Apple statement). AVPCapture goes this way; Tracking Streamer can if `avp/tracking_streamer` builds.
+2. **While in a supported country (we were in New York on 2026-11-08): a new Apple Account there, used for Media & Purchases
+   only.** [Apple's page](https://support.apple.com/en-us/118283): "If you don't want to enter a payment method, wait until
+   you're in your new country or region, then create a new Apple Account." Create it at account.apple.com or on the headset, set
+   to the US. On the headset: Settings → your name → Media & Purchases → sign out, then sign in with the new account. iCloud
+   stays on the Norwegian account. Reported by forum users, not documented by Apple for this headset. Subscriptions on the main
+   account aren't usable while the other is signed in. Free apps stay installed after going home; updates ask for that account.
+3. **From Norway, the same with a German or UK account.** The weak point is creating it: Apple says you "may be required" to enter
+   a payment method for the region.
+4. **Change the main account's region:** spend the balance, cancel subscriptions and wait out the period, finish pre-orders,
+   possibly leave Family Sharing, add a payment method for the new region. Not recommended: it disrupts a personal account for
+   one free app.
 
-Apple's terms expect an account's region to match where you live, so 2 and 3 are the owner's decision to make. No
-account was created or changed here.
+Apple's terms tie an account's region to where you are, so 2-4 are the account owner's decision. No account was created
+or changed here.
 
 ## Headset main camera: applying
 
@@ -100,8 +102,8 @@ More in the survey below, added once it is finished.
 
 ## Connecting to the Mac
 
-Same Wi-Fi network, nothing else. A hotel or guest network may block device-to-device traffic: if the app cannot find
-the Mac, use a phone hotspot for both. Xcode pairing: on the headset Settings → General → Remote Devices, then Xcode →
+Same Wi-Fi network, nothing else. A hotel or guest network may block device-to-device traffic, and the NYC hotel caps each
+device at about 5 Mbps: if the app cannot find the Mac, use a phone hotspot for both. Xcode pairing: on the headset Settings → General → Remote Devices, then Xcode →
 Devices and Simulators → Pair. Developer Mode: Settings → Privacy & Security → Developer Mode (appears after the first
 build, or once paired).
 

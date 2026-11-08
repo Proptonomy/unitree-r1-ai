@@ -178,8 +178,9 @@ class Sim:
         for side, tool in list(self.tool_held.items()):
             f = self._eq_force(f"grip_{side}_{tool}")
             self._grip_peak[side] = max(self._grip_peak.get(side, 0.0), f)
-            self._grip_tau[side] = max(self._grip_tau.get(side, 0.0), self._grip_torque(side, tool))
-            if f > float(self.params.get("grip_slip_n", TOOL_SLIP_N)):
+            tq = self._grip_torque(side, tool)
+            self._grip_tau[side] = max(self._grip_tau.get(side, 0.0), tq)
+            if f > float(self.params.get("grip_slip_n", TOOL_SLIP_N)) or tq > float(self.params.get("grip_slip_nm", 1e9)):
                 # a hand cannot hold on with unlimited force: welded to a pillow lying on the mattress, the arm
                 # pushed against the bed itself and the G1 fell (measured); let go like a real grip would
                 self.grip(tool, side, on=False)

@@ -855,3 +855,7 @@ a hand can make, the real one slides fingers under an edge. So: `contact_r` swep
 
 **Batch 117 (M5, 28 runs): `tent_track` 7/14 against 6/14 without.** It does advance the pillow more (11.6 cm against 10.3 on feed 2), the pass count is within noise. With batch 108 on the M1 the rate is about 40-50 %. Seeds 7, 12, 14 pass on both machines; 3, 6, 8, 9, 13 fail on both;
 2, 4, 5 flip between machines: part structural, part chaos. The case's edge often overhangs the mattress from the start (lowest x 1.167-1.203, edge 1.20) despite the 2 cm margin: cloth bulges past its size. Batch 123: `case_margin` 0.05, 0.08.
+
+**Batch 122 (PC, 21 runs): the assumptions squeezed.** A pillow that can buckle (`pillow_k`, three hinged sections, on the fixed scene and seeds 1, 7, 10): 2/12 pass, one at the softest (k 1, seed 7: cover 1.0 / bare 0); the rigid box passes most of these scenes. So the method survives
+buckling but loses much of its rate. Pinch radius (`contact_r`): 5 cm 1/3, 4 cm 1/3, 3 cm 0/3 (the pinch finds nothing; the grasp site sits about 3.5 cm above the cloth, so this may be how the pinch is measured rather than the physics). **The torque about the hand: peaks of 4-11 N m**, far above what fingers could hold
+(10 N at 10 cm is about 1 N m). The force check of batch 120 never saw this. Next: `grip_slip_nm`.

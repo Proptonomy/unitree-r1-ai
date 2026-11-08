@@ -762,3 +762,18 @@ on the bed on seeds 1, 6. The split is the sign of the pillow's turn: every posi
 negative one did, because the case's 0.55 m offset turns with the pillow and swings it over the mattress edge. So batch 94's
 "seed 2 never started" and batch 98's three failures measured this bug, not the robot. `_case_dx` now keeps a turned case
 on the mattress from its real corners; `case_turn` 0 leaves it square to the bed. Batch 103: 14 seeds of each, on the M1.
+
+**Batch 103 (12:24, M1, 28 runs): the first real pass rate for the flat put-on: 3/14 with the case turned, 5/14 square.**
+The case now starts on the bed in all 28; it leaves later, towed. Two failures: misalignment (the mouth drifts toward the
+robot while the pillow stays deep; every pass started within 4 cm of the mouth in depth, the worst runs 15-16 cm off and
+never recovered; the feed goes straight along the bed regardless), and a stall at tent cover 0.5-0.65, from which the
+lift-drop lost the case (final 0.0). Batch 108: `tent_steer` (each feed pulls toward the mouth's depth), `tent_flat`.
+
+**Batch 104 (12:39, M5, fast `pillow_place` scene): grip stiffness.** Control: the rigid weld reproduces the swap (yaw 81 deg
+in drag), so the fast scene is a fair test. Why the grip mattered: the pillow's grip was a 6-DOF weld from its centre to the
+wrist, so position-only IK copied every forearm swing onto it (the sponge had been made a ball joint for this reason).
+A soft torque scale (0.2-0.01) is worse in a new way: anchored at a hand on top, the pillow tips instead of sliding (2 cm for
+a 10 cm pull). The continuous hold (`place_mode` hold) reaches yaw 0.3 deg once, but each new descent shoves it up to 12 cm
+along the bed. Gemini 4 Argon's independent read (opencode) agrees on the weld and puts lift-and-place first; its point
+for later: a palm on a pillow is not a grip at all ("magic flypaper"), to be tested with `place_friction` 1 and perception
+noise (`place_noise_xy`, `place_noise_yaw`). Batch 107: `place_flat` (flat, free to twist under the palm), `place_clear`.

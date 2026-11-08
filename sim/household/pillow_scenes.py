@@ -109,6 +109,8 @@ PARAMS = {
     # anchor at the pillow's centre; 0.01: nearly a pivot, as a palm on a soft pillow)
     "place_ts": (0.02, (0.0, 1.0)),
     "place_anchor": (1, (0, 1)),
+    "tent_steer": (0.0, (0.0, 1.5)),      # tent feed: gain of the pull toward the mouth's depth, at most 5 cm a feed
+    "tent_flat": (0, (0, 1)),             # tent feed: the held pillow stays flat and may twist under the hand
     "place_flat": (0, (0, 1)),            # the held pillow stays flat and may twist under the hands (_flat_hook)
     "place_clear": (0.06, (0.02, 0.3)),   # m the hands travel above the pillow before coming down on it
     "place_friction": (0, (0, 1)),        # 1: no weld, the hands drag by contact friction alone (needs place_press)
@@ -1111,16 +1113,17 @@ def _pgrip(sim, h: str):
         return
     sim.grip("pillow1", h, at=sim.grasp_point(h) if P(sim, "place_anchor") else None, torque_scale=P(sim, "place_ts"))
     if P(sim, "place_flat"):
-        _flat_hook(sim)
+        _flat_hook(sim, h)
 
 
-def _flat_hook(sim):
+def _flat_hook(sim, side: str):
     """place_flat: the weld's rotation is re-aimed every tick at the pillow lying flat under its present heading: it
     cannot tip about the hand (a top-anchored soft grip tipped it instead of sliding it, batch 104), and it may twist
     under the palm (the rigid lock copied the forearm's swing onto it). As a palm pressed on something soft lying on a bed."""
-    if getattr(sim, "_flat_on", False):
+    if getattr(sim, "_flat_sides", None) is not None:
+        sim._flat_sides.add(side)
         return
-    sim._flat_on = True
+    sim._flat_sides = {side}
     b = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
 
     def fn(sm):
@@ -1128,7 +1131,7 @@ def _flat_hook(sim):
         a = float(np.arctan2(-y[0], y[1]))
         qt = np.array([np.cos(a / 2), 0.0, 0.0, np.sin(a / 2)])
         for side, tool in list(sm.tool_held.items()):
-            if tool != "pillow1":
+            if tool != "pillow1" or side not in sm._flat_sides:
                 continue
             e = mujoco.mj_name2id(sm.m, mujoco.mjtObj.mjOBJ_EQUALITY, f"grip_{side}_pillow1")
             w = mujoco.mj_name2id(sm.m, mujoco.mjtObj.mjOBJ_BODY, f"{side}_wrist_yaw_link")
@@ -1143,6 +1146,8 @@ def _prelease(sim, h: str):
     if P(sim, "place_friction"):
         sim.hand(h, 0.0)
         return
+    if getattr(sim, "_flat_sides", None) is not None:
+        sim._flat_sides.discard(h)
     sim.grip("pillow1", h, on=False)
     sim.pinch.open(sim.d, h)
 
@@ -1859,15 +1864,25 @@ def _stroke_on_tent(sim, result: dict, top_edge):
         if sim.hand_gap(ph, "pillow1") > P(sim, "pillow_contact"):
             sim.event("tent no pillow", gap_m=round(sim.hand_gap(ph, "pillow1"), 3))
             break
-        sim.grip("pillow1", ph)
+        if P(sim, "tent_flat"):
+            sim.grip("pillow1", ph, at=sim.grasp_point(ph))
+            _flat_hook(sim, ph)
+        else:
+            sim.grip("pillow1", ph)
         p_before = sim.body_pos("pillow1").copy()
         g = sim.grasp_point(ph)
         sim.reach({ph: g + np.array([0.0, 0.0, P(sim, "tent_lift")]), **kp}, 0.5, waist=True)
         g = sim.grasp_point(ph)
-        sim.reach({ph: g + np.array([0.0, -DRAPE_DIR * 0.10, 0.0]), **kp}, 0.8, waist=True)
+        # steer: toward where the mouth is now, not straight along the bed (it drifts toward the robot; every failing
+        # run left the pillow up to 0.25 m beside it, every pass stayed within 0.04 at the first feed: batch 103)
+        Cm = sim.cloth_xyz(ON_CASE)[bags.opening(L.S.case_count)].mean(axis=0)
+        sx = -P(sim, "tent_steer") * float(np.clip(sim.body_pos("pillow1")[0] - Cm[0], -0.05, 0.05))
+        sim.reach({ph: g + np.array([sx, -DRAPE_DIR * 0.10, 0.0]), **kp}, 0.8, waist=True)
         g = sim.grasp_point(ph)
         sim.reach({ph: g - np.array([0.0, 0.0, P(sim, "tent_lift")]), **kp}, 0.5, waist=True)
         sim.grip("pillow1", ph, on=False)
+        if getattr(sim, "_flat_sides", None) is not None:
+            sim._flat_sides.discard(ph)
         sim.release(ph)
         sim.reach({ph: sim.grasp_point(ph) + np.array([0.0, 0.0, 0.06]), **kp}, 0.4, waist=True)
         fed += 0.10

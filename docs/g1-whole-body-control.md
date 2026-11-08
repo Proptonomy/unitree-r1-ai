@@ -755,3 +755,10 @@ past the goal's depth; depth corrected both ways. Full swaps, two with video.
 several runs fetched the GR00T policy at once onto a fresh machine and read each other's half-written file (fixed: atomic
 download, a check before launch). The other 3 (seeds 4, 6, 7) ended at cover 0.0, `case_on_bed` False, nearest cloth up to
 0.78 m from the hand at the first pinch; PC seed 2 failed alike in batch 94. Batch 102 logs where the case lies.
+
+**Batch 102 (12:20): why random flat put-ons never started: the scene threw the case off the bed.** At t = 1.5 s, before
+the robot touched anything, the case lay on the floor on seeds 2, 3, 4, 7 (z 0.01-0.19, up to 1.2 m from the mattress) and
+on the bed on seeds 1, 6. The split is the sign of the pillow's turn: every positive turn (+5.5 to +9.5 deg) lost it, no
+negative one did, because the case's 0.55 m offset turns with the pillow and swings it over the mattress edge. So batch 94's
+"seed 2 never started" and batch 98's three failures measured this bug, not the robot. `_case_dx` now keeps a turned case
+on the mattress from its real corners; `case_turn` 0 leaves it square to the bed. Batch 103: 14 seeds of each, on the M1.

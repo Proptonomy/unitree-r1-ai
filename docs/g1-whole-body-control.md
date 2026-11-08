@@ -705,3 +705,9 @@ case goes on the pillow from flat, step by step). Settings: fluffy, `in_x` 0.17,
 0.22, `lean` 0.2, `start_mode` tent, `tent_near` 0.08, `tent_mouth_h` 0.10, `tent_back` 0.18, `tent_keep` 1,
 `tent_pushes` 12, `drape_until` 0.5, `ld_follow` 0.12, liftdrop2 as before. With `crouch_at` 0.28 the tent reached
 0.85-0.92 and the lift-drops then lost some (0.83, 0.68).
+
+**Batch 94 (22:18): put-on from flat, randomized; the swap crashed.** `pillow_on` from a flat case with the batch-93
+settings: fixed scene 1.0 / bare 0.038 (pass) and 0.93 / 0.11 with `tent_finish`; seed 1 pass (1.0 / 0.019); seed 2
+0 (never started). The three full swaps took the dirty case off (inside 0.0) and then crashed placing the pillow:
+`_square_pillow`'s new `goal` argument was overwritten by its own per-hand `goal` dict on the second step
+(KeyError). Renamed to `place`; batch 95 reruns the three swaps (two with video).

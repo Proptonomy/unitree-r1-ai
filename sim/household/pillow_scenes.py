@@ -109,6 +109,7 @@ PARAMS = {
     # anchor at the pillow's centre; 0.01: nearly a pivot, as a palm on a soft pillow)
     "place_ts": (0.02, (0.0, 1.0)),
     "place_anchor": (1, (0, 1)),
+    "case_margin": (0.02, (0.0, 0.2)),    # m the flat case's edge lies in from the mattress edge
     # a pillow that can buckle: three hinged sections, spring N m/rad (0: the rigid block) and damping
     "pillow_k": (0.0, (0.0, 50.0)),
     "pillow_b": (0.2, (0.0, 5.0)),
@@ -312,6 +313,9 @@ def P(sim: Sim, name: str):
     return sim.params.get(name, PARAMS[name][0])
 
 
+CASE_MARGIN = 0.02    # m a flat case's edge stays in from the mattress edge (scene param case_margin; cloth bulges past its size)
+
+
 def _case_dx(in_x: float, dy: float) -> float:
     """How far in from the pillow a flat case lying dy along the bed must lie to stay on the mattress, 2 cm clear of
     the edge. Its offset and its corners turn with the pillow: a turn of +5.5 to +9.5 deg swung it over the edge and it
@@ -319,7 +323,7 @@ def _case_dx(in_x: float, dy: float) -> float:
     a = float(L.PILLOW_YAW) if L.CASE_TURNS else 0.0
     c, s = np.cos(a), np.sin(a)
     w, l = L.S.case_size
-    return max(0.0, (0.02 - in_x + dy * s + 0.5 * w * c + 0.5 * l * abs(s)) / c)
+    return max(0.0, (CASE_MARGIN - in_x + dy * s + 0.5 * w * c + 0.5 * l * abs(s)) / c)
 
 
 def _layout(params: dict, apart: bool):
@@ -392,6 +396,8 @@ def _scene(opts, apart, swap: bool = False, prepared: bool = False):
         _g1.ARM_GAIN = float(os.environ.get("R1AI_ARM_GAIN", "1.0")) * draws["arm_gain_x"]
     L.PILLOW_YAW = np.radians(draws.get("pillow_yaw_deg", prm.get("test_yaw", 0.0)))
     L.CASE_TURNS = bool(prm.get("case_turn", PARAMS["case_turn"][0]))
+    global CASE_MARGIN
+    CASE_MARGIN = float(prm.get("case_margin", PARAMS["case_margin"][0]))
     L.PILLOW_LINKS = (float(prm["pillow_k"]), float(prm.get("pillow_b", PARAMS["pillow_b"][0]))) if prm.get("pillow_k") else None
     lay, pillow, start, off = _layout(prm, apart)
     # the user's call (2026-11-07): move the bed edge closer: a frame tucked under the mattress, so the G1 can crouch

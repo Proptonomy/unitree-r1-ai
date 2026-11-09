@@ -184,9 +184,14 @@ def anchors(shell: S.Shell, furn: F.Furnisher, grid, spawns: list[dict]) -> dict
         if counters:
             # the wiped crumbs go off the far edge of the sink, with the worktop on the robot's left of it. Robot's right is the frame's -x: so what's wiped lies towards +x of the edge
             c = counters[0]
-            edge = c.busy[0][1] if c.busy and c.width / 2 - c.busy[0][1] >= 0.45 else -c.width / 2
-            a["sink_xy"] = [round(float(v), 3) for v in c.frame.point((edge, 0, 0))[:2]]
-            a["stand"] = stand_at(c, edge + 0.29)
+            has_room = c.busy and c.width / 2 - c.busy[0][1] >= 0.45
+            edge = c.busy[0][1] if has_room else 0.0
+            if c.busy:
+                x0, x1 = c.busy[0]
+                a["sink_basin"] = {"center": [round(float(v), 3) for v in c.frame.point(((x0 + x1) / 2, 0, 0))[:2]], "half_along": round((x1 - x0) / 2, 3), "yaw": round(float(c.frame.yaw), 3)}
+            if has_room:        # no sink with room beside it: the library has nothing to wipe into, and chores.py's own stays
+                a["sink_xy"] = [round(float(v), 3) for v in c.frame.point((edge, 0, 0))[:2]]
+            a["stand"] = stand_at(c, edge + 0.29 if has_room else 0.0)
         else:
             a["stand"] = best_side(main) or (stand_at(main) if main.kind == "bed" else None)
             if a["stand"] is None:      # chairs on every side: no chore at this table
@@ -226,9 +231,15 @@ def anchors(shell: S.Shell, furn: F.Furnisher, grid, spawns: list[dict]) -> dict
 
 def _fits(task: dict, a: dict, placed: list[dict]) -> bool:
     """What the library starts a chore with has to fit where it says, and not be where something else is: one side table is all a bedroom may have, and it would be asked to hold both a pillow and the laundry."""
+    basin = a.get("sink_basin")
     for p in task["props"]:
         if p["fixed"] or p["kind"] != "box":
             continue
+        if basin:       # nothing starts over the sink's hole, or it starts in the sink
+            along = np.array([math.cos(basin["yaw"]), math.sin(basin["yaw"])])
+            off = np.array(p["pos"][:2]) - np.array(basin["center"])
+            if abs(off @ along) < basin["half_along"] + max(p["half"][:2]) and abs(off @ np.array([-along[1], along[0]])) < 0.3 and p["name"] != "sponge":
+                return False
         if p["name"] in ("pillow", "laundry") and a.get("side"):
             hw, hd = a["side"]["half"]
             if p["half"][0] > hw or p["half"][1] > hd - 0.02:

@@ -45,7 +45,7 @@ SPAWN_EVERY_M2 = 30.0
 LAMP_MIN_M2 = 0.7
 VIEW_TRIES = 90
 LEAF_OPEN = math.radians(92)
-LEAF_MAY_COST = 0.97    # of the reachable floor: a leaf can't take more of it than this
+LEAF_MAY_COST = 0.985    # of the reachable floor: a leaf can't take more of it than this
 PREVIEW_BIN = Path.home() / ".cache/avpworlds-swiftpm/debug/world-preview"
 BAKE_BIN = Path.home() / ".cache/g1house-swiftpm/house-bake"       # avp/house_app/bake/build.sh
 BAKE_SPP = int(os.environ.get("BAKE_SPP", 4096))
@@ -139,15 +139,20 @@ def _best_look(grid: Grid, x: float, y: float) -> float:
     return best
 
 
+def _main_floor(grid: Grid, labels: np.ndarray) -> int:
+    """The largest connected floor: what "cut off" is measured from, whichever room happens to be listed first."""
+    sizes = np.bincount(labels.ravel())
+    sizes[0] = 0
+    return int(np.argmax(sizes))
+
+
 def reachability(shell: S.Shell, grid: Grid, spawns: list[dict]) -> dict:
     """Where the robot can walk, with its width: which rooms are connected, and each door's verdict."""
     free = grid.clear > ROBOT_R
     labels, count = ndimage.label(free)
     if not spawns:
         return {"rooms_reachable": [], "rooms_cut_off": [r.id for r in shell.rooms if r.label], "doors": []}
-    first = spawns[0]
-    i, j = int((first["x"] - grid.lo[0]) / CELL), int((first["y"] - grid.lo[1]) / CELL)
-    main = labels[i, j]
+    main = _main_floor(grid, labels)
     reach, cut = [], []
     for s in [q for q in spawns if not q.get("chore")]:     # a chore's stand is close to its counter by design
         a, b = int((s["x"] - grid.lo[0]) / CELL), int((s["y"] - grid.lo[1]) / CELL)
@@ -356,10 +361,12 @@ def pinches(shell: S.Shell, grid: Grid, spawns: list[dict], boxes: list[P.Box]) 
         return []
     cell = lambda s: (int((s["x"] - grid.lo[0]) / CELL), int((s["y"] - grid.lo[1]) / CELL))     # noqa: E731
     notes = []
-    start = cell(spawns[0])
     labels, _ = ndimage.label(grid.clear > ROBOT_R)
-    for s in [q for q in spawns[1:] if not q.get("chore")]:
-        if labels[cell(s)] == labels[start]:
+    main = _main_floor(grid, labels)
+    start = tuple(np.argwhere(labels == main)[0])
+    name = next((q["label"] for q in spawns if labels[cell(q)] == main), "the rest")
+    for s in [q for q in spawns if not q.get("chore")]:
+        if labels[cell(s)] == main:
             continue
         width, at = None, None
         for thr in np.arange(ROBOT_R - CELL, 0.03, -CELL):
@@ -376,7 +383,7 @@ def pinches(shell: S.Shell, grid: Grid, spawns: list[dict], boxes: list[P.Box]) 
                 width = 2 * thr
                 break
         if width is None:
-            notes.append(f"{s['label']}: closed off from {spawns[0]['label']} for the robot, by walls or a door it can't use. A spawn puts it there")
+            notes.append(f"{s['label']}: closed off from {name} for the robot, by walls or a door it can't use. A spawn puts it there")
             continue
         names = []
         if at is not None:

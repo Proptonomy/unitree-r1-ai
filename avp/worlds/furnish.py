@@ -23,6 +23,7 @@ import plan_dxf  # noqa: E402
 import shell as S  # noqa: E402
 
 COUNTER_TOP = 0.9
+SINK_W = 0.5            # m
 KITCHEN_REACH = 0.35        # m: storage this close to an appliance is part of its kitchen run
 BUDGET = {"couch": 20000, "dining_chair": 5000, "toilet": 8000, "vanity_sink_faucet": 8000, "tv": 3000, "kettle": 3000, "toaster": 3000}
 LABELS = {"Kitchen": "kitchen", "Dining Room": "dining", "Living Room": "living", "Bathroom": "bathroom", "Laundry": "laundry", "Bedroom": "bedroom"}
@@ -323,6 +324,7 @@ class Furnisher:
                         t = (np.array(sinks[0]["rect"]["c"]) - mid) @ u
                         at = float(np.clip(t, -sw / 2 + 0.36, sw / 2 - 0.36))
                     else:
+                        at = -sw / 2 + min(0.42, sw * 0.3) if sw > 1.2 else 0.0     # towards one end, with the long worktop on the side wiped from
                         self.notes.append(f"kitchen in {room.label}: the plan shows no sink; one is drawn in the longest worktop")
                     self._sink_counter(f, sw, d, at)
                 else:
@@ -334,7 +336,7 @@ class Furnisher:
                         self._upper(f, sw, d)
                 surface = Surface("counter", f, sw, d, COUNTER_TOP, room)
                 if sink_here:
-                    surface.busy.append((at - 0.3, at + 0.3))
+                    surface.busy.append((at - SINK_W / 2, at + SINK_W / 2))
                 for o in stoves:
                     t = (np.array(o["rect"]["c"]) - mid) @ u
                     if abs(t) < sw / 2 + 0.3:
@@ -354,7 +356,7 @@ class Furnisher:
     def _sink_counter(self, f: P.Frame, w: float, d: float, at: float):
         """A worktop with a real hole in it, and a steel basin below: the reason it isn't three boxes is that you look into it."""
         vis = self.vis
-        bw, bd, depth = 0.5, min(d - 0.2, 0.38), 0.17
+        bw, bd, depth = SINK_W, min(d - 0.2, 0.38), 0.17
         body = COUNTER_TOP - 0.035
         top = M.extrude(Polygon([(-w / 2, -d / 2), (w / 2, -d / 2), (w / 2, d / 2 + 0.02), (-w / 2, d / 2 + 0.02)],
                                 [[(at - bw / 2, -bd / 2), (at + bw / 2, -bd / 2), (at + bw / 2, bd / 2), (at - bw / 2, bd / 2)]]), body, COUNTER_TOP, top=True)
@@ -379,7 +381,11 @@ class Furnisher:
         P.mat(vis, "black").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.09, 0, 0.1, 0, -0.04)))
         P._doors(vis, f, w, d / 2 - 0.03, 0.105, body - 0.004, 0.5, vertical_handle=False)
         P.faucet(vis, P.Frame(*f.point((at, -bd / 2 - 0.045, 0))[:2], f.yaw), COUNTER_TOP)
-        self.boxes.append(P.Box("counter", tuple(f.point((0, 0, COUNTER_TOP / 2))), (w / 2, d / 2, COUNTER_TOP / 2), f.yaw, "counter"))
+        # the collider has the basin in it too: what's wiped over the edge falls in
+        for x0, x1, y0, y1, z0, z1 in ((-w / 2, at - bw / 2, -d / 2, d / 2, 0, COUNTER_TOP), (at + bw / 2, w / 2, -d / 2, d / 2, 0, COUNTER_TOP), (at - bw / 2, at + bw / 2, bd / 2, d / 2, 0, COUNTER_TOP),
+                                       (at - bw / 2, at + bw / 2, -d / 2, -bd / 2, 0, COUNTER_TOP), (at - bw / 2, at + bw / 2, -bd / 2, bd / 2, 0, low)):
+            if x1 - x0 > 0.005 and y1 - y0 > 0.005:
+                self.boxes.append(P.Box("counter", tuple(f.point(((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2))), ((x1 - x0) / 2, (y1 - y0) / 2, (z1 - z0) / 2), f.yaw, "counter"))
 
     def _upper(self, f: P.Frame, w: float, d: float):
         if w < 0.35:

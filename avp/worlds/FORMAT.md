@@ -32,7 +32,7 @@ Units are metres. Coordinates are MuJoCo's: z up, floor of the entry level at z 
      "tasks": [Task],
      "notes": ["..."],       # optional: what's assumed or invented, in words. A reader's first stop: a door swing, a guessed fridge, a sun put where it looks good
      "checks": {...},        # optional: what the build measured (walls closed, who stands where, tick time, which doors the robot fits through)
-     "anchors": {room_id: {"kind", "stand", "facing_yaw", "surface", "bed", "side", "shelf", "basket", "sink_xy", "walk_to"}}}     # optional: for_room's vocabulary (avp/training/tasks.py)
+     "anchors": {room_id: {"kind", "stand", "facing_yaw", "surface", "bed", "side", "shelf", "basket", "bin", "sink_xy", "sink_basin", "walk_to"}}}     # optional: for_room's vocabulary (avp/training/tasks.py)
 
 ## visual.g1h
 

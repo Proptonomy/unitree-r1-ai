@@ -182,12 +182,12 @@ Video: `~/.cache/r1ai/avp_worlds/_previews/policy_rubbish_to_bin_realism.mp4`, t
 The owner's robot is an R1 AIR, not a G1. None of these seven tasks suits it as they're defined, for three reasons:
 
 - **No hands to pinch with.** The app's R1 has fixed fists, and every task here but one starts with a pinch. Wiping, sweeping with a brush, rubbish, laundry, pillow, tidying and stripping the sheet all need a grip the AIR doesn't have. A gripper on the wrist would change that; no such hand was modelled here.
-- **Five-joint arms.** Shoulder (3), elbow and wrist roll: no wrist pitch or yaw, so a hand can't be laid flat on a counter or turned under a pillow's edge, whatever the shoulder does. The wipe and the brush stroke both depend on that.
+- **Four-joint arms, no wrist.** Unitree's own R1 AIR model (`sim/mujoco-web/public/assets/models/r1/r1_air.xml`) has shoulder pitch, roll and yaw, and the elbow: nothing past the elbow moves. The fist's angle follows from the forearm's. A hand can't be laid flat on a counter or turned under a pillow's edge. (An earlier version of this page said five joints with a wrist roll. That came from `avp/mac/r1_teleop.py`'s docstring and the R1 EDU model in `sim/household/r1.py`, not from the AIR.)
 - **Its arms aren't reachable over Wi-Fi.** Over WebRTC the arm SDK answers 3203 (docs/robot.md). Arm streaming runs only on the robot, through `rt/arm_sdk`, behind the bridge's safety path, and nothing here goes near it.
 
-Size is not the problem. In `sim/household/r1.py`'s model (the EDU's body, standing), the shoulder is at about 1.00 m against the G1's 1.04 m, and the arm is 0.23 + 0.22 = 0.45 m to the wrist against the G1's 0.39 m. These are measured on that model, not on the AIR. So counter (0.90 m) and table heights would be in reach.
+Size is not the problem. In that AIR model, at its start pose, the shoulder is about 0.98 m off the floor against the G1's 1.04 m. The upper arm is 0.22 m, and the elbow to the end of the fist is at most 0.29 m (a bound from the collision shapes), against the G1's 0.39 m shoulder to wrist. These numbers come from the model, not from measuring the robot, and a counter (0.90 m) or a table would be in reach.
 
-Of the library, the one that could fit is sweeping crumbs off a table with the **side of a fist** and no tool. A bare-hand sweep was the first version here; with the G1's open hand it cleared 3-5 of 8 crumbs in 80 s, before the brush replaced it. A pushing task (a cup slid to a mark, a door pushed to) would fit too. Neither has been built for the R1.
+Of the library, the one that could fit is sweeping crumbs off a table with the **side of a fist** and no tool. A bare-hand sweep was the first version here; with the G1's open hand it cleared 3-5 of 8 crumbs in 80 s, before the brush replaced it. Without a wrist, the fist's side meets the table at whatever angle the forearm gives it: untested. A pushing task (a cup slid to a mark, a door pushed to) would fit too. Neither has been built for the R1.
 
 ## What this does not show
 

@@ -150,6 +150,7 @@ class Tracks:
     tracked: dict = field(default_factory=dict)  # "left"/"right"/"head" -> bool (N)
     mask: dict = field(default_factory=dict)     # "left"/"right" -> per-joint tracked bits (N)
     lost: int = 0                                # gaps in seq: packets the network dropped (live copy only)
+    stale: int = 0      # hands stamped long before the ones already seen, dropped
     offset_ms: float | None = None               # server ms = t * 1000 + offset_ms
     statuses: list = field(default_factory=list)  # (t, the headset's once-a-second status)
     sync: list = field(default_factory=list)     # the ping rows of avp.sync.jsonl
@@ -171,6 +172,9 @@ class Tracks:
         return out
 
 
+STALE_BACK_S = 1.0      # further back than this is no reordering on the network
+
+
 def load(path: Path, sync: Path | None = None) -> Tracks:
     out = Tracks()
     rows: dict = {"left": [], "right": [], "head": []}
@@ -186,7 +190,12 @@ def load(path: Path, sync: Path | None = None) -> Tracks:
             last_seq = p.seq
         if p.kind == HAND and p.side in (LEFT, RIGHT):
             mask, joints = hand_joints(p)
-            rows["left" if p.side == LEFT else "right"].append((p.t, joints, bool(p.tracked), mask))
+            side = "left" if p.side == LEFT else "right"
+            # ARKit repeated a hand with its old time on reopening a capture space, 134 s back on the first real headset: not when it says
+            if rows[side] and p.t < rows[side][-1][0] - STALE_BACK_S:
+                out.stale += 1
+                continue
+            rows[side].append((p.t, joints, bool(p.tracked), mask))
         elif p.kind == HEAD:
             rows["head"].append((p.t, head_pose(p), bool(p.tracked), 0))
         elif p.kind == MARKER:

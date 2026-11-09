@@ -170,6 +170,12 @@ struct AssetLibrary {
         return tasks.first { $0["id"] as? String == id }
     }
 
+    /// Why a robot can't do a task here, by task and robot, empty if it can: tools/task_reach.py's estimate. Nothing known is nothing to say.
+    func reach(world: String) -> [String: [String: String]] {
+        guard let data = try? Data(contentsOf: worldFolder(world).appendingPathComponent("physics/reach.json")) else { return [:] }
+        return (try? JSONDecoder().decode([String: [String: String]].self, from: data)) ?? [:]
+    }
+
     /// What's recorded with an attempt, so training data says what it came from.
     func modelHash(robot: String, world: String) -> String {
         guard world != Self.yourRoomID, let data = try? Data(contentsOf: worldFolder(world).appendingPathComponent("physics/\(robot).json")),

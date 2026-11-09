@@ -188,9 +188,9 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
         case 8:
             _ = face(goal)
             // over the nearest of where it may go, as far as an arm reaches: a person doesn't need the middle of the bed
-            let g = nearestInRegion(task, to: base2)
+            let g = nearestInRegion(task, to: base2, inset: 0.12)
             let dir = unitOf(g - base2)
-            let reach = min(simd_length(g - base2), 0.42)
+            let reach = min(simd_length(g - base2), 0.5)
             let over = V3(base2.x, base2.y, max(goal.z + 0.3, sim.robot.def.geometry.shoulderZ - 0.1)) + V3(dir.x, dir.y, 0) * reach
             want = roomOf(over)
             let inRegionXY = simd_length(g - V2(bodyAt.x, bodyAt.y)) < 0.03
@@ -333,7 +333,7 @@ private func unitOf(_ v: V2) -> V2 {
 }
 
 /// The point of the task's region nearest a place, on the floor plan.
-private func nearestInRegion(_ t: WorldTask, to p: V2) -> V2 {
+private func nearestInRegion(_ t: WorldTask, to p: V2, inset: Double = 0) -> V2 {
     func region(_ s: TaskSuccess) -> TaskRegion? {
         switch s {
         case .leaf(_, _, let r, _): return r
@@ -341,7 +341,8 @@ private func nearestInRegion(_ t: WorldTask, to p: V2) -> V2 {
         }
     }
     guard let r = region(t.success) else { return p }
-    return V2(min(max(p.x, r.center[0] - r.half[0] * 0.8), r.center[0] + r.half[0] * 0.8), min(max(p.y, r.center[1] - r.half[1] * 0.8), r.center[1] + r.half[1] * 0.8))
+    let hx = max(r.half[0] * 0.8 - inset, 0), hy = max(r.half[1] * 0.8 - inset, 0)
+    return V2(min(max(p.x, r.center[0] - hx), r.center[0] + hx), min(max(p.y, r.center[1] - hy), r.center[1] + hy))
 }
 
 /// Where the task wants things: its region's centre.

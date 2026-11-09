@@ -6,7 +6,10 @@ avp/native/tools/export_assets.py's recipe, which is what made it 14.5 MB. Grips
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
+import struct
 import sys
 import time
 from dataclasses import dataclass, field
@@ -25,7 +28,7 @@ import numpy as np  # noqa: E402
 
 import pieces as P  # noqa: E402
 
-TIMESTEP = 0.004
+TIMESTEP = 0.002       # as the apartment package
 GROUP_STATIC = 1        # what isn't a person's to see: the visual comes from visual.g1h
 ROBOT_NAMES = "pelvis"
 TOOLS = {"pillow": (0.35, 0.22, 0.06), "sponge": (0.06, 0.04, 0.02), "laundry": (0.13, 0.11, 0.045)}     # house.TOOLS: the same grips, half sizes in m
@@ -70,21 +73,12 @@ def scene_xml(boxes: list[P.Box], movables: list[Movable]) -> str:
 
 
 def _attach_robot(xml: str, movables: list[Movable]) -> mujoco.MjSpec:
-    import dex5
-    import g1_live
-    import manip
+    """avp/training/scene.py's add_robot_and_grips: the same G1, grasp sites, grips and arms through cloth as every other tool."""
+    if str(deps.ROOT / "avp/training") not in sys.path:
+        sys.path.insert(0, str(deps.ROOT / "avp/training"))
+    import scene as Sc
 
-    world = mujoco.MjSpec.from_string(xml)
-    g1 = g1_live.g1_with_hands(True)
-    manip.add_grasp_sites(g1)
-    for side in ("left", "right"):
-        g1.site(f"{side}_grasp").pos = dex5.GRASP[side]
-    world.worldbody.add_frame().attach_body(g1.body("pelvis"), "", "")
-    for tool in TOOLS:
-        if any(m.name == tool for m in movables):
-            for side in ("left", "right"):
-                manip.add_tool_weld(world, tool, side)
-    return world
+    return Sc.add_robot_and_grips(mujoco.MjSpec.from_string(xml), [t for t in TOOLS if any(m.name == t for m in movables)])
 
 
 def compile_robot(xml: str, movables: list[Movable], out: Path) -> mujoco.MjModel:
@@ -107,7 +101,26 @@ def compile_robot(xml: str, movables: list[Movable], out: Path) -> mujoco.MjMode
     m = spec.compile()
     out.parent.mkdir(parents=True, exist_ok=True)
     mujoco.mj_saveModel(m, str(out))
+    _write_meta(m, out)
     return m
+
+
+def _write_meta(m: mujoco.MjModel, mjb: Path):
+    """What the tools read next to a model, in the shape of the apartment package: its numbers, and the floor's distance from everything for the walking law."""
+    import walk as W
+
+    buf = np.empty(mujoco.mj_sizeModel(m), np.uint8)
+    mujoco.mj_saveModel(m, None, buf)
+    meta = {"robot": mjb.stem, "hash": hashlib.sha256(buf.tobytes()).hexdigest()[:16], "mb": round(mjb.stat().st_size / 1e6, 1), "nq": int(m.nq), "nv": int(m.nv), "nbody": int(m.nbody),
+            "ngeom": int(m.ngeom), "nflex": int(m.nflex), "neq": int(m.neq), "timestep": float(m.opt.timestep)}
+    mjb.with_suffix(".json").write_text(json.dumps(meta))
+    d = mujoco.MjData(m)
+    mujoco.mj_forward(m, d)
+    clear = W.Clearance(m, d)
+    grid = np.clip(np.round(clear.grid * 1000), 0, 65535).astype("<u2")
+    with (mjb.parent / "clearance.bin").open("wb") as fh:
+        fh.write(struct.pack("<dddII", float(clear.lo[0]), float(clear.lo[1]), W.CELL, grid.shape[0], grid.shape[1]))
+        fh.write(grid.tobytes())
 
 
 def robot_geoms(m: mujoco.MjModel, pelvis: int) -> set[int]:

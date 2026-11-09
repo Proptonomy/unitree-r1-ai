@@ -19,6 +19,7 @@ import shell as S  # noqa: E402
 
 CRUMBS = 10
 DIRT = 8
+BASKET_CLEAR = 0.85     # m from any spawn: the robot's forearms and the basket's half width
 ROBOT_REACH_EDGE = 0.32     # m in from a counter's front edge: the G1's arm, 0.39 m from a shoulder that can't lean over much
 
 
@@ -105,7 +106,7 @@ def plan_tasks(shell: S.Shell, furn: F.Furnisher, grid, spawns: list[dict]) -> t
         basket_room = b.room
     laundry_room = next((r for r in shell.rooms if r.kind == "laundry" and r.label), None) or basket_room
     if laundry_room is not None:
-        at = _basket_place(grid, laundry_room)
+        at = _basket_place(grid, laundry_room, spawns)
         if at is not None:
             furn.basket = at, laundry_room
             frame = P.Frame(at[0], at[1], 0.0)
@@ -125,12 +126,15 @@ def _in_room(grid, room: S.Room) -> np.ndarray:
     return shapely.contains_xy(room.poly, grid.X.ravel(), grid.Y.ravel()).reshape(grid.shape)
 
 
-def _basket_place(grid, room: S.Room) -> tuple[float, float] | None:
-    """A free spot beside a wall: little clearance on one side, enough for the basket and a person's feet."""
+def _basket_place(grid, room: S.Room, spawns: list[dict]) -> tuple[float, float] | None:
+    """A free spot beside a wall: little clearance on one side, enough for the basket and a person's feet, and not where the robot starts."""
     inside = _in_room(grid, room)
-    ok = inside & (grid.clear > 0.28) & (grid.clear < 0.5)
+    away = np.ones(grid.shape, bool)
+    for s in spawns:
+        away &= np.hypot(grid.X - s["x"], grid.Y - s["y"]) > BASKET_CLEAR
+    ok = inside & away & (grid.clear > 0.28) & (grid.clear < 0.5)
     if not ok.any():
-        ok = inside & (grid.clear > 0.28)
+        ok = inside & away & (grid.clear > 0.28)
     if not ok.any():
         return None
     cells = np.argwhere(ok)

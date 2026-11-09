@@ -100,7 +100,7 @@ private func unitVector(_ g: inout RNG) -> V3 {
 
 /// wild: as a person really is: walking and looking about, hands fast and dropping out, and a Reset in the middle, the way the app does it.
 func fuzzCheck(assets: URL, trials: Int, seed: UInt64, facing: Bool, wild: Bool = false, mode: WalkMode = .stay, robot: String = "g1", assist: Bool = false, world: String? = nil, inside: Bool = false) throws {
-    var falls = 0, tall = [Double]()
+    var falls = 0, tall = [Double](), helped = 0.0, ran = 0.0
     let library = AssetLibrary(root: assets)
     for trial in 0..<trials {
         var g = RNG(state: seed &+ UInt64(trial) &* 1000003)
@@ -169,6 +169,8 @@ func fuzzCheck(assets: URL, trials: Int, seed: UInt64, facing: Bool, wild: Bool 
             if mirror.fell { fell = t; break }
         }
         tall.append(mirror.maxTilt)
+        helped += mirror.assistSeconds
+        ran += t
         if let fell {
             falls += 1
             if wild { print(String(format: "  walk %.2f turn %.2f pitch %.2f swing %.2f at %.1f Hz dropout %.1f Hz drop %.2f", walkSpeed, turnRate, pitch, swing, swingHz, dropoutHz, drop)) }
@@ -176,7 +178,7 @@ func fuzzCheck(assets: URL, trials: Int, seed: UInt64, facing: Bool, wild: Bool 
                          spots[0].x, spots[0].y, spots[0].z, spots[1].x, spots[1].y, spots[1].z, fores[0].x, fores[0].y, fores[0].z, fores[1].x, fores[1].y, fores[1].z))
         }
     }
-    print(String(format: "fuzz: %d of %d fell, peak tilt median %.0f p95 %.0f max %.0f", falls, trials, percentile(tall, 50), percentile(tall, 95), tall.max() ?? 0))
+    print(String(format: "fuzz: %d of %d fell, peak tilt median %.0f p95 %.0f max %.0f, assist %.1f s of %.0f (%.1f%%)", falls, trials, percentile(tall, 50), percentile(tall, 95), tall.max() ?? 0, helped, ran, 100 * helped / max(ran, 1)))
 }
 
 /// What anyone does first with a robot that copies them: swing their arms about, big and fast, to see. Falls per kind of swing, on the empty floor.

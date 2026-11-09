@@ -110,6 +110,7 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
     var stage = 0
     var stageAt = 0.0
     var heldEver = false
+    var closestGap = Double.infinity, pinchGap = Double.infinity
     var descend = 0.0
     let endAt = seconds > 0 ? seconds : task.seconds
     func next(_ note: String) { stage += 1; stageAt = t; phaseNote = note }
@@ -117,6 +118,7 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
     while t < endAt && attempt.phase == .running {
         bodyAt = state.position(target)
         let base2 = V2(sim.basePosition().x, sim.basePosition().y)
+        if !target.isEmpty, !sim.hands.isHeld(target) { closestGap = min(closestGap, sim.hands.gap(sim.d, side: 1, to: target)) }
         var want = inFront(0.22, 0.2, 1.3)
         var pointing = simd_normalize(inFront(1, 0, 1.6) - V3(roomX, 1.6, roomZ) + V3(0, 0.1, 0))
         func roomOf(_ p: V3) -> V3 { sim.frame.map { AR2R.transpose * ($0.origin + rotz($0.yaw) * p) } ?? want }
@@ -161,6 +163,7 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
             want = roomOf(bodyAt + V3(toRobot.x, toRobot.y, 0) * (half + 0.04) + V3(0, 0, 0.28 - descend))
             if t - stageAt > 0.5 {
                 heldEver = sim.hands.isHeld(target)
+                pinchGap = sim.hands.gap(sim.d, side: 1, to: target)
                 print(String(format: "%5.1f s pinch: right hand holds %@, wrist %.1f cm from where it was asked, site %.0f cm from the %@", t, sim.hands.heldName(1) ?? "nothing", sim.wristError(1) * 100, sim.hands.gap(sim.d, side: 1, to: target) * 100, target))
                 if !heldEver { closed = false }
                 next("lifting")
@@ -256,7 +259,13 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
     recorder?.finish(success: attempt.phase == .succeeded, seconds: attempt.elapsed, score: attempt.score, falls: attempt.falls, assistSeconds: sim.assistSeconds, outcome: "\(attempt.phase)", count: attempt.count)
     ticks.sort()
     let mean = ticks.reduce(0, +) / Double(max(ticks.count, 1))
+    let missed = regionOf(task).map { r -> Double in
+        let p = state.position(target)
+        let c = simd_max(simd_abs(p - V3(r.center[0], r.center[1], r.center[2])) - V3(r.half[0], r.half[1], r.half[2]), .zero)
+        return simd_length(c)
+    } ?? 0
     print(String(format: "RESULT %@ / %@ / %@: phase %@, score %d, %.1f s, held it %@, fell %@. Tick mean %.2f ms, p99 %.2f, max %.2f of 20", info.id, robot, task.id, "\(attempt.phase)", attempt.score, attempt.elapsed, heldEver ? "yes" : "no", fellOnce ? "yes" : "no", mean, ticks[Int(Double(ticks.count) * 0.99)], ticks.last ?? 0))
+    print(String(format: "DETAIL %@ %@ %@ closest_gap_cm %.1f pinch_gap_cm %.1f end_outside_region_cm %.1f counted %d/%d assist_s %.1f of %.1f", info.id, robot, task.id, closestGap * 100, pinchGap * 100, missed * 100, attempt.count.counted, attempt.count.needed, sim.assistSeconds, t))
     if let f = recorder?.folder { print("recorded in \(f.path)") }
 }
 
@@ -477,6 +486,16 @@ func sessionCheck(assets: URL, world: String, robot: String, recordings: URL) th
     s = loop.currentStats
     expect(s.realtime > 0.5 && s.realtime < 1.5, String(format: "a Reset, and real time reads %.2f, not something negative", s.realtime))
     expect(s.taskID == nil, "the task ends with a Reset")
+    // Comfort, inside: walking about and moving the arms leaves the room's frame alone. The robot moves; the world mustn't, except under a fade (RoomSession), which only a jump, Reset, task, fall or view change asks for.
+    let frameBefore = loop.currentFrame.version
+    for k in 0..<40 {
+        person.lock.lock()
+        person.head[0] = 0.02 * Double(k); person.head[2] = -0.015 * Double(k)
+        person.wrist = V3(0.2 + 0.1 * sin(Double(k) * 0.4), 1.2, -0.25)
+        person.lock.unlock()
+        wait(0.1)
+    }
+    expect(loop.currentFrame.version == frameBefore, "4 s of walking inside leaves the room's frame alone")
     loop.stop()
     wait(0.3)
     print(String(format: "pacing %@, tier %d, tick %.2f ms, stalls %d, falls %d", s.pacing, s.tier, s.tickComputeMs, s.stalls, s.falls))

@@ -36,6 +36,9 @@ final class WorldHands {
         wrist = sideNames.map { id(mjOBJ_BODY, "\($0)_wrist_yaw_link") }
     }
 
+    private var letGo: [Int: Int] = [:]      // thing to ticks left before it can touch a hand again
+    private static let clearTicks = 75
+
     var usable: Bool { !names.isEmpty && site.allSatisfy { $0 >= 0 } }
 
     /// How far a thing reaches from its centre along a level direction.
@@ -56,6 +59,8 @@ final class WorldHands {
     func isHeld(_ name: String) -> Bool { holding.contains { $0.map { names[$0] == name } ?? false } }
 
     func forget() {
+        for t in holding.compactMap({ $0 }) + Array(letGo.keys) { setHeldMask(t, held: false) }
+        letGo = [:]
         holding = [nil, nil]
         closedOnNothing = [false, false]
     }
@@ -82,15 +87,47 @@ final class WorldHands {
                 if let t = holding[s] {
                     d.pointee.eq_active[grips[s][t]] = false
                     holding[s] = nil
+                    letGo[t] = Self.clearTicks
                 }
+            }
+        }
+        restoreWhenClear(d)
+    }
+
+    /// While a thing's welded to a hand it mustn't touch the fingers: they push against the weld, and on release it's thrown (tasks-train measured 0.8 m across a table).
+    /// It keeps hitting the world, and comes back to the hand's mask once it's clear of both wrists, or 1.5 s after it was let go, whichever is first.
+    private func setHeldMask(_ t: Int, held: Bool) {
+        for g in 0..<Int(m.pointee.ngeom) where Int(m.pointee.geom_bodyid[g]) == body[t] {
+            m.pointee.geom_contype[g] = held ? 2 : 1
+        }
+    }
+
+    private func restoreWhenClear(_ d: UnsafeMutablePointer<mjData>) {
+        for (t, left) in letGo {
+            if holding.contains(t) {
+                letGo[t] = nil
+                continue
+            }
+            let at = p3(d.pointee.xpos, body[t])
+            let clear = (0..<2).allSatisfy { simd_length(at - p3(d.pointee.xpos, wrist[$0])) > 0.25 }
+            if clear || left <= 1 {
+                setHeldMask(t, held: false)
+                letGo[t] = nil
+            } else {
+                letGo[t] = left - 1
             }
         }
     }
 
     func releaseAll(_ d: UnsafeMutablePointer<mjData>) {
         for s in 0..<2 {
-            if let t = holding[s] { d.pointee.eq_active[grips[s][t]] = false }
+            if let t = holding[s] {
+                d.pointee.eq_active[grips[s][t]] = false
+                setHeldMask(t, held: false)
+            }
         }
+        for t in letGo.keys { setHeldMask(t, held: false) }
+        letGo = [:]
         forget()
     }
 
@@ -122,5 +159,7 @@ final class WorldHands {
         for k in 0..<4 { data[6 + k] = out[k] }
         data[10] = 1
         d.pointee.eq_active[e] = true
+        letGo[t] = nil
+        setHeldMask(t, held: true)
     }
 }

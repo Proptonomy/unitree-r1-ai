@@ -75,6 +75,21 @@ def exclude_arm_binding(s: mujoco.MjSpec):
             s.add_exclude(bodyname1=a, bodyname2="torso_link" if "torso_link" in names else "pelvis")
 
 
+R1_SHELL, R1_DARK = [0.66, 0.67, 0.69, 1], [0.09, 0.09, 0.10, 1]
+R1_DARK_BODIES = ("hip_roll", "ankle_pitch", "ankle_roll", "shoulder_roll", "waist_roll", "wrist_roll")
+
+
+def r1_finish(s: mujoco.MjSpec):
+    """The model comes in one flat blue-grey with its ankle rods painted red and blue to tell them apart. Retail R1 AIRs ship in a grey base finish; dark joints, feet and fists are a judgement from
+    the G1's look until someone holds this against the real one. Only colours: nothing here is physics."""
+    for b in s.bodies:
+        dark = any(n in b.name for n in R1_DARK_BODIES)
+        for g in b.geoms:
+            rod = list(g.rgba)[:3] in ([1, 0, 0], [0, 0, 1]) or "ankle_" in g.meshname and b.name.endswith("knee_link")
+            g.material = ""
+            g.rgba = R1_DARK if dark or rod else R1_SHELL
+
+
 def spec(robot: str) -> mujoco.MjSpec:
     """The robot, torque motors, five-finger hands, grasp sites, no floor."""
     if robot == "g1":
@@ -86,6 +101,7 @@ def spec(robot: str) -> mujoco.MjSpec:
         s.option.timestep = 0.002
         for side in ("left", "right"):
             s.body(f"{side}_wrist_roll_link").add_body(name=f"{side}_wrist_yaw_link", pos=[R1M.HAND_MOUNT_X, 0, 0], mass=0.001, inertia=[1e-6, 1e-6, 1e-6])
+        r1_finish(s)
     elif robot == "h1":
         s = h1_spec()
     elif robot == "h1_2":

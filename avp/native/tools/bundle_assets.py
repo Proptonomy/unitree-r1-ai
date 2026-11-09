@@ -79,7 +79,8 @@ def licences() -> str:
         return f.read_text() if f.exists() else f"(not in this cache: {rel})\n"
     parts = [
         ("G1 model and meshes: MuJoCo Menagerie unitree_g1. Dex5-1 hand: Unitree unitree_ros, same licence", "mujoco_menagerie/unitree_g1/LICENSE"),
-        ("H1 and H1-2 models and walking policies: MuJoCo Menagerie unitree_h1, Unitree unitree_rl_gym", "unitree_rl_gym/LICENSE"),
+        ("H1 model: MuJoCo Menagerie unitree_h1", "mujoco_menagerie/unitree_h1/LICENSE"),
+        ("H1-2 model and the H1 and H1-2 walking policies: Unitree unitree_rl_gym", "unitree_rl_gym/LICENSE"),
         ("T1 model: MuJoCo Menagerie booster_t1", "mujoco_menagerie/booster_t1/LICENSE"),
         ("T1 walking policy: Booster booster_gym", "booster_gym/LICENSE"),
     ]
@@ -91,16 +92,22 @@ def licences() -> str:
 def main():
     robots = sorted(p.name for p in ROBOTS.iterdir() if (p / "robot.json").exists())
     wanted = sys.argv[1:] or sorted(p.name for p in SOURCE.iterdir() if (p / "world.json").exists() and not p.name.startswith("_"))
+    # A smaller first install: ROBOT_WORLD_ONLY="a3_301 t32_201". What's left out goes from the bundle, and a build without it brings it back.
+    only = os.environ.get("ROBOT_WORLD_ONLY", "").split()
+    if only:
+        wanted = [w for w in wanted if w in only]
     DEST.mkdir(parents=True, exist_ok=True)
     total = 0
     for w in wanted:
         size = bundle(w, robots)
         total += size
         print(f"{w}: {size / 1e6:.0f} MB")
-    for gone in [p for p in DEST.iterdir() if p.is_dir() and not (SOURCE / p.name / "world.json").exists()]:
+    for gone in [p for p in DEST.iterdir() if p.is_dir() and not (SOURCE / p.name / "world.json").exists() or (only and p.is_dir() and p.name not in only)]:
         shutil.rmtree(gone)
         print(f"{gone.name}: gone from the source, removed")
     (HERE.parent / "G1Assets/LICENSES-assets.txt").write_text(licences())
+    for old_layout in ("g1.mjb", "g1_render.bin", "g1_render.json", "policy_balance.bin", "policy_walk.bin"):     # from before robots/: nothing reads them
+        (HERE.parent / "G1Assets" / old_layout).unlink(missing_ok=True)
     print(f"{len(wanted)} worlds, {len(robots)} robots, {total / 1e6:.0f} MB")
 
 

@@ -20,6 +20,8 @@ So all of the protection is ours, in `Logic/Safety.swift` and `Logic/ObstacleMap
 
 ## What the safety does
 
+**Off by default since 2026-11-09, at the owner's request:** "Fade near real objects" (a switch on the panel and in the window) controls the first, fourth and fifth rows below. On the first real run it read 0.12-0.25 m to the nearest surface wherever the person stood, and the house never appeared; why is still open: a real object beside them, or the mesh catching their own body. With it off, nothing warns of real objects.
+
 Fail open: nothing is drawn unless every input is good.
 
 | Condition | What happens |

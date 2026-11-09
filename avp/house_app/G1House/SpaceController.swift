@@ -68,7 +68,7 @@ final class SpaceController {
         let high = BodyBand.high(head: sample.head?.y ?? floor + 1.8)
         // poseTime is now: the pose comes from a query for this moment, and queryDeviceAnchor returning nil, or not tracked, is the failure signal.
         let input = SafetyInput(now: now, sensorsRunning: sample.running, permissionDenied: sample.denied, sensorsFailed: sample.failed,
-                                userWantsRoom: model.wantsRoom, tracked: sample.tracked, head: sample.head, headForward: sample.forward, poseTime: now,
+                                userWantsRoom: model.wantsRoom, watchRoom: model.watchRoom, tracked: sample.tracked, head: sample.head, headForward: sample.forward, poseTime: now,
                                 clearance: { grid.clearance(at: $0, low: low, high: high) },
                                 knownGround: { grid.knownFraction(at: $0, below: high) },
                                 scannedArea: grid.seenArea)
@@ -149,6 +149,14 @@ final class SpaceController {
         if let head = sample.head {
             let level = SIMD2(head.x, head.z)
             let clear = input.clearance(level), known = input.knownGround(level)
+            let sectors = sample.grid.nearestBySector(at: level, low: BodyBand.low(floorY: floorY), high: BodyBand.high(head: head.y))
+            let nearest = sectors.compactMap { $0 }.min { $0.distance < $1.distance }
+            if let nearest, let forward = sample.forward {
+                model.whatIsClose = String(format: "%.2f m %@, %.2f to %.2f m above the floor", nearest.distance, Direction.words(offset: nearest.offset, forward: forward), nearest.lowest - floorY, nearest.highest - floorY)
+            } else {
+                model.whatIsClose = ""
+            }
+            line += " | sectors " + sectors.map { n in n.map { String(format: "%.2f@%.2f-%.2f", $0.distance, $0.lowest - floorY, $0.highest - floorY) } ?? "-" }.joined(separator: " ")
             line += " | clear \(f(clear)) known \(f(known)) speed \(f(safety.speed)) head \(f(head.x)),\(f(head.y)),\(f(head.z)) floor \(f(floorY))"
             model.readout = "clear \(f(clear)) m · ground seen \(Int(known * 100))% · speed \(f(safety.speed)) · head \(f(head.y)) m · floor \(f(floorY)) · shown \(Int(out.opacity * 100))%"
         } else {

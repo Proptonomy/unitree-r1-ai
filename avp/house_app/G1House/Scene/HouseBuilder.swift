@@ -170,7 +170,7 @@ enum HouseBuilder {
         let probeImage = asset.header.probe.flatMap(decoded)
         if let cg = probeImage ?? environmentImage() {
             let environment = try await EnvironmentResource(equirectangular: cg, withName: "warm-room")
-            light.components.set(ImageBasedLightComponent(source: .single(environment), intensityExponent: probeImage != nil ? 0 : Look.imageExponent))
+            light.components.set(ImageBasedLightComponent(source: .single(environment), intensityExponent: probeImage != nil ? (asset.header.probeExponent ?? 0) : Look.imageExponent))
             receiver = ImageBasedLightReceiverComponent(imageBasedLight: light)
         }
         var drawCalls = 0

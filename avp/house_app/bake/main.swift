@@ -19,6 +19,8 @@ let spp = Int(option("--spp") ?? "") ?? 1024
 let sunOption = option("--sun")
 let exposureOption = option("--exposure").flatMap(Float.init)
 let densityScale = Float(option("--detail") ?? "") ?? 1
+/// --drop robot,prop: a world for an app that draws those itself. They're never in the way of the light either way.
+let dropKinds = Set((option("--drop") ?? "").split(separator: ",").map(String.init))
 guard args.count == 2 else {
     print("usage: house-bake <in.g1h> <out.g1h> [--spp n] [--sun azimuth,elevation] [--exposure x] [--detail scale]")
     exit(2)
@@ -123,31 +125,46 @@ for (gi, m) in asset.meshes.enumerated() {
         for (k, t) in tris.enumerated() { parts[find(k), default: []].append(t) }
         for (_, part) in parts {
             var area: Float = 0
-            var longest: (Float, SIMD3<Float>) = (0, SIMD3(1, 0, 0))
             for t in part {
                 let a = m.positions[Int(m.indices[3 * t])], b = m.positions[Int(m.indices[3 * t + 1])], c = m.positions[Int(m.indices[3 * t + 2])]
                 area += simd_length(simd_cross(b - a, c - a)) / 2
-                for (p, q) in [(a, b), (b, c), (c, a)] where simd_length(q - p) > longest.0 { longest = (simd_length(q - p), simd_normalize(q - p)) }
             }
             guard area >= minChartArea, area / Float(part.count) >= minTriangleArea else { continue }
             let t0 = part[0]
             let a = m.positions[Int(m.indices[3 * t0])], b = m.positions[Int(m.indices[3 * t0 + 1])], c = m.positions[Int(m.indices[3 * t0 + 2])]
             let n = simd_normalize(simd_cross(b - a, c - a))
-            // along a world axis where one's near, or the longest edge: a board runs the long way, and texels line up with walls
-            var u = longest.1
-            for axis in [SIMD3<Float>(1, 0, 0), SIMD3<Float>(0, 0, 1), SIMD3<Float>(0, 1, 0)] where abs(simd_dot(axis, n)) < 0.3 {
-                let proj = axis - n * simd_dot(axis, n)
-                if abs(simd_dot(simd_normalize(proj), u)) > 0.98 { u = simd_normalize(proj) }
+            // The tightest box round it, trying the world's axes and each edge's direction: a rectangle's long diagonal isn't what a board runs along, and a tilted chart wastes most of its texture.
+            var directions: [SIMD3<Float>] = [SIMD3(1, 0, 0), SIMD3(0, 0, 1), SIMD3(0, 1, 0)]
+            for t in part.prefix(24) {
+                let p0 = m.positions[Int(m.indices[3 * t])], p1 = m.positions[Int(m.indices[3 * t + 1])], p2 = m.positions[Int(m.indices[3 * t + 2])]
+                directions += [p1 - p0, p2 - p1, p0 - p2]
             }
-            u = simd_normalize(u - n * simd_dot(u, n))
-            let v = simd_cross(n, u)
-            var lo = SIMD2<Float>(repeating: .infinity), hi = SIMD2<Float>(repeating: -.infinity)
-            for t in part {
-                for j in 0..<3 {
-                    let p = m.positions[Int(m.indices[3 * t + j])]
-                    let q = SIMD2(simd_dot(p, u), simd_dot(p, v))
-                    lo = simd_min(lo, q); hi = simd_max(hi, q)
+            var u = SIMD3<Float>(1, 0, 0), v = SIMD3<Float>(0, 1, 0)
+            var lo = SIMD2<Float>(repeating: 0), hi = SIMD2<Float>(repeating: 0)
+            var bestArea = Float.infinity
+            for dir in directions {
+                let inPlane = dir - n * simd_dot(dir, n)
+                guard simd_length(inPlane) > 1e-3 else { continue }
+                let cu = simd_normalize(inPlane), cv = simd_cross(n, cu)
+                var l = SIMD2<Float>(repeating: .infinity), h = SIMD2<Float>(repeating: -.infinity)
+                for t in part {
+                    for j in 0..<3 {
+                        let p = m.positions[Int(m.indices[3 * t + j])]
+                        let q = SIMD2(simd_dot(p, cu), simd_dot(p, cv))
+                        l = simd_min(l, q); h = simd_max(h, q)
+                    }
                 }
+                let area = (h.x - l.x) * (h.y - l.y)
+                if area < bestArea * 0.995 {
+                    bestArea = area
+                    u = cu; v = cv; lo = l; hi = h
+                }
+            }
+            // long side along u: that's what grain runs along
+            if hi.y - lo.y > hi.x - lo.x {
+                (u, v) = (v, -u)
+                let l2 = SIMD2(lo.y, -hi.x), h2 = SIMD2(hi.y, -lo.x)
+                lo = l2; hi = h2
             }
             let origin = a + u * (lo.x - simd_dot(a, u)) + v * (lo.y - simd_dot(a, v))
             let base = SIMD3(toLinear(g.rgba[0]), toLinear(g.rgba[1]), toLinear(g.rgba[2]))
@@ -245,6 +262,33 @@ log("\(samples.count) lattice points")
 
 // A point just inside a wall's end, or under a cabinet, sees back faces: not a surface anyone can see. Its light comes from its neighbours.
 var traced = tracer.trace(samples, spp: spp)
+// A chart wound the wrong way has its lattice inside the thing. A generator's boxes can be, and without face culling nobody would know until its door comes out black.
+var backSum = [Float](repeating: 0, count: charts.count), backCount = [Float](repeating: 0, count: charts.count)
+for (i, o) in sampleOwner.enumerated() {
+    backSum[o.chart] += traced[i].back
+    backCount[o.chart] += 1
+}
+let inverted = charts.indices.filter { backCount[$0] > 0 && backSum[$0] / backCount[$0] > 0.5 }
+if !inverted.isEmpty {
+    let set = Set(inverted)
+    let picks = sampleOwner.indices.filter { set.contains(sampleOwner[$0].chart) }
+    let again = tracer.trace(picks.map { i in (samples[i].p, -samples[i].n) }, spp: spp)
+    var sumAgain = [Int: Float](), countAgain = [Int: Float]()
+    for (k, i) in picks.enumerated() {
+        sumAgain[sampleOwner[i].chart, default: 0] += again[k].back
+        countAgain[sampleOwner[i].chart, default: 0] += 1
+    }
+    var flippedCharts = 0
+    for (k, i) in picks.enumerated() {
+        let c = sampleOwner[i].chart
+        if sumAgain[c]! / countAgain[c]! < backSum[c] / backCount[c] { traced[i] = again[k] }
+    }
+    for c in inverted where sumAgain[c]! / countAgain[c]! < backSum[c] / backCount[c] {
+        charts[c].normal = -charts[c].normal
+        flippedCharts += 1
+    }
+    log("\(flippedCharts) charts faced the other way")
+}
 for (i, o) in sampleOwner.enumerated() {
     guard traced[i].back < 0.25 else { continue }
     charts[o.chart].light[o.cell] = traced[i].rgb
@@ -321,7 +365,9 @@ if !flipped.isEmpty {
         let s = vertexSamples[i]
         return (s.p - s.n * 0.008, -s.n)
     }, spp: vertexSpp / 2)
-    for (k, i) in flipped.enumerated() where again[k].back < vertexTraced[i].back { vertexTraced[i] = again[k] }
+    // Only if that side really is the lit one: folds and shells show back faces from their good side too, and the side towards the wall is dark.
+    let lum = SIMD3<Float>(0.2126, 0.7152, 0.0722)
+    for (k, i) in flipped.enumerated() where again[k].back < vertexTraced[i].back && simd_dot(again[k].rgb, lum) > simd_dot(vertexTraced[i].rgb, lum) { vertexTraced[i] = again[k] }
 }
 for (i, o) in vertexOwner.enumerated() { vertexLight[o.g][o.v] = vertexTraced[i].rgb }
 // Smoothed over each group's triangles, once, against noise. Vertices of the same corner with different normals are left separate: that's an edge.
@@ -616,7 +662,7 @@ for y in 0..<probeH {
 let probe = tracer.trace(probeRays, spp: 256, radianceMode: true)
 var probePixels = [UInt8](repeating: 255, count: probeW * probeH * 4)
 for i in probe.indices {
-    let l = probe[i].rgb * exposure
+    let l = probe[i].rgb * balance * exposure
     probePixels[4 * i] = UInt8(toSRGB(tone(l.x)) * 255 + 0.5)
     probePixels[4 * i + 1] = UInt8(toSRGB(tone(l.y)) * 255 + 0.5)
     probePixels[4 * i + 2] = UInt8(toSRGB(tone(l.z)) * 255 + 0.5)
@@ -745,7 +791,7 @@ var groupsJSON: [[String: Any]] = []
 var blobs = Data()
 var totalTris = 0, robotTris = 0
 func append<T>(_ a: [T]) { a.withUnsafeBytes { blobs.append(contentsOf: $0) } }
-for (_, g) in out.sorted(by: { $0.key < $1.key }) where !g.indices.isEmpty {
+for (_, g) in out.sorted(by: { $0.key < $1.key }) where !g.indices.isEmpty && !dropKinds.contains(g.kind) {
     var j: [String: Any] = ["name": g.name, "kind": g.kind, "rgba": g.rgba, "vertices": g.positions.count, "triangles": g.indices.count / 3]
     let lo = g.positions.reduce(SIMD3<Float>(repeating: .infinity)) { simd_min($0, $1) }, hi = g.positions.reduce(SIMD3<Float>(repeating: -.infinity)) { simd_max($0, $1) }
     j["lo"] = [lo.x, lo.y, lo.z]; j["hi"] = [hi.x, hi.y, hi.z]
@@ -772,6 +818,7 @@ header["triangles"] = totalTris
 header["robotTriangles"] = robotTris
 header["baked"] = true
 header["probe"] = probeTex
+header["probeExponent"] = 1.0
 var meta = [[String: Any]]()
 var texBlob = Data()
 for t in textures {

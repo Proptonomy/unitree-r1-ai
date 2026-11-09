@@ -44,6 +44,8 @@ struct HouseHeader: Decodable {
     var textures: [Texture]?
     var baked: Bool?
     var probe: Int?
+    /// log2 of how bright the probe is taken: set so a white thing lit only by it looks like a white wall in the same room.
+    var probeExponent: Float?
 
     var plan: Plan {
         Plan(footprint: Rect(footprint), walls: walls.map(Rect.init), blockers: blockers.map(Rect.init),

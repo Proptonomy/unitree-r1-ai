@@ -385,6 +385,56 @@ def skirting(lo, hi, along: int, bucket: "Bucket", inside_x: tuple, inside_y: tu
         bucket.add(rk(v), rk(n), f)
 
 
+def curtain(bucket: "Bucket", at, along: int, inward: float, a: float, b: float, z0: float, z1: float, folds: int = 6):
+    """Hanging cloth with folds, drawn only: `at` is the wall's room-side face, `inward` the way into the room."""
+    across = 1 - along
+    cols, rows = folds * 6, 8
+    v, n, f = [], [], []
+    for j in range(rows + 1):
+        z = z0 + (z1 - z0) * j / rows
+        for i in range(cols + 1):
+            s = i / cols
+            th = s * folds * 2 * np.pi
+            depth = 0.035 + 0.03 * np.sin(th)
+            p = np.zeros(3)
+            p[along], p[across], p[2] = a + (b - a) * s, at + inward * depth, z
+            normal = np.zeros(3)
+            normal[along] = -0.03 * folds * 2 * np.pi * np.cos(th) / (b - a) * inward
+            normal[across] = inward
+            v.append(p)
+            n.append(normal / np.linalg.norm(normal))
+    for j in range(rows):
+        for i in range(cols):
+            q0, q1 = j * (cols + 1) + i, j * (cols + 1) + i + 1
+            q2, q3 = q1 + cols + 1, q0 + cols + 1
+            f += [[q0, q1, q2], [q0, q2, q3]]
+    bucket.add(rk(np.array(v)), rk(np.array(n)), np.array(f))
+
+
+def dressing(rug: "Bucket", rug2: "Bucket", art: "Bucket", frames: "Bucket", linen: "Bucket", rail: "Bucket"):
+    """What makes it somebody's: drawn only, on nothing's way. A rug in two rooms, two pictures, curtains on the big windows."""
+    for bucket, (x0, x1, y0, y1) in ((rug, (5.45, 8.15, 0.95, 2.75)), (rug2, (0.95, 2.55, 3.0, 4.6))):
+        v, n, f = box_between((x0, y0, 0.0), (x1, y1, 0.012))
+        bucket.add(rk(v), rk(n), f)
+    # pictures: on the living room's west wall, and the bedroom's east wall over the chest
+    for (x, y0, y1, z0, z1, inward) in ((4.05, 2.75, 3.65, 1.25, 1.85, 1), (3.95, 5.15, 5.95, 1.4, 1.95, -1)):
+        d = 0.025 * inward
+        v, n, f = box_between((min(x, x + d), y0 - 0.025, z0 - 0.025), (max(x, x + d), y1 + 0.025, z1 + 0.025))
+        frames.add(rk(v), rk(n), f)
+        v, n, f = box_between((min(x + d, x + d * 1.15), y0, z0), (max(x + d, x + d * 1.15), y1, z1))
+        art.add(rk(v), rk(n), f)
+    W = A.L.room[0]
+    # the living room's two south windows share one long rail; the bedroom's west window has its own
+    curtain(linen, 0.0, 0, 1, 4.75, 5.3, 0.06, 2.3)
+    curtain(linen, 0.0, 0, 1, 8.3, 8.85, 0.06, 2.3)
+    v, n, f = box_between((4.7, 0.05, 2.28), (8.9, 0.07, 2.3))
+    rail.add(rk(v), rk(n), f)
+    curtain(linen, 0.0, 1, 1, 3.05, 3.6, 0.06, 2.3)
+    curtain(linen, 0.0, 1, 1, 5.2, 5.75, 0.06, 2.3)
+    v, n, f = box_between((0.05, 3.0, 2.28), (0.07, 5.8, 2.3))
+    rail.add(rk(v), rk(n), f)
+
+
 def outside(buckets: list):
     """What's beyond the windows that isn't the sky: a meadow, and hills. Nothing here is a real place. The bake draws the sky itself."""
     cx, cy = A.L.room[0] / 2, A.L.room[1] / 2
@@ -648,6 +698,13 @@ def export(out: Path, furniture_budget: int, robot_budget: int):
     shelf = Bucket("shelf", "static", [0.34, 0.24, 0.16, 1], 0.5, 0.0, "wood")
     sv, sn, sf = box_between((4.15, 6.56, 1.21), (4.72, 6.98, 1.25))
     shelf.add(rk(sv), rk(sn), sf)
+    rug = Bucket("rug-living", "static", [0.58, 0.32, 0.20, 1], 0.95, 0.0, "rug")
+    rug2 = Bucket("rug-bedroom", "static", [0.36, 0.44, 0.50, 1], 0.95, 0.0, "rug")
+    art = Bucket("pictures", "static", [0.7, 0.7, 0.7, 1], 0.6, 0.0, "art")
+    picture_frames = Bucket("picture_frames", "static", [0.13, 0.11, 0.10, 1], 0.5, 0.0, "wood")
+    linen = Bucket("curtains", "static", [0.80, 0.76, 0.68, 1], 0.95, 0.0, "fabric")
+    curtain_rail = Bucket("curtain_rails", "static", [0.2, 0.2, 0.21, 1], 0.4, 1.0, "metal")
+    dressing(rug, rug2, art, picture_frames, linen, curtain_rail)
     for g in sorted(shown, key=lambda g: -geom_tris(g)):
         name, kind = names[g], int(m.geom_type[g])
         if name == "pillow":     # a physics box at the foot of the bed for the robot to reach. Drawn below: a pillow, where a pillow goes
@@ -732,7 +789,7 @@ def export(out: Path, furniture_budget: int, robot_budget: int):
         at = np.array([cx + side, cy + A.L.bed_size[1] / 2 - 0.34, house.LAYOUT.mattress_top + 0.095])
         pillow.add(rk(v + at), rk(n), f)
 
-    buckets = [b for _, b in palette if b.count] + [b for b in robot_palette.values()] + [wall_bucket, floor, tile, ceiling, pillow, frame, ledge, panes, skirt, cushion, shelf] + list(props.values()) + ([sheet] if sheet.count else [])
+    buckets = [b for _, b in palette if b.count] + [b for b in robot_palette.values()] + [wall_bucket, floor, tile, ceiling, pillow, frame, ledge, panes, skirt, cushion, shelf, rug, rug2, art, picture_frames, linen, curtain_rail] + list(props.values()) + ([sheet] if sheet.count else [])
     outside(buckets)
     groups, blobs = [], []
     total = 0

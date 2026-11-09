@@ -4,7 +4,7 @@ import Metal
 /// A path tracer on the Mac's GPU for one job: how much light reaches a point, or what's seen along a ray. Metal ray tracing over the world's triangles, with the sky and sun and lamps as light.
 struct LightRig {
     var sunDir = SIMD3<Float>(0.5, 0.6, 0.4)
-    var sunE = SIMD3<Float>(3.4, 3.05, 2.5) * 2.2       // irradiance on a surface facing it
+    var sunE = SIMD3<Float>(3.3, 3.12, 2.85) * 2.2      // irradiance on a surface facing it: a 38 degree sun, about 5200 K
     var sunAngle: Float = 0.012                          // radians of jitter: a soft edge to the patch on the floor
     var skyScale: Float = 1
     var lamps: [(p: SIMD3<Float>, power: SIMD3<Float>)] = []
@@ -20,7 +20,7 @@ struct Params {
     uint count; uint spp; uint seed; uint bounces;
     packed_float3 sunDir; float sunAngle;
     packed_float3 sunE; float skyScale;
-    uint lampCount; uint radianceMode; float pad0; float pad1;
+    uint lampCount; uint radianceMode; float aoDistance; float pad1;
 };
 struct Sample { packed_float3 p; packed_float3 n; };
 struct Lamp { packed_float3 p; packed_float3 power; };
@@ -47,7 +47,7 @@ static inline float3 sky(float3 d, constant Params &P) {
         return mix(float3(0.42, 0.42, 0.36), float3(0.20, 0.23, 0.14), saturate(-y * 5.0)) * 1.2 * P.skyScale;
     }
     float t = pow(saturate(y), 0.45);
-    float3 c = mix(float3(1.35, 1.42, 1.52), float3(0.42, 0.62, 1.05), t);
+    float3 c = mix(float3(1.30, 1.40, 1.55), float3(0.36, 0.58, 1.08), t);     // a clear northern sky: pale at the horizon, deep blue overhead
     float s = saturate(dot(d, normalize(float3(P.sunDir))));
     c += float3(1.0, 0.85, 0.65) * pow(s, 12.0) * 0.5;
     return c * P.skyScale;
@@ -84,8 +84,9 @@ static inline float3 direct(float3 x, float3 n, constant Params &P, device const
         float a = 6.2831853 * rnd(s), rr = 0.16 * sqrt(rnd(s));
         float3 lp = float3(lamps[k].p) + float3(rr * cos(a), 0, rr * sin(a));
         float3 to = lp - x;
-        float d2 = max(dot(to, to), 0.02);
-        float d = sqrt(d2);
+        // A ceiling light is a diffuser, not a point: nothing within half a metre of it gets the inverse square's spike. Without this a door reveal beside a lamp went white.
+        float d2 = max(dot(to, to), 0.02) + 0.25;
+        float d = sqrt(max(dot(to, to), 0.02));
         to /= d;
         float cs = dot(n, to), cl = max(-(-to.y), 0.0);
         cl = saturate(to.y);   // lit side is below it
@@ -116,6 +117,18 @@ kernel void bake(uint id [[thread_position_in_grid]],
     float3 p = float3(S[id].p), n = float3(S[id].n);
     float3 sum = 0;
     float back = 0;
+    if (P.radianceMode == 2) {
+        // ambient occlusion: how much of the near hemisphere is closed off, weighted by how near. x: the share.
+        float occ = 0;
+        for (uint i = 0; i < P.spp; i++) {
+            float3 d = cosine(n, rng);
+            ray r(p + n * 0.003, d, 0.0, P.aoDistance);
+            auto h = it.intersect(r, as);
+            if (h.type != intersection_type::none) occ += 1.0 - h.distance / P.aoDistance;
+        }
+        out[id] += float4(occ, 0, 0, 0);
+        return;
+    }
     for (uint i = 0; i < P.spp; i++) {
         float3 d, x = p + n * 0.003, acc = 0, T = 1;
         if (P.radianceMode != 0) {
@@ -174,7 +187,7 @@ final class Tracer {
         var count: UInt32, spp: UInt32, seed: UInt32, bounces: UInt32
         var sx: Float, sy: Float, sz: Float, sunAngle: Float
         var ex: Float, ey: Float, ez: Float, skyScale: Float
-        var lampCount: UInt32, radianceMode: UInt32, pad0: Float = 0, pad1: Float = 0
+        var lampCount: UInt32, radianceMode: UInt32, aoDistance: Float = 0.3, pad1: Float = 0
     }
 
     /// vertices and indices: everything that blocks light. albedo: linear rgb per triangle.
@@ -216,7 +229,16 @@ final class Tracer {
     }
 
     /// samples: (point, normal). Each result: rgb (irradiance; or radiance in radianceMode, the normal then being the ray's direction) and the share of first bounces that hit a back face, which says the point is inside something.
+    /// Ambient occlusion within `distance`: 0 open, 1 closed right up against it. Per sample.
+    func occlusion(_ samples: [(p: SIMD3<Float>, n: SIMD3<Float>)], spp: Int = 256, distance: Float = 0.3) -> [Float] {
+        trace(samples, spp: spp, mode: 2, aoDistance: distance).map { $0.rgb.x }
+    }
+
     func trace(_ samples: [(p: SIMD3<Float>, n: SIMD3<Float>)], spp: Int, bounces: Int = 6, radianceMode: Bool = false) -> [(rgb: SIMD3<Float>, back: Float)] {
+        trace(samples, spp: spp, bounces: bounces, mode: radianceMode ? 1 : 0, aoDistance: 0.3)
+    }
+
+    private func trace(_ samples: [(p: SIMD3<Float>, n: SIMD3<Float>)], spp: Int, bounces: Int = 6, mode: UInt32, aoDistance: Float) -> [(rgb: SIMD3<Float>, back: Float)] {
         guard !samples.isEmpty else { return [] }
         let raw = samples.flatMap { [$0.p.x, $0.p.y, $0.p.z, $0.n.x, $0.n.y, $0.n.z] }
         let sampleBuffer = raw.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)! }
@@ -235,7 +257,7 @@ final class Tracer {
                 var params = Params(count: UInt32(n), spp: UInt32(perPass), seed: seed, bounces: UInt32(bounces),
                                     sx: rig.sunDir.x, sy: rig.sunDir.y, sz: rig.sunDir.z, sunAngle: rig.sunAngle,
                                     ex: rig.sunE.x, ey: rig.sunE.y, ez: rig.sunE.z, skyScale: rig.skyScale,
-                                    lampCount: UInt32(rig.lamps.count), radianceMode: radianceMode ? 1 : 0)
+                                    lampCount: UInt32(rig.lamps.count), radianceMode: mode, aoDistance: aoDistance)
                 seed &+= 1
                 enc.setBytes(&params, length: MemoryLayout<Params>.size, index: 0)
                 enc.setBuffer(sampleBuffer, offset: start * 24, index: 1)

@@ -3,7 +3,7 @@ import simd
 
 /// What a group is made of, and how it's drawn. A world can say (`material` in the group); otherwise it's guessed from its kind, name and colour.
 struct Finish: Hashable {
-    enum Pattern: Hashable { case plain, planks, tiles, paint, grain, weave, rug, art, metro }
+    enum Pattern: Hashable { case plain, planks, tiles, paint, grain, weave, rug, art, metro, brushed, stone, leaf }
     var name: String
     var pattern: Pattern
     var unlit: Bool
@@ -25,7 +25,11 @@ let finishes: [String: Finish] = [
     "art": Finish(name: "art", pattern: .art, unlit: true, roughness: 0.6, metallic: 0, specular: 0, culling: "none", density: 0.004),
     "plastic": Finish(name: "plastic", pattern: .plain, unlit: false, roughness: 0.38, metallic: 0, specular: 0.5, culling: "none", density: 0.012),
     "ceramic": Finish(name: "ceramic", pattern: .plain, unlit: false, roughness: 0.14, metallic: 0, specular: 0.65, culling: "none", density: 0.012),
-    "metal": Finish(name: "metal", pattern: .plain, unlit: false, roughness: 0.3, metallic: 1, specular: 0.5, culling: "none", density: 0.012),
+    "metal": Finish(name: "metal", pattern: .brushed, unlit: false, roughness: 0.32, metallic: 1, specular: 0.5, culling: "none", density: 0.007),
+    // a TV's screen, an oven's door, black glass, lacquer: dark and shiny, the room in it
+    "gloss": Finish(name: "gloss", pattern: .plain, unlit: false, roughness: 0.1, metallic: 0, specular: 0.9, culling: "none", density: 0.012),
+    "stone": Finish(name: "stone", pattern: .stone, unlit: false, roughness: 0.3, metallic: 0, specular: 0.6, culling: "none", density: 0.004),
+    "leaf": Finish(name: "leaf", pattern: .leaf, unlit: true, roughness: 0.7, metallic: 0, specular: 0, culling: "none", density: 0.01),
 ]
 
 func guessFinish(kind: String, name: String, material: String?, rgba: [Float], metallic: Float) -> Finish {
@@ -38,13 +42,14 @@ func guessFinish(kind: String, name: String, material: String?, rgba: [Float], m
     }
     if metallic > 0.5 { return finishes["metal"]! }
     let n = name.lowercased()
-    for (word, f) in [("wood", "wood"), ("oak", "wood"), ("frame", "wood"), ("walnut", "wood"), ("duvet", "fabric"), ("mattress", "fabric"), ("cushion", "fabric"), ("linen", "fabric"), ("rug", "fabric"), ("curtain", "fabric"), ("fabric", "fabric"), ("sheet", "fabric"), ("towel", "fabric"), ("sofa", "fabric"), ("pillow", "fabric"), ("art", "art"), ("steel", "metal"), ("chrome", "metal"), ("metal", "metal"), ("gloss", "ceramic"), ("ceramic", "ceramic"), ("porcelain", "ceramic"), ("counter", "ceramic")] where n.contains(word) {
+    for (word, f) in [("wood", "wood"), ("oak", "wood"), ("frame", "wood"), ("walnut", "wood"), ("duvet", "fabric"), ("mattress", "fabric"), ("cushion", "fabric"), ("linen", "fabric"), ("rug", "fabric"), ("curtain", "fabric"), ("fabric", "fabric"), ("sheet", "fabric"), ("towel", "fabric"), ("sofa", "fabric"), ("pillow", "fabric"), ("art", "art"), ("steel", "metal"), ("chrome", "metal"), ("metal", "metal"), ("black_glass", "gloss"), ("screen", "gloss"), ("tv", "gloss"), ("gloss", "ceramic"), ("ceramic", "ceramic"), ("porcelain", "ceramic"), ("worktop", "stone"), ("counter", "stone"), ("sill", "stone"), ("plant", "leaf"), ("leaf", "leaf")] where n.contains(word) {
         return finishes[f]!
     }
     let r = rgba[0], g = rgba[1], b = rgba[2]
     let hi = max(r, g, b), lo = min(r, g, b)
     let sat = hi > 0.01 ? (hi - lo) / hi : 0
     if r > g, g > b, sat > 0.25, sat < 0.85, hi < 0.8 { return finishes["wood"]! }       // a brown
+    if hi < 0.09, sat < 0.3 { return finishes["gloss"]! }                                 // near black: screens, oven doors, black appliances
     if sat < 0.1, hi > 0.8 { return finishes["ceramic"]! }                                // white goods
     return finishes["plastic"]!
 }
@@ -129,6 +134,19 @@ func albedo(_ f: Finish, base: SIMD3<Float>, p: SIMD3<Float>, u: Float, v: Float
         let tone = 0.96 + 0.05 * hash(ix, iz, 41)
         let cloud = 1 + 0.03 * (fbm(p.x * 5, p.z * 5, 42) - 0.5)
         return (base * tone * cloud) * grout + SIMD3<Float>(0.28, 0.27, 0.25) * (1 - grout)
+    case .brushed:
+        // brushed along the long side: fine streaks, a slightly uneven sheen
+        let streak = noise(u * 2.5, v * 520, 91) * 0.6 + noise(u * 9, v * 1400, 92) * 0.4
+        return base * (0.86 + 0.24 * streak + 0.05 * (fbm(u * 4, v * 4, 93) - 0.5))
+    case .stone:
+        // a composite worktop: fine speckle on a soft cloud
+        let speck = noise(u * 260, v * 260, 95)
+        let cloud = fbm(u * 3, v * 3, 96)
+        var c = base * (0.93 + 0.12 * cloud)
+        if speck > 0.82 { c *= 0.78 } else if speck < 0.1 { c *= 1.12 }
+        return c
+    case .leaf:
+        return base * (0.75 + 0.5 * noise(u * 30, v * 30, 97))
     case .metro:
         // brick-bond wall tile, 20 x 10 cm, on the wall's own axes
         let w: Float = 0.2, h: Float = 0.1
@@ -145,8 +163,8 @@ func albedo(_ f: Finish, base: SIMD3<Float>, p: SIMD3<Float>, u: Float, v: Float
         let long = u, short = v
         let wool = 0.9 + 0.2 * noise(long * 180, short * 180, 61) + 0.07 * (fbm(long * 9, short * 9, 62) - 0.5)
         // distance in from the rug's edge isn't known here (u and v start at its corner): rows of bands from the corner do it
-        let band = sin(short * 24) > 0.86 || sin(long * 24) > 0.94
-        let c = band ? SIMD3<Float>(base.x * 0.55, base.y * 0.55, base.z * 0.6) : base
+        let band = sin(short * 30) > 0.93 || sin(long * 30) > 0.97
+        let c = band ? SIMD3<Float>(base.x * 0.78, base.y * 0.76, base.z * 0.8) : base
         return c * wool
     case .art:
         // Colour fields and an arc, different for every picture by where it hangs. Nothing copied.

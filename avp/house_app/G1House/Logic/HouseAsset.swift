@@ -24,7 +24,8 @@ struct HouseHeader: Decodable {
     }
     struct Room: Decodable { var name: String; var x0, x1, y0, y1: Float }
     struct Place: Decodable, Identifiable, Hashable { var id: String; var title: String; var x, y, yaw: Float }
-    struct Lamp: Decodable { var room: String; var x, y: Float }
+    /// z: the lamp's height, under a sloping ceiling. Else it's at wallHeight.
+    struct Lamp: Decodable { var room: String; var x, y: Float; var z: Float? }
 
     var version: Int
     var groups: [Group]
@@ -46,6 +47,9 @@ struct HouseHeader: Decodable {
     var probe: Int?
     /// log2 of how bright the probe is taken: set so a white thing lit only by it looks like a white wall in the same room.
     var probeExponent: Float?
+    /// Version 2: a probe per room, so what moves is lit by the room it's in. Plan coordinates.
+    struct Probe: Decodable { var texture: Int; var x: Float; var y: Float }
+    var probes: [Probe]?
 
     var plan: Plan {
         Plan(footprint: Rect(footprint), walls: walls.map(Rect.init), blockers: blockers.map(Rect.init),

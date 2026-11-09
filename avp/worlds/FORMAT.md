@@ -26,12 +26,14 @@ Units are metres. Coordinates are MuJoCo's: z up, floor of the entry level at z 
      "floors": [{"z": 0.0, "height": 2.4}],
      "rooms": [{"id": "kitchen", "label": "Kitchen", "kind": "kitchen | bedroom | bathroom | living | hall | laundry | dining | stairs | other",
                 "polygon": [[x, y], ...], "floor": 0}],
-     "spawns": [{"id": "kitchen", "label": "Kitchen", "x": 0.0, "y": 0.0, "yaw": 0.0}],
+     "spawns": [{"id": "kitchen", "label": "Kitchen", "x": 0.0, "y": 0.0, "yaw": 0.0}],     # optional per spawn: "chore": true (a task's start), "arms_down": true (start the robot with its arms at its sides, or it knocks the task's things over)
      "movables": ["pillow", "sponge"],     # what a hand can grip: each has grip constraints in the model
      "loose": ["crumb0", "dirt3"],         # optional: other free bodies, for chores to clear
      "tasks": [Task],
      "notes": ["..."],       # optional: what's assumed or invented, in words. A reader's first stop: a door swing, a guessed fridge, a sun put where it looks good
      "checks": {...},        # optional: what the build measured (walls closed, who stands where, tick time, which doors the robot fits through)
+     "source": {"licence", "holder", "commercial": bool, "use", "attribution", "url", "scene", "mj_from_source"},     # optional: a world from public data (avp/splats/public_world.py). "commercial": false means "use": "internal research only"
+     "splat": {"file": "splat.spz", "bytes", "trained"},     # optional: says splat.spz is there and how it was made
      "anchors": {room_id: {"kind", "stand", "facing_yaw", "surface", "bed", "side", "shelf", "basket", "bin", "sink_xy", "sink_basin", "walk_to"}}}     # optional: for_room's vocabulary (avp/training/tasks.py)
 
 ## visual.g1h

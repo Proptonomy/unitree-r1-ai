@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import random
 import sys
 import time
@@ -88,13 +89,13 @@ def physics_hash(path: Path) -> str:
         return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
 
 
-R1_POLICY = "816_154"       # legs and waist only, the arms are ours: as native-sim's, and the one that's on the real robot's firmware
+R1_POLICY = os.environ.get("R1AI_R1_POLICY", "816")     # legs and waist only, the arms are ours. Firmware 1.0.2.223's, as avp/native runs it: it held with arms moving in all of its trials there
 
 
 class R1IK(L.ArmIK):
     """g1_live.ArmIK for the R1's five-joint arms: no wrist pitch or yaw, so a hand's orientation can only be met in part. The wrist's weight in the fit is what's left to give."""
     ROT_W = 0.1
-    REST = np.array([-0.4, 0.25, 0.0, 0.3, 0.0])
+    REST = np.array([0.2, 0.2, 0.0, 0.669, 0.0])     # avp/native's robot.json, arm_rest_left
     MIRROR = np.array([1, -1, -1, 1, -1])
     NAMES = ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist_roll")
 
@@ -211,8 +212,6 @@ class TaskRun:
         self.note = "Keyboard and mouse: a made-up hand shape, no real hand motion. Don't train from this as if a person's hand had moved so." if who == "desktop_stand_in" else None
         try:
             self.rec = R.Recorder(self.mirror, self.root, who, world=self.world_id, source=self.source, note=self.note)
-            if getattr(self.mirror, "robot_id", "g1") == "r1":      # ten arm joints and no fingers: the columns recording.validate reads an R1's as
-                self.rec.names = R.column_names(self.mirror.m.nq, self.mirror.m.nv, 10, 0)
         except Exception:  # noqa: BLE001 - a disk problem mustn't stop someone playing
             traceback.print_exc()
             self.rec = None

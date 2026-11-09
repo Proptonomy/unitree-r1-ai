@@ -1,0 +1,18 @@
+Third-party software used by avp/splats. None of it is vendored in this repository; it's fetched at build time or run as a tool.
+No splats, photos, weights or generated worlds go in git.
+
+MetalSplatter (Swift package, drawn into the app and the Mac check)
+  https://github.com/scier/MetalSplatter at 464eb37c55d90d7362a79120fdf8b50d4ae03296
+  MIT License, Copyright (c) Sean Cier
+
+spz-swift (Swift package, through MetalSplatter's SplatIO: reads and writes .spz)
+  https://github.com/scier/spz-swift 2.1.0
+  MIT License, Copyright (c) 2024 Niantic Labs; Swift port by Sean Cier
+
+Brush (a separate program, run for training, not linked into anything)
+  https://github.com/ArthurBrussee/brush v0.3.0, release binaries checked against their SHA-256
+  Apache License 2.0
+
+Apple's Vision framework (person masks, on the Mac): part of macOS, not redistributed.
+
+Ruled out: the Inria gaussian-splatting code (non-commercial licence), OpenSplat (AGPL).

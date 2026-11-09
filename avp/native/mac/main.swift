@@ -224,7 +224,7 @@ case "swing":
     func opt(_ n: String) -> Double? { rest.firstIndex(of: n).flatMap { Double(rest[$0 + 1]) } }
     try swingCheck(assets: URL(fileURLWithPath: args[2]), robot: rest.firstIndex(of: "--robot").map { rest[$0 + 1] } ?? "g1", assist: rest.contains("--assist"), jointSpeed: opt("--speed"), accel: opt("--accel"), inside: rest.contains("--inside"), spring: !rest.contains("--no-spring"))
 case "shove":
-    try shoveCheck(assets: URL(fileURLWithPath: args[2]), newtons: args.count > 3 ? args[3].split(separator: ",").compactMap { Double($0) } : [120, 200, 300, 400], robot: ["r1", "h1", "h1_2"].first { args.contains($0) } ?? "g1", assist: args.contains("assist"))
+    try shoveCheck(assets: URL(fileURLWithPath: args[2]), newtons: args.count > 3 ? args[3].split(separator: ",").compactMap { Double($0) } : [120, 200, 300, 400], robot: ["r1", "h1", "h1_2", "t1"].first { args.contains($0) } ?? "g1", assist: args.contains("assist"))
 case "render":
     let a = URL(fileURLWithPath: args[2]), o = args[3], w = args[4], r = args[5]
     let rest = Array(args.dropFirst(6))

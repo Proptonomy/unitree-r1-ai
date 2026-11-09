@@ -10,7 +10,7 @@ struct RobotDefinition: Decodable {
         var type: String        // groot | mlp_816 | mime
         var balance: String?, walk: String?, cmdLo: [Double]?, cmdHi: [Double]?
         var policy: String?, layers: [[Int]]?, memory: Int?, actionIdx: [Int]?, defaultIsaac: [Double]?, scaleIsaac: [Double]?, controlDof: [Int]?, controlAct: [Int]?, cmdScale: [Double]?
-        var lstmInputs: Int?, lstmHidden: Int?, phasePeriod: Double?, legs: Int?, angVelScale: Double?, dofPosScale: Double?, dofVelScale: Double?, actionScale: Double?
+        var lstmInputs: Int?, lstmHidden: Int?, phasePeriod: Double?, legs: Int?, angVelScale: Double?, dofPosScale: Double?, dofVelScale: Double?, actionScale: Double?, firstLeg: Int?, gaitFrequency: Double?
     }
 
     var id: String

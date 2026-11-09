@@ -23,9 +23,9 @@ final class FootWatch {
 
     init(_ mirror: WorldSim) {
         self.mirror = mirror
-        let names: [String] = ["left_ankle_roll_link", "right_ankle_roll_link"]
+        let names: [String] = ["left_ankle_roll_link", "right_ankle_roll_link", "left_ankle_link", "right_ankle_link"]
         let model = mirror.m
-        feet = names.map { (n: String) -> Int in Int(mj_name2id(model, Int32(mjOBJ_BODY.rawValue), n)) }
+        feet = names.map { (n: String) -> Int in Int(mj_name2id(model, Int32(mjOBJ_BODY.rawValue), n)) }.filter { $0 >= 0 }      // the H1's feet are its ankle links
         floor = mj_name2id(mirror.m, Int32(mjOBJ_GEOM.rawValue), "floor")
     }
 
@@ -69,7 +69,7 @@ private func stats(_ v: [Double]) -> String {
 
 /// One person's route through one mode. Prints what a person would notice.
 private func route(assets: URL, name: String, legs: [Leg], controls: ControlState, events: [(Double, (inout ControlState) -> Void)] = []) throws {
-    let mirror = try makeSim(assets)
+    let mirror = try makeSim(assets, robot: ProcessInfo.processInfo.environment["WALK_ROBOT"] ?? "g1")
     mirror.setFootFriction(Double(ProcessInfo.processInfo.environment["G1_FOOT_FRICTION"] ?? "") ?? 1.2)      // as the app
     mirror.settle()
     let watch = FootWatch(mirror)

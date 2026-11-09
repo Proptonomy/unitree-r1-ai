@@ -251,6 +251,7 @@ def t1_definition() -> dict:
         "geometry": {"shoulder_z": 0.0, "shoulder_x": 0.0, "arm_m": upper + fore, "forearm_m": fore, "pelvis_z": 0.0},
         "place_z": 0.72, "fell_z": 0.0, "stand_height": 0.0, "max_crouch": 0.0,
         "walk": {"forward": 0.8, "back": 0.4, "side": 0.3, "turn": 0.8},
+        "foot_timeconst": 0.005,        # g1sim-check walk: slid 4.7% of the way instead of 11.7%
         "locomotion": {"type": "mlp_gait", "policy": "policy.bin", "layers": [[256, 47], [128, 256], [128, 128], [12, 128]], "first_leg": 11, "legs": 12, "gait_frequency": float(cfg["policy"]["gait_frequency"]),
                        "dof_vel_scale": float(cfg["policy"]["normalization"]["dof_vel"]), "action_scale": float(cfg["policy"]["control"]["action_scale"]), "cmd_lo": [-0.8, -0.5, -1.0], "cmd_hi": [1.0, 0.5, 1.0]},
         "ankle_pairs": [],
@@ -390,6 +391,7 @@ def h1_2_definition() -> dict:
         "geometry": {"shoulder_z": 0.0, "shoulder_x": 0.0, "arm_m": upper + fore, "forearm_m": fore, "pelvis_z": 0.0},
         "place_z": 1.03, "fell_z": 0.0, "stand_height": 0.0, "max_crouch": 0.0,
         "walk": {"forward": 1.0, "back": 0.5, "side": 0.5, "turn": 0.8},
+        "foot_timeconst": 0.005,        # g1sim-check walk: H1 slid 6.3% instead of 14.2%, H1-2 6.9% instead of 17.1%
         "locomotion": {"type": "lstm_phase", "policy": "policy.bin", "lstm_inputs": int(cfg["num_obs"]), "lstm_hidden": 64, "layers": [[32, 64], [int(cfg["num_actions"]), 32]],
                        "phase_period": 0.8, "legs": legs, "ang_vel_scale": cfg["ang_vel_scale"], "dof_pos_scale": cfg["dof_pos_scale"], "dof_vel_scale": cfg["dof_vel_scale"], "action_scale": cfg["action_scale"], "cmd_scale": cfg["cmd_scale"],
                        "cmd_lo": [-0.8, -0.5, -1.0], "cmd_hi": [1.2, 0.5, 1.0]},
@@ -419,6 +421,7 @@ def h1_definition() -> dict:
         "geometry": {"shoulder_z": 0.0, "shoulder_x": 0.0, "arm_m": upper + fore, "forearm_m": fore, "pelvis_z": 0.0},      # filled in once it has stood
         "place_z": 1.03, "fell_z": 0.0, "stand_height": 0.0, "max_crouch": 0.0,
         "walk": {"forward": 1.0, "back": 0.5, "side": 0.5, "turn": 0.8},
+        "foot_timeconst": 0.005,        # g1sim-check walk: H1 slid 6.3% instead of 14.2%, H1-2 6.9% instead of 17.1%
         "locomotion": {"type": "lstm_phase", "policy": "policy.bin", "lstm_inputs": int(cfg["num_obs"]), "lstm_hidden": 64, "layers": [[32, 64], [int(cfg["num_actions"]), 32]],
                        "phase_period": 0.8, "legs": legs, "ang_vel_scale": cfg["ang_vel_scale"], "dof_pos_scale": cfg["dof_pos_scale"], "dof_vel_scale": cfg["dof_vel_scale"], "action_scale": cfg["action_scale"], "cmd_scale": cfg["cmd_scale"],
                        "cmd_lo": [-0.8, -0.5, -1.0], "cmd_hi": [1.2, 0.5, 1.0]},
@@ -588,6 +591,8 @@ def r1_definition(graph, cfg, robot: str = "r1") -> dict:
                        "action_idx": aidx.tolist(), "default_isaac": def_i.tolist(), "scale_isaac": scale_i.tolist(),
                        "control_dof": r["control"]["dof"], "control_act": r["control"]["act"], "cmd_scale": r["control"]["cmd_scale"]},
         "ankle_pairs": pairs,
+        # stiffer soles: slid 4.4% of the way instead of 11.9%. Not the AIR: on the EDU's policy it fell more with them (12 of 60 random people, 6 without)
+        **({} if air else {"foot_timeconst": 0.005}),
     }
 
 

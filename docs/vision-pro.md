@@ -228,6 +228,37 @@ result would fold anything.
 
 All of it shares the demo recorder's server clock, one folder per take.
 
+## A USB-C cable to the Mac (researched 2026-11-09, nothing here tried: no strap yet)
+
+The headset has no data port. The USB-C on its battery is power only: on a Mac it shows up as "Apple Vision Pro Battery" and nothing more
+(seen 2026-11-09). A cable needs the [Developer Strap](https://www.macrumors.com/2025/10/22/apple-releases-new-vision-pro-developer-strap/):
+$299, Developer Program members only, sold in Vision Pro countries. Norway isn't one, so it needs an address elsewhere; not checked.
+
+**The cable adds no sensors.** What an app can read is the same as over Wi-Fi: 27 hand joints, head pose, and with the enterprise licence the
+stereo passthrough pair. Apple staff: [`CameraFrameProvider` gives](https://developer.apple.com/forums/thread/826508) the left and right pair,
+"No other sensors or cameras". No LiDAR, no depth, no tracking cameras; the tracking-camera view in a WWDC26 video is an OS debug tool, not an API.
+
+| What the strap gives | Evidence | How sure |
+|---|---|---|
+| USB (UVC) camera, no licence | [Apple's docs](https://developer.apple.com/documentation/realitykit/displaying-low-latency-connected-video); [VisionProTeleop's EgoRecord](https://github.com/Improbable-AI/VisionProTeleop) does it, in sync with tracking | Documented |
+| Only one UVC camera at a time; no raw USB (no IOUSBHost, DriverKit; ExternalAccessory is MFi only) | [A developer reading the 26.4 SDK](https://developer.apple.com/forums/thread/823696); Apple staff only asked for a report. Stereo needs one camera delivering both eyes | One report |
+| A wired network link: a new interface on the Mac, 100baseTX on the first strap, and the Mac can ping the headset | [Forum](https://developer.apple.com/forums/thread/746794), [forum](https://developer.apple.com/forums/thread/815539). Apple documents [its own video tool using it](https://support.apple.com/en-au/guide/immersive-video-utility/deve50e9014b/web) | Seen by developers |
+| 0.3 ms against 3-4 ms on Wi-Fi, little packet loss | [One unsourced post](https://developer.apple.com/forums/thread/746794) | Weak |
+| A third-party app's own sockets over that link | [ALVR users report it](https://github.com/alvr-org/alvr-visionos/issues/106), about 240 Mbps on the first strap; nobody shows a capture. With a hub, Xcode and Mac Virtual Display [stayed on Wi-Fi](https://developer.apple.com/forums/thread/815539) | **Open: the thing to test first** |
+| 20 Gbps | [Seen on an M2 headset](https://justin.searls.co/shots/2025-10-25-12h35m39s/), [others stuck at USB 2](https://developer.apple.com/forums/thread/805197) with one report tying it to the OS version | Mixed, and we don't need it |
+| Xcode installs and debugging over the cable, no pairing trouble on a blocked Wi-Fi | [Forum](https://developer.apple.com/forums/thread/746794); whether first pairing works cable-only not confirmed | Probably |
+| USB Ethernet dongle on the headset, visionOS 26 | [One ALVR developer](https://github.com/alvr-org/alvr-visionos/issues/106); a 2024 test said no | One report |
+
+VisionProTeleop, the closest project, uses the strap for the camera only: [its tracking still goes over the network](https://github.com/Improbable-AI/VisionProTeleop), and it lists wired stereo 4K video at about 50 ms against under 100 ms for wireless 720p.
+
+**What we need from a link is small.** Our poses are about 6 KB at 45 Hz, near 2 Mbps; recording already happens on the headset, so a dropped packet costs the live view, not the take. Even the first strap's 100 Mb/s is ample.
+
+**The catch for real tasks:** a person changing a bed on a cable to a Mac. A strap on the headset with the camera on it is fine; a cable to the Mac is for a seated or standing teleop station.
+
+**The order to try:** a travel router (under $50) for a private Wi-Fi: it fixes the hotel's block, needs no cable and leaves the person free. If it isn't enough, the strap: test first whether AVP Capture reaches `receiver.py` over the wired interface, because `MacLink` asks for IPv4 and the link may need `requiredInterfaceType = .wiredEthernet`, and measure round trips against Wi-Fi with the app's ping. Buy the strap anyway for the UVC camera if the licence doesn't come.
+
+Control of the robot is unchanged by any of this: headset to Mac by whichever link, Mac to the robot through the bridge over Wi-Fi.
+
 ## Sources
 
 - Apple: [enterprise APIs](https://developer.apple.com/documentation/visionos/building-spatial-experiences-for-business-apps-with-enterprise-apis),

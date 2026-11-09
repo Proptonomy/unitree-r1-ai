@@ -464,6 +464,7 @@ def _build(world_id: str, source: dict, physics: bool, render: bool, pull_chairs
     _nudge(plan, shell, source.get("options", {}))
     if plan.get("traced"):
         shell.notes.append("hand-traced from a picture of the plan, at 100 pixels a metre: walls by their colour, openings and furniture by eye from it. No plan file exists; room names and areas are the picture's, ceiling height a guess")
+        shell.notes += plan.get("notes", [])
     F.classify_rooms(shell)
     furn = F.Furnisher(shell, vis, seed, pull_chairs)
     furn.run()

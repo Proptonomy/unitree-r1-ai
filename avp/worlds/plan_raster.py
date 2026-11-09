@@ -2,7 +2,7 @@
 
     <src>/plan.png     a Polycam floor plan image
     <src>/hand.json    {"px_per_m": 100, "wall_rgb": [[r, g, b], ...], "ceiling": 2.5, "rooms": [{"label", "area", "seed": [px, py]}],
-                        "windows": [[x0, y0, x1, y1]], "doors": [...], "gaps": [...], "dividers": [...], "objects": [{"type", "px": [x0, y0, x1, y1], "front": "n|s|e|w"}]}
+                        "windows": [[x0, y0, x1, y1]], "doors": [...], "gaps": [...], "dividers": [...], "notes": ["what the tracer decided"], "objects": [{"type", "px": [x0, y0, x1, y1], "front": "n|s|e|w"}]}
 
 Same result as plan_dxf.parse. The file is private like the plan, and a world made this way says it was traced (world.json's notes and `kind`). Room polygons are grown from their seeds through free floor, so where two rooms are open to each other `dividers` draws the line between them, for the rooms only: the printed areas are what scale_check holds them to.
 """
@@ -144,4 +144,4 @@ def parse(src: Path) -> dict:
         if o.get("height"):
             entry["height"] = o["height"]
         objects.append(entry)
-    return {"origin": [0.0, 0.0], "walls": walls, "rooms": rooms, "openings": openings, "objects": objects, "total": {"livable_m2": None, "exterior_m2": None, "volume_m3": None}, "traced": True}
+    return {"origin": [0.0, 0.0], "walls": walls, "rooms": rooms, "openings": openings, "objects": objects, "total": {"livable_m2": None, "exterior_m2": None, "volume_m3": None}, "traced": True, "notes": hand.get("notes", [])}

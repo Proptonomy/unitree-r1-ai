@@ -2,7 +2,7 @@ import Foundation
 import simd
 
 /// Why does it fall? A person's hands held in poses and swung, at the app's own settings, from a fresh start and after a reset.
-func hand(side: Int, wrist: V3, along: V3) -> HandInput {
+func hand(side: Int, wrist: V3, along: V3, pinch: Bool = false) -> HandInput {
     // joint positions only: Mapper never reads the axes. A flat open hand, thumb toward the body's midline side.
     var j = [Double](repeating: 0, count: 27 * 7)
     let across = simd_normalize(simd_cross(along, V3(0, 1, 0))) * (side == 0 ? 1.0 : -1.0)
@@ -17,6 +17,7 @@ func hand(side: Int, wrist: V3, along: V3) -> HandInput {
             set(i, wrist + along * dist + across * spread[f])
         }
     }
+    if pinch { for k in 0..<3 { j[7 * 9 + k] = j[7 * 4 + k] } }       // index tip on the thumb tip
     set(25, wrist); set(26, wrist)      // no forearm
     return HandInput(pose: HandPose(joints: j), tracked: true)
 }

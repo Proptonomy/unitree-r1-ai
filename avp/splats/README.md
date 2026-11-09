@@ -26,6 +26,36 @@ on an M1 Max at this size, so 45,000 steps take about 2 h 15 min.
 Alignment: the set is in the scan's map frame (metres, z up), which `tools/scan_scene/build_scene.py` and the world built from it share, so no fit is needed. ARKit's floor drifts up to 14 cm across this scan and the
 simulator's is flat, so `finish_splat.py` bends the splat's z by `build_scene.py`'s own floor map and prints the floor's height against z = 0. `overlay.py` draws the colliders over the splat from above and at eye height.
 
+## Public scenes
+
+Worlds from public captures, for rooms we haven't scanned. Only data whose licence allows a company to use it; the raw files stay in `~/.cache/r1ai/avp_worlds/_src/` and out of git, and
+each world.json says where it came from in `source` (FORMAT.md). Picked, 2026-11-09:
+
+| world | scene | licence | commercial | what it is |
+|---|---|---|---|---|
+| `eyeful_playroom` | Eyeful Tower `playroom_small` | MIT (Meta, relicensed 2026-03-11) | yes | a small white room, stools and poufs, about 2.7 x 3 m |
+| `eyeful_lounge` | Eyeful Tower `lounge_room` | MIT | yes | sofa, coffee table, TV wall, about 4 x 3 m |
+
+Eyeful Tower (github.com/facebookresearch/EyefulTower) is metric (y up, floor at y = 0), has an undistorted COLMAP export and a textured photogrammetry mesh in the same frame: the mesh gives the colliders, the
+photos the splat, and nothing needs fitting. Looked at and not used: InteriorGS (1,000 rooms with floor plans, but non-commercial research only, gated, no redistribution, the employer bound by it);
+SceneSplat-7K's Replica/ScanNet/ScanNet++/Matterport/ARKitScenes parts (non-commercial); its Hypersim splats (CC BY-SA 3.0, commercial with share-alike, no mesh, scale to check: a candidate);
+Mip-NeRF 360's indoor scenes (CC BY 4.0 only by Google's SMERF page, not metric, no mesh). A non-commercial scene may only be built for internal research and its world.json must say so.
+
+    PY=sim/household/.venv/bin/python; export PYTHONPATH=avp/splats
+    S3=https://fb-baas-f32eacb9-8abb-11eb-b2b8-4857dd089e15.s3.amazonaws.com/EyefulTower/<scene>/     # fetch colmap/sparse, colmap/images_4, splits.json, mesh.obj, mesh.jpg (no account)
+    $PY avp/splats/prep_eyeful.py SRC SET --images images_4       # Brush set and robot/ points in MuJoCo's frame, mesh-surface init
+    $PY avp/splats/check_cameras.py SET check.jpg                 # the mesh through three training cameras over their photos: look first
+    brush_app SET --total-steps 30000 --sh-degree 0 --max-splats 1200000 --growth-stop-iter 18000 --eval-every 5000 --eval-save-to-disk --export-every 5000 --export-path SET/out
+    $PY avp/splats/eval_scores.py SET SET/out/eval_30000          # the held-out photos are splits.json's test camera
+    $PY avp/splats/finish_splat.py SET/out/export_30000.ply fin.ply --scan SET --flat-floor --crop 0.3 --cap 600000
+    SplatConverter fin.ply -o fin.spz -f spz                      # MetalSplatter's tool: swift build -c release --product SplatConverter in its checkout
+    R1AI_G1_POLICY=groot $PY avp/splats/public_world.py eyeful_playroom SET --splat fin.spz --trained "..."
+    $PY avp/splats/make_views.py SET VIEWS --set --world WORLD/world.json --assets WORLD/physics --ahead 0.9 --cam-dist 1.25
+
+`public_world.py` builds through `avp/worlds/office.py`, as the Framdrift office: `tools/scan_scene/build_scene.py` reads the mesh's points as it reads LiDAR, so a pouf or a sofa is a box of its size, not its
+shape. A mesh's floor is flat, so `--flat-floor` (no bend); `--crop` drops what the trainer put outside the room. Don't prune with `--min-opacity`/`--max-sigma` here: white walls are made of large faint
+splats, and taking them out opens holes.
+
 ## Rendering
 
 `SplatWorld/` is a Swift package. `SplatWorldCore.SplatSpace` is the visionOS content (Compositor Services, MetalSplatter), `WorldRenderer` the drawing shared with the Mac check:

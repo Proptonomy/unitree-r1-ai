@@ -122,7 +122,7 @@ func main() async throws {
             d.screenSize = screen
             let rates: [Float] = [0.4, 1, 0.4]
             for i in 0..<2 {
-                let layer = rates.withUnsafeBufferPointer { MTLRasterizationRateLayerDescriptor(sampleCount: MTLSize(width: 3, height: 3, depth: 0), horizontal: $0.baseAddress!, vertical: $0.baseAddress!) }
+                let layer = MTLRasterizationRateLayerDescriptor(horizontal: rates, vertical: rates)
                 d.setLayer(layer, at: i)
             }
             rateMap = device.makeRasterizationRateMap(descriptor: d)

@@ -902,3 +902,29 @@ the robot reads the true state. 3/12 is not a rate to build on, and the two 0.1 
 **Batch 133 (17:40, PC): both soft-hold passes reproduced on video.** `sim/household/out/videos/g1_swap_soft_seed3_pass.mp4` (random scene, 0.2 s, 227 s) and `g1_swap_soft_fixed_pass.mp4` (fixed scene, 0.1 s): cover 1.0, bare 0.0, rating pass.
 
 **Where the swap stands (2026-11-08).** Full swap at 35 N and 5 N m: 3/12; take-off 12/12; placement about 4/6 in its fast scene; put-on alone about 40 %. What limits the rate, in order: the feed's stall (seeds 3, 4, 6, 8, 9, 10, 11 fail with any grip tried), the placement's misses. What limits belief in it: a hold is still a weld given by touch and the pillow a rigid box (batches 110, 122), the pinch is generous and picks the top layer (batch 122), the robot reads true state, and 9 balance reflexes in the best run. Next, most useful first: the stall's cause on those seeds; the swap with a hinged pillow and soft holds together; a grasp a hand can make on a soft pillow (under the edge), which needs a soft pillow to test.
+
+**Batches 134-138 (2026-11-09, PC, the put-on alone, seeds 1-14, `grip_soft` 0.2, 35 N, 5 N m): what the feed's passes rest on.** Started from two Vision Pro takes (unlabelled, nothing known about what they contain, closures unreliable in cloth): with both hands low, one hand was still while the other moved only 3-5 % of the time, both moved 22-30 %. The tent feed held the mouth hand still. That was a reason to test a moving mouth hand, not evidence for it. Rates are over runs that reported; 11 of 210 runs did not (the two checked, batch 134: `mj_stackAlloc` overflow, 26-27 thousand contacts).
+
+| Batch | Feed | Pass |
+|---|---|---|
+| 134 | holds, mouth hand still | 4/14 |
+| 134 | holds, mouth hand 3 cm a feed (`tent_draw`) | 7/14 |
+| 134 | holds, 6 cm a feed | 2/12 |
+| 135 | 3 cm, `tent_stop` 0.97 | 7/14 |
+| 135 | 5 cm, `tent_stop` 0.97 | 6/14 |
+| 135 | 3 and 5 cm, `tent_center` 1 | 3/12, 4/12 |
+| 136 | palm push (`tent_shove`), mouth still / 3 cm | 2/13, 1/13 |
+| 137 | `tent_clear` 0.14: push, 6 and 10 cm behind | 1/14, 2/13 |
+| 137 | `tent_clear` 0.14: holds, 3 cm | 2/14 |
+| 138 | `tent_park` 0.15: push, `tent_clear` 0.14 | 2/13 |
+| 138 | `tent_park` 0.15: holds, 3 cm, `tent_clear` 0.06 / 0.14 | 1/14, 0/13 |
+
+- `tent_draw` 0.03 against still, same seeds: three more pass (7, 11, 14), none lost. Too few to call it proven. At 6 cm the case is pulled back off a covered pillow (cover 1.0 falling to 0.5 by feed 12), which `tent_stop` fixes. With `tent_stop` most passes finish in 56-78 s rather than about 120 s (seed 11: 162 s), at most 13.9 N and 3.83 N m, no slips, no reflexes, bare length 0-4 cm. None of this has run in a full swap yet.
+- **The hold feed's passes rest on contact nobody planned.** At 6 cm clearance the hands knock the pillow 6-22 cm across the bed before the feed starts, and the hand moving between holds apparently drags or shoves it (up to 7 cm in seed 7, the hand at its end). Passing seeds advance 13-18 cm on the second feed, most failing ones 5-8 (seeds 9 and 13 advance 13-14 and still fail). Take that contact away and the rate collapses: 7/14 to 2/14 with higher paths (`tent_clear`), to 1/14 with the free hand raised first (`tent_park`). The contact is physical, not a cheat, but it is luck, not a method. A real robot would not get the same shoves.
+- Parking the free hand mostly stops the shift during the pinch (seed 1: 13 cm to 2 cm, seed 2: 12 cm to 0), so the free hand was doing most of it. On some seeds the parked hand sags back to 0.60-0.66 m and it still happens (seeds 7, 13, 14).
+- `tent_center` (the mouth hand keeps the mouth over the pillow): the offset does shrink on some runs, and they still fail. Offset is not the whole cause. Left off.
+- **The palm push is the most honest feed so far and not yet a working one.** No weld at all in the feed. It passes seeds holds have not passed in these batches (3, 4), in 28-104 s. When the hand gets behind the pillow it moves 8-10 cm a step; often it lands on top of the back end (hand at 0.75 m against a 0.62 m target, a few cm short of behind it), and the pillow creeps 1-3 cm a step. Not tried: starting further behind with a longer descent. A moving mouth hand shows no gain with the push (1/13 against 2/13).
+- Seeds 6, 8, 9 and 10 passed in no batch here.
+- `tent_keep` does nothing: its `if` is inside a comment since an earlier edit (`kp = {ch: keep}`, the default behaviour). The same run-on comments sit on the constants at the top of `sim.py`.
+
+Next, most useful first: the push with a real descent behind the pillow; `tent_draw` 0.03 with `tent_stop` in the full swap; then the takes in `sim/household` terms once Mathias has recorded labelled ones (protocol sent 2026-11-09: skills A-E, phone on a tripod, claps, fingertip touches).

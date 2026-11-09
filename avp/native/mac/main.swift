@@ -170,6 +170,7 @@ case "loop":
     try paced(assets: URL(fileURLWithPath: args[2]), seconds: Double(args[3]) ?? 10, tracks: args.count > 4 ? args[4] : nil)
 case "walk":
     try walkCheck(assets: URL(fileURLWithPath: args[2]))
+    try waveCheck(assets: URL(fileURLWithPath: args[2]))
 case "shove":
     try shoveCheck(assets: URL(fileURLWithPath: args[2]), newtons: args.count > 3 ? args[3].split(separator: ",").compactMap { Double($0) } : [60, 90, 120, 150, 200])
 case "render":

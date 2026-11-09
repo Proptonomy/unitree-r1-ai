@@ -76,6 +76,7 @@ final class Mirror {
     private(set) var frameVersion = 0
     private var armsHeld = false
     private var waveLeft = 0.0
+    private var wavedLastTick = false
     private var shoveLeft = 0.0
     private var shoveForce = V3.zero
     var shoveNewtons = 200.0, shoveSeconds = 0.2      // a visible stagger: 12 of 12 stay up, 22 deg. 300 N fells it 5 times in 12
@@ -208,6 +209,12 @@ final class Mirror {
 
         if c.wave { waveLeft = 3.0 }
         let waving = waveLeft > 0
+        if wavedLastTick && !waving && !c.copyArms {     // nobody's arms to go back to: down again, not held up in the air
+            robot.armActive = false
+            armsHeld = false
+            armQ = (0..<2).map { s in armMotors[s].map { d.pointee.qpos[robot.qadr[$0]] } }
+        }
+        wavedLastTick = waving
         if c.copyArms || waving || armsHeld {
             var tg = c.facing ? tg0.mirrored() : tg0
             if waving {

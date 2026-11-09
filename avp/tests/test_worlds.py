@@ -256,7 +256,51 @@ def test_package_task():
             s.receive({"head": [0, 1.5, 0, 0, 0, 0, 1], "left": None, "right": None})
             s.tick()
         assert s.resets == 0 and not s.mirror.fell(), "it stands, on the package's physics"
+        # Rooms, in free play
+        s.select({"task": None})
+        s.tick()
+        rooms = list(s.stations)
+        assert rooms and s.task is None, rooms
+        s.select({"station": rooms[-1]})
+        s.tick()
+        assert s.station == rooms[-1] and not s.mirror.fell()
     print("package ok")
+
+
+def test_package_recording():
+    """A timed-out attempt in a world package, recorded and read back against that package's physics. The same for a real plan's if there is one, in a temporary folder: a real place's
+    recording stays on this Mac."""
+    import time
+    import xr_tasks as XT
+    XT.training_scene()
+    import recording as R
+    worlds = XW.catalog()
+    ids = [w.id for w in worlds.values() if w.physics("g1") and w.doc.get("tasks")]
+    for world_id in ids[:2]:
+        with tempfile.TemporaryDirectory() as tmp:
+            s = X.Session(None, world=world_id, recordings=tmp, worlds=worlds)
+            task = next(t for t in s.tasks.values() if not t.get("library"))
+            s.tasks[task["id"]]["seconds"] = 2.0
+            s.select({"task": task["id"]})
+            s.want["keep"] = True
+            s.task = None
+            s._enter(s.world, s.robot, {**task, "seconds": 2.0})
+            run = s.run_task
+            ticks = 0
+            while run.phase != "done" and ticks < 2000:
+                s.receive({"head": [0, 1.5, 0, 0, 0, 0, 1], "left": None, "right": None})
+                s.want = {}
+                s.tick()
+                ticks += 1
+                if run.phase in ("waiting", "countdown"):
+                    time.sleep(0.01)
+            assert run.result and run.result["reason"] == "time", run.result
+            folder = Path(run.result["folder"])
+            meta = json.loads((folder / "meta.json").read_text())
+            assert meta["world"] == world_id and meta["robot"] == "g1" and meta["seconds"] > 1.5, (meta["world"], meta["seconds"])
+            problems = R.validate(folder)
+            assert not problems, (world_id, problems)
+    print(f"package recordings ok ({len(ids[:2])} worlds)")
 
 
 if __name__ == "__main__":
@@ -266,5 +310,6 @@ if __name__ == "__main__":
     test_baked_visual()
     test_menu_and_switching()
     test_package_task()
+    test_package_recording()
     test_attempt_through_the_session()
     print("ok")

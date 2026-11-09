@@ -24,6 +24,7 @@ export class Panel3D {
     this.placed = false;
     this.raycaster = new THREE.Raycaster();
     this.pressCount = 0;
+    this.taskPage = this.worldPage = 0;
   }
 
   set(menu, task, line) { this.menu = menu; this.task = task; this.line = line; }
@@ -71,15 +72,18 @@ export class Panel3D {
       y += 74;
     }
     if (menu) {
-      c.fillStyle = "#aaa"; c.font = "24px -apple-system, system-ui, sans-serif";
-      const top = y;
-      c.fillText("Tasks", 24, top + 20);
-      let by = top + 34;
-      for (const t of menu.tasks.slice(0, 7)) { if (by + 50 > H - 24) break; this.button(24, by, 470, 46, t.title, { task: t.id }, t.id === menu.task); by += 54; }
-      c.fillStyle = "#aaa"; c.font = "24px -apple-system, system-ui, sans-serif";
-      c.fillText("World", 524, top + 20);
-      by = top + 34;
-      for (const w of menu.worlds.slice(0, 7)) { if (by + 50 > H - 24) break; this.button(524, by, 476, 46, w.name, { world: w.id, task: null }, w.id === menu.world); by += 54; }
+      const top = y, rows = Math.max(1, Math.floor((H - 24 - (top + 34)) / 54));
+      const column = (x, w, title, items, page, turn, draw) => {
+        c.fillStyle = "#aaa"; c.font = "24px -apple-system, system-ui, sans-serif";
+        const pages = Math.max(1, Math.ceil(items.length / Math.max(1, rows - (items.length > rows ? 1 : 0))));
+        c.fillText(pages > 1 ? `${title} (${page % pages + 1} of ${pages})` : title, x, top + 20);
+        const per = items.length > rows ? rows - 1 : rows;
+        let by = top + 34;
+        for (const it of items.slice((page % pages) * per, (page % pages) * per + per)) { draw(it, by); by += 54; }
+        if (pages > 1) this.button(x, by, w, 46, "More…", { turn }, false, true);
+      };
+      column(24, 470, "Tasks", menu.tasks, this.taskPage, "tasks", (t, by) => this.button(24, by, 470, 46, t.title, { task: t.id }, t.id === menu.task));
+      column(524, 476, "World", menu.worlds, this.worldPage, "worlds", (w, by) => this.button(524, by, 476, 46, w.name, { world: w.id, task: null }, w.id === menu.world));
     }
     if (!task && menu && !menu.tasks.length) { c.fillStyle = "#ccc"; c.font = "24px -apple-system, system-ui, sans-serif"; c.fillText("No tasks here", 24, y + 60); }
     this.texture.needsUpdate = true;
@@ -117,7 +121,8 @@ export class Panel3D {
       if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) {
         this.pressAt = now;
         this.pressCount++;
-        this.onPress(b.action);
+        if (b.action.turn) { if (b.action.turn === "tasks") this.taskPage++; else this.worldPage++; this.nextDraw = 0; }
+        else this.onPress(b.action);
         return;
       }
     }

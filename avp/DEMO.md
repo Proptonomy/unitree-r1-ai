@@ -3,8 +3,24 @@
 Safari on the headset, the simulator on the Mac. **No pairing, no Developer Mode, no App Store, nothing to install.** The robot is
 simulated: nothing here can reach a real robot.
 
-**This has never run on a real headset.** It has run in Chrome with an emulated headset. Rehearse it on the real one before any guest
-does: part 1 takes 15 minutes and is the only way to know.
+**An earlier version of this page has run on a real headset. The worlds, the menus, the task panel and the baked rooms have not:** only in Chrome, with an emulated headset or
+keyboard and mouse. Rehearse it on the real one before any guest does: part 1 takes 15 minutes and is the only way to know.
+
+**No headset at all?** `avp/demo.sh`, open http://localhost:5451/ and press *Play with keyboard and mouse*: part 4.
+
+## Private worlds: read this first
+
+**Worlds built from real floor plans or scans must never go through a public tunnel, and are never hosted anywhere.** Part 3's cloudflared plan B is for the simulator's own apartment and the empty floor only.
+
+Anything not marked `synthetic` in its `world.json` counts as a real place, and a world with no mark counts as one too. With one loaded the server:
+
+- with `--world <id>`, binds its https port to the local network's addresses only, so a tunnel pointed at `localhost:5450` finds nothing. The Mac's own page stays on loopback at 5451;
+- refuses to start (exit 2), or to switch to one from the menu, if a tunnel naming its ports is running. Another tunnel on this Mac gets a loud warning: it could be pointed here, and only its name can be seen;
+- turns away (403) any request carrying a proxy's headers (`Cf-Connecting-Ip`, `X-Forwarded-For` and the like) or from outside the local network, Tailscale included. Pages it has been told about are dropped;
+- shuts to everyone but this Mac if a tunnel to it starts later: it checks every 5 s;
+- doesn't name private worlds to a page that came through a tunnel, and tells browsers not to keep what it sends of them (`no-store`).
+
+What this can't see: a tunnel run on another machine on the same network, or one under a name it doesn't know, pointed at the LAN address and stripping every proxy header. So don't run one.
 
 Leave AVP Capture out of the demo. It has never run on a headset either, and it needs pairing first.
 
@@ -28,6 +44,8 @@ in Safari on the headset. Type it: it's short.
 | Pinch | Its hand closes (shown with an emulated hand only) | Take "Pinch to close its hand" out of the script in part 2 |
 | In the apartment (`avp/demo.sh`): take a step back, then a step to the side, then turn | It walks the same way and stays ahead of you. It stops short of the bed, counter and stairs, so walking forward from where it starts does little; a real step back shows it best | Note what it does. To turn it off: `avp/demo.sh --no-walk` |
 | Press the Digital Crown, take the headset off for 5 s, put it on, Enter VR | The Mac prints `the robot starts over` | |
+| Look left: a panel floats there. Push a task on it with a fingertip | A countdown, then the timer and score on the panel. A look and a pinch should work too: **neither has been tried on a headset** | The Mac's page has the same menu: pick the task there |
+| Pick another world on the panel | It loads in place. On hotel Wi-Fi the rooms come first in plain colours, their light after | Note how long it took, and the frame rate |
 | **Do the Guest User steps in part 2 with someone else** | Safari, the permission prompt and hand tracking all work as a guest | Nobody has tested WebXR in Guest User. If it fails, guests use your own session: part 2's last line |
 
 ## 2. On the day
@@ -68,7 +86,35 @@ it has run on the real robot.
 | Picture stutters or is heavy | Never measured on the headset | Close other apps and windows |
 | All of it fails | | Run it on the Mac at `http://localhost:5451/`, and offer the headset's own demos for the feel of it |
 
+## 4. Worlds, tasks, and a laptop
+
+```bash
+avp/demo.sh                 # the apartment
+avp/demo.sh <world id>      # a world from ~/.cache/r1ai/avp_worlds/. Real places: local network only, see the top
+avp/demo.sh plain           # the empty floor
+```
+
+The page's menu switches world, room, robot and task without a restart. Pick a task: where it has to end up shows in green, there's a 3 s countdown once someone is there, then a timer and a live score. It ends when the check has held for a second, the time is up, or the robot falls. **Each attempt is saved** in `~/.cache/r1ai/avp_training/recordings/<world>/<task>/<time>/` (`--recordings` to change that), as FORMAT.md says, with its result.
+
+**On a laptop:** press *Play with keyboard and mouse*. WASD walks, the mouse looks (J L I K without one), right button + mouse or the arrows move a hand, the wheel or Z X reach, click or Space pinches, G keeps it closed, Tab changes hand, C crouches, V swaps between over its shoulder and your own eyes, M shrinks the panel. It sends the same poses to the same `/pose` as a headset's page, so the robot and the tasks can't run differently.
+
+**Say what it is:** a stand-in. The hand is one made-up shape, nothing a person's hand did. Its recordings are marked `desktop_stand_in`, and tasks-train's datasets leave those out.
+
+**A poor connection** costs pictures, not the simulation. Each page gets what its line carries. Measured through a speed-limited proxy with a client behaving as a page; a real Safari's own speed can't be seen this way:
+
+| Line, each way | Pictures a second | Picture's age, median / p95 | Poses reaching the Mac, a second |
+|---|---|---|---|
+| 100 KB/s and up | 16.7 | 32 / 33 ms | 41 |
+| 50 KB/s | 14 | 32 / 309 ms | 41 |
+| 25 KB/s | 2.5 | 33 ms / 1.1 s | 20 |
+| 10 KB/s | 3 | 5 / 6 s: too slow to use | 7.5 |
+
+A world is 1-1.5 MB of shapes and 5-17 MB of textures. Shapes first, then the textures, smaller ones if the shapes came slowly, so at 500 KB/s you stand in the room within a few seconds and its light arrives over the next half minute.
+
 ## What was checked, and what wasn't
+
+**Worlds, tasks and the laptop, 2026-11-09, on the Mac only:** all of the worlds through the menu without a restart, no falls standing. Laundry into the basket from real key events by script: passed in 3 of 4 runs, one a pinch that closed on nothing and that the script didn't retry; every recording read back valid. A scripted player's attempt through the server's own session, and timed-out attempts in two world packages, validated against their physics. The private-world behaviour above against a real server process and a stand-in for a tunnel, never a real tunnel. The panel by a fingertip in an emulated headset. **Not checked:** any of it on a headset, Safari's handling of the textures and of 300,000 triangles at 90 Hz in both eyes, whether a look and a pinch reach the panel, how the robot's lighting looks in VR. The looks were judged by eye in a software renderer. One light probe serves a whole home, so in a windowless room the robot is brighter than the walls.
+
 
 **Walking and the new robot mesh have not been tried on a real headset**, only headless and in Chrome with an emulated one. A real person's gait may trigger it differently.
 Measured through the server's own session with scripted head paths: `avp/tests/test_walk.py --all`.

@@ -491,8 +491,9 @@ final class WorldSim {
             shoveForce = V3(shoveNewtons * cos(a), shoveNewtons * sin(a), 0)
         }
         if let n = c.shoveWith { shoveForce = n; shoveLeft = shoveSeconds }
-        if shoveLeft > 0, torso >= 0 {
-            for k in 0..<3 { x[6 * torso + k] += shoveForce[k] }
+        if shoveLeft > 0 {
+            let pushed = torso >= 0 ? torso : robot.pelvis      // an H1 has no joint at its waist: its upper body is the pelvis
+            for k in 0..<3 { x[6 * pushed + k] += shoveForce[k] }
             shoveLeft -= Humanoid.stepDt
         }
         pushNewtons = 0

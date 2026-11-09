@@ -10,6 +10,7 @@ struct RobotDefinition: Decodable {
         var type: String        // groot | mlp_816 | mime
         var balance: String?, walk: String?, cmdLo: [Double]?, cmdHi: [Double]?
         var policy: String?, layers: [[Int]]?, memory: Int?, actionIdx: [Int]?, defaultIsaac: [Double]?, scaleIsaac: [Double]?, controlDof: [Int]?, controlAct: [Int]?, cmdScale: [Double]?
+        var lstmInputs: Int?, lstmHidden: Int?, phasePeriod: Double?, legs: Int?, angVelScale: Double?, dofPosScale: Double?, dofVelScale: Double?, actionScale: Double?
     }
 
     var id: String
@@ -40,6 +41,80 @@ struct RobotDefinition: Decodable {
         let decoder = JSONDecoder()
         decoder.keyDecodingStrategy = .convertFromSnakeCase
         return try decoder.decode(RobotDefinition.self, from: Data(contentsOf: folder.appendingPathComponent("robot.json")))
+    }
+}
+
+/// unitree_rl_gym's deployed policies: one LSTM layer as PyTorch has it, then an MLP. Keeps its memory between calls. Layout: tools/robots.py's h1_policy.
+final class LSTMPolicy {
+    private let data: [Float]
+    let inputs: Int, hidden: Int
+    private var h: [Float], c: [Float]
+    private var gates: [Float], scratch: [Float]
+    private let wIH = 0, wHH: Int, bIH: Int, bHH: Int
+    private let actor: [(rows: Int, cols: Int, w: Int, b: Int)]
+    let outputs: Int
+
+    init(contentsOf url: URL, inputs: Int, hidden: Int, layers: [[Int]]) throws {
+        let raw = try Data(contentsOf: url)
+        data = raw.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+        self.inputs = inputs
+        self.hidden = hidden
+        wHH = 4 * hidden * inputs
+        bIH = wHH + 4 * hidden * hidden
+        bHH = bIH + 4 * hidden
+        var at = bHH + 4 * hidden
+        var built: [(rows: Int, cols: Int, w: Int, b: Int)] = []
+        for s in layers {
+            built.append((s[0], s[1], at, at + s[0] * s[1]))
+            at += s[0] * s[1] + s[0]
+        }
+        actor = built
+        guard at == data.count, let last = layers.last else {
+            throw NSError(domain: "LSTMPolicy", code: 1, userInfo: [NSLocalizedDescriptionKey: "\(url.lastPathComponent): \(data.count) floats, expected \(at)"])
+        }
+        outputs = last[0]
+        h = [Float](repeating: 0, count: hidden)
+        c = h
+        gates = [Float](repeating: 0, count: 4 * hidden)
+        scratch = [Float](repeating: 0, count: (layers.map { $0[0] }.max() ?? 0) + 8 * hidden)
+    }
+
+    func reset() {
+        for i in 0..<hidden { h[i] = 0; c[i] = 0 }
+    }
+
+    func run(_ x: UnsafePointer<Float>, _ out: UnsafeMutablePointer<Float>) {
+        let n = hidden
+        let sigmoid: (Float) -> Float = { 1 / (1 + expf(-$0)) }
+        data.withUnsafeBufferPointer { w in
+            h.withUnsafeBufferPointer { hp in
+                gates.withUnsafeMutableBufferPointer { g in
+                    scratch.withUnsafeMutableBufferPointer { sc in
+                        denseLayer(w.baseAddress! + wIH, w.baseAddress! + bIH, 4 * n, inputs, x, g.baseAddress!)
+                        denseLayer(w.baseAddress! + wHH, w.baseAddress! + bHH, 4 * n, n, hp.baseAddress!, sc.baseAddress!)
+                        for k in 0..<(4 * n) { g[k] += sc[k] }
+                    }
+                }
+            }
+        }
+        for k in 0..<n {
+            // PyTorch's order: input, forget, cell, output
+            c[k] = sigmoid(gates[n + k]) * c[k] + sigmoid(gates[k]) * tanhf(gates[2 * n + k])
+            h[k] = sigmoid(gates[3 * n + k]) * tanhf(c[k])
+        }
+        data.withUnsafeBufferPointer { w in
+            scratch.withUnsafeMutableBufferPointer { sc in
+                var from: [Float] = h
+                for (i, l) in actor.enumerated() {
+                    let to = i == actor.count - 1 ? out : sc.baseAddress!
+                    from.withUnsafeBufferPointer { denseLayer(w.baseAddress! + l.w, w.baseAddress! + l.b, l.rows, l.cols, $0.baseAddress!, to) }
+                    if i < actor.count - 1 {
+                        for k in 0..<l.rows where to[k] < 0 { to[k] = expf(to[k]) - 1 }
+                        from = Array(UnsafeBufferPointer(start: to, count: l.rows))
+                    }
+                }
+            }
+        }
     }
 }
 

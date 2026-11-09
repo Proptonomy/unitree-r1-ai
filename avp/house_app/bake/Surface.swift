@@ -3,7 +3,7 @@ import simd
 
 /// What a group is made of, and how it's drawn. A world can say (`material` in the group); otherwise it's guessed from its kind, name and colour.
 struct Finish: Hashable {
-    enum Pattern: Hashable { case plain, planks, tiles, paint, grain, weave, rug, art }
+    enum Pattern: Hashable { case plain, planks, tiles, paint, grain, weave, rug, art, metro }
     var name: String
     var pattern: Pattern
     var unlit: Bool
@@ -20,6 +20,7 @@ let finishes: [String: Finish] = [
     "paint": Finish(name: "paint", pattern: .paint, unlit: true, roughness: 0.9, metallic: 0, specular: 0, culling: "back", density: 0.012),
     "wood": Finish(name: "wood", pattern: .grain, unlit: false, roughness: 0.42, metallic: 0, specular: 0.4, culling: "none", density: 0.006),
     "fabric": Finish(name: "fabric", pattern: .weave, unlit: true, roughness: 0.95, metallic: 0, specular: 0, culling: "none", density: 0.008),
+    "metro": Finish(name: "metro", pattern: .metro, unlit: false, roughness: 0.16, metallic: 0, specular: 0.65, culling: "back", density: 0.004),
     "rug": Finish(name: "rug", pattern: .rug, unlit: true, roughness: 0.95, metallic: 0, specular: 0, culling: "none", density: 0.006),
     "art": Finish(name: "art", pattern: .art, unlit: true, roughness: 0.6, metallic: 0, specular: 0, culling: "none", density: 0.004),
     "plastic": Finish(name: "plastic", pattern: .plain, unlit: false, roughness: 0.38, metallic: 0, specular: 0.5, culling: "none", density: 0.012),
@@ -128,6 +129,17 @@ func albedo(_ f: Finish, base: SIMD3<Float>, p: SIMD3<Float>, u: Float, v: Float
         let tone = 0.96 + 0.05 * hash(ix, iz, 41)
         let cloud = 1 + 0.03 * (fbm(p.x * 5, p.z * 5, 42) - 0.5)
         return (base * tone * cloud) * grout + SIMD3<Float>(0.28, 0.27, 0.25) * (1 - grout)
+    case .metro:
+        // brick-bond wall tile, 20 x 10 cm, on the wall's own axes
+        let w: Float = 0.2, h: Float = 0.1
+        let row = Int32(floor(v / h))
+        let shift = row % 2 == 0 ? 0 : w / 2
+        let col = Int32(floor((u + shift) / w))
+        let tu = (u + shift) - Float(col) * w, tv = v - Float(row) * h
+        let edge = min(min(tu, w - tu), min(tv, h - tv))
+        let grout = max(0, min(1, (edge - 0.001) / max(density, 0.002)))
+        let tone = 0.95 + 0.07 * hash(col, row, 81)
+        return (base * tone) * grout + SIMD3<Float>(0.42, 0.41, 0.39) * (1 - grout)
     case .rug:
         // a border, a field, a little wool in it
         let long = u, short = v

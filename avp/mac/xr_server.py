@@ -364,8 +364,10 @@ class Session:
         # From a model that still has its visual meshes: a package's physics has had them taken out. Body names are the same.
         import mujoco
         if self.robot == "r1":
-            import r1 as R1M
-            m = R1M.r1_spec(hands=False).compile()
+            # avp/native's: its colours for the shell and the fists, and the rods that Unitree's model has in bright red and blue
+            sys.path.insert(0, str(ROOT / "avp/native/tools"))
+            import robots as native_robots
+            m = native_robots.spec("r1").compile()
         else:
             m = g1_live.build_scene(True)
         d = mujoco.MjData(m)

@@ -136,6 +136,7 @@ PARAMS = {
     "tent_shove": (0, (0, 1)),            # tent feed: no hold, the open hand pushes the pillow's back end, by contact alone
     "tent_shove_gap": (0.06, (0.0, 0.15)),  # m behind the pillow's end the grasp point starts
     "tent_shove_z": (0.0, (-0.05, 0.08)),   # m above the pillow's centre height the hand pushes
+    "tent_clear": (0.06, (0.0, 0.25)),    # tent: how high the hands pass over: at 0.06 they push the pillow 5-25 cm across the bed before the feed starts (batch 136)
     "tent_stop": (0.0, (0.0, 1.0)),       # tent feed: at this cover the mouth hand stops drawing, and two feeds later the feeding ends (0: all tent_pushes)
     "place_flat": (0, (0, 1)),            # the held pillow stays flat and may twist under the hands (_flat_hook)
     "place_clear": (0.06, (0.02, 0.3)),   # m the hands travel above the pillow before coming down on it
@@ -1919,7 +1920,7 @@ def _tent_shove(sim, ch: str, ph: str, mouth_at):
     z = p[2] + P(sim, "tent_shove_z")
     start = p - back * axis()
     start[2] = z
-    sim.reach_over({ph: start}, 1.0, waist=True, clear=0.06)
+    sim.reach_over({ph: start}, 1.0, waist=True, clear=P(sim, "tent_clear"))
     sim.event("tent shove", pillow=[round(float(v), 3) for v in sim.body_pos("pillow1")],
               hand=[round(float(v), 3) for v in sim.grasp_point(ph)], target=[round(float(v), 3) for v in start],
               gap_m=round(sim.hand_gap(ph, "pillow1"), 3))
@@ -1968,7 +1969,7 @@ def _stroke_on_tent(sim, result: dict, top_edge):
     ch, ph = ("left", "right") if DRAPE_DIR < 0 else ("right", "left")
     E = sim.cloth_xyz(ON_CASE)[top_edge]
     near = np.array([-P(sim, "tent_near"), 0.0, 0.0])
-    n = _press_grab(sim, ch, top_edge, E.mean(axis=0) + near + np.array([0.0, 0.0, 0.01]))
+    n = _press_grab(sim, ch, top_edge, E.mean(axis=0) + near + np.array([0.0, 0.0, 0.01]), clear=P(sim, "tent_clear"))
     result.setdefault("pinched", []).append(n)
     sim.event("tent phase", phase="mouth pinched", pillow=pp(), points=int(n))
     if not n:
@@ -1988,7 +1989,7 @@ def _stroke_on_tent(sim, result: dict, top_edge):
         hold = p + near + np.array([0.0, DRAPE_DIR * P(sim, "tent_back"), half[2] + 0.01])
         keep = mouth_at          # the commanded point, not where the hand sagged to (re-reading it sank the mouth
         kp = {ch: keep}          # 5 cm a feed, below the pillow's top: batch 88) if P(sim, "tent_keep") else {}
-        sim.reach_over({ph: hold + [0.0, 0.0, 0.01]}, 1.0, waist=True, clear=0.06)
+        sim.reach_over({ph: hold + [0.0, 0.0, 0.01]}, 1.0, waist=True, clear=P(sim, "tent_clear"))
         sim.reach({ph: hold - [0.0, 0.0, 0.02], **kp}, 0.5, waist=True)
         sim.event("tent phase", phase="pillow hand down", pillow=pp(), hand=[round(float(v), 3) for v in sim.grasp_point(ph)],
                   target=[round(float(v), 3) for v in hold])

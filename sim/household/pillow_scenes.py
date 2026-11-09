@@ -131,6 +131,7 @@ PARAMS = {
     "tent_flat": (0, (0, 1)),             # tent feed: the held pillow stays flat and may twist under the hand
     "tent_ko": (0, (0, 1)),               # tent feed: the IK also keeps the held pillow's up axis (no fight with the wrist)
     "tent_track": (0, (0, 4)),            # tent feed: up to this many extra moves until the pillow itself has gone 10 cm
+    "tent_draw": (0.0, (0.0, 0.1)),       # tent feed: the mouth hand also moves this far toward the pillow in each feed
     "place_flat": (0, (0, 1)),            # the held pillow stays flat and may twist under the hands (_flat_hook)
     "place_clear": (0.06, (0.02, 0.3)),   # m the hands travel above the pillow before coming down on it
     "place_friction": (0, (0, 1)),        # 1: no weld, the hands drag by contact friction alone (needs place_press)
@@ -1956,6 +1957,9 @@ def _stroke_on_tent(sim, result: dict, top_edge):
         # run left the pillow up to 0.25 m beside it, every pass stayed within 0.04 at the first feed: batch 103)
         Cm = sim.cloth_xyz(ON_CASE)[bags.opening(L.S.case_count)].mean(axis=0)
         sx = -P(sim, "tent_steer") * float(np.clip(sim.body_pos("pillow1")[0] - Cm[0], -0.05, 0.05))
+        # draw: a person's two hands mostly move together here, one rarely stays still (Vision Pro takes 2026-11-09, unlabelled)
+        mouth_at = mouth_at + np.array([0.0, DRAPE_DIR * P(sim, "tent_draw"), 0.0])
+        kp = {ch: mouth_at}
         sim.reach({ph: g + np.array([sx, -DRAPE_DIR * 0.10, 0.0]), **kp}, 0.8, waist=True, keep_orient=ko)
         # the pillow, not the hand, has to go 10 cm: passes advanced it 9.3 cm on the second feed, failures 6.0 (batch 108)
         for t in range(int(P(sim, "tent_track"))):

@@ -34,9 +34,13 @@ def main() -> None:
     ap.add_argument("--world", type=Path, help="world.json: also a view from each of its spawns; the robot stands 2 m ahead of the first")
     ap.add_argument("--eye", type=float, default=1.6)
     ap.add_argument("--fov-y", type=float, default=60.0, help="degrees")
+    ap.add_argument("--set", action="store_true", help="SCAN is a Brush set (transforms.json, e.g. prep_eyeful.py's), not a Proptonomy Scan")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
-    cams = load_cameras(a.scan)
+    if a.set:   # nerfstudio cameras look down -z too
+        cams = [dict(c2w=np.array(f["transform_matrix"])) for f in json.load(open(a.scan / "transforms.json"))["frames"]]
+    else:
+        cams = load_cameras(a.scan)
     fov = float(np.radians(a.fov_y))
 
     views = []

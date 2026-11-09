@@ -181,6 +181,11 @@ def main() -> None:
                       "tools/scan_scene/build_scene.py, so a chair or a pouf is a box of its size, not its shape",
                       f"the mesh's floor is moved to z = 0 ({xf['floor_eyeful_y'] * 100:+.1f} cm) and its y-up frame turned to z-up; no scale change: the source is in metres",
                       "the room's id is office (office.py's), its label and kind the scene's"] + world["notes"]
+    if info.get("room"):
+        world["notes"].insert(1, f"invented: the room is closed at the rectangle {info['room']} (x0, x1, y0, y1) where the capture saw no wall (behind the sofa); outside it the mesh is guesswork and is dropped")
+    for sp in world["spawns"]:
+        if sp["id"] == "office":
+            sp["label"] = info["label"]
     if a.splat:
         shutil.copy2(a.splat, out / "splat.spz")
         world["splat"] = {"file": "splat.spz", "bytes": (out / "splat.spz").stat().st_size, "trained": a.trained}

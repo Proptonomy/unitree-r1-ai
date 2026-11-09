@@ -33,10 +33,11 @@ struct ObstacleGrid {
         return 1 << UInt64(b)
     }
 
-    /// Bins from a height to a height, both inside.
+    /// The bins lying wholly at or above `low`, up to the one holding `high`. Rounding low down, a cutoff of 12 cm was 10 cm in practice, and let floor scan noise through: on the first real run
+    /// nearly every reading in a clear room was a 10-20 cm bump. Rounding up, a cutoff is never lower than it says, and up to one bin higher.
     static func band(low: Float, high: Float) -> UInt64 {
         guard sane(low), sane(high) else { return .max }     // no idea where the floor or the head is: everything counts
-        let a = max(0, Int(((low - bottom) / binHeight).rounded(.down)))
+        let a = max(0, Int(((low - bottom) / binHeight - 0.001).rounded(.up)))
         let b = min(63, Int(((high - bottom) / binHeight).rounded(.down)))
         guard a <= b else { return 0 }
         let width = b - a + 1
@@ -197,8 +198,10 @@ struct ObstacleStore {
 }
 
 /// The height band a person's body can hit: above the floor (not the floor itself, or its bumps) up to just over their head. Above that is the ceiling and lamps, which a person fits under.
+/// 25 cm: the first real run had readings of 0-30 cm everywhere at 10-20 cm high, so the house never showed, in a room the person walked 1.3 m across. Which means anything lower, a low stool,
+/// a bag, a pet, doesn't fade the house. The window says so.
 enum BodyBand {
-    static let aboveFloor: Float = 0.12
+    static let aboveFloor: Float = 0.25
     static let overHead: Float = 0.2
 
     static func low(floorY: Float) -> Float { floorY + aboveFloor }

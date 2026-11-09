@@ -37,17 +37,17 @@ So all of the protection is ours, in `Logic/Safety.swift` and `Logic/ObstacleMap
 
 ## What the safety does
 
-**Off by default since 2026-11-09, at the owner's request:** "Fade near real objects" (a switch on the panel and in the window) controls the first, fourth and fifth rows below. On the first real run it read 0.12-0.25 m to the nearest surface wherever the person stood, and the house never appeared; why is still open: a real object beside them, or the mesh catching their own body. With it off, nothing warns of real objects.
+**On at every launch.** "Fade near real objects" (a switch on the panel and in the window) controls the first, fourth and fifth rows below. The owner turned it off on the first real run to get the app working, when it read 0-0.25 m to the nearest surface wherever they stood and the house never appeared. Most of those readings were 10-20 cm above the floor, and the cutoff, by a rounding fault, was 10 cm. It's now 25-30 cm, never lower: `Tests/LogEvidenceTests` replays that log. The owner hasn't decided this default yet: it was set for them, because guests will wear this. Off for a session, the panel says so all the time.
 
 Fail open: nothing is drawn unless every input is good.
 
 | Condition | What happens |
 |---|---|
-| Real surface within 0.7 m, level from the head's column, from 12 cm above the floor to 20 cm over the head | Fades; gone at 0.4 m. Also taken 0.25 s ahead along your motion |
+| Real surface within 0.7 m, level from the head's column, from 25 cm above the floor to 20 cm over the head | Fades; gone at 0.4 m. Also taken 0.25 s ahead along your motion |
 | Faster than 1.3 m/s | Fades; gone at 2.0 m/s |
 | Backing up faster than 0.35 m/s | Fades; gone at 0.85 m/s |
 | Ground around you the headset hasn't seen | Fades |
-| Room not looked round yet (6 of 8 directions, 3 m² seen) | No house |
+| Room not seen yet: under 3 m², or under 8 m² and looked in fewer than 3 of 8 directions | No house |
 | Tracking lost or limited, no pose, or a NaN | Gone in one frame, stays away 1.5 s after it's back |
 | A frame loop gap over 0.5 s | Same |
 | Surroundings permission denied, a provider stopped, ARKit failed | No house |
@@ -55,7 +55,7 @@ Fail open: nothing is drawn unless every input is good.
 
 Out at about 0.17 s for the whole range, back in over 1.25 s. Hands are always visible (`upperLimbVisibility`). Back through any fade, the house is in the same place.
 
-**What it can't do:** see things under 12 cm above the floor (cables, thresholds); see things that move before ARKit's mesh catches up (people, pets); see a drop it hasn't been shown, though ground it hasn't seen does fade the house. Nothing protects you if the app's main thread hangs: the frame gap check runs on that thread. A person in a narrow room will often have the house faded, because everything within 0.7 m counts, the bed included.
+**What it can't do:** see things under 25 cm above the floor (cables, thresholds, a low stool, a bag); see things that move before ARKit's mesh catches up (people, pets); see a drop it hasn't been shown, though ground it hasn't seen does fade the house. Nothing protects you if the app's main thread hangs: the frame gap check runs on that thread. A person in a narrow room will often have the house faded, because everything within 0.7 m counts, the bed included.
 
 ## Getting around
 

@@ -3,6 +3,10 @@ import Foundation
 import QuartzCore
 import simd
 
+extension RoomSensors.Sample {
+    var reading: RoomReading { RoomReading(head: head, forward: forward, tracked: tracked, running: running, denied: denied, failed: failed, grid: grid, floors: floors) }
+}
+
 /// The real room, read from ARKit, and the head. Written by ARKit's tasks, read each frame by SpaceController through `sample()`.
 final class RoomSensors: @unchecked Sendable {
     struct Sample {

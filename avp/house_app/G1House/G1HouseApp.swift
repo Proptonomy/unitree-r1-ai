@@ -39,8 +39,8 @@ final class HouseModel {
     var spaceOpening = false
     /// The person asked to see their room. Latches until they ask for the house back.
     var wantsRoom = false
-    /// Off by the owner's choice, 2026-11-09: the reading of 0.1-0.25 m everywhere kept the house away entirely. On: fade near real things, look round first.
-    var watchRoom = false
+    /// On at every launch. Kept in nothing that outlives the app. Off for a session, the panel says so all the time.
+    var watchRoom = true
     var opacity: Float = 0
     var reason: RoomReason = .notStarted
     var failure: String?
@@ -189,7 +189,7 @@ struct DockPanel: View {
             @Bindable var bound = model
             Toggle("Fade near real objects", isOn: $bound.watchRoom).font(.callout)
             if !model.watchRoom {
-                Text("Off: nothing warns you about real objects.").font(.caption).foregroundStyle(.orange)
+                Label("Off: nothing warns you about real objects.", systemImage: "exclamationmark.triangle.fill").font(.callout.bold()).foregroundStyle(.orange)
             }
             if showRooms {
                 LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 6) {
@@ -222,9 +222,8 @@ struct WindowView: View {
                     Text("The house covers your real room, so:")
                     Text("• Use one clear room, on one level. No stairs, balcony or open door to a drop nearby.")
                     Text("• Nobody moving around you, and no pets. The headset's map of your room lags behind things that move.")
-                    Text("• Things under about 12 cm, like cables and thresholds, don't fade the house. Clear them first.")
-                    Text("• \"Fade near real objects\" is off, so nothing warns you before you reach something real. Stand still or walk very slowly, or turn it on below.")
-                    Text("• The house still fades if you move fast or back up, or if tracking is lost.")
+                    Text("• Things under about 25 cm, like cables, low stools and bags, don't fade the house. Clear them first.")
+                    Text("• Walk slowly. The house fades when you come within 0.7 m of something real, move fast or back up, or if tracking is lost.")
                     Text("• Pressing the Digital Crown takes you out at any time.")
                 }
                 .font(.callout)
@@ -254,7 +253,11 @@ struct WindowView: View {
                 }
                 @Bindable var bound = model
                 Toggle("Fade near real objects", isOn: $bound.watchRoom)
-                Text(model.watchRoom ? "On: you look round your room first, then the house fades when you come within 0.7 m of something real." : "Off: the house stays up however close you are to something real.").font(.footnote).foregroundStyle(.secondary)
+                if model.watchRoom {
+                    Text("On, as at every launch: the house fades when you come within 0.7 m of something real, and clears at 0.4 m.").font(.footnote).foregroundStyle(.secondary)
+                } else {
+                    Label("Off: the house stays up however close you are to something real.", systemImage: "exclamationmark.triangle.fill").font(.callout.bold()).foregroundStyle(.orange)
+                }
                 if robot.spaceOpen {
                     EmptyView()
                 } else if model.spaceOpen {

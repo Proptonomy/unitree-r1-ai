@@ -178,9 +178,9 @@ def validate(folder: Path, rescore: bool = True) -> list[str]:
             problems.append("no input.avp")
         else:
             tr = rec.tracks()
-            if len(tr.t["head"]) != len(t):
+            if len(tr.t["head"]) != len(t) and "takeover_s" not in meta["result"]:
                 problems.append(f"{len(tr.t['head'])} head poses against {len(t)} rows")
-            if meta["person"] == "scripted" and tr.source != "synthetic":
+            if meta["person"] == "scripted" and tr.source not in ("synthetic", "unknown"):
                 problems.append(f"a scripted attempt whose input says {tr.source}")
     if rescore:
         got = rescore_last(rec)

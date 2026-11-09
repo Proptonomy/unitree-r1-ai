@@ -31,9 +31,19 @@ def build(state_dim: int, action_dim: int, hidden: int = HIDDEN, dropout: float 
     return nn.Sequential(nn.Linear(in_dim, hidden), nn.LayerNorm(hidden), nn.GELU(), nn.Dropout(dropout), nn.Linear(hidden, hidden), nn.GELU(), nn.Dropout(dropout), nn.Linear(hidden, hidden), nn.GELU(), nn.Linear(hidden, CHUNK * action_dim))
 
 
+def pack_npz(root: Path, out: Path) -> Path:
+    """A dataset folder to one small file for a machine with no pyarrow: state, action and split per episode."""
+    eps = read_dataset(root)
+    np.savez_compressed(out, n=len(eps), **{f"s{i}": e[0] for i, e in enumerate(eps)}, **{f"a{i}": e[1] for i, e in enumerate(eps)}, split=np.array([e[2] for e in eps]))
+    return out
+
+
 def read_dataset(root: Path):
-    import pyarrow.parquet as pq
     root = Path(root)
+    if root.suffix == ".npz":
+        z = np.load(root)
+        return [(z[f"s{i}"], z[f"a{i}"], str(z["split"][i])) for i in range(int(z["n"]))]
+    import pyarrow.parquet as pq
     eps = []
     for line in (root / "meta/episodes.jsonl").read_text().splitlines():
         e = json.loads(line)

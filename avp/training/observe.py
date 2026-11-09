@@ -159,7 +159,10 @@ def from_recording(rec) -> tuple[np.ndarray, np.ndarray]:
         raise ValueError(f"{rec.dir}: model {h}, recorded {rec.meta['model_hash']}")
     d = mujoco.MjData(m)
     obs = Observer(m, task, rec.meta["home"])
-    rows = range(0, len(rec.frames), EVERY)
+    # after a takeover only what the player did is a demonstration: until then a policy had the robot
+    first = int(float(rec.meta["result"].get("takeover_s", 0.0)) / 0.02)
+    first += (-first) % EVERY
+    rows = range(first, len(rec.frames), EVERY)
     t = rec.col("t")
     closed = {s: rec.col(f"closed.{s}") for s in SIDES}
     cr = rec.col("crouch")

@@ -305,11 +305,21 @@ class PolicyInput:
         self.wrists = {}
         self.closed = {"left": 0.0, "right": 0.0}
         self.crouch = 0.0
+        self.saved = (mirror.walker, mirror.map.update)
         mirror.walker = WalkerShim(mirror)
         mirror.map.update = mirror._capture(self._update)
         mirror.map.top_z = 0.0
         mirror.map.yaw = mirror.map.yaw0 = 0.0
         self.home = {s: (np.array([0.2, (1 if s == "left" else -1) * 0.15, RT.Geometry.robot_shoulder_z - 0.2]), np.eye(3)) for s in SIDES}
+
+    def detach(self):
+        """Give the robot back to Mapper and a fresh Walker, as it now stands: a person takes over."""
+        import walk as W
+        m = self.mirror
+        _, m.map.update = self.saved
+        m.map.forget_person()
+        m.walker = W.Walker(W.Clearance(m.m, m.d))
+        m.r.cmd[:] = 0
 
     def set(self, wrists: dict, closed: dict, crouch: float, cmd):
         self.wrists, self.closed, self.crouch = wrists, closed, float(crouch)

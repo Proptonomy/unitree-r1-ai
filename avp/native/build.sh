@@ -24,7 +24,7 @@ if [ "$MODE" = report ]; then
   DEST="$HOME/.cache/r1ai/avp_native/device"
   mkdir -p "$DEST"
   xcrun devicectl device copy from --device "$DEVICE" --domain-type appDataContainer --domain-identifier "$BUNDLE_ID" --source Documents --destination "$DEST" 2>&1 | tail -2
-  ls -la "$DEST"
+  find "$DEST" -maxdepth 2 | head -30
   exit 0
 fi
 [ -f "$HOME/.cache/r1ai/avp_native/lib/xros/libmujoco_engine.a" ] || ./build_mujoco.sh
@@ -32,7 +32,7 @@ if [ ! -f G1Assets/robots/g1/robot.json ]; then
   R1AI_G1_POLICY=groot ../../sim/household/.venv/bin/python tools/robots.py
 fi
 [ -f G1Assets/trivial.mjb ] || R1AI_G1_POLICY=groot ../../sim/household/.venv/bin/python tools/export_assets.py
-python3 tools/bundle_assets.py
+R1AI_G1_POLICY=groot ../../sim/household/.venv/bin/python tools/bundle_assets.py
 ARGS=(-project G1Sim.xcodeproj -scheme G1Sim -configuration Release -derivedDataPath "$OUT")
 case "$MODE" in
   check) exec xcodebuild "${ARGS[@]}" -sdk xros -destination 'generic/platform=visionOS' CODE_SIGNING_ALLOWED=NO build ;;

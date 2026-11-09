@@ -70,6 +70,7 @@ final class Humanoid {
         case "groot": loco = try GrootLocomotion(definition, folder)
         case "mlp_816": loco = try ArmSdkLocomotion(definition, folder)
         case "lstm_phase": loco = try PhaseLSTMLocomotion(definition, folder)
+        case "mlp_gait": loco = try GaitMLPLocomotion(definition, folder)
         case "mime": loco = MimeLocomotion(definition)
         default: throw NSError(domain: "Humanoid", code: 3, userInfo: [NSLocalizedDescriptionKey: "\(definition.id): no locomotion \(definition.locomotion.type)"])
         }
@@ -340,6 +341,70 @@ final class PhaseLSTMLocomotion: Locomotion {
         let gain = s.actionScale ?? 0.25
         for i in 0..<legs { r.target[i] = r.def.defaultQ[i] + Double(action[i]) * gain }
         tick += 1
+    }
+}
+
+/// booster_gym's deployed policy for the T1: a plain network, a smoothed command, a gait clock that stops when the command is zero. deploy/utils/policy.py.
+final class GaitMLPLocomotion: Locomotion {
+    private let net: MLP
+    private let first: Int, legs: Int, frequency: Double, velScale: Double, gain: Double
+    private let lo: SIMD3<Double>, hi: SIMD3<Double>
+    private var action: [Float]
+    private var raw: [Float]
+    private var o = [Float](repeating: 0, count: 47)
+    private var smoothed = SIMD3<Double>(0, 0, 0)
+    private var now = 0.0
+    private(set) var walking = false
+
+    init(_ def: RobotDefinition, _ folder: URL) throws {
+        let s = def.locomotion
+        net = try MLP(contentsOf: folder.appendingPathComponent(s.policy ?? ""), shapes: s.layers ?? [])
+        first = s.firstLeg ?? 0
+        legs = s.legs ?? 0
+        frequency = s.gaitFrequency ?? 1
+        velScale = s.dofVelScale ?? 1
+        gain = s.actionScale ?? 1
+        action = [Float](repeating: 0, count: legs)
+        raw = action
+        let l = s.cmdLo ?? [0, 0, 0], h = s.cmdHi ?? [0, 0, 0]
+        lo = SIMD3(l[0], l[1], l[2])
+        hi = SIMD3(h[0], h[1], h[2])
+    }
+
+    func reset() {
+        action = [Float](repeating: 0, count: legs)
+        smoothed = .zero
+        now = 0
+    }
+
+    func step(_ r: Humanoid, _ d: UnsafeMutablePointer<mjData>) {
+        let qpos = d.pointee.qpos!, qvel = d.pointee.qvel!
+        let q = qpos + r.rootQ + 3
+        let (w, x, y, z) = (q[0], q[1], q[2], q[3])
+        let dt = Humanoid.stepDt
+        smoothed += simd_clamp(simd_clamp(r.cmd, lo, hi) - smoothed, V3(repeating: -dt), V3(repeating: dt))
+        let moving = simd_length(smoothed) >= 1e-5
+        let f = moving ? frequency : 0
+        let process = (now * f).truncatingRemainder(dividingBy: 1)
+        let on = f > 1e-8
+        o[0] = Float(2 * (-z * x + w * y)); o[1] = Float(-2 * (z * y + w * x)); o[2] = Float(1 - 2 * (w * w + z * z))
+        for k in 0..<3 { o[3 + k] = Float(qvel[r.rootV + 3 + k]) }
+        o[6] = on ? Float(smoothed.x) : 0; o[7] = on ? Float(smoothed.y) : 0; o[8] = on ? Float(smoothed.z) : 0
+        o[9] = on ? Float(cos(2 * .pi * process)) : 0
+        o[10] = on ? Float(sin(2 * .pi * process)) : 0
+        for i in 0..<legs {
+            o[11 + i] = Float(qpos[r.qadr[first + i]] - r.def.defaultQ[first + i])
+            o[23 + i] = Float(qvel[r.vadr[first + i]] * velScale)
+            o[35 + i] = action[i]
+        }
+        o.withUnsafeBufferPointer { op in
+            raw.withUnsafeMutableBufferPointer { a in net.run(op.baseAddress!, a.baseAddress!) }
+        }
+        for i in 0..<legs { action[i] = min(max(raw[i], -1), 1) }
+        r.target = r.def.defaultQ
+        for i in 0..<legs { r.target[first + i] = r.def.defaultQ[first + i] + Double(action[i]) * gain }
+        walking = moving
+        now += dt
     }
 }
 

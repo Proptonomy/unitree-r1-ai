@@ -128,7 +128,7 @@ final class WorldSim {
     /// Rubber on a floor, for the app: Menagerie's 0.6 lets a loaded sole skate at up to 11 cm/s at a walk (p95), 1.2 at 7. Twice that is worse again. The rest is the policy's gait.
     /// Left out of the replays against Python, whose model is Menagerie's. The feet's contact priority means the floor's friction doesn't count.
     func setFootFriction(_ mu: Double) {
-        for name in ["left_ankle_roll_link", "right_ankle_roll_link"] {
+        for name in ["left_ankle_roll_link", "right_ankle_roll_link", "left_ankle_link", "right_ankle_link"] {
             let b = mj_name2id(m, Int32(mjOBJ_BODY.rawValue), name)
             for g in 0..<Int(m.pointee.ngeom) where m.pointee.geom_bodyid[g] == b { m.pointee.geom_friction[3 * g] = mu }
         }

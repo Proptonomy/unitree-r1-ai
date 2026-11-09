@@ -89,6 +89,8 @@ def spec(robot: str) -> mujoco.MjSpec:
         s = h1_spec()
     elif robot == "h1_2":
         s = h1_2_spec()
+    elif robot == "t1":
+        s = t1_spec()
     else:
         raise SystemExit(f"no robot {robot!r} here")
     add_grasp_sites(s, robot)
@@ -118,6 +120,148 @@ def h1_spec() -> mujoco.MjSpec:
         s.body(f"{side}_elbow_link").add_body(name=f"{side}_wrist_yaw_link", pos=[H1_FOREARM - 0.07, 0, -0.02], mass=0.001, inertia=[1e-6, 1e-6, 1e-6])
     s.option.timestep = 0.002
     return s
+
+
+# Booster's T1, in the order of booster_gym's deploy/configs/T1.yaml: head, arms, waist, then the legs its policy drives.
+T1_JOINTS = ["AAHead_yaw", "Head_pitch", "Left_Shoulder_Pitch", "Left_Shoulder_Roll", "Left_Elbow_Pitch", "Left_Elbow_Yaw", "Right_Shoulder_Pitch", "Right_Shoulder_Roll", "Right_Elbow_Pitch", "Right_Elbow_Yaw", "Waist",
+             "Left_Hip_Pitch", "Left_Hip_Roll", "Left_Hip_Yaw", "Left_Knee_Pitch", "Left_Ankle_Pitch", "Left_Ankle_Roll", "Right_Hip_Pitch", "Right_Hip_Roll", "Right_Hip_Yaw", "Right_Knee_Pitch", "Right_Ankle_Pitch", "Right_Ankle_Roll"]
+T1_ARMS = ["shoulder_pitch", "shoulder_roll", "elbow_pitch", "elbow_yaw"]
+
+
+def t1_motor(j: str) -> str:
+    return j.lower().replace("aahead", "head")
+
+
+def t1_spec() -> mujoco.MjSpec:
+    """Menagerie's T1 (Apache-2.0), torque motors at Booster's limits, named as the rest are named."""
+    import yaml
+    cfg = yaml.safe_load((G1M.CACHE / "booster_gym/deploy/configs/T1.yaml").read_text())
+    folder = G1M.CACHE / "mujoco_menagerie/booster_t1"
+    s = mujoco.MjSpec.from_file(str(folder / "t1.xml"))
+    s.meshdir = str(folder / "assets")
+    for k in list(s.keys):
+        s.delete(k)
+    for a in list(s.actuators):
+        s.delete(a)
+    renames = {"Trunk": "pelvis", "AL1": "left_shoulder_pitch_link", "AL2": "left_shoulder_roll_link", "AL3": "left_elbow_link", "AR1": "right_shoulder_pitch_link", "AR2": "right_shoulder_roll_link", "AR3": "right_elbow_link",
+               "left_foot_link": "left_ankle_roll_link", "right_foot_link": "right_ankle_roll_link"}
+    for b in s.bodies:
+        if b.name in renames:
+            b.name = renames[b.name]
+    for j in s.joints:
+        if j.type == mujoco.mjtJoint.mjJNT_FREE:
+            j.name = "floating_base_joint"
+        elif j.name:
+            j.name = t1_motor(j.name) + "_joint"
+    for j, lim in zip(T1_JOINTS, cfg["common"]["torque_limit"]):
+        m = t1_motor(j)
+        s.add_actuator(name=m, target=m + "_joint", trntype=mujoco.mjtTrn.mjTRN_JOINT, ctrlrange=[-lim, lim], ctrllimited=True)
+    for side in ("left", "right"):
+        hand = s.body(f"{side}_hand_link")
+        hand.add_body(name=f"{side}_wrist_yaw_link", pos=[0, 0.1 if side == "left" else -0.1, 0], mass=0.001, inertia=[1e-6, 1e-6, 1e-6])
+    s.option.timestep = 0.002
+    return s
+
+
+def t1_definition() -> dict:
+    import yaml
+    cfg = yaml.safe_load((G1M.CACHE / "booster_gym/deploy/configs/T1.yaml").read_text())
+    m = spec("t1").compile()
+    d = mujoco.MjData(m)
+    mujoco.mj_kinematics(m, d)
+    pos = lambda n: d.xpos[m.body(n).id].copy()     # noqa: E731
+    upper = float(np.linalg.norm(pos("left_elbow_link") - pos("left_shoulder_pitch_link")))
+    fore = float(np.linalg.norm(pos("left_wrist_yaw_link") - pos("left_elbow_link")))
+    c = cfg["common"]
+    return {
+        "id": "t1", "name": "Booster T1", "height_m": 1.18, "balance": "simulated",
+        "note": "Physics, with Booster's own T1 walking policy (Apache-2.0).",
+        "motors": [t1_motor(j) for j in T1_JOINTS], "kp": list(map(float, c["stiffness"])), "kd": list(map(float, c["damping"])), "default_q": list(map(float, c["default_qpos"])),
+        "arm_motors": [[2, 3, 4, 5], [6, 7, 8, 9]], "arm_joint_names": T1_ARMS,
+        "arm_rest_left": list(map(float, c["default_qpos"][2:6])), "arm_mirror": [1, -1, 1, -1],
+        "override_kp": 50.0, "override_kd": 2.0,
+        "hand_joints": [], "hand_kp": 0, "hand_kd": 0, "hand_closed_left": [], "hand_mirror_index": 0,
+        "geometry": {"shoulder_z": 0.0, "shoulder_x": 0.0, "arm_m": upper + fore, "forearm_m": fore, "pelvis_z": 0.0},
+        "place_z": 0.72, "fell_z": 0.0, "stand_height": 0.0, "max_crouch": 0.0,
+        "walk": {"forward": 0.8, "back": 0.4, "side": 0.3, "turn": 0.8},
+        "locomotion": {"type": "mlp_gait", "policy": "policy.bin", "layers": [[256, 47], [128, 256], [128, 128], [12, 128]], "first_leg": 11, "legs": 12, "gait_frequency": float(cfg["policy"]["gait_frequency"]),
+                       "dof_vel_scale": float(cfg["policy"]["normalization"]["dof_vel"]), "action_scale": float(cfg["policy"]["control"]["action_scale"]), "cmd_lo": [-0.8, -0.5, -1.0], "cmd_hi": [1.0, 0.5, 1.0]},
+        "ankle_pairs": [],
+    }
+
+
+def run_t1_reference(physics: mujoco.MjModel, definition: dict, t: dict, out: Path) -> dict:
+    """The numpy network on the T1, policy first, then the substeps, as Humanoid does: what Swift has to match. booster_gym's deploy/utils/policy.py."""
+    def grav(q):
+        w, x, y, z = q
+        return np.array([2 * (-z * x + w * y), -2 * (z * y + w * x), 1 - 2 * (w * w + z * z)])
+    keys = [0, 2, 4, 6]
+
+    def net(x):
+        y = x
+        for i, k in enumerate(keys):
+            y = t[f"{k}.weight"] @ y + t[f"{k}.bias"]
+            if i < len(keys) - 1:
+                y = np.where(y > 0, y, np.exp(y) - 1)
+        return y
+    L = definition["locomotion"]
+    motors = definition["motors"]
+    d = mujoco.MjData(physics)
+    jid = lambda n: mujoco.mj_name2id(physics, mujoco.mjtObj.mjOBJ_JOINT, n + "_joint")      # noqa: E731
+    qa = np.array([physics.jnt_qposadr[jid(n)] for n in motors])
+    va = np.array([physics.jnt_dofadr[jid(n)] for n in motors])
+    act = np.array([mujoco.mj_name2id(physics, mujoco.mjtObj.mjOBJ_ACTUATOR, n) for n in motors])
+    root_q = physics.jnt_qposadr[mujoco.mj_name2id(physics, mujoco.mjtObj.mjOBJ_JOINT, "floating_base_joint")]
+    default, kp, kd = np.array(definition["default_q"]), np.array(definition["kp"]), np.array(definition["kd"])
+    d.qpos[root_q:root_q + 3] = [0, 0, definition["place_z"]]
+    d.qpos[root_q + 3] = 1
+    d.qpos[qa] = default
+    mujoco.mj_forward(physics, d)
+    first = L["first_leg"]
+    action = np.zeros(L["legs"], np.float32)
+    smooth = np.zeros(3)
+    target = default.copy()
+    now = 0.0
+    legs_seq = [((0, 0, 0), 4.0), ((0.4, 0, 0), 4.0), ((0, 0.2, 0), 2.0), ((0, 0, 0.6), 2.0), ((0.3, 0, 0.3), 3.0), ((0, 0, 0), 3.0)]
+    rows, cases, settled = [], [], None
+    for cmd, seconds in legs_seq:
+        for _ in range(int(seconds / 0.02)):
+            smooth = smooth + np.clip(np.array(cmd) - smooth, -0.02, 0.02)
+            freq = 0.0 if np.linalg.norm(smooth) < 1e-5 else L["gait_frequency"]
+            process = np.fmod(now * freq, 1.0)
+            on = 1.0 if freq > 1e-8 else 0.0
+            obs = np.zeros(47, np.float32)
+            obs[0:3] = grav(d.qpos[root_q + 3:root_q + 7])
+            obs[3:6] = d.qvel[3:6]
+            obs[6:9] = smooth * on
+            obs[9] = np.cos(2 * np.pi * process) * on
+            obs[10] = np.sin(2 * np.pi * process) * on
+            obs[11:23] = (d.qpos[qa] - default)[first:]
+            obs[23:35] = d.qvel[va][first:] * L["dof_vel_scale"]
+            obs[35:47] = action
+            raw = net(obs)
+            cases.append(np.concatenate([obs, raw.astype(np.float32)]))
+            action = np.clip(raw, -1, 1).astype(np.float32)
+            target = default.copy()
+            target[first:] += action.astype(np.float64) * L["action_scale"]
+            for _ in range(10):
+                d.ctrl[act] = kp * (target - d.qpos[qa]) - kd * d.qvel[va]
+                mujoco.mj_step(physics, d)
+            now += 0.02
+            rows.append(np.concatenate([d.qpos[root_q:root_q + 7], d.qpos[qa]]))
+        if settled is None:
+            settled = {"pelvis_z": float(d.qpos[root_q + 2]), "shoulder_z": float((d.xpos[physics.body("left_shoulder_pitch_link").id][2] + d.xpos[physics.body("right_shoulder_pitch_link").id][2]) / 2),
+                       "shoulder_x": float((d.xpos[physics.body("left_shoulder_pitch_link").id][0] + d.xpos[physics.body("right_shoulder_pitch_link").id][0]) / 2 - d.qpos[root_q])}
+    out.mkdir(parents=True, exist_ok=True)
+    np.array(rows, "<f8").tofile(out / "trace.bin")
+    np.array(cases[::10], "<f4").tofile(out / "policy.bin")
+    fell = float(d.qpos[root_q + 2]) < 0.4
+    meta = {"ticks": len(rows), "row": len(rows[0]), "legs": [[list(c), s] for c, s in legs_seq], "place_z": definition["place_z"], "settled": settled, "fell": fell, "inputs": 47, "outputs": 12, "cases": len(cases[::10]), "end": d.qpos[root_q:root_q + 3].round(3).tolist()}
+    (out / "meta.json").write_text(json.dumps(meta))
+    print(f"t1 on numpy: {meta['ticks']} ticks, fell {fell}, ended at {meta['end']}, pelvis {settled['pelvis_z']:.3f}, shoulders {settled['shoulder_z']:.3f}")
+    if fell:
+        raise SystemExit("t1 fell on the reference run")
+    return meta
 
 
 H12_LEGS = ["left_hip_yaw", "left_hip_pitch", "left_hip_roll", "left_knee", "left_ankle_pitch", "left_ankle_roll", "right_hip_yaw", "right_hip_pitch", "right_hip_roll", "right_knee", "right_ankle_pitch", "right_ankle_roll"]
@@ -445,6 +589,14 @@ def export(robot: str):
         s = ref["settled"]
         definition["geometry"].update(shoulder_z=s["shoulder_z"], shoulder_x=s["shoulder_x"], pelvis_z=s["pelvis_z"])
         definition.update(place_z=ref["place_z"], fell_z=round(0.57 * s["pelvis_z"], 3), stand_height=s["pelvis_z"], max_crouch=0.0)
+    elif robot == "t1":
+        definition = t1_definition()
+        t = RG.read_tensors(G1M.CACHE / "booster_gym/deploy/models/T1.pt")
+        (out / "policy.bin").write_bytes(b"".join(t[f"{k}.{w}"].astype("<f4").tobytes() for k in (0, 2, 4, 6) for w in ("weight", "bias")))
+        ref = run_t1_reference(physics, definition, t, PARITY / "robot_t1")
+        s = ref["settled"]
+        definition["geometry"].update(shoulder_z=s["shoulder_z"], shoulder_x=s["shoulder_x"], pelvis_z=s["pelvis_z"])
+        definition.update(fell_z=round(0.57 * s["pelvis_z"], 3), stand_height=s["pelvis_z"])
     elif robot in ("h1", "h1_2"):
         definition = h1_definition() if robot == "h1" else h1_2_definition()
         t = h1_policy(out, robot)
@@ -461,7 +613,7 @@ def export(robot: str):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("robots", nargs="*", default=["g1", "r1", "h1", "h1_2"])
+    ap.add_argument("robots", nargs="*", default=["g1", "r1", "h1", "h1_2", "t1"])
     args = ap.parse_args()
     for r in args.robots:
         export(r)

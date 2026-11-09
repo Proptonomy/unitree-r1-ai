@@ -17,8 +17,11 @@ someone passes `--robot` to `r1_teleop.py` by hand.
 
 ## First time, about 15 minutes
 
-1. **Sign in on the Mac:** Xcode → Settings → Accounts → add your Apple ID. Copy the team id shown there. A Proptonomy team
-   member's account gets longer-lived builds and can later use the camera licence; any free Apple ID works for a week at a time.
+1. **Signing:** with an App Store Connect key in `~/.appstoreconnect/` (see `avp/app/build.sh`), skip the Xcode sign-in and test
+   it with `TEAM=<team id> avp/app/build.sh signed`. `PLA Update available` means the team's Account Holder must accept the
+   latest agreement at https://developer.apple.com/account first. Without a key: Xcode → Settings → Accounts → add your Apple ID
+   and copy the team id shown there. A Proptonomy team member's account gets longer-lived builds and can later use the camera
+   licence; any free Apple ID works for a week at a time.
 2. **Pair the headset:** on the headset, Settings → General → Remote Devices. On the Mac: Xcode → Window → Devices and
    Simulators → pair. Same Wi-Fi for both. If it's not listed, a guest network may be blocking devices: use a phone hotspot.
 3. **Developer Mode:** on the headset, Settings → Privacy & Security → Developer Mode → on. It restarts.

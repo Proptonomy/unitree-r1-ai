@@ -7,6 +7,8 @@ import simd
 ///     g1sim-check policy <assets> <parity dir>              each network against onnxruntime on recorded inputs
 ///     g1sim-check replay <assets> <parity dir> <tracks.avp> [--arm m] [--seconds s]     the take through the whole stack, compared to Python's
 ///     g1sim-check timing <assets> [ticks]
+///     g1sim-check render <assets> <out dir> [tracks.avp t]    what the person would see, by RealityKit's own renderer, with the app's own RobotView
+///     g1sim-check loop <assets> <seconds> [tracks.avp]    the app's real-time thread, paced by the clock, standing or replaying a take
 let args = CommandLine.arguments
 func die(_ s: String) -> Never { print(s); exit(1) }
 
@@ -112,6 +114,35 @@ func timing(assets: URL, ticks: Int) throws {
     print(report.text)
 }
 
+func paced(assets: URL, seconds: Double, tracks: String?) throws {
+    let mirror = try Mirror(assets: assets)
+    let loop = SimLoop(mirror: mirror)
+    if let tracks {
+        let take = try Take(path: tracks)
+        let start = Date()
+        loop.input = {
+            let (head, hands) = take.at(Date().timeIntervalSince(start))
+            return TickInput(head: head, hands: hands, copyArms: true)
+        }
+    }
+    loop.start()
+    var poses = [Float](), seq: UInt64 = 0, updates = 0, polls = 0
+    var seen = Set<[Float]>()
+    let end = Date().addingTimeInterval(seconds)
+    while Date() < end {
+        Thread.sleep(forTimeInterval: 1.0 / 90)     // as the render thread would
+        polls += 1
+        if loop.copyPoses(into: &poses, since: &seq) {
+            updates += 1
+            seen.insert(Array(poses[(7 * 2)..<(7 * 2 + 3)]))
+        }
+    }
+    loop.stop()
+    let s = loop.currentStats
+    print(String(format: "real time %.3f, tick %.2f ms (max %.2f), prepare %.2f ms, substep %.3f ms, late ticks %d, dropped %.3f s, falls %d, sim %.1f s", s.realtime, s.tickComputeMs, s.tickComputeMaxMs, s.prepareMs, s.substepMs, s.lateTicks, s.droppedSeconds, s.falls, s.simTime))
+    print("a 90 Hz reader got a new pose on \(updates) of \(polls) frames, \(seen.count) different")
+}
+
 guard args.count >= 2 else { die("usage: see main.swift") }
 switch args[1] {
 case "version":
@@ -129,6 +160,17 @@ case "replay":
     try replay(assets: URL(fileURLWithPath: args[2]), parity: args[3], tracks: args[4], arm: arm, seconds: seconds)
 case "timing":
     try timing(assets: URL(fileURLWithPath: args[2]), ticks: args.count > 3 ? Int(args[3]) ?? 1500 : 1500)
+case "loop":
+    try paced(assets: URL(fileURLWithPath: args[2]), seconds: Double(args[3]) ?? 10, tracks: args.count > 4 ? args[4] : nil)
+case "render":
+    let at = args.count > 5 ? Double(args[5]) ?? 0 : 0
+    let sem = DispatchSemaphore(value: 0)
+    let a = URL(fileURLWithPath: args[2]), o = args[3], t = args.count > 4 ? args[4] : nil
+    Task { @MainActor in
+        do { try await renderCheck(assets: a, out: o, tracks: t, at: at) } catch { print("render failed: \(error)"); exit(1) }
+        sem.signal()
+    }
+    while sem.wait(timeout: .now() + 0.01) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
 default:
     die("unknown \(args[1])")
 }

@@ -1,0 +1,24 @@
+# G1 Sim: the simulated G1 on the Vision Pro itself
+
+An installed app with no Mac and no network at runtime, in a mixed immersive space: the person sees their real room, and a simulated Unitree G1 stands in it and copies them. Simulation only:
+nothing here talks to a robot. Physics is MuJoCo's C engine, the balance is GR00T's policy, and the Mapper and IK are a port of `avp/mac/retarget.py` and `avp/mac/g1_live.py`.
+
+    avp/native/build_mujoco.sh     # MuJoCo 3.17.0's engine and libccd for xros, xrsimulator and macOS, in ~/.cache/r1ai/avp_native
+    R1AI_G1_POLICY=groot sim/household/.venv/bin/python avp/native/tools/export_assets.py     # G1Assets/: gitignored, nothing from Unitree or NVIDIA goes in git
+    avp/native/build.sh            # build, sign, install on the headset. Never launches it: that would take the immersive space from whoever wears it
+    avp/native/build.sh report     # fetch bench.json, timing.jsonl and mujoco.log from the headset
+
+Before anyone relies on the app's assets outside our own devices: the GR00T weights' Hugging Face repo states no licence. Menagerie's G1 and Unitree's Dex5 are BSD-3 (their notice is in `G1Assets/LICENSES-assets.txt`).
+
+## Checking the port without a headset
+
+`mac/build.sh` builds `g1sim-check` from the app's own Swift against the macOS engine. `tools/reference.py` runs the Python on a take and writes what it has to match:
+
+    R1AI_G1_POLICY=groot sim/household/.venv/bin/python avp/native/tools/reference.py --tracks <tracks.avp> --name first
+    g1sim-check policy G1Assets ~/.cache/r1ai/avp_native/parity/first              # each network against onnxruntime on recorded inputs
+    g1sim-check replay G1Assets ~/.cache/r1ai/avp_native/parity/first <tracks.avp>  # the take through the whole stack, against Python's numbers
+    g1sim-check loop G1Assets 10 [tracks.avp]                                      # the real-time thread, paced by the clock
+    g1sim-check render G1Assets <dir> [tracks.avp seconds]                          # the app's RobotView by RealityKit's offscreen renderer: PNGs from the person's eye, the front and the side
+
+Judge replays on the metrics, not tick by tick. The stack is chaotic: a 1e-12 nudge to the base in Python moves the trajectory by millimetres and light finger joints by tenths of a radian, with the same wrist metrics.
+The Mac says nothing about the headset's speed, or how RealityKit looks with a room's light on it.

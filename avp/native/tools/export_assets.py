@@ -127,7 +127,7 @@ def render_assets(m: mujoco.MjModel):
             memo[mid] = len(meshes)
             meshes.append({"offset": at, "vertices": len(pts), "triangles": len(faces)})
             tris += len(faces)
-        geoms.append({"body": b, "mesh": memo[mid], "pos": m.geom_pos[g].tolist(), "quat": m.geom_quat[g].tolist(), "rgba": m.geom_rgba[g].tolist()})
+        geoms.append({"body": b, "mesh": memo[mid], "pos": m.geom_pos[g].tolist(), "quat": m.geom_quat[g].tolist(), "rgba": (m.mat_rgba[m.geom_matid[g]] if m.geom_matid[g] >= 0 else m.geom_rgba[g]).tolist()})
     return bytes(blob), {"meshes": meshes, "geoms": geoms, "triangles": tris, "bodies": [m.body(i).name for i in range(m.nbody)]}
 
 

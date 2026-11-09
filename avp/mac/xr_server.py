@@ -7,6 +7,10 @@ allow hand tracking. The robot stands a metre in front of you facing the way you
 watch at http://localhost:<port+1>/. WebXR on this headset is VR only, so the room is hidden: this is for driving the sim,
 not for recording real tasks (that is AVPCapture).
 
+The page talks over a WebSocket. Safari on Apple's devices has refused wss:// to a self-signed certificate even after the
+warning was accepted, so if the socket doesn't open the page goes on over plain requests to the same address: /scene,
+/events, /pose. No poses for NEW_PERSON_S and then some again means the headset changed hands: the robot starts over.
+
 WebXR's 25 hand joints have the same order as ARKit's first 25; there is no forearm, so the elbow is left to the IK.
 
 With --app the hands come from AVPCapture instead (room visible, the elbow known), the robot is drawn in the person's room in
@@ -32,8 +36,8 @@ sys.path[:0] = [str(HERE), str(ROOT / "sim/teleop"), str(ROOT / "sim/household")
 import numpy as np  # noqa: E402
 import stream  # noqa: E402
 import uvicorn  # noqa: E402
-from fastapi import FastAPI, WebSocket, WebSocketDisconnect  # noqa: E402
-from fastapi.responses import HTMLResponse  # noqa: E402
+from fastapi import FastAPI, Request, WebSocket, WebSocketDisconnect  # noqa: E402
+from fastapi.responses import HTMLResponse, JSONResponse, Response, StreamingResponse  # noqa: E402
 from fastapi.staticfiles import StaticFiles  # noqa: E402
 
 import g1_live  # noqa: E402
@@ -43,6 +47,8 @@ import wire  # noqa: E402
 THREE = ROOT / "sim/teleop/app/node_modules/three"
 FRAME_HZ = 30
 STALE_S = 0.5           # hands older than this are not seen now
+NEW_PERSON_S = 3.0      # no poses for this long: the headset came off
+EVENT_BACKLOG = 8       # frames a page on /events may fall behind before it loses the oldest
 
 
 def demo_recorder_certs():
@@ -66,6 +72,26 @@ def to_arkit(joints25: list | None) -> tuple[np.ndarray | None, bool]:
     return out, True
 
 
+def headset_addresses(ips: list[str]) -> list[str]:
+    """Addresses a headset could reach: no link-local ones, none of Apple's container network (192.168.64.x), no Tailscale."""
+    def usable(ip: str) -> bool:
+        a, b, *_ = (int(x) for x in ip.split("."))
+        return not ((a, b) == (169, 254) or ip.startswith("192.168.64.") or (a == 100 and 64 <= b <= 127))
+    return [ip for ip in ips if usable(ip)]
+
+
+class EventClient:
+    """A page on /events instead of a socket. A slow reader loses old frames, not time."""
+
+    def __init__(self):
+        self.queue: asyncio.Queue[str] = asyncio.Queue(maxsize=EVENT_BACKLOG)
+
+    async def send_text(self, txt: str):
+        if self.queue.full():
+            self.queue.get_nowait()
+        self.queue.put_nowait(txt)
+
+
 class Session:
     def __init__(self, record: str | None, rx=None, from_app: bool = False):
         self.rx = rx             # receiver.AvpReceiver: AVPCapture's stream instead of the page's
@@ -75,10 +101,12 @@ class Session:
         self.head: np.ndarray | None = None
         self.hands: dict = {"left": (None, False), "right": (None, False)}
         self.last_input = 0.0
-        self.clients: set[WebSocket] = set()
+        self.clients: set[WebSocket | EventClient] = set()
         self.scene = stream.scene(self.mirror.m, self.mirror.d, title="G1")
         self.moving = self.scene.pop("_moving")
         self.resets = 0
+        self.people = 0
+        self.away = False
         self.seq = 0
         self.file = None
         self.app_take = record if from_app else None     # AVPCapture's stream goes in a take of its own, with the lossless copy
@@ -90,15 +118,21 @@ class Session:
         r = self.mirror.report() if self.mirror.err else {}
         return {"type": "status", "fell": bool(self.mirror.fell()), "resets": self.resets, "tilt": r.get("max_tilt_deg"),
                 "wrist": r.get("wrist_error_m"), "seen": bool(self.head is not None and time.monotonic() - self.last_input < STALE_S),
+                "people": self.people, "pages": len(self.clients), "crouch_m": round(g1_live.STAND_HEIGHT - self.mirror.height, 3),
                 "scale": round(self.mirror.map.g.scale, 3)}
 
     def receive(self, m: dict):
-        head = m.get("head")
-        if not (isinstance(head, list) and len(head) == 7 and np.isfinite(np.array(head, float)).all()):
+        """A pose from the page. Anything malformed is dropped: this listens on the network."""
+        try:
+            head = np.array(m.get("head"), float)
+            hands = {s: to_arkit(m.get(s)) for s in ("left", "right")}
+        except (TypeError, ValueError):
             return
-        self.head = np.array(head, float)
+        if head.shape != (7,) or not np.isfinite(head).all():
+            return
+        self.head = head
         self.last_input = time.monotonic()
-        self.hands = {s: to_arkit(m.get(s)) for s in ("left", "right")}
+        self.hands = hands
         self._record()
 
     def _record(self):
@@ -133,11 +167,21 @@ class Session:
                 if self.picture is None:
                     self.picture = g1_live.RobotPicture(m)
                     self.picture.place(live)
+        fresh = self.head is not None and time.monotonic() - self.last_input < STALE_S
+        if self.head is not None and time.monotonic() - self.last_input > NEW_PERSON_S:
+            self.away = True
+        elif fresh and self.away:
+            self.away = False
+            self.people += 1
+            self.picture = None      # placed again where this person stands
+            m.new_person()
+            print(f"Headset back on: the robot starts over (person {self.people + 1})", flush=True)
+            return
         if m.fell():
             self.resets += 1
+            print(f"The robot fell and was stood up again ({self.resets})", flush=True)
             m.reset()
             return
-        fresh = self.head is not None and time.monotonic() - self.last_input < STALE_S
         if self.head is None:
             m.idle_step()
             return
@@ -187,6 +231,38 @@ def make_app(session: Session) -> FastAPI:
     if THREE.exists():
         app.mount("/three", StaticFiles(directory=THREE), name="three")
 
+    @app.get("/status")
+    def status():
+        return JSONResponse(session.status())
+
+    # The same three things as the socket, for a browser that won't open it.
+    @app.get("/scene")
+    def scene():
+        return Response(json.dumps(session.scene), media_type="application/json")
+
+    @app.get("/events")
+    async def events():
+        client = EventClient()
+        session.clients.add(client)
+
+        async def lines():
+            try:
+                while True:
+                    yield f"data: {await client.queue.get()}\n\n"
+            finally:
+                session.clients.discard(client)
+        return StreamingResponse(lines(), media_type="text/event-stream", headers={"Cache-Control": "no-store"})
+
+    @app.post("/pose")
+    async def pose(request: Request):
+        try:
+            m = json.loads(await request.body())
+        except ValueError:
+            return Response(status_code=400)
+        if isinstance(m, dict) and session.rx is None:
+            session.receive(m)
+        return Response(status_code=204)
+
     @app.websocket("/ws")
     async def ws(sock: WebSocket):
         await sock.accept()
@@ -218,11 +294,11 @@ def main():
     lan_ips, certificate = demo_recorder_certs()
     ips = lan_ips()
     cert, key = certificate(ips)
-    print("Vision Pro: " + "  ".join(f"https://{ip}:{args.port}/" for ip in ips if not ip.startswith("169.254")), flush=True)
+    print("Vision Pro: " + ("  ".join(f"https://{ip}:{args.port}/" for ip in headset_addresses(ips)) or "no network: join the same Wi-Fi as the headset"), flush=True)
     print(f"This Mac:   http://localhost:{args.port + 1}/", flush=True)
     session = Session(args.record, from_app=args.app)
     app = make_app(session)
-    common = {"log_level": "warning", "ws_max_size": 2 * 1024 * 1024}
+    common = {"log_level": "warning", "ws_max_size": 2 * 1024 * 1024, "timeout_graceful_shutdown": 1}     # /events never ends by itself
     tls = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=args.port, ssl_certfile=str(cert), ssl_keyfile=str(key), **common))
     local = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=args.port + 1, **common))
 

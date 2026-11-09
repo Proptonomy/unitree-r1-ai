@@ -134,6 +134,11 @@ class Mapper:
         self.last: dict = {}
         self.top_z: float | None = None       # the highest the shoulders have been: the person standing
 
+    def forget_person(self):
+        """Someone else has the headset: their height and heading are their own."""
+        self.yaw = self.center0 = self.yaw0 = self.top_z = None
+        self.last = {}
+
     def shoulder_center(self, head: np.ndarray) -> tuple[np.ndarray, float]:
         """The person's shoulder centre (robot axes, not anchored) and heading from the head pose."""
         R = quat_xyzw_to_mat(head[3:7])

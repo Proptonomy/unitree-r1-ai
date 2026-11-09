@@ -171,6 +171,7 @@ IK and motors with Unitree's effort limits.
 | Shoulder centre from the head alone vs EgoDex's body estimate, 14 episodes | 4.6 cm median, 8.3 cm p95 (the fixed head-to-shoulder offsets came from 3 of them) |
 | Body heading from the head vs the shoulder line | 8 deg median, 16 deg p95; smoothing barely matters |
 | G1 wrist vs target, 14 episodes, 7 to 66 s, each arm's own median | 1.1 cm typical, 3.5 cm worst; p95 4.3 cm typical, 11 cm worst |
+| The same without the forearm, as Safari sees a person (first 45 s of each) | no elbow signal: 28 cm worst take, 19° tilt, joints at limits 6 % of the time. With a relaxed elbow as a weak hint (`ArmIK.HINT_W` 0.1): 1.2 cm typical, 2.6 cm worst, 5.5° tilt, 0.1 %. Stronger hints gave about the same; 0.05 left 8° and p95 35 cm. No falls in any |
 | Hand orientation achieved vs target, same episodes | 3.4-4.2 deg median, 22-24 deg p95 (the IK weights it at 0.3) |
 | Hands mirrored? Person's palm vs the Dex3's finger curl | no: same side on both hands, every frame. The Dex3's thumb opposes from the palm side rather than beside the fingers, so a human grip maps to it only roughly |
 | Balance on those, arm length 0.57 m | 0 falls of 14, 5.4 deg worst tilt, 5 cm worst drift |

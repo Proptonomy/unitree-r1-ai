@@ -32,9 +32,11 @@ struct SafetyConfig {
     var holdAfterFailure: Double = 1.5
     /// Time constant of the speed estimate. Long enough to ignore head nods, short enough to catch a stride.
     var speedSmoothing: Float = 0.15
-    /// Directions out of 8 the head must have looked before anything hides the room, and square metres ARKit must have seen.
-    var scanDirections: Int = 6
+    /// Before anything hides the room: square metres ARKit must have seen, and directions out of 8 the head must have looked. A headset that already knows the room (12 m² in the first moment,
+    /// on the real runs: ARKit keeps its map) needs no look round. What's next to the person is covered every frame anyway, by the unseen-ground fade.
     var scanArea: Float = 3
+    var scanDirections: Int = 3
+    var scanEnoughArea: Float = 8
 }
 
 /// Why the room is showing: said to the person in their own terms, and used by the tests.
@@ -47,7 +49,7 @@ enum RoomReason: Equatable, Sendable {
         case .permissionDenied: return "G1 House can't see your room, so it won't cover it. Allow Surroundings: Settings > Privacy & Security > Surroundings > G1 House."
         case .sensorsFailed: return "The room sensors have stopped, so the house stays away."
         case .trackingLost: return "Tracking lost: showing your room."
-        case .scanning: return "Look all round your room, slowly. The house appears when the headset has seen it."
+        case .scanning: return "Look around your room for a moment. The house appears when the headset has seen it."
         case .holding: return "Tracking's back. One moment."
         case .nearSomething: return "Something real is close to you."
         case .movingFast: return "Slow down: moving too fast."
@@ -78,7 +80,8 @@ struct SafetyInput {
     var permissionDenied: Bool = false
     var sensorsFailed: Bool = false
     var userWantsRoom: Bool = false
-    /// The owner's switch. Off: no look-round first, and neither real surfaces nor unseen ground fade the house. The speed, backing-up and lost-tracking fades stay.
+    /// The switch "Fade near real objects". Off: no look-round first, and neither real surfaces nor unseen ground fade the house. The speed, backing-up and lost-tracking fades stay.
+    /// An app starts each launch with it on.
     var watchRoom: Bool = true
     /// False when ARKit says the head isn't fully tracked.
     var tracked: Bool
@@ -159,7 +162,7 @@ struct SafetyController {
         let bin = Int(((angle + .pi) / (2 * .pi) * 8).rounded(.down)) & 7
         yawSeen |= 1 << UInt8(bin)
         if !input.watchRoom { scanned = true }
-        if !scanned && yawSeen.nonzeroBitCount >= config.scanDirections && input.scannedArea >= config.scanArea { scanned = true }
+        if !scanned && input.scannedArea >= config.scanArea && (yawSeen.nonzeroBitCount >= config.scanDirections || input.scannedArea >= config.scanEnoughArea) { scanned = true }
 
         var target: Float = 1
         var reason = RoomReason.none

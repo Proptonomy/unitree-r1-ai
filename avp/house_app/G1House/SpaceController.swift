@@ -11,7 +11,7 @@ final class SpaceController {
     private var built: HouseBuilder.Built?
     private var panel: Entity?
     private var plan: Plan?
-    private var safety = SafetyController()
+    private var guard_ = RoomGuard()
     private var teleport = TeleportFade()
     private var follow = LazyFollow()
     private var rig = Rig()
@@ -61,18 +61,10 @@ final class SpaceController {
         head = sample.head
         forward = sample.forward
 
-        // Before the house is placed: the best guess, from the head if it must be. After: the same floor, however low the head goes.
-        let floor = placed ? FloorEstimate.refined(current: floorY, planes: sample.floors) : FloorEstimate.floorY(planes: sample.floors, head: sample.head?.y)
-        let grid = sample.grid
-        let low = BodyBand.low(floorY: floor)
-        let high = BodyBand.high(head: sample.head?.y ?? floor + 1.8)
-        // poseTime is now: the pose comes from a query for this moment, and queryDeviceAnchor returning nil, or not tracked, is the failure signal.
-        let input = SafetyInput(now: now, sensorsRunning: sample.running, permissionDenied: sample.denied, sensorsFailed: sample.failed,
-                                userWantsRoom: model.wantsRoom, watchRoom: model.watchRoom, tracked: sample.tracked, head: sample.head, headForward: sample.forward, poseTime: now,
-                                clearance: { grid.clearance(at: $0, low: low, high: high) },
-                                knownGround: { grid.knownFraction(at: $0, below: high) },
-                                scannedArea: grid.seenArea)
-        let out = safety.step(input)
+        let reading = sample.reading
+        let out = guard_.step(reading, wantsRoom: model.wantsRoom, watchRoom: model.watchRoom, now: now)
+        model.whatIsClose = out.reason == .nearSomething ? (guard_.nearestWords(reading) ?? "") : ""
+        let floor = guard_.floorY
 
         guard let built else { return }
         place(sample: sample, floor: floor)
@@ -86,17 +78,18 @@ final class SpaceController {
         if now - lastPublish > 0.2 {
             lastPublish = now
             publish(out, sample: sample)
-            logState(out, sample: sample, input: input, now: now)
+            logState(out, sample: sample, now: now)
         }
     }
 
     /// Once the room's been seen, the house arrives with the person standing in the hall, looking down its length whichever way they face. Before that it has nowhere to be.
     private func place(sample: RoomSensors.Sample, floor: Float) {
         guard let head = sample.head, let forward = sample.forward, let start = model.startPlace else { return }
-        if !placed && safety.scanned {
+        if !placed && guard_.scanned {
             rig = Rig.placing(head: head, forward: forward, floorY: floor, on: Rig.housePoint(planX: start.x, planY: start.y), planYaw: start.yaw)
             floorY = floor
             placed = true
+            guard_.lockFloor()
             follow.drop = LazyFollow().drop
             DiagLog.shared.say("placed: floor \(floor) rig yaw \(rig.yaw) at \(rig.translation)")
         } else if placed && abs(floor - floorY) > 0.02 {
@@ -144,21 +137,16 @@ final class SpaceController {
     }
 
     /// The numbers behind the decision: on the panel while something's wrong, and in the log.
-    private func logState(_ out: SafetyOutput, sample: RoomSensors.Sample, input: SafetyInput, now: Double) {
-        var line = "opacity \(f(out.opacity)) target \(f(out.target)) \(out.reason) | placed \(placed) dirs \(safety.directionsSeen) area \(f(sample.grid.seenArea)) cells \(sample.grid.seenCells)"
+    private func logState(_ out: SafetyOutput, sample: RoomSensors.Sample, now: Double) {
+        var line = "opacity \(f(out.opacity)) target \(f(out.target)) \(out.reason) | placed \(placed) watching \(model.watchRoom) dirs \(guard_.safety.directionsSeen) area \(f(sample.grid.seenArea)) cells \(sample.grid.seenCells)"
         if let head = sample.head {
             let level = SIMD2(head.x, head.z)
-            let clear = input.clearance(level), known = input.knownGround(level)
-            let sectors = sample.grid.nearestBySector(at: level, low: BodyBand.low(floorY: floorY), high: BodyBand.high(head: head.y))
-            let nearest = sectors.compactMap { $0 }.min { $0.distance < $1.distance }
-            if let nearest, let forward = sample.forward {
-                model.whatIsClose = String(format: "%.2f m %@, %.2f to %.2f m above the floor", nearest.distance, Direction.words(offset: nearest.offset, forward: forward), nearest.lowest - floorY, nearest.highest - floorY)
-            } else {
-                model.whatIsClose = ""
-            }
+            let low = BodyBand.low(floorY: floorY), high = BodyBand.high(head: head.y)
+            let clear = sample.grid.clearance(at: level, low: low, high: high), known = sample.grid.knownFraction(at: level, below: high)
+            let sectors = sample.grid.nearestBySector(at: level, low: low, high: high)
             line += " | sectors " + sectors.map { n in n.map { String(format: "%.2f@%.2f-%.2f", $0.distance, $0.lowest - floorY, $0.highest - floorY) } ?? "-" }.joined(separator: " ")
-            line += " | clear \(f(clear)) known \(f(known)) speed \(f(safety.speed)) head \(f(head.x)),\(f(head.y)),\(f(head.z)) floor \(f(floorY))"
-            model.readout = "clear \(f(clear)) m · ground seen \(Int(known * 100))% · speed \(f(safety.speed)) · head \(f(head.y)) m · floor \(f(floorY)) · shown \(Int(out.opacity * 100))%"
+            line += " | clear \(f(clear)) known \(f(known)) speed \(f(guard_.safety.speed)) head \(f(head.x)),\(f(head.y)),\(f(head.z)) floor \(f(floorY))"
+            model.readout = "clear \(f(clear)) m · ground seen \(Int(known * 100))% · speed \(f(guard_.safety.speed)) · head \(f(head.y)) m · floor \(f(floorY)) · shown \(Int(out.opacity * 100))%"
         } else {
             line += " | no head"
             model.readout = "no head pose yet · \(sensors.providerStates)"
@@ -178,11 +166,11 @@ final class SpaceController {
         model.opacity = out.opacity
         model.reason = out.reason
         model.failure = sample.failure
-        model.directionsSeen = safety.directionsSeen
-        model.directionsNeeded = safety.config.scanDirections
+        model.directionsSeen = guard_.safety.directionsSeen
+        model.directionsNeeded = guard_.safety.config.scanDirections
         model.areaSeen = sample.grid.seenArea
-        model.areaNeeded = safety.config.scanArea
-        model.speed = safety.speed
+        model.areaNeeded = guard_.safety.config.scanArea
+        model.speed = guard_.safety.speed
         if let head, placed, let plan {
             let at = Rig.plan(rig.house(fromWorld: head))
             model.currentRoom = plan.room(at: at)

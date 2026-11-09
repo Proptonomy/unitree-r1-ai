@@ -64,11 +64,17 @@ final class SafetyTests: XCTestCase {
     func testTheRoomMustBeLookedAtFirst() {
         var w = Walk()
         let out = w.settle()
-        XCTAssertEqual(out.opacity, 0, "standing still, looking one way: no house")
-        XCTAssertEqual(out.reason, .scanning)
-        w.area = 0.5
-        w.lookAround()
-        XCTAssertEqual(w.controller.step(w.input()).reason, .scanning, "looked round but ARKit has seen almost nothing")
+        XCTAssertEqual(out.opacity, 1, accuracy: 0.001, "the headset already knows 10 m² of this room: no need to look round")
+        var v = Walk()
+        v.area = 5
+        XCTAssertEqual(v.settle().reason, .scanning, "5 m², looking one way: not yet")
+        v.area = 0.5
+        v.lookAround()
+        XCTAssertEqual(v.controller.step(v.input()).reason, .scanning, "looked round but ARKit has seen almost nothing")
+        var w2 = Walk()
+        w2.area = 5
+        w2.lookAround()
+        XCTAssertEqual(w2.settle().opacity, 1, accuracy: 0.001, "a look around, and 5 m²")
         w.area = 10
         w.lookAround()
         XCTAssertEqual(w.settle().opacity, 1, accuracy: 0.001)

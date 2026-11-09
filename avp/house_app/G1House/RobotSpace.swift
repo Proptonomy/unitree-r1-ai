@@ -10,9 +10,11 @@ final class RobotModel {
     var view = RobotViewMode.inside
     var showRealHands = true
     var wantsRoom = false
-    var watchRoom = false
+    /// On at every launch: above all here, where your eyes are at the robot's height and your feet aren't on the floor you see.
+    var watchRoom = true
     var armedWalk = false
     var status = "Starting…"
+    var whatIsClose = ""
     var reason: RoomReason = .notStarted
     var note: String?
     var chores = ChoreState()
@@ -36,7 +38,7 @@ final class RobotController {
     private var scene: RobotScene?
     private(set) var loop: RobotLoop?
     private var panel: Entity?
-    private var safety = SafetyController()
+    private var guard_ = RoomGuard()
     private var fade = TeleportFade()
     private var pending: (() -> Void)?
     private var follow = LazyFollow()
@@ -49,7 +51,6 @@ final class RobotController {
     private var lastLog = 0.0
     private var lastGrip = ""
     private var floorY: Float = 0
-    private var floorKnown = false
     private var opacitySet: Float = -1
     private var loggedReport = 0
     private var waitingForArrival = true
@@ -91,15 +92,13 @@ final class RobotController {
         guard let scene, let loop else { return }
         scene.update(from: loop)
         let sample = sensors.sample(now: now)
-        // Before it's placed: the best guess. After: the same floor, however low the head goes.
-        floorY = floorKnown ? FloorEstimate.refined(current: floorY, planes: sample.floors) : FloorEstimate.floorY(planes: sample.floors, head: sample.head?.y)
-        floorKnown = floorKnown || sample.head != nil
-        let grid = sample.grid
-        let low = BodyBand.low(floorY: floorY), high = BodyBand.high(head: sample.head?.y ?? floorY + 1.8)
-        let input = SafetyInput(now: now, sensorsRunning: sample.running, permissionDenied: sample.denied, sensorsFailed: sample.failed, userWantsRoom: model.wantsRoom, watchRoom: model.watchRoom,
-                                tracked: sample.tracked, head: sample.head, headForward: sample.forward, poseTime: now,
-                                clearance: { grid.clearance(at: $0, low: low, high: high) }, knownGround: { grid.knownFraction(at: $0, below: high) }, scannedArea: grid.seenArea)
-        let out = safety.step(input)
+        // Comfort and safety are the same fact here: this reads the person's real head and the real room. The robot's head, and how it bobs, reach neither the fade nor the eye: the world stays
+        // where it was put until a fade moves it.
+        let reading = sample.reading
+        let out = guard_.step(reading, wantsRoom: model.wantsRoom, watchRoom: model.watchRoom, now: now)
+        if sample.head != nil { guard_.lockFloor() }
+        floorY = guard_.floorY
+        model.whatIsClose = out.reason == .nearSomething ? (guard_.nearestWords(reading) ?? "") : ""
 
         let (roomFrame, version) = loop.currentFrame
         if let roomFrame, version != applied || (model.view == .behind && floorY != appliedFloor) {
@@ -164,6 +163,7 @@ final class RobotController {
     }
 
     private func statusText(_ out: SafetyOutput, _ s: RobotStats) -> String {
+        if out.reason == .nearSomething, !model.whatIsClose.isEmpty { return "Something real is close: \(model.whatIsClose)." }
         if out.reason != .none, out.target < 1 { return out.reason.text }
         if s.fell { return "It fell. Up again in a moment." }
         if s.goingAlone { return String(format: "Walking there by itself, %.1f m/s", s.walkSpeed) }
@@ -313,6 +313,9 @@ struct RobotPanel: View {
             Text(model.status).font(.callout.weight(.semibold)).fixedSize(horizontal: false, vertical: true)
             if let note = model.note { Text(note).font(.callout).foregroundStyle(.orange) }
             if let problem = model.problem { Text(problem).font(.callout).foregroundStyle(.red) }
+            if !model.watchRoom {
+                Label("Fade near real objects is off: nothing warns you.", systemImage: "exclamationmark.triangle.fill").font(.callout.bold()).foregroundStyle(.orange)
+            }
             ChoreList()
             HStack {
                 Button(showRooms ? "Hide rooms" : "Rooms") { showRooms.toggle() }
@@ -336,7 +339,6 @@ struct RobotPanel: View {
                     .pickerStyle(.segmented)
                     Toggle("Show my real hands", isOn: $m.showRealHands)
                     Toggle("Fade near real objects", isOn: $m.watchRoom)
-                    if !model.watchRoom { Text("Off: nothing warns you about real objects.").font(.caption).foregroundStyle(.orange) }
                     Button("Start the chores over") { model.controller?.reset() }
                     Text(model.numbers).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
                 }

@@ -22,7 +22,7 @@ final class GridTests: XCTestCase {
         return [[a, b, c], [a, c, d]]
     }
 
-    private let band = (low: Float(0.12), high: Float(1.8))
+    private let band = (low: Float(0.25), high: Float(1.8))
 
     func testAWallOfLongTriangles() {
         let g = grid(wall(z: -1))
@@ -121,6 +121,11 @@ final class GridTests: XCTestCase {
         XCTAssertEqual(ObstacleGrid.band(low: -100, high: 100), .max)
         XCTAssertNotEqual(ObstacleGrid.band(low: 0.12, high: 1.8) & ObstacleGrid.bit(y: 1)!, 0)
         XCTAssertEqual(ObstacleGrid.band(low: 0.12, high: 1.8) & ObstacleGrid.bit(y: 0.02)!, 0)
+        // the rounding fault: 10-12 cm is under a 12 cm cutoff, and the bin holding it starts at 10
+        XCTAssertEqual(ObstacleGrid.band(low: 0.12, high: 1.8) & ObstacleGrid.bit(y: 0.11)!, 0)
+        XCTAssertEqual(ObstacleGrid.band(low: 0.25, high: 1.8) & ObstacleGrid.bit(y: 0.24)!, 0)
+        XCTAssertNotEqual(ObstacleGrid.band(low: 0.25, high: 1.8) & ObstacleGrid.bit(y: 0.26)!, 0, "on a bin's edge: from there up")
+        XCTAssertNotEqual(ObstacleGrid.band(low: 0.25, high: 1.8) & ObstacleGrid.bit(y: 1.82)!, 0, "the top bin holds the high end")
     }
 
     /// The whole path, as the frame loop runs it: triangles from "ARKit", the grid, the controller. A room with a wall, a table and floor; a person walks at the table and then the wall.
@@ -133,7 +138,7 @@ final class GridTests: XCTestCase {
         var head = SIMD3<Float>(0, 1.6, 0)
         func input(forward: SIMD3<Float>) -> SafetyInput {
             SafetyInput(now: now, sensorsRunning: true, tracked: true, head: head, headForward: forward, poseTime: now,
-                        clearance: { g.clearance(at: $0, low: 0.12, high: head.y + 0.2) }, knownGround: { g.knownFraction(at: $0, below: head.y) }, scannedArea: g.seenArea)
+                        clearance: { g.clearance(at: $0, low: 0.25, high: head.y + 0.2) }, knownGround: { g.knownFraction(at: $0, below: head.y) }, scannedArea: g.seenArea)
         }
         for a in stride(from: Float(0), to: 2 * .pi, by: .pi / 8) { now += 0.1; _ = c.step(input(forward: SIMD3(sin(a), 0, -cos(a)))) }
         var out = c.step(input(forward: SIMD3(0, 0, -1)))

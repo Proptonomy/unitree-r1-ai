@@ -85,6 +85,7 @@ final class MacLink: @unchecked Sendable {
         endpointName = name
         connectedAt = Date()
         ready = false
+        inFlight = 0        // a cancelled connection's sends may never report back: its count must not block this one
         let c = NWConnection(to: endpoint, using: Self.parameters)
         c.stateUpdateHandler = { [weak self] state in      // on `queue`: c.start(queue:) below
             guard let self, self.connection === c else { return }
@@ -187,7 +188,9 @@ final class MacLink: @unchecked Sendable {
         queue.async { [self] in
             guard ready, inFlight < Self.maxInFlight, let c = connection else { droppedPackets += 1; return }
             inFlight += 1
-            c.send(content: data, completion: .contentProcessed { [weak self] _ in self?.inFlight -= 1 })     // on `queue`
+            c.send(content: data, completion: .contentProcessed { [weak self] _ in      // on `queue`
+                if let self, self.connection === c { self.inFlight -= 1 }
+            })
         }
     }
 

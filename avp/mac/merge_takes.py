@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import shutil
 import sys
 from pathlib import Path
@@ -28,6 +29,8 @@ def merge(fetched: Path, data: Path) -> list[dict]:
         src = tracks.parent
         date, _, take = src.name.partition("-")
         dst = Path(data) / date / take
+        if not (dst / "meta.json").exists():           # the app restarted mid-take and made <take>-2 rather than overwrite <take>
+            dst = Path(data) / date / re.sub(r"-\d+$", "", take)
         row = {"take": src.name, "packets_lossless": sum(1 for _ in wire.iter_file(tracks))}
         if not take or not (dst / "meta.json").exists():
             row["merged"] = False

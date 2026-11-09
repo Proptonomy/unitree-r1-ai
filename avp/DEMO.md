@@ -109,11 +109,17 @@ The page's menu switches world, room, robot and task without a restart. The R1 i
 | 25 KB/s | 2.5 | 33 ms / 1.1 s | 20 |
 | 10 KB/s | 3 | 5 / 6 s: too slow to use | 7.5 |
 
-A world is 1-1.5 MB of shapes and 5-17 MB of textures. Shapes first, then the textures, smaller ones if the shapes came slowly, so at 500 KB/s you stand in the room within a few seconds and its light arrives over the next half minute.
+A world is about 1 MB of shapes and 5-17 MB of textures. Shapes first, in plain colours, then the textures, smaller ones if the shapes came slowly. Measured for one 10 MB world in Chrome through that proxy, parsing included:
+
+| Line | You can stand in it | Its light and colours are all in |
+|---|---|---|
+| 5 MB/s | 3 s | 8 s, full size |
+| 500 KB/s | 8 s | 16 s, half size |
+| 100 KB/s | 29 s | 41 s, quarter size |
 
 ## What was checked, and what wasn't
 
-**Worlds, tasks and the laptop, 2026-11-09, on the Mac only:** all of the worlds through the menu without a restart, no falls standing. Laundry into the basket from real key events by script: passed in about 4 of 6 runs; the misses were pinches that closed on nothing, which the script doesn't retry; every recording read back valid. A scripted player's attempt through the server's own session, and timed-out attempts in two world packages, validated against their physics. The robot where each of 38 tasks in 13 worlds puts it, hands at rest and held out over the work, 12 s each: 76 stands, one fall, worst tilt otherwise under 25 degrees; the fall is at one spot in one world, and has fallen there twice. Arms now yield as the robot tips past 18 degrees, or they levered it over the furniture they were against; below that they keep their strength, which a hand needs to slide past an edge. The scripted player through this route: laundry 6 of 6, raking crumbs 3 of 6, wiping 3 of 6.
+**Worlds, tasks and the laptop, 2026-11-09, on the Mac only:** all 14 worlds through the menu without a restart, about a second each once on this Mac, no falls standing. Laundry into the basket from real key events by script, on a quiet machine: 5 of 6 runs, about 26 s each. The miss was a pinch that closed on nothing, which the script doesn't retry. Every recording read back valid. A scripted player's attempt through the server's own session, and timed-out attempts in two world packages, validated against their physics. The robot where each of 38 tasks in 13 worlds puts it, hands at rest and held out over the work, 12 s each: 76 stands, one fall, worst tilt otherwise under 25 degrees; the fall is at one spot in one world, and has fallen there twice. Arms now yield as the robot tips past 18 degrees, or they levered it over the furniture they were against; below that they keep their strength, which a hand needs to slide past an edge. The scripted player through this route: laundry 6 of 6, raking crumbs 3 of 6, wiping 3 of 6.
 The private-world behaviour above against a real server process and a stand-in for a tunnel, never a real tunnel. The panel by a fingertip in an emulated headset. **Not checked:** any of it on a headset, Safari's handling of the textures and of 300,000 triangles at 90 Hz in both eyes, whether a look and a pinch reach the panel, how the robot's lighting looks in VR. The looks were judged by eye in a software renderer. One light probe serves a whole home, so in a windowless room the robot is brighter than the walls.
 
 

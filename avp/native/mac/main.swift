@@ -1,0 +1,134 @@
+import Foundation
+import simd
+
+/// The port's proof, on the Mac with the same Swift and the same engine sources the headset runs. tools/reference.py makes the reference.
+///
+///     g1sim-check version
+///     g1sim-check policy <assets> <parity dir>              each network against onnxruntime on recorded inputs
+///     g1sim-check replay <assets> <parity dir> <tracks.avp> [--arm m] [--seconds s]     the take through the whole stack, compared to Python's
+///     g1sim-check timing <assets> [ticks]
+let args = CommandLine.arguments
+func die(_ s: String) -> Never { print(s); exit(1) }
+
+func readFloats(_ path: String) throws -> [Float] {
+    let data = try Data(contentsOf: URL(fileURLWithPath: path))
+    return data.withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
+}
+
+func percentile(_ v: [Double], _ p: Double) -> Double {
+    guard !v.isEmpty else { return .nan }
+    let s = v.sorted()
+    let at = p / 100 * Double(s.count - 1)
+    let lo = Int(at), hi = min(lo + 1, s.count - 1)
+    return s[lo] + (s[hi] - s[lo]) * (at - Double(lo))
+}
+
+func checkPolicy(assets: URL, parity: String) throws {
+    for name in ["balance", "walk"] {
+        let net = try Policy(contentsOf: assets.appendingPathComponent("policy_\(name).bin"))
+        let cases = try readFloats("\(parity)/policy_\(name).bin")
+        let row = Policy.inputSize + Policy.outputSize
+        let n = cases.count / row
+        var worst: Float = 0, worstRel: Float = 0, sum: Float = 0
+        var out = [Float](repeating: 0, count: Policy.outputSize)
+        let t0 = Date()
+        cases.withUnsafeBufferPointer { c in
+            for i in 0..<n {
+                net.run(c.baseAddress! + i * row, &out)
+                for k in 0..<Policy.outputSize {
+                    let want = c[i * row + Policy.inputSize + k]
+                    let e = abs(out[k] - want)
+                    worst = max(worst, e)
+                    worstRel = max(worstRel, e / max(abs(want), 1e-3))
+                    sum += e
+                }
+            }
+        }
+        let us = Date().timeIntervalSince(t0) / Double(n) * 1e6
+        print("policy \(name): \(n) recorded inputs, max |swift - onnxruntime| \(worst), mean \(sum / Float(n * Policy.outputSize)), max relative \(worstRel), \(String(format: "%.0f", us)) us each")
+        if worst > 2e-4 { die("FAIL: over tolerance 2e-4") }
+    }
+    print("policy: PASS")
+}
+
+func replay(assets: URL, parity: String, tracks: String, arm: Double?, seconds: Double) throws {
+    let meta = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: "\(parity)/meta.json"))) as! [String: Any]
+    var g = Geometry()
+    g.humanArmM = arm ?? (meta["human_arm_m"] as! Double)
+    let take = try Take(path: tracks)
+    let mirror = try Mirror(assets: assets, geometry: g)
+    mirror.settle()
+    let settled = meta["settled_qpos"] as! [Double]
+    var settleDiff = 0.0
+    for i in 0..<settled.count { settleDiff = max(settleDiff, abs(settled[i] - mirror.d.pointee.qpos[i])) }
+    let nq = Int(mirror.m.pointee.nq)
+    let row = meta["row"] as! Int
+    let trace = try Data(contentsOf: URL(fileURLWithPath: "\(parity)/trace.bin")).withUnsafeBytes { Array($0.bindMemory(to: Double.self)) }
+    let ticks = trace.count / row
+    var errors: [[Double]] = [[], []]
+    var seenTicks = [0, 0]
+    var total = 0
+    var maxBase = 0.0, armDiff: [Double] = [], baseDiff: [Double] = [], firstDiverge: Int? = nil
+    let duration = min(take.duration, seconds > 0 ? seconds : take.duration)
+    let t0 = Date()
+    while mirror.time < duration && !mirror.fell {
+        let (head, hands) = take.at(mirror.time)
+        mirror.prepareTick(head: head, hands: hands)
+        for _ in 0..<mirror.substeps { mirror.substep() }
+        mirror.finishTick()
+        for s in 0..<2 where mirror.lastTracked[s] {
+            errors[s].append(mirror.wristError(s))
+            seenTicks[s] += 1
+        }
+        if total < ticks {
+            let q = mirror.d.pointee.qpos!
+            var bd = 0.0
+            for i in 0..<2 { bd = max(bd, abs(q[i] - trace[total * row + i])) }
+            maxBase = max(maxBase, bd)
+            baseDiff.append(bd)
+            var ad = 0.0
+            for i in 0..<14 { ad = max(ad, abs(mirror.armQ[i / 7][i % 7] - trace[total * row + nq + i])) }
+            armDiff.append(ad)
+            if firstDiverge == nil, ad > 1e-6 { firstDiverge = total }
+        }
+        total += 1
+    }
+    let wall = Date().timeIntervalSince(t0)
+    let drift = mirror.base0.map { simd_distance(SIMD2($0.x, $0.y), SIMD2(mirror.basePosition().x, mirror.basePosition().y)) } ?? 0
+    func side(_ s: Int) -> String {
+        String(format: "median %.3f p95 %.3f seen %.3f", percentile(errors[s], 50), percentile(errors[s], 95), Double(seenTicks[s]) / Double(max(1, total)))
+    }
+    print("swift: \(String(format: "%.2f", mirror.time)) s, fell \(mirror.fell), max tilt \(String(format: "%.1f", mirror.maxTilt)) deg, drift \(String(format: "%.3f", drift)) m")
+    print("swift wrist error left:  \(side(0))")
+    print("swift wrist error right: \(side(1))")
+    print("python report: \(meta["report"]!)")
+    print("settled qpos max diff \(settleDiff)")
+    print("against Python, per tick: arm target max diff median \(String(format: "%.5f", percentile(armDiff, 50))) p99 \(String(format: "%.4f", percentile(armDiff, 99))) max \(String(format: "%.3f", armDiff.max() ?? 0)) rad; first > 1e-6 at tick \(firstDiverge.map(String.init) ?? "never"); base xy max \(String(format: "%.4f", maxBase)) m")
+    print("realtime factor \(String(format: "%.1f", mirror.time / wall)), \(String(format: "%.2f", wall / Double(total) * 1e3)) ms per tick")
+}
+
+func timing(assets: URL, ticks: Int) throws {
+    let report = try Bench.run(assets: assets, ticks: ticks)
+    print(report.text)
+}
+
+guard args.count >= 2 else { die("usage: see main.swift") }
+switch args[1] {
+case "version":
+    print("mujoco \(String(cString: mj_versionString())), mj_version \(mj_version())")
+case "policy":
+    try checkPolicy(assets: URL(fileURLWithPath: args[2]), parity: args[3])
+case "replay":
+    var arm: Double?, seconds = 0.0
+    var i = 5
+    while i < args.count {
+        if args[i] == "--arm" { arm = Double(args[i + 1]) }
+        if args[i] == "--seconds" { seconds = Double(args[i + 1]) ?? 0 }
+        i += 2
+    }
+    try replay(assets: URL(fileURLWithPath: args[2]), parity: args[3], tracks: args[4], arm: arm, seconds: seconds)
+case "timing":
+    try timing(assets: URL(fileURLWithPath: args[2]), ticks: args.count > 3 ? Int(args[3]) ?? 1500 : 1500)
+default:
+    die("unknown \(args[1])")
+}

@@ -59,7 +59,7 @@ class Palette:
         "lamp": ("static", [0.95, 0.92, 0.82, 1], 0.6), "tile_wall": ("static", [0.93, 0.94, 0.94, 1], 0.25), "towel": ("static", [0.76, 0.82, 0.84, 1], 0.95),
         "basket": ("static", [0.75, 0.60, 0.40, 1], 0.9), "art_a": ("static", [0.30, 0.42, 0.52, 1], 0.7), "art_b": ("static", [0.80, 0.62, 0.44, 1], 0.7),
         "book_a": ("static", [0.55, 0.20, 0.18, 1], 0.8), "book_b": ("static", [0.18, 0.28, 0.42, 1], 0.8), "book_c": ("static", [0.80, 0.74, 0.60, 1], 0.8),
-        "radiator": ("static", [0.92, 0.92, 0.90, 1], 0.5), "tread": ("static", [0.66, 0.50, 0.35, 1], 0.55), "shower_tray": ("static", [0.95, 0.95, 0.96, 1], 0.2),
+        "radiator": ("static", [0.92, 0.92, 0.90, 1], 0.5), "leather": ("static", [0.36, 0.25, 0.18, 1], 0.55), "tread": ("static", [0.66, 0.50, 0.35, 1], 0.55), "shower_tray": ("static", [0.95, 0.95, 0.96, 1], 0.2),
     }
     GLASS = ("glass", [0.72, 0.84, 0.90, 0.16], 0.1)
     # what a colour is made of, for the light bake's finishes (avp/house_app/bake/Surface.swift): grain, weave, tile joints
@@ -67,14 +67,48 @@ class Palette:
                "white_gloss": "ceramic", "cabinet": "plastic", "worktop": "ceramic", "wood_worktop": "wood", "steel": "metal", "chrome": "metal", "black": "plastic", "black_glass": "plastic", "sheet": "fabric", "sofa": "fabric", "sofa_cushion": "fabric",
                "duvet": "fabric", "duvet_warm": "fabric", "throw": "fabric", "pillow": "fabric", "cushion_rust": "fabric", "cushion_teal": "fabric", "rug": "rug", "rug_dark": "rug", "curtain": "fabric",
                "plant": "plastic", "pot": "ceramic", "lamp": "fabric", "tile_wall": "tile", "towel": "fabric", "art_a": "art", "art_b": "art", "book_a": "fabric", "book_b": "fabric", "book_c": "fabric",
-               "radiator": "plastic", "shower_tray": "ceramic"}
+               "radiator": "plastic", "shower_tray": "ceramic", "kitchen_front": "plastic", "handle": "fabric", "vanity": "plastic", "vanity_top": "ceramic", "bath_tile": "tile", "bedspread": "fabric",
+               "bed_frame": "fabric", "chair_seat": "fabric", "chair_frame": "metal", "leather": "fabric", "sink": "metal", "tap": "metal", "heater": "plastic", "frame": "plastic", "dining_top": "wood", "coffee_top": "wood", "mirror": "metal"}
     METAL = {"steel", "chrome"}
+    # parts that a world's look can colour on their own, and what they are without one
+    ALIAS = {"kitchen_front": "cabinet", "kitchen_carcass": "seam", "handle": "steel", "sink": "steel", "tap": "chrome", "hob": "black_glass", "bath_tile": "tile_wall",
+             "vanity": "oak", "vanity_top": "white_gloss", "mirror": "chrome", "mirror_glass": "chrome", "shower_frame": "chrome", "heater": "radiator", "frame": "walnut", "chair_frame": "oak",
+             "chair_seat": "throw", "bed_frame": "oak", "bedspread": "duvet", "dining_top": "oak", "coffee_top": "walnut", "appliance": "steel", "wardrobe": "cabinet", "window_frame": "trim", "toilet": "white_gloss"}
+
+
+LOOK: dict = {}         # a world's own colours: material name -> [r, g, b] or [r, g, b, a] (sRGB), from sources.json's "look"
+STYLE: dict = {}        # and its shapes: handle (bar | leather), chair (spindle | cantilever), bed (wood | upholstered), bath (panels | tile), mirror (rect | round), ...
+
+
+def set_look(look: dict | None):
+    """A world's look for this build: colours by material, and `style`. Everything not named keeps the defaults."""
+    look = dict(look or {})
+    STYLE.clear()
+    STYLE.update(look.pop("style", {}))
+    look.pop("rooms", None)
+    look.pop("from", None)
+    LOOK.clear()
+    LOOK.update(look)
+
+
+def style(key: str, default: str = "") -> str:
+    return str(STYLE.get(key, default))
 
 
 def mat(vis: M.Visual, name: str) -> M.Bucket:
-    kind, rgba, rough = Palette.MATERIALS[name]
-    b = vis.material(name, kind, rgba, rough, 1.0 if name in Palette.METAL else 0.0)
-    b.made_of = Palette.MADE_OF.get(name)
+    base = Palette.ALIAS.get(name, name)
+    kind, rgba, rough = Palette.MATERIALS[base]
+    if name in LOOK:
+        c = list(LOOK[name])
+        rgba = c + [1.0] if len(c) == 3 else c
+    elif base in LOOK and name == base:
+        c = list(LOOK[base])
+        rgba = c + [1.0] if len(c) == 3 else c
+    metal = name in Palette.METAL or base in Palette.METAL and name not in ("vanity", "mirror_glass")
+    if name in LOOK and name in ("sink", "tap", "handle", "mirror", "shower_frame") and max(rgba[:3]) < 0.2:
+        metal = False       # black fittings: matt black, not polished metal
+    b = vis.material(name, kind, rgba, rough, 1.0 if metal else 0.0)
+    b.made_of = Palette.MADE_OF.get(name, Palette.MADE_OF.get(base))
     return b
 
 
@@ -87,13 +121,22 @@ def bed(vis: M.Visual, f: Frame, w: float, d: float, seed: int, top: float = 0.5
     """Head at -y, foot at +y: frame, legs, headboard, mattress, a slept-under duvet, pillows, a throw across the foot."""
     d = max(d, 1.6)
     head = -d / 2
-    frame_mat, cover = mat(vis, "walnut" if seed % 2 else "oak"), mat(vis, "duvet_warm" if seed % 3 == 0 else "duvet")
+    looked = "bed_frame" in LOOK or "bedspread" in LOOK
+    frame_mat = mat(vis, "bed_frame") if looked else mat(vis, "walnut" if seed % 2 else "oak")
+    cover = mat(vis, "bedspread") if looked else mat(vis, "duvet_warm" if seed % 3 == 0 else "duvet")
     base_top = top - 0.2
-    frame_mat.add(f.m(M.rounded_box((w / 2, d / 2 - 0.03, (base_top - 0.12) / 2), 0.012, 1, (0, 0.03, (base_top + 0.12) / 2))))
-    for sx in (-1, 1):
-        for sy in (-1, 1):
-            frame_mat.add(f.m(M.moved(M.cylinder(0.022, 0, 0.13, 10, 0.03), t=(sx * (w / 2 - 0.07), sy * (d / 2 - 0.1) + 0.03, 0))))
-    frame_mat.add(f.m(M.rounded_box((w / 2 + 0.02, 0.03, 0.47), 0.012, 1, (0, head + 0.02, 0.47))))
+    if style("bed") == "upholstered":        # a continental bed: a fabric base nearly to the floor, short black feet, no wooden frame
+        frame_mat.add(f.m(M.rounded_box((w / 2, d / 2 - 0.03, (base_top - 0.06) / 2), 0.03, 2, (0, 0.03, (base_top + 0.06) / 2))))
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                mat(vis, "black").add(f.m(M.moved(M.cylinder(0.02, 0, 0.065, 10), t=(sx * (w / 2 - 0.1), sy * (d / 2 - 0.12) + 0.03, 0))))
+    else:
+        frame_mat.add(f.m(M.rounded_box((w / 2, d / 2 - 0.03, (base_top - 0.12) / 2), 0.012, 1, (0, 0.03, (base_top + 0.12) / 2))))
+        for sx in (-1, 1):
+            for sy in (-1, 1):
+                frame_mat.add(f.m(M.moved(M.cylinder(0.022, 0, 0.13, 10, 0.03), t=(sx * (w / 2 - 0.07), sy * (d / 2 - 0.1) + 0.03, 0))))
+    if style("headboard", "yes") != "no":
+        frame_mat.add(f.m(M.rounded_box((w / 2 + 0.02, 0.03, 0.47), 0.012 if style("bed") != "upholstered" else 0.025, 2, (0, head + 0.02, 0.47))))
     mat(vis, "sheet").add(f.m(M.rounded_box((w / 2 - 0.01, d / 2 - 0.07, 0.1), 0.05, 4, (0, 0.03, base_top + 0.1))))
     cover.add(f.m(M.moved(M.soft_slab(w, d - 0.54, top - 0.015, 0.06, 0.2, seed), t=(0, 0.26, 0))))
     pillows = max(1, int(w // 0.68))
@@ -101,19 +144,34 @@ def bed(vis: M.Visual, f: Frame, w: float, d: float, seed: int, top: float = 0.5
         x = (i - (pillows - 1) / 2) * (w / pillows)
         hw = min(w / pillows / 2 - 0.025, 0.36)
         mat(vis, "pillow").add(f.m(M.moved(M.pillow((hw, 0.23, 0.085), 40, 20), M.rz(0.03 * (i - 0.5)), (x, head + 0.3, top + 0.1))))
-    mat(vis, "throw").add(f.m(M.moved(M.soft_slab(w, 0.42, top + 0.05, 0.015, 0.22, seed + 5, (48, 16), 0.05), t=(0, d / 2 - 0.34, 0))))
+    if style("throw", "yes") != "no":
+        mat(vis, "throw").add(f.m(M.moved(M.soft_slab(w, 0.42, top + 0.05, 0.015, 0.22, seed + 5, (48, 16), 0.05), t=(0, d / 2 - 0.34, 0))))
     return [Box("bed", tuple(f.point((0, 0.03, top / 2))), (w / 2, d / 2 - 0.03, top / 2), f.yaw, "bed"), Box("headboard", tuple(f.point((0, head + 0.02, 0.47))), (w / 2 + 0.02, 0.03, 0.47), f.yaw)]
 
 
-def table(vis: M.Visual, f: Frame, w: float, d: float, height: float, wood: str = "oak", round_: bool = False) -> list[Box]:
+def table(vis: M.Visual, f: Frame, w: float, d: float, height: float, wood: str = "oak", round_: bool = False, base: str = "") -> list[Box]:
+    """base: "" a column on a foot, "pedestal" a ribbed wooden drum, "cross" black crossed legs."""
     top = mat(vis, wood)
     t = 0.028
     if round_:
         scale = (w / 2, d / 2, 1)
         top.add(f.m(M.moved(M.cylinder(1.0, height - t, height, 48), scale=scale)))
-        leg = mat(vis, "black" if wood != "oak" else wood)
-        leg.add(f.m(M.cylinder(0.04, 0.01, height - t, 16)))
-        leg.add(f.m(M.moved(M.cylinder(1.0, 0, 0.018, 28), scale=(min(w, d) * 0.3, min(w, d) * 0.3, 1))))
+        r = min(w, d) / 2
+        if base == "pedestal":
+            ribs = 28
+            for k in range(ribs):
+                a = 2 * math.pi * k / ribs
+                rr = r * 0.32
+                top.add(f.m(M.moved(M.box((0.012, 0.02, (height - t) / 2)), M.rz(a), (rr * math.cos(a), rr * math.sin(a), (height - t) / 2))))
+        elif base == "cross":
+            leg = mat(vis, "black")
+            for a in (0.0, math.pi / 2):
+                leg.add(f.m(M.moved(M.box((r * 0.7, 0.012, 0.012)), M.rz(a), (0, 0, 0.012))))
+            leg.add(f.m(M.cylinder(0.025, 0.02, height - t, 12)))
+        else:
+            leg = mat(vis, "black" if wood != "oak" else wood)
+            leg.add(f.m(M.cylinder(0.04, 0.01, height - t, 16)))
+            leg.add(f.m(M.moved(M.cylinder(1.0, 0, 0.018, 28), scale=(min(w, d) * 0.3, min(w, d) * 0.3, 1))))
         # a circle in three boxes: what's on the table near its edge has to stay on it
         top_z = tuple(f.point((0, 0, height - t / 2)))
         return [Box("table_top", top_z, (w * 0.46, d * 0.19, t / 2), f.yaw, "table"), Box("table_top", top_z, (w * 0.19, d * 0.46, t / 2), f.yaw, "table"), Box("table_top", top_z, (w * 0.35, d * 0.35, t / 2), f.yaw, "table"),
@@ -133,15 +191,20 @@ def table(vis: M.Visual, f: Frame, w: float, d: float, height: float, wood: str 
     return boxes
 
 
-def _doors(vis: M.Visual, f: Frame, w: float, y: float, z0: float, z1: float, door_w: float, handle: str = "steel", body: str = "cabinet", vertical_handle: bool = True):
-    """Door fronts along x at y, each a slightly proud panel with a handle, with dark gaps between them where the carcass shows."""
+def _doors(vis: M.Visual, f: Frame, w: float, y: float, z0: float, z1: float, door_w: float, handle: str = "steel", body: str = "cabinet", vertical_handle: bool = True, leather: bool = False):
+    """Door fronts along x at y, each a slightly proud panel with a handle, with dark gaps between them where the carcass shows. leather: a folded leather tab at the top corner, as the units' kitchens have."""
     n = max(1, round(w / door_w))
     dw = w / n
     for i in range(n):
         x = -w / 2 + (i + 0.5) * dw
         mat(vis, body).add(f.m(M.rounded_box((dw / 2 - 0.003, 0.009, (z1 - z0) / 2 - 0.003), 0.004, 1, (x, y + 0.009, (z0 + z1) / 2))))
         side = -1 if i % 2 == 0 else 1
-        if vertical_handle:
+        if leather:
+            zc = z1 - 0.05 if z1 < 1.2 else z0 + 0.06
+            tab = mat(vis, "handle")
+            tab.add(f.m(M.rounded_box((0.014, 0.004, 0.032), 0.003, 1, (x + side * (dw / 2 - 0.05), y + 0.022, zc))))
+            tab.add(f.m(M.rounded_box((0.014, 0.012, 0.004), 0.003, 1, (x + side * (dw / 2 - 0.05), y + 0.012, zc + (0.03 if z1 < 1.2 else -0.03)))))
+        elif vertical_handle:
             hz = min((z1 - z0) * 0.22, 0.14)
             zc = z1 - 0.06 - hz if z1 < 1.2 else (z0 + z1) / 2
             mat(vis, handle).add(f.m(M.rounded_box((0.006, 0.012, hz), 0.004, 1, (x + side * (dw / 2 - 0.035), y + 0.028, zc))))
@@ -170,23 +233,26 @@ def sideboard(vis: M.Visual, f: Frame, w: float, d: float, height: float = 0.78,
 def counter(vis: M.Visual, f: Frame, w: float, d: float, height: float = 0.9, thick: float = 0.035, doors: bool = True, top: str = "worktop", overhang: float = 0.02) -> list[Box]:
     """A kitchen base run: carcass, plinth, door fronts, worktop. Local +y is the room."""
     body = height - thick
-    mat(vis, "seam").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.05, 0.1, body, 0, -0.02)))
+    mat(vis, "kitchen_carcass" if top == "worktop" else "seam").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.05, 0.1, body, 0, -0.02)))
     mat(vis, "black").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.09, 0, 0.1, 0, -0.04)))
     if doors:
-        _doors(vis, f, w, d / 2 - 0.03, 0.105, body - 0.004, 0.5, vertical_handle=False)
+        kitchen = top == "worktop"
+        _doors(vis, f, w, d / 2 - 0.03, 0.105, body - 0.004, 0.5, handle="handle" if kitchen else "steel", body="kitchen_front" if kitchen else "cabinet", vertical_handle=False, leather=kitchen and style("handle") == "leather")
     mat(vis, top).add(f.m(M.z_box(w / 2 + 0.002, d / 2 + overhang / 2, body, height, 0, overhang / 2)))
     return [Box("counter", tuple(f.point((0, 0, height / 2))), (w / 2, d / 2, height / 2), f.yaw, "counter")]
 
 
 def wall_cabinet(vis: M.Visual, f: Frame, w: float, d: float = 0.33, z0: float = 1.45, z1: float = 2.15) -> list[Box]:
     mat(vis, "seam").add(f.m(M.z_box(w / 2 - 0.002, d / 2 - 0.02, z0, z1, 0, -0.02)))
-    _doors(vis, f, w, d / 2 - 0.02, z0 + 0.002, z1 - 0.002, 0.5, vertical_handle=False)
+    _doors(vis, f, w, d / 2 - 0.02, z0 + 0.002, z1 - 0.002, 0.5, handle="handle", body="kitchen_front", vertical_handle=False, leather=style("handle") == "leather")
+    if style("cabinet_light") == "yes":
+        mat(vis, "lamp").add(f.m(M.z_box(w / 2 - 0.05, 0.02, z0 - 0.012, z0, 0, d / 2 - 0.06)))
     return [Box("wall_cabinet", tuple(f.point((0, 0, (z0 + z1) / 2))), (w / 2, d / 2, (z1 - z0) / 2), f.yaw)]
 
 
 def hob(vis: M.Visual, f: Frame, w: float, d: float, z: float):
     """Black glass with four rings, flush on the worktop."""
-    mat(vis, "black_glass").add(f.m(M.z_box(w / 2 - 0.01, d / 2 - 0.02, z, z + 0.006)))
+    mat(vis, "hob").add(f.m(M.z_box(w / 2 - 0.01, d / 2 - 0.02, z, z + 0.006)))
     for sx in (-1, 1):
         for sy in (-1, 1):
             r = 0.095 if sy > 0 else 0.075
@@ -195,6 +261,8 @@ def hob(vis: M.Visual, f: Frame, w: float, d: float, z: float):
 
 def hood(vis: M.Visual, f: Frame, w: float, z: float, d: float):
     """Against the wall behind the cooker, whose depth d says where that wall is."""
+    if style("hood") == "under_cabinet":     # built into the wall cabinet over it: only its underside shows
+        return
     back = -d / 2
     mat(vis, "steel").add(f.m(M.z_box(w / 2, 0.22, z, z + 0.05, 0, back + 0.22)))
     mat(vis, "steel").add(f.m(M.z_box(0.13, 0.1, z + 0.05, 2.25, 0, back + 0.1)))
@@ -206,8 +274,12 @@ def shower(vis: M.Visual, f: Frame, w: float, d: float) -> list[Box]:
     for s in (1,):
         g.add(f.m(M.z_box(w / 2, 0.004, 0.05, 2.0, 0, s * d / 2 - 0.01)))
     g.add(f.m(M.z_box(0.004, d / 2, 0.05, 2.0, w / 2 - 0.01, 0)))
-    c = mat(vis, "chrome")
+    c = mat(vis, "shower_frame")
     c.add(f.m(M.z_box(0.012, 0.012, 1.0, 2.0, -w / 2 + 0.05, -d / 2 + 0.05)))
+    if style("shower") == "black_frame":     # a black profile round each glass edge
+        c.add(f.m(M.z_box(w / 2, 0.01, 2.0, 2.02, 0, d / 2 - 0.01)))
+        c.add(f.m(M.z_box(0.01, d / 2, 2.0, 2.02, w / 2 - 0.01, 0)))
+        c.add(f.m(M.z_box(0.012, 0.012, 0.05, 2.02, w / 2 - 0.01, d / 2 - 0.01)))
     c.add(f.m(M.moved(M.cylinder(0.11, 1.98, 2.0, 18), t=(-w / 2 + 0.2, -d / 2 + 0.2, 0))))
     return [Box("shower_screen", tuple(f.point((0, d / 2 - 0.01, 1.0))), (w / 2, 0.01, 1.0), f.yaw), Box("shower_screen", tuple(f.point((w / 2 - 0.01, 0, 1.0))), (0.01, d / 2, 1.0), f.yaw),
             Box("shower_tray", tuple(f.point((0, 0, 0.025))), (w / 2, d / 2, 0.025), f.yaw)]
@@ -246,7 +318,7 @@ def cushion(vis: M.Visual, f: Frame, at, size=0.2, name: str = "cushion_rust", t
 
 def faucet(vis: M.Visual, f: Frame, z: float, small: bool = False):
     """A gooseneck: a straight riser and an arc of short pipes over the basin, local +y."""
-    c = mat(vis, "chrome")
+    c = mat(vis, "tap")
     c.add(f.m(M.moved(M.cylinder(0.024, 0, 0.05, 14), t=(0, 0, z))))
     rise = 0.1 if small else 0.26
     c.add(f.m(M.moved(M.cylinder(0.012, 0, rise, 10), t=(0, 0, z + 0.04))))
@@ -286,7 +358,7 @@ def plant(vis: M.Visual, f: Frame, seed: int = 3, height: float = 1.15) -> list[
 
 def picture(vis: M.Visual, f: Frame, w: float, h: float, z: float, name: str = "art_a"):
     """On a wall: local +y is out of the wall."""
-    mat(vis, "walnut").add(f.m(M.box((w / 2 + 0.018, 0.012, h / 2 + 0.018), (0, 0.012, z))))
+    mat(vis, "frame").add(f.m(M.box((w / 2 + 0.018, 0.012, h / 2 + 0.018), (0, 0.012, z))))
     mat(vis, "sheet").add(f.m(M.box((w / 2 - 0.0, 0.002, h / 2 - 0.0), (0, 0.026, z))))
     mat(vis, name).add(f.m(M.box((w * 0.34, 0.002, h * 0.34), (0, 0.029, z))))
 
@@ -321,11 +393,18 @@ def _appliance_body(vis: M.Visual, f: Frame, w: float, d: float, h: float, name:
 
 
 def fridge(vis: M.Visual, f: Frame, w: float, d: float, height: float = 1.85) -> list[Box]:
-    """A fridge over a freezer: two doors with a gap, a long bar handle on each."""
-    mat(vis, "steel").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.05, 0.04, height - 0.003, 0, -0.05)))
+    """A fridge over a freezer: two doors with a gap, a long bar handle on each. A world's look can say it's built in: a tall unit in the kitchen's fronts."""
+    if style("fridge") == "integrated":
+        height = 2.1
+        mat(vis, "kitchen_carcass").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.05, 0.1, height, 0, -0.02)))
+        mat(vis, "black").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.09, 0, 0.1, 0, -0.04)))
+        _doors(vis, f, w, d / 2 - 0.03, 0.105, height * 0.42, 0.7, handle="handle", body="kitchen_front", vertical_handle=False, leather=style("handle") == "leather")
+        _doors(vis, f, w, d / 2 - 0.03, height * 0.42 + 0.006, height - 0.004, 0.7, handle="handle", body="kitchen_front", vertical_handle=False, leather=style("handle") == "leather")
+        return [Box("fridge", tuple(f.point((0, 0, height / 2))), (w / 2, d / 2, height / 2), f.yaw)]
+    mat(vis, "appliance").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.05, 0.04, height - 0.003, 0, -0.05)))
     mat(vis, "black").add(f.m(M.z_box(w / 2 - 0.02, d / 2 - 0.08, 0, 0.04, 0, -0.06)))
     split = height * 0.36
-    door = mat(vis, "steel")
+    door = mat(vis, "appliance")
     for z0, z1 in ((0.05, split - 0.008), (split + 0.008, height)):
         door.add(f.m(M.rounded_box((w / 2, 0.03, (z1 - z0) / 2), 0.008, 2, (0, d / 2 - 0.03, (z0 + z1) / 2))))
     h = mat(vis, "chrome")
@@ -337,6 +416,15 @@ def fridge(vis: M.Visual, f: Frame, w: float, d: float, height: float = 1.85) ->
 
 
 def stove(vis: M.Visual, f: Frame, w: float, d: float, top: float = 0.91) -> list[Box]:
+    if style("stove") == "builtin":         # an oven under the worktop, a hob in it: the kitchen's own fronts either side
+        body = top - 0.035
+        mat(vis, "kitchen_carcass").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.05, 0.1, body, 0, -0.02)))
+        mat(vis, "black").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.09, 0, 0.1, 0, -0.04)))
+        mat(vis, "black_glass").add(f.m(M.rounded_box((w / 2 - 0.01, 0.012, (body - 0.13) / 2 - 0.01), 0.004, 1, (0, d / 2 - 0.03, (body + 0.12) / 2))))
+        mat(vis, "steel").add(f.m(M.rounded_box((w / 2 - 0.08, 0.01, 0.008), 0.006, 1, (0, d / 2 - 0.0, body - 0.07))))
+        mat(vis, "worktop").add(f.m(M.z_box(w / 2 + 0.002, d / 2 + 0.01, body, top - 0.002, 0, 0.01)))
+        hob(vis, f, min(w, 0.6), min(d, 0.52), top - 0.002)
+        return [Box("stove", tuple(f.point((0, 0, top / 2))), (w / 2, d / 2, top / 2), f.yaw, "counter")]
     """A freestanding cooker: steel body, a black glass oven door with a window and a bar, knobs along the front, four rings on a black top."""
     door_h = top - 0.2
     mat(vis, "steel").add(f.m(M.z_box(w / 2, d / 2 - 0.02, 0.08, top - 0.012, 0, -0.02)))
@@ -362,8 +450,11 @@ def dishwasher(vis: M.Visual, f: Frame, w: float, d: float, top: float = 0.9) ->
     body = top - 0.035
     mat(vis, "black").add(f.m(M.z_box(w / 2 - 0.005, d / 2 - 0.09, 0, 0.1, 0, -0.04)))
     mat(vis, "seam").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.05, 0.1, body, 0, -0.02)))
-    mat(vis, "white_gloss").add(f.m(M.rounded_box((w / 2 - 0.003, 0.012, (body - 0.105) / 2), 0.004, 1, (0, d / 2 - 0.018, (body + 0.105) / 2))))
-    mat(vis, "steel").add(f.m(M.rounded_box((w * 0.34, 0.012, 0.009), 0.006, 1, (0, d / 2 + 0.008, body - 0.06))))
+    if style("handle") == "leather":       # integrated behind a kitchen front
+        _doors(vis, f, w, d / 2 - 0.03, 0.105, body - 0.004, 0.7, handle="handle", body="kitchen_front", vertical_handle=False, leather=True)
+    else:
+        mat(vis, "white_gloss").add(f.m(M.rounded_box((w / 2 - 0.003, 0.012, (body - 0.105) / 2), 0.004, 1, (0, d / 2 - 0.018, (body + 0.105) / 2))))
+        mat(vis, "steel").add(f.m(M.rounded_box((w * 0.34, 0.012, 0.009), 0.006, 1, (0, d / 2 + 0.008, body - 0.06))))
     mat(vis, "black_glass").add(f.m(M.z_box(w * 0.2, 0.0012, 0.012, body - 0.03 + 0, 0, d / 2 - 0.0045) if False else M.z_box(w * 0.2, 0.002, body - 0.038, body - 0.016, 0, d / 2 - 0.005)))
     mat(vis, "worktop").add(f.m(M.z_box(w / 2, d / 2 + 0.01, body, top, 0, 0.01)))
     return [Box("dishwasher", tuple(f.point((0, 0, top / 2))), (w / 2, d / 2, top / 2), f.yaw, "counter")]
@@ -422,6 +513,44 @@ def monitor(vis: M.Visual, f: Frame, w: float, h: float, z: float):
     black.add(f.m(M.z_box(w / 2 - 0.006, 0.001, z + 0.126, z + 0.114 + h, 0, -0.003)))
 
 
+def shell_chair(vis: M.Visual, f: Frame, w: float, d: float) -> list[Box]:
+    """A moulded shell chair: one curved upholstered shell over four thin black legs. Front towards local +y."""
+    w, d = min(w, 0.5), min(d, 0.52)
+    cloth, legs = mat(vis, "chair_seat"), mat(vis, "chair_frame")
+    seat_z, top = 0.46, 0.80
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            legs.add(f.m(M.moved(M.cylinder(0.009, 0, seat_z - 0.02, 8), np.array([[1, 0, 0.12 * sx], [0, 1, 0.1 * sy], [0, 0, 1]]), (sx * 0.17, sy * 0.17, 0))))
+    cloth.add(f.m(M.rounded_box((w / 2 - 0.03, d / 2 - 0.04, 0.035), 0.03, 3, (0, 0.01, seat_z))))
+    ring = M.lathe([(0.20, 0.0, 1, 0), (0.22, 0.12, 1, 0.1), (0.23, 0.30, 1, 0.1), (0.2, 0.34, 0.2, 1)], 28)
+    v, n, ff = ring
+    back = (v[:, 1] < 0.07) | (np.abs(v[:, 0]) > 0.12)      # the back half of a short tub: the arms and back
+    keep = back[ff].all(axis=1)
+    cloth.add(f.m(M.moved((v, n, ff[keep]), np.diag([w / 0.46, d / 0.5, 1.0]), (0, 0.0, seat_z))))
+    return [Box("chair", tuple(f.point((0, 0, seat_z / 2))), (w / 2, d / 2, seat_z / 2), f.yaw), Box("chair_back", tuple(f.point((0, -d / 2 + 0.05, (seat_z + top) / 2))), (w / 2, 0.05, (top - seat_z) / 2), f.yaw)]
+
+
+def cantilever_chair(vis: M.Visual, f: Frame, w: float, d: float) -> list[Box]:
+    """A sled-base dining chair with armrests: a black tube loop on the floor, an upholstered seat and back. Front towards local +y."""
+    w, d = min(w, 0.5), min(d, 0.52)
+    tube, cloth = mat(vis, "chair_frame"), mat(vis, "chair_seat")
+    hw, hd = w / 2 - 0.02, d / 2 - 0.02
+    seat_z, top = 0.47, 0.88
+    for sx in (-1, 1):
+        x = sx * (hw - 0.01)
+        tube.add(f.m(M.z_box(0.009, hd, 0.0, 0.016, x, 0)))
+        tube.add(f.m(M.moved(M.box((0.009, 0.009, seat_z / 2 - 0.02)), np.array([[1, 0, 0], [0, 0.94, -0.34], [0, 0.34, 0.94]]), (x, hd - 0.07, seat_z / 2))))
+        tube.add(f.m(M.z_box(0.009, hd * 0.7, 0.66, 0.678, x, 0.02)))
+        tube.add(f.m(M.z_box(0.009, 0.009, seat_z, 0.67, x, hd * 0.7 + 0.01)))
+    cloth.add(f.m(M.rounded_box((hw, hd - 0.02, 0.04), 0.03, 3, (0, 0.0, seat_z))))
+    back = M.rounded_box((hw, 0.035, (top - seat_z) / 2), 0.03, 3)
+    lean = np.array([[1, 0, 0], [0, 0.985, 0.17], [0, -0.17, 0.985]])
+    cloth.add(f.m(M.moved(back, lean, (0, -hd + 0.04, (seat_z + top) / 2 + 0.02))))
+    for k in range(5):     # channel stitching across the back
+        mat(vis, "chair_frame").add(f.m(M.moved(M.box((hw - 0.02, 0.002, 0.003)), lean, (0, -hd + 0.004, seat_z + 0.08 + k * 0.065))))
+    return [Box("chair", tuple(f.point((0, 0, seat_z / 2))), (w / 2, d / 2, seat_z / 2), f.yaw), Box("chair_back", tuple(f.point((0, -hd + 0.04, (seat_z + top) / 2))), (w / 2, 0.04, (top - seat_z) / 2), f.yaw)]
+
+
 def dining_chair(vis: M.Visual, f: Frame, w: float, d: float, wood: str = "oak", seat: str = "") -> list[Box]:
     """A spindle-back chair: seat, tapered legs, stretchers, back posts, a top rail and spindles. Front towards local +y. SimReady's chair decimated into a shattered seat, so this is generated, like the appliances."""
     w, d = min(w, 0.48), min(d, 0.5)
@@ -452,7 +581,7 @@ def dining_chair(vis: M.Visual, f: Frame, w: float, d: float, wood: str = "oak",
 def toilet(vis: M.Visual, f: Frame, w: float, d: float) -> list[Box]:
     """Floor-standing, white, lid down: pedestal, bowl, seat, cistern against the wall behind (-y). SimReady's decimated into something torn."""
     w, d = min(max(w, 0.34), 0.42), min(max(d, 0.5), 0.72)
-    white = mat(vis, "white_gloss")
+    white = mat(vis, "toilet")
     tank_d = 0.17
     a, b = w / 2 - 0.005, (d - tank_d) / 2 + 0.02
     yc = -d / 2 + tank_d + b - 0.04
@@ -467,20 +596,25 @@ def toilet(vis: M.Visual, f: Frame, w: float, d: float) -> list[Box]:
 def vanity(vis: M.Visual, f: Frame, w: float, d: float, top: float = 0.85) -> list[Box]:
     """A wash-stand: a cabinet with doors, a white top with a real oval basin sunk in it, a tap behind. SimReady's showed its drain's plumbing through the bowl."""
     body = top - 0.03
-    mat(vis, "seam").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.04, 0.1, body, 0, -0.01)))
-    mat(vis, "black").add(f.m(M.z_box(w / 2 - 0.02, d / 2 - 0.07, 0, 0.1, 0, -0.02)))
-    _doors(vis, f, w, d / 2 - 0.022, 0.105, body - 0.004, 0.45, body="oak", vertical_handle=False)
+    if style("vanity") != "wall_hung":
+        mat(vis, "seam").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.04, 0.1, body, 0, -0.01)))
+        mat(vis, "black").add(f.m(M.z_box(w / 2 - 0.02, d / 2 - 0.07, 0, 0.1, 0, -0.02)))
+    if style("vanity") == "wall_hung":       # a floating cabinet, gap underneath, push-to-open fronts
+        mat(vis, "vanity").add(f.m(M.rounded_box((w / 2, d / 2 - 0.02, 0.22), 0.008, 1, (0, -0.02, body - 0.22))))
+        mat(vis, "kitchen_carcass").add(f.m(M.z_box(w / 2 - 0.02, 0.002, body - 0.24, body - 0.235, 0, d / 2 - 0.0)))
+    else:
+        _doors(vis, f, w, d / 2 - 0.022, 0.105, body - 0.004, 0.45, body="vanity", vertical_handle=False)
     a, b = min(w * 0.36, 0.27), min(d * 0.32, 0.17)
     if d < 0.3:        # shallow: a basin on the wall, no cupboard to speak of
         b = d * 0.3
     oval = affinity.scale(Point(0, 0).buffer(1.0, 24), a, b, origin=(0, 0))
     oval = affinity.translate(oval, 0, 0.02)
     slab = sbox(-w / 2, -d / 2, w / 2, d / 2 + 0.015).difference(oval)
-    white = mat(vis, "white_gloss")
+    white = mat(vis, "vanity_top")
     white.add(f.m(M.extrude(slab, body, top, top=False, bottom=False)))
     white.add(f.m(M.flat_fine(slab, top)))
     white.add(f.m(M.moved(M.lathe([(0.0, top - 0.13, 0, 1), (0.55, top - 0.13, 0.05, 1), (0.85, top - 0.1, -0.6, 0.8), (1.0, top - 0.005, -1, 0.1)], 28), scale=(a, b, 1.0), t=(0, 0.02, 0))))
-    mat(vis, "chrome").add(f.m(M.moved(M.cylinder(0.018, 0, 0.004, 14), t=(0, 0.02, top - 0.128))))
+    mat(vis, "tap").add(f.m(M.moved(M.cylinder(0.018, 0, 0.004, 14), t=(0, 0.02, top - 0.128))))
     faucet(vis, Frame(*f.point((0, -d / 2 + 0.05, 0))[:2], f.yaw), top, small=True)
     return [Box("vanity", tuple(f.point((0, 0, top / 2))), (w / 2, d / 2, top / 2), f.yaw, "vanity")]
 
@@ -521,6 +655,8 @@ def sofa(vis: M.Visual, f: Frame, w: float, d: float) -> list[Box]:
     d = max(d, 0.75)
     cloth = mat(vis, "sofa")
     arm, back = 0.11, 0.17
+    if style("sofa") == "leather":     # one material, a deeper seat and rolled arms
+        arm = 0.14
     seats = max(2, min(3, round((w - 2 * arm) / 0.75)))
     inner = w - 2 * arm
     cloth.add(f.m(M.rounded_box((w / 2, d / 2, 0.075), 0.02, 2, (0, 0, 0.225))))

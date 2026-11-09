@@ -34,6 +34,7 @@ ROOF_FITS_RMS = 0.03            # m: a gable this good, with rooms this differen
 ROOF_HEIGHT_RANGE = 0.35        # m
 HEAD = 1.34                     # m: the robot's height and a little: lower than this under a slope, it can't stand
 TILE_SKIN = 0.006               # m
+PAINT_SKIN = 0.002              # m
 WINDOW_MIN = 0.7                # m tall
 DOOR_HEAD_CLEAR = 0.05          # a door head stays this far under a low ceiling
 
@@ -383,7 +384,8 @@ class Shell:
 
     def _wet_walls(self, vis: M.Visual):
         """Wet-room panels to door height: a thin skin on the wall's face, stopping at openings. The plan doesn't say what the walls are: noted."""
-        skin = P.mat(vis, "tile_wall")
+        tiled = P.style("bath") == "tile"
+        skin = P.mat(vis, "bath_tile" if tiled else "tile_wall")
         any_wet = False
         for r in self.rooms:
             if r.kind not in ("bathroom", "laundry") or not r.label:
@@ -391,16 +393,34 @@ class Shell:
             free = r.interior
             ring = free.difference(free.buffer(-TILE_SKIN, join_style=2)).buffer(0)
             ring = ring.difference(self.cuts.buffer(0.01)).buffer(0)
-            skin.add(M.extrude(ring, SKIRT_H, min(2.1, r.height - 0.02) if not self.roof else min(2.1, KNEE + 0.3), top=True))
+            up = r.height - 0.01 if tiled else min(2.1, r.height - 0.02)
+            if self.roof:
+                up = min(up, KNEE + 0.3)
+            skin.add(M.extrude(ring, 0.0 if tiled else SKIRT_H, up, top=True))       # tile goes to the floor, and to the ceiling
             any_wet = True
-        if any_wet:
+        if any_wet and not tiled:
             self.notes.append("panelled walls in wet rooms are assumed: the plan doesn't say what they are")
+        self._paint_rooms(vis)
+
+    def _paint_rooms(self, vis: M.Visual):
+        """A room the photos show in its own colour: a skin of paint on its walls, above the skirting, short of the openings."""
+        for rid, rgb in self.opts.get("look", {}).get("rooms", {}).items():
+            r = next((q for q in self.rooms if q.id == rid or q.label == rid), None)
+            if r is None or r.interior.is_empty:
+                continue
+            free = r.interior
+            ring = free.difference(free.buffer(-PAINT_SKIN, join_style=2)).buffer(0)
+            ring = ring.difference(self.cuts.buffer(0.01)).buffer(0)
+            name = f"paint_{rid}"
+            b = vis.material(name, "wall", list(rgb) + ([1.0] if len(rgb) == 3 else []), 0.92)
+            b.made_of = "paint"
+            b.add(M.extrude(ring, SKIRT_H, r.height - 0.004, top=False))
 
     def _window(self, vis: M.Visual, o: Opening):
         f = P.Frame(o.centre[0], o.centre[1], math.atan2(o.u[1], o.u[0]))
         w, z0, z1 = o.width, o.z0, o.z1
         depth = max(o.rect["d"], 0.06) / 2 + 0.008
-        trim = P.mat(vis, "trim")
+        trim = P.mat(vis, "window_frame")
         rail = 0.05
         trim.add(f.m(M.z_box(w / 2, 0.03, z0, z0 + rail)))
         trim.add(f.m(M.z_box(w / 2, 0.03, z1 - rail, z1)))

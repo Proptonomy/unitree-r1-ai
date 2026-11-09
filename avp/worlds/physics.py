@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import importlib.util
+import math
 import json
 import os
 import struct
@@ -34,6 +35,7 @@ GROUP_STATIC = 1        # what isn't a person's to see: the visual comes from vi
 ROBOT_NAMES = "pelvis"
 TOOLS: dict = {}        # what a hand can grip is said by each Movable, from the task library's props
 REST_MOVES_M = 0.05
+KNOCKED_M = 0.03
 
 
 @dataclass
@@ -166,17 +168,74 @@ def settle_stations(m: mujoco.MjModel, spawns: list[dict], tasks: list[dict], st
     for s in spawns:
         if s.get("chore"):       # the library's stands are measured from its working edges, for its own starting pose
             continue
-        backed = 0.0
-        while backed <= limit:
+        x0, y0, yaw0 = s["x"], s["y"], s["yaw"]
+
+        def clear(x, y, yaw) -> bool:
             mujoco.mj_resetData(m, d)
-            r.place(d, s["x"], s["y"], s["yaw"])
+            r.place(d, x, y, yaw)
             d.qpos[r.qadr] = r.default
             mujoco.mj_forward(m, d)
-            if not touching_at_spawn(m, d, r.pelvis):
+            return not touching_at_spawn(m, d, r.pelvis)
+
+        # back along the line of sight; then the same with the robot turned, a quarter at a time: a narrow room's way out may be sideways
+        for turn in (0.0, math.pi / 2, -math.pi / 2, math.pi):
+            yaw = yaw0 + turn
+            found = next(((x0 - b * np.cos(yaw), y0 - b * np.sin(yaw)) for b in np.arange(0.0, limit + 1e-9, step) if clear(x0 - b * np.cos(yaw), y0 - b * np.sin(yaw), yaw)), None)
+            if found:
+                s["x"], s["y"], s["yaw"] = round(float(found[0]), 3), round(float(found[1]), 3), round(float(yaw), 3)
                 break
+
+
+def knock_test(m: mujoco.MjModel, spawn: dict, names: list[str], seconds: float = 1.5) -> dict:
+    """The robot at a chore's start in the app's pose, balancing, hands untouched: where do the chore's things end up? A thing it knocks off before anyone moves can't be the task."""
+    import dex5
+    import g1 as G1M
+
+    d = mujoco.MjData(m)
+    r = G1M.G1(m, hand_joints=dex5.JOINTS)
+    r.place(d, spawn["x"], spawn["y"], spawn["yaw"])
+    d.qpos[r.qadr] = r.default
+    mujoco.mj_forward(m, d)
+    ids = {n: m.body(n).id for n in names if mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n) >= 0}
+    start = {n: d.xpos[i].copy() for n, i in ids.items()}
+    dec = int(round(r.step_dt / m.opt.timestep))
+    for _ in range(int(seconds / r.step_dt)):
+        r.policy_step(d)
+        for _ in range(dec):
+            r.apply_pd(d)
+            mujoco.mj_step(m, d)
+    return {n: round(float(np.linalg.norm(d.xpos[i] - start[n])), 3) for n, i in ids.items() if np.linalg.norm(d.xpos[i] - start[n]) > KNOCKED_M}
+
+
+def settle_chores(m: mujoco.MjModel, spawns: list[dict], tasks: list[dict], step: float = 0.04, limit: float = 0.12) -> list[str]:
+    """A chore's spawn that knocks its own things over with the app's starting pose is moved back, a step at a time, up to `limit`; what still knocks is said."""
+    notes = []
+    for t in tasks:
+        s = next((q for q in spawns if q["id"] == t.get("spawn")), None)
+        if s is None:
+            continue
+        movers = [p["name"] for p in t.get("props", []) if not p.get("fixed")]
+        backed = 0.0
+        hit = knock_test(m, s, movers)
+        if hit:     # if the furthest back it may go doesn't help, it stays where the task library's reach wants it
+            far = {**s, "x": s["x"] - limit * np.cos(s["yaw"]), "y": s["y"] - limit * np.sin(s["yaw"])}
+            if knock_test(m, far, movers):
+                s["arms_down"] = True
+                notes.append(f"{t['id']}: the robot at its start with its forearms forward, as it balances by default, knocks {', '.join(sorted(hit))} out of place, and still does {limit:.2f} m further back. So the start stays within the task's reach, marked arms_down: start it with its arms at its sides, as avp/training's TaskMirror does")
+                continue
+        while hit and backed < limit - 1e-9:
             s["x"] = round(s["x"] - step * np.cos(s["yaw"]), 3)
             s["y"] = round(s["y"] - step * np.sin(s["yaw"]), 3)
             backed += step
+            hit = knock_test(m, s, movers)
+        if backed:
+            t["stand"] = {**t["stand"], "x": s["x"], "y": s["y"]}
+        if hit:
+            notes.append(f"{t['id']}: the robot standing at its start knocks {', '.join(sorted(hit))} out of place within 1.5 s, even {backed:.2f} m further back. Start it with its arms down")
+            s["arms_down"] = True
+        elif backed:
+            notes.append(f"{t['id']}: its start is {backed:.2f} m further back than the task library put it, so the robot's forearms don't knock its things over")
+    return notes
 
 
 def rest_test(m: mujoco.MjModel, names: list[str], seconds: float = 3.0) -> dict:

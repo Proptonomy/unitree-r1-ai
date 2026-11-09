@@ -3,7 +3,7 @@ import simd
 
 /// What a group is made of, and how it's drawn. A world can say (`material` in the group); otherwise it's guessed from its kind, name and colour.
 struct Finish: Hashable {
-    enum Pattern: Hashable { case plain, planks, tiles, paint, grain, weave }
+    enum Pattern: Hashable { case plain, planks, tiles, paint, grain, weave, rug, art }
     var name: String
     var pattern: Pattern
     var unlit: Bool
@@ -20,6 +20,8 @@ let finishes: [String: Finish] = [
     "paint": Finish(name: "paint", pattern: .paint, unlit: true, roughness: 0.9, metallic: 0, specular: 0, culling: "back", density: 0.012),
     "wood": Finish(name: "wood", pattern: .grain, unlit: false, roughness: 0.42, metallic: 0, specular: 0.4, culling: "none", density: 0.006),
     "fabric": Finish(name: "fabric", pattern: .weave, unlit: true, roughness: 0.95, metallic: 0, specular: 0, culling: "none", density: 0.008),
+    "rug": Finish(name: "rug", pattern: .rug, unlit: true, roughness: 0.95, metallic: 0, specular: 0, culling: "none", density: 0.006),
+    "art": Finish(name: "art", pattern: .art, unlit: true, roughness: 0.6, metallic: 0, specular: 0, culling: "none", density: 0.004),
     "plastic": Finish(name: "plastic", pattern: .plain, unlit: false, roughness: 0.38, metallic: 0, specular: 0.5, culling: "none", density: 0.012),
     "ceramic": Finish(name: "ceramic", pattern: .plain, unlit: false, roughness: 0.14, metallic: 0, specular: 0.65, culling: "none", density: 0.012),
     "metal": Finish(name: "metal", pattern: .plain, unlit: false, roughness: 0.3, metallic: 1, specular: 0.5, culling: "none", density: 0.012),
@@ -35,7 +37,7 @@ func guessFinish(kind: String, name: String, material: String?, rgba: [Float], m
     }
     if metallic > 0.5 { return finishes["metal"]! }
     let n = name.lowercased()
-    for (word, f) in [("wood", "wood"), ("oak", "wood"), ("frame", "wood"), ("walnut", "wood"), ("duvet", "fabric"), ("mattress", "fabric"), ("cushion", "fabric"), ("linen", "fabric"), ("rug", "fabric"), ("curtain", "fabric"), ("fabric", "fabric"), ("sheet", "fabric"), ("towel", "fabric"), ("sofa", "fabric"), ("pillow", "fabric"), ("steel", "metal"), ("chrome", "metal"), ("metal", "metal"), ("gloss", "ceramic"), ("ceramic", "ceramic"), ("porcelain", "ceramic"), ("counter", "ceramic")] where n.contains(word) {
+    for (word, f) in [("wood", "wood"), ("oak", "wood"), ("frame", "wood"), ("walnut", "wood"), ("duvet", "fabric"), ("mattress", "fabric"), ("cushion", "fabric"), ("linen", "fabric"), ("rug", "fabric"), ("curtain", "fabric"), ("fabric", "fabric"), ("sheet", "fabric"), ("towel", "fabric"), ("sofa", "fabric"), ("pillow", "fabric"), ("art", "art"), ("steel", "metal"), ("chrome", "metal"), ("metal", "metal"), ("gloss", "ceramic"), ("ceramic", "ceramic"), ("porcelain", "ceramic"), ("counter", "ceramic")] where n.contains(word) {
         return finishes[f]!
     }
     let r = rgba[0], g = rgba[1], b = rgba[2]
@@ -120,9 +122,30 @@ func albedo(_ f: Finish, base: SIMD3<Float>, p: SIMD3<Float>, u: Float, v: Float
         let ix = Int32(floor(p.x / size)), iz = Int32(floor(p.z / size))
         let tx = p.x - Float(ix) * size, tz = p.z - Float(iz) * size
         let edge = min(min(tx, size - tx), min(tz, size - tz))
-        if edge < 0.002 { return SIMD3(0.28, 0.27, 0.25) }
+        // grout, its edges soft enough not to break up between texels
+        let grout = max(0, min(1, (edge - 0.0015) / max(density, 0.002)))
+        if grout <= 0 { return SIMD3(0.28, 0.27, 0.25) }
         let tone = 0.96 + 0.05 * hash(ix, iz, 41)
         let cloud = 1 + 0.03 * (fbm(p.x * 5, p.z * 5, 42) - 0.5)
-        return base * tone * cloud
+        return (base * tone * cloud) * grout + SIMD3<Float>(0.28, 0.27, 0.25) * (1 - grout)
+    case .rug:
+        // a border, a field, a little wool in it
+        let long = u, short = v
+        let wool = 0.9 + 0.2 * noise(long * 180, short * 180, 61) + 0.07 * (fbm(long * 9, short * 9, 62) - 0.5)
+        // distance in from the rug's edge isn't known here (u and v start at its corner): rows of bands from the corner do it
+        let band = sin(short * 24) > 0.86 || sin(long * 24) > 0.94
+        let c = band ? SIMD3<Float>(base.x * 0.55, base.y * 0.55, base.z * 0.6) : base
+        return c * wool
+    case .art:
+        // Colour fields and an arc, different for every picture by where it hangs. Nothing copied.
+        let seed = Int32(p.x * 3 + p.z * 5)
+        let palette: [SIMD3<Float>] = [SIMD3(0.73, 0.27, 0.13), SIMD3(0.10, 0.20, 0.32), SIMD3(0.83, 0.66, 0.30), SIMD3(0.34, 0.42, 0.33), SIMD3(0.86, 0.82, 0.74), SIMD3(0.20, 0.13, 0.11)]
+        func pick(_ k: Int32) -> SIMD3<Float> { palette[Int(hash(k, seed, 71) * Float(palette.count)) % palette.count] }
+        let split = 0.35 + 0.3 * hash(seed, 1, 72)
+        var c = u < split ? pick(1) : (v < 0.3 + 0.3 * hash(seed, 2, 73) ? pick(2) : pick(3))
+        let dx = u - (0.2 + 0.5 * hash(seed, 3, 74)), dy = v - (0.15 + 0.3 * hash(seed, 4, 75))
+        let r = (dx * dx + dy * dy).squareRoot()
+        if abs(r - 0.18) < 0.05 { c = pick(4) }
+        return c * (0.92 + 0.14 * noise(u * 90, v * 90, 76))
     }
 }

@@ -28,6 +28,7 @@ import house  # noqa: E402
 import manip  # noqa: E402
 import retarget as RT  # noqa: E402
 import sim as S  # noqa: E402
+import tasks as T  # noqa: E402
 
 SIDES = ("left", "right")
 BUILTIN = {"pillow", "sponge", "laundry"}       # apartment.py and house.py make these; a task moves them
@@ -65,6 +66,22 @@ def tools_of(task: dict) -> dict:
         if p.get("tool"):
             h = p["half"]
             out[p["name"]] = (h[0], h[0], h[1]) if p["kind"] == "cylinder" else tuple(h)
+    return out
+
+
+def package_tools(m: mujoco.MjModel) -> dict:
+    """What a hand can grip in a compiled world package: the bodies with grip welds, and their boxes from their geoms."""
+    out = {}
+    for e in range(m.neq):
+        name = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_EQUALITY, e) or ""
+        if name.startswith("grip_left_"):
+            tool = name[len("grip_left_"):]
+            b = m.body(tool).id
+            g = int(m.body_geomadr[b])
+            if m.geom_type[g] == mujoco.mjtGeom.mjGEOM_CYLINDER:
+                out[tool] = (float(m.geom_size[g][0]), float(m.geom_size[g][0]), float(m.geom_size[g][1]))
+            else:
+                out[tool] = tuple(float(v) for v in m.geom_size[g])
     return out
 
 
@@ -219,19 +236,20 @@ class TaskHands(house.Hands):
 class TaskMirror(L.G1Mirror):
     """A G1Mirror for one attempt: the task's model, the robot where the seed puts it, the props where the seed puts them."""
 
-    def __init__(self, task: dict, seed: int, video: str | None = None, walk: bool = True, size=(960, 720), start_noise: float = 1.0):
-        model, self.model_hash = model_for(task)
+    def __init__(self, task: dict, seed: int, video: str | None = None, walk: bool = True, size=(960, 720), start_noise: float = 1.0, model: tuple | None = None, home: tuple | None = None):
+        """model: (MjModel, hash) already built, e.g. a world package's physics/<robot>.mjb. home: (x, y, yaw) where a task has no `stand` of its own, as a world.json task with a spawn."""
+        model, self.model_hash = model or model_for(task)
         self.task, self.seed = task, seed
         self.rng = np.random.default_rng(seed)
         keep_build, keep_hands = L.build_house, house.Hands
         L.build_house = lambda five=False: model
-        tools = tools_of(task)
+        tools = tools_of(task) if task.get("props") else package_tools(model)
         house.Hands = lambda m: TaskHands(m, tools)
         try:
             super().__init__(RT.Geometry(**ONE_TO_ONE), anchor="head", crouch=True, size=size, video=video, in_house=True, five_fingers=True, walk=walk)
         finally:
             L.build_house, house.Hands = keep_build, keep_hands
-        st = task["stand"]
+        st = task.get("stand") or {"x": home[0], "y": home[1], "yaw": home[2]}
         j = float(st.get("jitter", 0.0)) * start_noise
         self.home = (st["x"] + self.rng.uniform(-j, j), st["y"] + self.rng.uniform(-j, j), st["yaw"] + self.rng.uniform(-1, 1) * float(st.get("yaw_jitter", 0.0)) * start_noise)
         self.r.place(self.d, *self.home)
@@ -269,7 +287,8 @@ class TaskMirror(L.G1Mirror):
         """Where this seed starts each free prop. A task's own jitter; crumbs anywhere in their area."""
         m, d = self.m, self.d
         out = {}
-        for p in self.task["props"]:
+        frame = T.Frame.from_dict(self.task.get("plan", {}).get("frame"))
+        for p in self.task.get("props", ()):
             if p["fixed"]:
                 continue
             j = m.body_jntadr[m.body(p["name"]).id]
@@ -278,6 +297,8 @@ class TaskMirror(L.G1Mirror):
             if "area" in p:
                 c, h = p["area"]["center"], p["area"]["half"]
                 x, y = c[0] + self.rng.uniform(-h[0], h[0]) * noise, c[1] + self.rng.uniform(-h[1], h[1]) * noise
+                if frame:       # an area is in the task's own coordinates
+                    x, y = frame.xy(x, y)
             else:
                 x += self.rng.uniform(-1, 1) * p["jitter"][0] * noise
                 y += self.rng.uniform(-1, 1) * p["jitter"][1] * noise

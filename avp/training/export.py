@@ -28,6 +28,8 @@ def stats(x: np.ndarray) -> dict:
 
 
 HELDOUT = range(9000, 10000)        # evaluation's seeds: never data
+NOT_DATA = {"desktop_stand_in", "owner-take", "noone", "policy", "test"}     # keyboard and mouse with a made-up hand, takes not made for the task, no one
+MAX_ASSIST = 0.1                    # the app's balance assist working more than this share of an attempt: that wasn't the robot's own balance
 
 
 def export_task(folders: list[Path], task: dict, out: Path, val_frac: float) -> dict:
@@ -41,6 +43,15 @@ def export_task(folders: list[Path], task: dict, out: Path, val_frac: float) -> 
         meta = json.loads((f / "meta.json").read_text())
         if not meta["success"]:
             skipped.append({"folder": f.name, "why": "did not pass"})
+            continue
+        if meta["person"] in NOT_DATA:
+            skipped.append({"folder": f.name, "why": f"person {meta['person']}"})
+            continue
+        if float(meta.get("assist_seconds", 0.0)) > MAX_ASSIST * float(meta["seconds"]):
+            skipped.append({"folder": f.name, "why": "the balance assist did it"})
+            continue
+        if meta["robot"] != "g1":
+            skipped.append({"folder": f.name, "why": f"robot {meta['robot']}: this exporter's state is the G1's"})
             continue
         if meta["seed"] in HELDOUT:
             skipped.append({"folder": f.name, "why": "held-out seed"})

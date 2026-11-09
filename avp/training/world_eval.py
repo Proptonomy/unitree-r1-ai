@@ -10,7 +10,6 @@ Prints world ids only; those and the numbers stay on this machine (avp/worlds/FO
 from __future__ import annotations
 
 import argparse
-import copy
 import json
 import math
 import multiprocessing as mp
@@ -20,70 +19,13 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from tasks import Frame, place_task  # noqa: E402
+
 os.environ.setdefault("OMP_NUM_THREADS", "1")
 os.environ.setdefault("R1AI_G1_POLICY", "groot")
 
 WORLDS = Path.home() / ".cache/r1ai/avp_worlds"
 ROBOT_R = 0.1       # clear floor around where the robot stands and walks: it stands 0.13 m from a counter
-
-
-def rot(theta: float):
-    c, s = math.cos(theta), math.sin(theta)
-    return lambda x, y: (c * x - s * y, s * x + c * y)
-
-
-class Frame:
-    """Synthetic coordinates to the world's: (ax, ay) goes to (ex, ey), and +y to `face`."""
-
-    def __init__(self, ax: float, ay: float, ex: float, ey: float, face: float, dz: float = 0.0):
-        self.a, self.e, self.theta, self.dz = (ax, ay), (ex, ey), face - math.pi / 2, dz
-        self.r = rot(self.theta)
-
-    def xy(self, x: float, y: float) -> tuple[float, float]:
-        dx, dy = self.r(x - self.a[0], y - self.a[1])
-        return (self.e[0] + dx, self.e[1] + dy)
-
-    def yaw(self, a: float) -> float:
-        return a + self.theta
-
-
-def aabb_region(region: dict, f: Frame, dz: float) -> dict:
-    """The region's box, turned, as an axis-aligned box around it: FORMAT.md's regions are axis-aligned, so off a right angle it's a little generous."""
-    cx, cy, cz = region["center"]
-    hx, hy, hz = region["half"]
-    x, y = f.xy(cx, cy)
-    c, s = abs(math.cos(f.theta)), abs(math.sin(f.theta))
-    return {"center": [x, y, cz + dz], "half": [c * hx + s * hy, s * hx + c * hy, hz]}
-
-
-def transplant(task: dict, world_dir: Path, f: Frame, prop_dz: dict | None = None) -> dict:
-    t = copy.deepcopy(task)
-    t["world_dir"] = str(world_dir)
-    st = t["stand"]
-    st["x"], st["y"] = f.xy(st["x"], st["y"])
-    st["yaw"] = f.yaw(st["yaw"])
-    prop_dz = prop_dz or {}
-    for p in t["props"]:
-        p["pos"][0], p["pos"][1] = f.xy(p["pos"][0], p["pos"][1])
-        p["pos"][2] += prop_dz.get(p["name"], 0.0)
-        p["yaw"] = f.theta
-    pl = t["plan"]
-    if pl.get("source_z") is not None:
-        pl["source_z"] += f.dz
-    for k in ("release_xy",):
-        if pl.get(k):
-            pl[k] = list(f.xy(*pl[k]))
-    if pl.get("slots"):
-        pl["slots"] = [list(f.xy(*s)) for s in pl["slots"]]
-    if pl.get("walk_to"):
-        legs = pl["walk_to"] if isinstance(pl["walk_to"], list) else [pl["walk_to"]]
-        moved = []
-        for w in legs:
-            x, y = f.xy(w["x"], w["y"])
-            moved.append({"x": x, "y": y, "yaw": f.yaw(w["yaw"])})
-        pl["walk_to"] = moved
-    t["success"]["region"] = aabb_region(t["success"]["region"], f, 0.0)
-    return t
 
 
 def clear_for(task: dict, world_dir: Path) -> bool:
@@ -131,7 +73,7 @@ def worlds_for(names: list[str]) -> dict:
             ex, ey = c[0] - 0.16 * math.cos(face), c[1] - 0.16 * math.sin(face)
             dz = (c[2] - 0.05) - 0.90
             f = Frame(5.1, 6.4, ex, ey, face, dz)
-            t = transplant(base["rubbish_to_bin"], d, f, {"rubbish0": dz})
+            t = place_task(base["rubbish_to_bin"], f, d, {"rubbish0": dz})
             if clear_for(t, d):
                 got["rubbish_to_bin"] = t
         # laundry: a free patch of floor, wherever one is
@@ -149,7 +91,7 @@ def worlds_for(names: list[str]) -> dict:
             done = False
             for yaw in (0.0, math.pi / 2, math.pi, -math.pi / 2):
                 f = Frame(2.3, 3.55, s["x"], s["y"], yaw)
-                t = transplant(lt, d, f)
+                t = place_task(lt, f, d)
                 extra = [(f.xy(x, y)) for x in (2.0, 2.65, 3.2) for y in (3.3, 3.8, 4.3, 4.65)]
                 if clear_for(t, d) and all(cl.at(np.array(q)) > 0.08 for q in extra):
                     got["laundry_to_basket"] = t

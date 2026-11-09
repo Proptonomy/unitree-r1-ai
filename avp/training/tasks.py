@@ -187,7 +187,9 @@ def props_xml(props: list[dict]) -> str:
         rgba = " ".join(f"{v:g}" for v in p["rgba"])
         fr = " ".join(f"{v:g}" for v in p["friction"])
         pos = " ".join(f"{v:.4f}" for v in p["pos"])
-        rows.append(f'<body name="{p["name"]}" pos="{pos}">')
+        yaw = float(p.get("yaw", 0.0))
+        quat = f' quat="{math.cos(yaw / 2):.6f} 0 0 {math.sin(yaw / 2):.6f}"' if yaw else ""
+        rows.append(f'<body name="{p["name"]}" pos="{pos}"{quat}>')
         if not p["fixed"]:
             rows.append("  <freejoint/>")
         if p["kind"] == "open_box":
@@ -197,6 +199,8 @@ def props_xml(props: list[dict]) -> str:
             size = " ".join(f"{v:.4f}" for v in p["half"])
             mass = "" if p["fixed"] else f' mass="{p["mass"]:g}"'
             rows.append(f'  <geom name="{p["name"]}" type="{p["kind"]}" size="{size}" rgba="{rgba}" friction="{fr}"{mass}/>')
+            if p.get("hold") is not None:
+                rows.append(f'  <site name="{p["name"]}_hold" pos="0 0 {p["hold"]:g}" size="0.005"/>')
         rows.append("</body>")
     return "\n".join(rows)
 
@@ -295,7 +299,79 @@ def tidy_to_shelf(table: Surface, shelf: Surface, starts, slots, where: dict, *,
             "plan": {"kind": "place", "items": [p["name"] for p in items], "hand": hand, "walk_to": None, "drop_z": shelf.z + 0.16, "lift_z": shelf.z + 0.25, "slots": [list(s) for s in slots], "source_z": table.z}}
 
 
-# What a room kind can hold. Anchors, each optional: surface, table, sink_x, bed, basket {center, half, rim}, bin {center, half, rim}, shelf.
+class Frame:
+    """A task's own coordinates, where the robot faces +y, to a world's: (ax, ay) goes to (ex, ey), and +y to the direction `face`."""
+
+    def __init__(self, ax: float, ay: float, ex: float, ey: float, face: float, dz: float = 0.0):
+        self.a, self.e, self.face, self.dz = (float(ax), float(ay)), (float(ex), float(ey)), float(face), float(dz)
+        self.theta = self.face - math.pi / 2
+        self.c, self.s = math.cos(self.theta), math.sin(self.theta)
+
+    def xy(self, x: float, y: float) -> tuple[float, float]:
+        dx, dy = x - self.a[0], y - self.a[1]
+        return (self.e[0] + self.c * dx - self.s * dy, self.e[1] + self.s * dx + self.c * dy)
+
+    def local(self, x: float, y: float) -> tuple[float, float]:
+        dx, dy = x - self.e[0], y - self.e[1]
+        return (self.a[0] + self.c * dx + self.s * dy, self.a[1] - self.s * dx + self.c * dy)
+
+    def yaw(self, a: float) -> float:
+        return a + self.theta
+
+    def to_dict(self) -> dict:
+        return {"a": list(self.a), "e": list(self.e), "face": self.face, "dz": self.dz}
+
+    @staticmethod
+    def from_dict(d: dict | None) -> "Frame | None":
+        return Frame(d["a"][0], d["a"][1], d["e"][0], d["e"][1], d["face"], d.get("dz", 0.0)) if d else None
+
+
+def _turn_region(region: dict, f: Frame) -> dict:
+    """The box, turned, as an axis-aligned box around it: FORMAT.md's regions are axis-aligned, so off a right angle it's a little generous."""
+    cx, cy, cz = region["center"]
+    hx, hy, hz = region["half"]
+    x, y = f.xy(cx, cy)
+    c, s = abs(f.c), abs(f.s)
+    return {"center": [x, y, cz + f.dz], "half": [c * hx + s * hy, s * hx + c * hy, hz]}
+
+
+def place_task(task: dict, f: Frame, world_dir=None, prop_dz: dict | None = None) -> dict:
+    """A task moved by one rotation and translation. Crumbs are still drawn in their area in the task's own coordinates (TaskMirror maps them), and the player's plan keeps its numbers there too, in plan["frame"]."""
+    t = json.loads(json.dumps(task))
+    if world_dir is not None:
+        t["world_dir"] = str(world_dir)
+    st = t["stand"]
+    st["x"], st["y"] = f.xy(st["x"], st["y"])
+    st["yaw"] = f.yaw(st["yaw"])
+    prop_dz = prop_dz or {}
+    for p in t["props"]:
+        p["pos"][0], p["pos"][1] = f.xy(p["pos"][0], p["pos"][1])
+        p["pos"][2] += prop_dz.get(p["name"], f.dz if not p["fixed"] else 0.0)
+        p["yaw"] = f.theta
+    pl = t["plan"]
+    pl["frame"] = f.to_dict()
+    if pl.get("source_z") is not None:
+        pl["source_z"] += f.dz
+    if pl.get("top") is not None:
+        pl["top"] += f.dz
+    if pl.get("lift_z") is not None:
+        pl["lift_z"] += f.dz
+    if pl.get("release_xy"):
+        pl["release_xy"] = list(f.xy(*pl["release_xy"]))
+    if pl.get("slots"):
+        pl["slots"] = [list(f.xy(*x)) for x in pl["slots"]]
+    if pl.get("walk_to"):
+        legs = pl["walk_to"] if isinstance(pl["walk_to"], list) else [pl["walk_to"]]
+        moved = []
+        for w in legs:
+            x, y = f.xy(w["x"], w["y"])
+            moved.append({"x": x, "y": y, "yaw": f.yaw(w["yaw"])})
+        pl["walk_to"] = moved
+    t["success"]["region"] = _turn_region(t["success"]["region"], f)
+    return t
+
+
+# What a room kind can hold.
 ROOM_TASKS = {"kitchen": ("wipe_counter", "rubbish_to_bin"), "dining": ("sweep_crumbs", "tidy_to_shelf"), "living": ("sweep_crumbs", "tidy_to_shelf"),
               "bedroom": ("strip_sheet", "pillow_on_bed", "laundry_to_basket"), "laundry": ("laundry_to_basket",), "bathroom": ("laundry_to_basket",), "hall": (), "stairs": (), "other": ()}
 
@@ -303,18 +379,39 @@ ROOM_TASKS = {"kitchen": ("wipe_counter", "rubbish_to_bin"), "dining": ("sweep_c
 def for_room(kind: str, anchors: dict) -> tuple[list[dict], str]:
     """Tasks for a room of a world and the props to put in its scene.xml. A task whose anchors aren't there is left out: a room with no counter has no counter to wipe.
 
-    anchors:
-      stand                 {"x", "y", "yaw"} about 0.2 m from the working edge, facing it. The working edge is on the robot's far side of it
-      surface               {"center": [x, y, ztop], "half": [hx, hy]}: a counter or table in reach of `stand`
-      sink_x                x of the counter's end the wiped crumbs go over
+    anchors, in the world's coordinates:
+      stand                 {"x", "y", "yaw"} about 0.2 m from the working edge, facing it
+      facing_yaw            the direction from the stand to the working edge. Given, every "half" below is (along the edge, away from it), so a surface at any angle works. Not given: the robot faces +y and half is (x, y)
+      surface               {"center": [x, y, ztop], "half": [..]}: a counter or table in reach of `stand`
+      sink_xy               a point on the counter's end the wiped crumbs go over (sink_x, without facing_yaw)
       bed                   surface of the mattress, plus sheet_vertices if the bed has a cloth sheet
       side                  a surface to start things on, beside `stand`
-      basket, bin           {"center": [x, y], "half": [hx, hy], "rim": z}
+      basket, bin           {"center": [x, y], "half": [..], "rim": z}
       shelf                 a surface to put things on, in reach of `stand`
       walk_to               {"x", "y", "yaw"}: where to carry things to, in reach of the basket, bin or bed
     """
+    a = dict(anchors)
+    f = None
+    if a.get("facing_yaw") is not None:
+        st = a["stand"]
+        f = Frame(0.0, 0.0, st["x"], st["y"], a["facing_yaw"])
+
+        def here(pt):
+            return list(f.local(pt[0], pt[1]))
+
+        for k in ("surface", "side", "bed", "shelf"):
+            if a.get(k):
+                a[k] = {**a[k], "center": [*here(a[k]["center"]), a[k]["center"][2]]}
+        for k in ("basket", "bin"):
+            if a.get(k):
+                a[k] = {**a[k], "center": here(a[k]["center"])}
+        if a.get("sink_xy"):
+            a["sink_x"] = here(a["sink_xy"])[0]
+        if a.get("walk_to"):
+            x, y = f.local(a["walk_to"]["x"], a["walk_to"]["y"])
+            a["walk_to"] = {"x": x, "y": y, "yaw": UP + float(a["walk_to"].get("yaw", a["facing_yaw"])) - float(a["facing_yaw"])}
+        a["stand"] = {"x": 0.0, "y": 0.0, "yaw": UP}
     out = []
-    a = anchors
     where = stand(a["stand"]["x"], a["stand"]["y"], a["stand"].get("yaw", 0.0))
     s = Surface(tuple(a["surface"]["center"]), tuple(a["surface"]["half"])) if a.get("surface") else None
     side = Surface(tuple(a["side"]["center"]), tuple(a["side"]["half"])) if a.get("side") else None
@@ -322,24 +419,31 @@ def for_room(kind: str, anchors: dict) -> tuple[list[dict], str]:
     shelf = Surface(tuple(a["shelf"]["center"]), tuple(a["shelf"]["half"])) if a.get("shelf") else None
     wants = ROOM_TASKS.get(kind, ())
     if "wipe_counter" in wants and s and a.get("sink_x") is not None:
-        c, h = (s.center[0] + 0.05, s.center[1] - s.half[1] + 0.1), (0.07, 0.05)
-        out.append(wipe_counter(s, a["sink_x"], (s.center[0] - 0.2, s.center[1] - s.half[1] + 0.1), c, h, where, room=kind))
+        # measured from the stand and the sink's edge, as on the synthetic counter: crumbs next to the edge, the sponge just across the middle of the robot
+        edge_near = s.center[1] - s.half[1]
+        c, h = (a["sink_x"] - 0.11, edge_near + 0.08), (0.07, 0.05)
+        out.append(wipe_counter(s, a["sink_x"], (a["sink_x"] - 0.27, edge_near + 0.06), c, h, where, room=kind))
     if "sweep_crumbs" in wants and s:
-        out.append(sweep_crumbs(s, (s.center[0] + 0.1, s.center[1] - s.half[1] + 0.08), (0.12, 0.05), (s.center[0] - 0.15, s.center[1] - s.half[1] + 0.09), where, room=kind))
+        edge_near = s.center[1] - s.half[1]
+        out.append(sweep_crumbs(s, (where["x"] + 0.22, edge_near + 0.08), (0.1, 0.05), (where["x"] + 0.02, edge_near + 0.09), where, room=kind))
     if "rubbish_to_bin" in wants and s and a.get("bin") and a.get("walk_to"):
         b = a["bin"]
-        out.append(rubbish_to_bin(s, (s.center[0], s.center[1] - s.half[1] + 0.1), b["center"], b["half"], b["rim"], where, a["walk_to"], room=kind))
+        edge_near = s.center[1] - s.half[1]
+        out.append(rubbish_to_bin(s, (where["x"] - 0.14, edge_near + 0.12), b["center"], b["half"], b["rim"], where, a["walk_to"], room=kind))
     if "strip_sheet" in wants and bed and a["bed"].get("sheet_vertices"):
         out.append(strip_sheet(bed, a["bed"]["sheet_vertices"], where, a.get("back_to_y", where["y"] - 1.8), room=kind))
     if "pillow_on_bed" in wants and bed and side and a.get("walk_to"):
-        out.append(pillow_on_bed(side, bed, where, a["walk_to"], (a["walk_to"]["x"], bed.center[1] - bed.half[1] + 0.3), room=kind))
+        out.append(pillow_on_bed(side, bed, where, a["walk_to"], (a["walk_to"]["x"], bed.center[1] - bed.half[1] + 0.14), room=kind))
     if "laundry_to_basket" in wants and side and a.get("basket") and a.get("walk_to"):
         b = a["basket"]
         out.append(laundry_to_basket(side, b["center"], b["half"], b["rim"], where, a["walk_to"], room=kind))
     if "tidy_to_shelf" in wants and s and shelf:
-        starts = [(s.center[0] - 0.15 + 0.15 * i, s.center[1] - s.half[1] + 0.12) for i in range(3)]
-        slots = [(shelf.center[0] + (i - 1) * 0.09, shelf.center[1]) for i in range(3)]
-        out.append(tidy_to_shelf(s, shelf, starts, slots, where, room=kind))
+        edge_near = s.center[1] - s.half[1]
+        starts = [(where["x"] + 0.3, edge_near + 0.1), (where["x"] + 0.16, edge_near + 0.12)]
+        slots = [(where["x"] - 0.1, shelf.center[1] - 0.05), (where["x"], shelf.center[1] - 0.03)]
+        out.append(tidy_to_shelf(s, shelf, starts, slots, where, hand="right", room=kind))
+    if f is not None:
+        out = [place_task(t, f) for t in out]
     for t in out:
         validate_task(t)
     seen, props = set(), []

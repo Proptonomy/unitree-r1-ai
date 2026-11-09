@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -71,6 +72,36 @@ def test_for_room():
     kitchen = {"stand": {"x": 0.0, "y": 0.0, "yaw": 0.0}, "surface": {"center": [0.5, 0, 0.9], "half": [0.8, 0.3]}, "sink_x": 1.3}
     assert [t["id"] for t in T.for_room("kitchen", kitchen)[0]] == ["wipe_counter"]
     assert T.for_room("hall", {"stand": {"x": 0.0, "y": 0.0}})[0] == []
+
+
+def test_for_room_facing_any_way():
+    """The same room turned: the same task in its own coordinates, things where they were relative to the robot."""
+    def room(yaw, ox, oy):
+        c, s = math.cos(yaw), math.sin(yaw)
+        at = lambda x, y: [ox + c * x - s * y, oy + s * x + c * y]  # noqa: E731
+        return {"stand": {"x": ox, "y": oy}, "facing_yaw": yaw, "surface": {"center": [*at(0.5, 0.0), 0.9], "half": [0.8, 0.3]}, "sink_xy": at(0.1, -0.5), "bin": {"center": at(-0.3, -0.4), "half": [0.16, 0.16], "rim": 0.5},
+                "walk_to": {"x": at(-0.4, 0.0)[0], "y": at(-0.4, 0.0)[1], "yaw": yaw}}
+    a, _ = T.for_room("kitchen", room(0.0, 0.0, 0.0))
+    b, xml = T.for_room("kitchen", room(1.1, 2.0, -3.0))
+    assert [t["id"] for t in a] == [t["id"] for t in b] == ["wipe_counter", "rubbish_to_bin"]
+    fa, fb = (T.Frame.from_dict(x["plan"]["frame"]) for x in (a[0], b[0]))
+    for pa, pb in zip(a[0]["props"], b[0]["props"]):
+        la, lb = fa.local(*pa["pos"][:2]), fb.local(*pb["pos"][:2])
+        assert abs(la[0] - lb[0]) < 1e-9 and abs(la[1] - lb[1]) < 1e-9, pa["name"]
+    assert b[0]["stand"]["x"] == pytest.approx(2.0) and b[0]["stand"]["yaw"] == pytest.approx(1.1)
+    assert 'quat="' in xml
+    # the robot faces the counter: the crumbs are ahead of it, in the world, whichever way it's turned
+    t = b[0]
+    crumb = next(p for p in t["props"] if p["name"].startswith("crumb"))
+    ahead = (crumb["pos"][0] - 2.0) * math.cos(1.1) + (crumb["pos"][1] + 3.0) * math.sin(1.1)
+    assert ahead > 0.1, ahead
+
+
+def test_frame_round_trip():
+    f = T.Frame(1.0, 2.0, -3.0, 4.0, 0.7)
+    x, y = f.xy(1.5, 2.5)
+    assert f.local(x, y) == pytest.approx((1.5, 2.5))
+    assert T.Frame.from_dict(f.to_dict()).xy(9, 9) == pytest.approx(f.xy(9, 9))
 
 
 def test_props_xml_compiles():

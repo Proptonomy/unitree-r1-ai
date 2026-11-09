@@ -152,11 +152,9 @@ def targets_from_action(a: np.ndarray):
 def from_recording(rec) -> tuple[np.ndarray, np.ndarray]:
     """(state, action) at 10 Hz from a recording alone: its qpos, qvel and the columns, the model only for kinematics."""
     import mujoco
-    import scene
+    import recording as R
     task = rec.meta["task_spec"]
-    m, h = scene.model_for(task)
-    if h != rec.meta["model_hash"]:
-        raise ValueError(f"{rec.dir}: model {h}, recorded {rec.meta['model_hash']}")
+    m = R.model_of(rec.meta)
     d = mujoco.MjData(m)
     obs = Observer(m, task, rec.meta["home"])
     # after a takeover only what the player did is a demonstration: until then a policy had the robot

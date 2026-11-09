@@ -146,6 +146,34 @@ def test_do_nothing_passes_nothing():
         assert not res["success"], (tid, res)
 
 
+def test_world_package_reader():
+    """A recording as the app will write it, against a world package's own compiled physics: read, validated, re-scored. No headset: a made-up one, at rest."""
+    import mujoco
+    pkg = R.WORLDS / "apartment"
+    if not (pkg / "physics/g1.mjb").exists():
+        print("no apartment package here: skipped")
+        return
+    world = json.loads((pkg / "world.json").read_text())
+    h = json.loads((pkg / "physics/g1.json").read_text())["hash"]
+    m = mujoco.MjModel.from_binary_path(str(pkg / "physics/g1.mjb"))
+    task = world["tasks"][0]
+    tmp = Path(tempfile.mkdtemp(prefix="r1ai-app-"))
+    try:
+        f = R.fake_app_recording(tmp / "x", "apartment", task, m, h)
+        assert R.validate(f) == [], R.validate(f)
+        print("a world package's recording validates against its physics: ok,", task["id"], R.rescore_last(R.Recording(f)))
+        meta = json.loads((f / "meta.json").read_text())
+        meta["model_hash"] = "0" * 16
+        (f / "meta.json").write_text(json.dumps(meta))
+        try:
+            R.validate(f)
+            raise AssertionError("another model's recording passed")
+        except ValueError:
+            pass
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def test_real_takes():
     import wire
     tmp = Path(tempfile.mkdtemp(prefix="r1ai-takes-"))
@@ -168,6 +196,7 @@ def main():
     test_recording_round_trip()
     test_policy_enters_where_a_person_does()
     test_do_nothing_passes_nothing()
+    test_world_package_reader()
     if "--takes" in sys.argv:
         test_real_takes()
     print("loop checks ok")

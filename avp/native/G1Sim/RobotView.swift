@@ -24,6 +24,8 @@ final class RobotView {
     let root = Entity()
     private var bodies: [Int: Entity] = [:]
     private(set) var poses: [Float] = []
+    private var taskMarks: [Entity] = []
+    private var taskDots: [(entity: Entity, body: Int)] = []
     private var previous: [Float] = []
     private var seq: UInt64 = 0
     private var shadowFollowers: [(entity: Entity, body: Int, size: Float, lift: Float)] = []
@@ -174,6 +176,39 @@ final class RobotView {
         return ctx.makeImage()!
     }
 
+    /// A task's marks in the world: a frame round each place something goes or has to be cleared from, and a dot over each thing it needs. Nil regions and no bodies: none.
+    func showTask(regions: [(center: SIMD3<Float>, half: SIMD3<Float>)], bodies: [Int]) {
+        for e in taskMarks { e.removeFromParent() }
+        taskMarks.removeAll()
+        taskDots.removeAll()
+        let colour = PlatformColor(red: 0.95, green: 0.55, blue: 0.25, alpha: 1)
+        func bar(_ size: SIMD3<Float>, at p: SIMD3<Float>) {
+            let e = ModelEntity(mesh: .generateBox(size: size), materials: [UnlitMaterial(color: colour)])
+            e.position = p
+            root.addChild(e)
+            taskMarks.append(e)
+        }
+        for r in regions {
+            let z = r.center.z + r.half.z + 0.012, t: Float = 0.012
+            bar(SIMD3(2 * r.half.x + t, t, t), at: SIMD3(r.center.x, r.center.y - r.half.y, z))
+            bar(SIMD3(2 * r.half.x + t, t, t), at: SIMD3(r.center.x, r.center.y + r.half.y, z))
+            bar(SIMD3(t, 2 * r.half.y + t, t), at: SIMD3(r.center.x - r.half.x, r.center.y, z))
+            bar(SIMD3(t, 2 * r.half.y + t, t), at: SIMD3(r.center.x + r.half.x, r.center.y, z))
+        }
+        for b in bodies {
+            let e = ModelEntity(mesh: .generateSphere(radius: 0.022), materials: [UnlitMaterial(color: colour)])
+            root.addChild(e)
+            taskMarks.append(e)
+            taskDots.append((e, b))
+        }
+        if !poses.isEmpty { moveBodies() }
+    }
+
+    /// The dots go while something's held: the eyes are on the hand by then.
+    func showTaskDots(_ on: Bool) {
+        for d in taskDots where d.entity.isEnabled != on { d.entity.isEnabled = on }
+    }
+
     /// Carries MuJoCo's world to where the simulation put it. floorY: the real floor's height, where ARKit has found it, when its floor is the world's.
     func apply(frame: RoomFrame, floorY: Float = 0) {
         let (rotation, position) = frame.toARKit
@@ -209,6 +244,10 @@ final class RobotView {
             let (p, q) = at(7 * b)
             entity.position = p
             entity.orientation = q
+        }
+        for d in taskDots {
+            let (p, _) = at(7 * d.body)
+            d.entity.position = SIMD3(p.x, p.y, p.z + 0.16)
         }
         for s in shadowFollowers {
             let (p, _) = at(7 * s.body)

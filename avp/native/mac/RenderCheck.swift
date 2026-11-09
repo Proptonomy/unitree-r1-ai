@@ -52,6 +52,7 @@ func renderCheck(assets: URL, out: String, world: String, robot: String, task ta
     let t0 = Date()
     try await stage.load(library: library, world: world, robot: robot, sim: sim)
     stage.view.show(poses: poses)
+    if let task { stage.showTask(task, sim: sim) }
     // In MuJoCo's own frame here: the root stays put, the cameras go where a person would stand.
     stage.root.isEnabled = true
     stage.root.orientation = simd_quatf(angle: -.pi / 2, axis: SIMD3(1, 0, 0))       // z up to y up: x, y, z in MuJoCo become x, z, -y for RealityKit
@@ -83,6 +84,11 @@ func renderCheck(assets: URL, out: String, world: String, robot: String, task ta
     for room in info?.spawns.prefix(5) ?? [] {
         let f = SIMD2(Float(cos(room.yaw)), Float(sin(room.yaw)))
         views.append(("room_\(room.id)", SIMD3(Float(room.x), 1.6, Float(-room.y)), SIMD3(Float(room.x) + f.x * 2, 1.3, Float(-room.y) - f.y * 2)))
+    }
+    if let r = task?.regions.first {
+        // what the task shows: from over the robot's shoulder, towards where it goes
+        let c = SIMD3(Float(r.center[0]), Float(r.center[2]), Float(-r.center[1]))
+        views.append(("task", point(-0.5, 0.2, 1.65), c))
     }
     let device = MTLCreateSystemDefaultDevice()!
     func shoot(_ name: String, _ eye: SIMD3<Float>, _ look: SIMD3<Float>) async throws {

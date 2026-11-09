@@ -341,6 +341,8 @@ final class RoomSession {
     private var inWorld = false
     private var pendingTask: String?
     private var splatting = false
+    private var shownTask: String?
+    private var sim: WorldSim?
 
     /// The real floor as something to look at and pinch, invisible, for Tap to send in Your Room. A world has its own (HouseBuilder's targets).
     let floorTarget: Entity = {
@@ -393,6 +395,7 @@ final class RoomSession {
         }
         let loop = model.makeLoop(sim: sim, sensors: inWorld ? sensors : nil)
         self.loop = loop
+        self.sim = sim
         loop.start()
         // Not yet: while the world's hidden, looking round the room, a clock would be running on something they can't see.
         pendingTask = splat ? nil : model.currentTask?.id      // a splat draws no movables, so no tasks
@@ -455,6 +458,14 @@ final class RoomSession {
         lastFrame = now
         guard let loop else { return }
         stage.view.update(from: loop)
+        if !splatting, let sim {
+            let running = model.stats.taskPhase == .running ? model.stats.taskID : nil
+            if running != shownTask {
+                shownTask = running
+                stage.showTask(running.flatMap { id in model.currentWorld?.tasks.first { $0.id == id } }, sim: sim)
+            }
+            stage.view.showTaskDots(model.stats.holding.allSatisfy { $0 == nil })
+        }
         if marker.isEnabled, now > markerUntil { marker.isEnabled = false }
         var head: SIMD3<Float>?, forward: SIMD3<Float>?
         var opacity: Float = 1

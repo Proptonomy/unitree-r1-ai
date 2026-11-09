@@ -4,7 +4,7 @@
 #   avp/native/build.sh check      compile for the headset, no signing
 #   avp/native/build.sh sim        compile for the simulator
 #   avp/native/build.sh signed     build and sign
-#   avp/native/build.sh            build, sign and install on the paired headset. Refuses while G1 Sim is running there
+#   avp/native/build.sh            build, sign and install on the paired headset. Refuses while Robot World is running there
 #   avp/native/build.sh report     fetch the timing reports the app wrote on the headset, into ~/.cache/r1ai/avp_native/device/
 #
 # TEAM: your Apple team id (default the Proptonomy one). Signing works as avp/app/build.sh: an App Store Connect key in ~/.appstoreconnect when there is one.
@@ -56,7 +56,7 @@ DEVICE="$(device_id)"
 xcodebuild "${ARGS[@]}" -destination "id=$DEVICE" -allowProvisioningUpdates -allowProvisioningDeviceRegistration ${KEY_ARGS[@]+"${KEY_ARGS[@]}"} "${SIGN[@]}" build
 # Installing over a running app kills it, with whoever's in it. INSTALL_ANYWAY=1 when you know nobody is.
 if [ "${INSTALL_ANYWAY:-0}" != 1 ] && xcrun devicectl device info processes --device "$DEVICE" 2>/dev/null | grep -q 'G1Sim.app/G1Sim'; then
-  echo "Built and signed, NOT installed: G1 Sim is running on the headset. Close it (look up, tap the dot, close its window) and run this again, or INSTALL_ANYWAY=1."
+  echo "Built and signed, NOT installed: Robot World is running on the headset. Close it (look up, tap the dot, close its window) and run this again, or INSTALL_ANYWAY=1."
   exit 3
 fi
 xcrun devicectl device install app --device "$DEVICE" "$OUT/Build/Products/Release-xros/G1Sim.app"

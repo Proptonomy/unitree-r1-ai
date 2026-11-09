@@ -79,7 +79,7 @@ class Recorder:
         for s, side_id in (("left", w.LEFT), ("right", w.RIGHT)):
             if hands and hands.get(s, (None, False))[0] is not None:
                 j, seen = hands[s]
-                mask = (1 << 25) - 1      # the forearm isn't tracked: it isn't sent
+                mask = (1 << 27) - 1 if np.linalg.norm(np.asarray(j)[self.wire.J["forearmWrist"], :3] - np.asarray(j)[self.wire.J["forearmArm"], :3]) > 0.01 else (1 << 25) - 1
                 self._packet(w.encode(w.HAND, m.t, int(mask).to_bytes(4, "little") + np.asarray(j, "<f4").tobytes(), source=self.source, side=side_id, tracked=int(bool(seen)), seq=self.seq))
                 self.seq += 1
         tg = m.last_targets

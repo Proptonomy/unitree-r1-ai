@@ -81,8 +81,8 @@ class FakePerson:
             slow = self.mapper.yaw + d * min(1.0, 0.02 / self.mapper.yaw_tau)
         return center, RT.rotz(slow)
 
-    def hand(self, side: str, wrist_robot: np.ndarray, R_robot: np.ndarray, closed: float, center: np.ndarray, Rbody: np.ndarray) -> np.ndarray:
-        """(27, 7) ARKit joints whose Mapper reading is this wrist target, orientation and grip."""
+    def hand(self, side: str, wrist_robot: np.ndarray, R_robot: np.ndarray, closed: float, center: np.ndarray, Rbody: np.ndarray, elbow_robot: np.ndarray | None = None) -> np.ndarray:
+        """(27, 7) ARKit joints whose Mapper reading is this wrist target, orientation, grip and, given a forearm (as ARKit tracks most of the time), elbow."""
         g = self.mapper.g
         robot_c = np.array([g.robot_shoulder_x, 0.0, g.robot_shoulder_z])
         wrist_body = (np.asarray(wrist_robot) - robot_c) / g.scale
@@ -98,6 +98,11 @@ class FakePerson:
         body = np.asarray(wrist_body) + local @ np.asarray(R_robot).T
         out = np.zeros((27, 7))
         out[:, 6] = 1.0
-        out[:25, :3] = (AR2R.T @ ((Rbody @ body.T).T + center).T).T
+        to_ar = lambda p: AR2R.T @ (Rbody @ p + center)  # noqa: E731
+        out[:25, :3] = np.array([to_ar(b) for b in body])
         out[25:, :3] = out[0, :3]       # no forearm
+        if elbow_robot is not None:
+            out[J["forearmWrist"], :3] = to_ar(wrist_body)
+            direction = (np.asarray(elbow_robot) - np.asarray(wrist_robot)) / max(float(np.linalg.norm(np.asarray(elbow_robot) - np.asarray(wrist_robot))), 1e-6)
+            out[J["forearmArm"], :3] = to_ar(wrist_body + direction * 0.26)
         return out

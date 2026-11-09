@@ -49,6 +49,9 @@ def _add_prop(spec: mujoco.MjSpec, p: dict):
     half = (*p["half"], 0)[:3]
     kw = {} if p["fixed"] else {"mass": p["mass"]}
     b.add_geom(name=p["name"], type=kind, size=list(half), rgba=p["rgba"], friction=p["friction"], **kw)
+    if p.get("hold") is not None:        # held at one point, free to swivel, like the sponge: what it's pressed on lays it flat
+        b.add_site(name=f'{p["name"]}_hold', pos=[0, 0, p["hold"]], size=[0.005, 0, 0])
+        manip.TOOL_HOLD[p["name"]] = ("ball", [0.0, 0.0, p["hold"]])
 
 
 def tools_of(task: dict) -> dict:

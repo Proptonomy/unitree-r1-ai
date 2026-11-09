@@ -4,7 +4,7 @@ State (observation.state): privileged true state, every position in the robot's 
 positions like this; the scripted player and the policy both do. Names in `state_names(task)`:
     base.z, gravity in the pelvis frame (3), base velocity (vx, vy in the yaw frame; wz), where the base is against where the task starts it (x, y, yaw sine, cosine)
     arm joints (14), waist (3)
-    grasp point of each hand (6), what each hand holds (2: 1 if anything of the task's)
+    grasp point of each hand (6), what each hand holds (2: 1 if anything of the task's), how closed each hand has been told to be (2)
     per thing in the task (props that move, `things`): position (3), held (1)
     the sheet, if there is one: mean position of its vertices, of its nearest row, share off the region (7)
     the target region's centre (3) and half sizes (3)
@@ -20,6 +20,7 @@ import numpy as np
 
 SIDES = ("left", "right")
 ACTION_DIM = 24
+CLOSED_DIMS = (9, 19)       # in the action: 0 or 1, what a pinch is
 FPS = 10
 EVERY = 5       # ticks of 50 Hz per row
 SIXD = ("r00", "r10", "r20", "r01", "r11", "r21")
@@ -42,7 +43,7 @@ def state_names(task: dict) -> list[str]:
     names = ["base.z", "gravity.x", "gravity.y", "gravity.z", "vel.x", "vel.y", "vel.wz", "stand.x", "stand.y", "stand.syaw", "stand.cyaw"]
     from g1arms import ARM
     names += [f"{s}_{j}" for s in SIDES for j in ARM] + ["waist_yaw", "waist_roll", "waist_pitch"]
-    names += [f"grasp.{s}.{a}" for s in SIDES for a in "xyz"] + [f"holding.{s}" for s in SIDES]
+    names += [f"grasp.{s}.{a}" for s in SIDES for a in "xyz"] + [f"holding.{s}" for s in SIDES] + [f"closed.{s}" for s in SIDES]
     for t in things_of(task):
         names += [f"{t}.{a}" for a in "xyz"] + [f"{t}.held"]
     if has_sheet(task):
@@ -83,7 +84,7 @@ class Observer:
         self.seconds = float(task["seconds"])
         self.dim = len(state_names(task))
 
-    def state(self, d, holding: dict, t: float) -> np.ndarray:
+    def state(self, d, holding: dict, t: float, closed: dict) -> np.ndarray:
         q, v = self.root_q, self.root_v
         base = d.qpos[q:q + 3]
         w, x, y, z = d.qpos[q + 3:q + 7]
@@ -102,6 +103,7 @@ class Observer:
         for side in SIDES:
             row.append(rel(d.site_xpos[self.site[side]]))
         row.append([float(holding.get(side) not in (None, "nothing")) for side in SIDES])
+        row.append([float(closed.get(side, 0.0)) for side in SIDES])
         held = set(holding.values())
         for name, b in self.things:
             row.append(rel(d.xpos[b]))
@@ -167,7 +169,7 @@ def from_recording(rec) -> tuple[np.ndarray, np.ndarray]:
     for i in rows:
         d.qpos[:], d.qvel[:] = rec.qpos(i), rec.qvel(i)
         mujoco.mj_kinematics(m, d)
-        S.append(obs.state(d, rec.holding(i), float(t[i])))
+        S.append(obs.state(d, rec.holding(i), float(t[i]), {s: float(closed[s][i]) for s in SIDES}))
         wrists = {s: (wt[s][i, :3], quat_to_mat(wt[s][i, 3:7])) for s in SIDES}
         A.append(action_from_targets(wrists, {s: closed[s][i] for s in SIDES}, cr[i], cmd[i]))
     return np.stack(S), np.stack(A)

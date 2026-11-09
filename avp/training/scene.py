@@ -274,6 +274,8 @@ class TaskHands(house.Hands):
         p0, R0 = self.taken[side]
         p1, R1 = self._in_hand(d, side, held)
         angle = float(np.arccos(np.clip((np.trace(R0.T @ R1) - 1) / 2, -1, 1)))
+        if self.m.eq_type[self.eq[(side, held)]] == mujoco.mjtEq.mjEQ_CONNECT:
+            angle = 0.0     # a sponge or a brush is held at a point and turns in the hand by design: only how far it has slid counts
         if np.linalg.norm(p1 - p0) > SLIP_LOST_M or angle > SLIP_LOST_RAD:
             manip.grip_tool(self.m, d, held, side, on=False)
             self.holding[side] = "nothing"

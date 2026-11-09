@@ -1,5 +1,6 @@
 import QuartzCore
 import RealityKit
+import SplatWorldCore
 import SwiftUI
 
 /// Robot World: pick a world, pick a robot, pick a task, walk around and work. Everything runs on the headset, no Mac and no network. Simulation only: nothing here talks to a robot.
@@ -16,6 +17,12 @@ struct RobotWorldApp: App {
         // Mixed, and nothing else: only here can the app give way to the real room whenever the safety says so. A world that hides the room does it by being opaque in front of it.
         ImmersiveSpace(id: "room") {
             RoomSpace().environment(model)
+        }
+        .immersionStyle(selection: .constant(.mixed), in: .mixed)
+
+        // A world drawn as a splat: RealityKit can't draw one, so this space is a CompositorLayer and the panel stays in the window. Mixed too, for the same reason.
+        ImmersiveSpace(id: "splat", for: String.self) { _ in
+            SplatHost.shared.space.content
         }
         .immersionStyle(selection: .constant(.mixed), in: .mixed)
     }
@@ -59,6 +66,9 @@ final class AppModel {
     var touch = true { didSet { send { [touch] in $0.touch = touch } } }
     var assist = true { didSet { send { [assist] in $0.assist = assist } } }
     var roomHidesIt = true
+    /// A world with a splat.spz draws it instead of its meshes, unless this is off.
+    var useSplat = true
+    private(set) var splatSession: RoomSession?
     /// G1 House's rule: on at every launch, because guests will wear it. It can be switched off, and then the panel says so all the time. Tracking loss and the rest stay on either way.
     var fadeNearRealObjects = true
     var wantsRoom = false
@@ -90,6 +100,11 @@ final class AppModel {
     var currentRobot: RobotDefinition? { robots.first { $0.id == robotID } }
     var currentTask: WorldTask? { taskID.flatMap { id in currentWorld?.tasks.first { $0.id == id } } }
     var inWorld: Bool { worldID != AssetLibrary.yourRoomID }
+    var splatFile: URL? {
+        guard inWorld, let url = library?.worldFolder(worldID).appendingPathComponent("splat.spz"), FileManager.default.fileExists(atPath: url.path) else { return nil }
+        return url
+    }
+    var drawsSplat: Bool { useSplat && splatFile != nil }
     func built(_ robot: String, in world: String) -> Bool { library?.model(robot: robot, world: world) != nil }
 
     func send(_ change: (inout ControlState) -> Void) {
@@ -158,6 +173,21 @@ final class AppModel {
         self.loop = loop
         paused = false
         return loop
+    }
+
+    /// The simulation and safety for a splat world, before its space opens: the space's content needs the robot's bodies.
+    func openSplat() async throws {
+        let session = RoomSession()
+        try await session.open(model: self, splat: true)
+        splatSession = session
+        spaceOpen = true
+    }
+
+    func endSplat() {
+        splatSession?.close()
+        splatSession = nil
+        spaceOpen = false
+        endLoop()
     }
 
     func endLoop() {
@@ -310,6 +340,7 @@ final class RoomSession {
     private var lastFrame = CACurrentMediaTime()
     private var inWorld = false
     private var pendingTask: String?
+    private var splatting = false
 
     /// The real floor as something to look at and pinch, invisible, for Tap to send in Your Room. A world has its own (HouseBuilder's targets).
     let floorTarget: Entity = {
@@ -328,8 +359,9 @@ final class RoomSession {
         return e
     }()
 
-    func open(model: AppModel) async throws {
+    func open(model: AppModel, splat: Bool = false) async throws {
         RoomJump.shared.session = self
+        splatting = splat
         guard let library = model.library else { throw NSError(domain: "RobotWorld", code: 1, userInfo: [NSLocalizedDescriptionKey: "G1Assets is missing"]) }
         model.loading = true
         inWorld = model.inWorld
@@ -345,12 +377,25 @@ final class RoomSession {
             s.armAccelLimit = WorldSim.gentleArmAccel
             return s
         }.value
-        try await stage.load(library: library, world: worldID, robot: robotID, sim: sim)
+        if splat, let file = model.splatFile {
+            // Every body of the robot's render.json that this world's model has, by name, as WorldStage does it for RealityKit.
+            let folder = library.robotFolder(robotID)
+            struct Names: Decodable { let bodies: [String] }
+            let names = try JSONDecoder().decode(Names.self, from: Data(contentsOf: folder.appendingPathComponent("render.json"))).bodies
+            var index = [String: Int]()
+            for n in names {
+                let i = Int(mj_name2id(sim.m, Int32(mjOBJ_BODY.rawValue), n))
+                if i >= 0 { index[n] = i }
+            }
+            SplatHost.shared.prepare(splat: file, robot: SplatSpace.Robot(folder: folder, bodyIndex: index))
+        } else {
+            try await stage.load(library: library, world: worldID, robot: robotID, sim: sim)
+        }
         let loop = model.makeLoop(sim: sim, sensors: inWorld ? sensors : nil)
         self.loop = loop
         loop.start()
         // Not yet: while the world's hidden, looking round the room, a clock would be running on something they can't see.
-        pendingTask = model.currentTask?.id
+        pendingTask = splat ? nil : model.currentTask?.id      // a splat draws no movables, so no tasks
         model.loading = false
     }
 
@@ -451,6 +496,11 @@ final class RoomSession {
             stage.view.apply(frame: roomFrame, floorY: floorOffset)
             floorTarget.position = SIMD3(0, floorOffset, 0)
         }
+        if splatting {
+            // The root's transform, RealityKit or not. No frame yet: nothing of the world.
+            SplatHost.shared.set(poses: stage.view.poses, placement: stage.view.root.transformMatrix(relativeTo: nil))
+            SplatHost.shared.fresh.set(roomFrame == nil ? 0 : opacity)
+        }
         if inWorld {
             let off = opacity <= 0.001 || roomFrame == nil
             if stage.root.isEnabled == off { stage.root.isEnabled = !off }
@@ -536,7 +586,7 @@ struct SpacePanel: View {
                         }
                     }
                 }
-                if let world = model.currentWorld, !world.tasks.isEmpty {
+                if let world = model.currentWorld, !world.tasks.isEmpty, !model.drawsSplat {
                     Menu(model.stats.taskID == nil ? "Start a task…" : "Another task…") {
                         ForEach(world.tasks) { t in
                             Button(t.title) { model.send { $0.startTask = t.id } }
@@ -671,7 +721,13 @@ struct MenuView: View {
                         .disabled(!ok)
                     }
                 }
-                if let world = model.currentWorld, !world.tasks.isEmpty {
+                if model.splatFile != nil {
+                    section("Drawing") {
+                        Toggle("As the real photographs (a splat)", isOn: $m.useSplat)
+                        Text(model.useSplat ? "Objects you can pick up aren't drawn in a splat, so there are no tasks this way." : "As meshes, with its tasks.").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                if let world = model.currentWorld, !world.tasks.isEmpty, !model.drawsSplat {
                     section("Task") {
                         choice(title: "Just walk around", detail: "No clock, no score.", selected: model.taskID == nil) { m.taskID = nil }
                         ForEach(world.tasks) { t in
@@ -687,6 +743,18 @@ struct MenuView: View {
                     Task {
                         if model.spaceOpen {
                             await dismissSpace()
+                            if model.splatSession != nil { model.endSplat() }
+                        } else if model.drawsSplat {
+                            do {
+                                try await model.openSplat()
+                                if case .error = await openSpace(id: "splat", value: model.worldID) {
+                                    model.endSplat()
+                                    model.problem = "The space didn't open. Is another app's space open?"
+                                }
+                            } catch {
+                                model.endSplat()
+                                model.problem = error.localizedDescription
+                            }
                         } else if case .error = await openSpace(id: "room") {
                             model.problem = "The space didn't open. Is another app's space open?"
                         }
@@ -699,11 +767,33 @@ struct MenuView: View {
                 .disabled(!model.benchDone || (!model.spaceOpen && !model.built(model.robotID, in: model.worldID)))
                 if let problem = model.problem { Text(problem).foregroundStyle(.red) }
                 if model.spaceOpen { Text(model.status).font(.footnote).monospacedDigit() }
+                if model.splatSession != nil { SpacePanel().environment(model) }
                 Text(model.bench).font(.caption2).monospacedDigit().foregroundStyle(.tertiary)
             }
             .padding(32)
         }
         .task { await model.runBench() }
+        .task(id: model.splatSession != nil) {
+            guard let session = model.splatSession else { return }
+            await session.sensors.run()
+        }
+        // What RealityKit's update event does for the room space. If this stops, the world goes and the room shows: FreshOpacity.
+        .task(id: model.splatSession != nil) {
+            guard let session = model.splatSession else { return }
+            var ticks = 0
+            while !Task.isCancelled, model.splatSession === session {
+                session.frame(model: model)
+                ticks += 1
+                if ticks % 15 == 0 { model.refreshStatus() }
+                if let gone = SplatHost.shared.sinceDrawn(now: ProcessInfo.processInfo.systemUptime), gone > 2 {
+                    // The system closed it, with the Crown or by taking it off: the simulation goes with it.
+                    await dismissSpace()
+                    model.endSplat()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(11))
+            }
+        }
     }
 
     @ViewBuilder private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

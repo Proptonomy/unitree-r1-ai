@@ -218,7 +218,8 @@ case "walk":
 case "stress":
     try stressCheck(assets: URL(fileURLWithPath: args[2]))
 case "fuzz":
-    try fuzzCheck(assets: URL(fileURLWithPath: args[2]), trials: args.count > 3 ? Int(args[3]) ?? 200 : 200, seed: args.count > 4 ? UInt64(args[4]) ?? 1 : 1, facing: args.contains("facing"), wild: args.contains("wild"), mode: args.contains("follow") ? .follow : .stay)
+    try fuzzCheck(assets: URL(fileURLWithPath: args[2]), trials: args.count > 3 ? Int(args[3]) ?? 200 : 200, seed: args.count > 4 ? UInt64(args[4]) ?? 1 : 1, facing: args.contains("facing"), wild: args.contains("wild"), mode: args.contains("follow") ? .follow : .stay,
+                  robot: args.firstIndex(of: "--robot").map { args[$0 + 1] } ?? "g1", assist: args.contains("--assist"), world: args.firstIndex(of: "--world").map { args[$0 + 1] }, inside: args.contains("--inside"))
 case "swing":
     let rest = Array(args.dropFirst(3))
     func opt(_ n: String) -> Double? { rest.firstIndex(of: n).flatMap { Double(rest[$0 + 1]) } }

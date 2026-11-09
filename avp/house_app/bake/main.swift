@@ -56,8 +56,8 @@ if let s = sunOption?.split(separator: ",").compactMap({ Float($0) }), s.count =
 // azimuth: degrees from east (+x) towards north (-z here). The direction to the sun.
 rig.sunDir = simd_normalize(SIMD3(cos(sunEl * .pi / 180) * cos(sunAz * .pi / 180), sin(sunEl * .pi / 180), -cos(sunEl * .pi / 180) * sin(sunAz * .pi / 180)))
 // Lamps on low, for the rooms the daylight doesn't reach: a person doesn't notice them until they're in the hall.
-// 2700 K, the colour of an ordinary warm LED. At its own height (`z`, a sloping ceiling's), or under the flat ceiling.
-rig.lamps = asset.header.lamps.map { (SIMD3($0.x, ($0.z ?? asset.header.wallHeight) - 0.03, -$0.y), SIMD3<Float>(1.0, 0.80, 0.58) * 5.0) }
+// About 3200 K: warm, but at 2700 K a white bathroom lit only by its lamp came out olive. At its own height (`z`, a sloping ceiling's), or under the flat ceiling.
+rig.lamps = asset.header.lamps.map { (SIMD3($0.x, ($0.z ?? asset.header.wallHeight) - 0.03, -$0.y), SIMD3<Float>(1.0, 0.87, 0.72) * 5.0) }
 let tracer = try Tracer(vertices: occV, indices: occI, albedo: occA, rig: rig)
 log("\(occI.count / 3) triangles in the ray tracer; sun az \(sunAz) el \(sunEl); \(rig.lamps.count) lamps")
 
@@ -789,6 +789,8 @@ for room in asset.header.rooms {
 }
 log("probe traced, and \(roomProbes.count) for the rooms")
 
+/// What's out of the window is seen as the eye sees it from a room: brighter than the room, but with its colour. Its light doesn't depend on the room, so neither does this.
+let outdoorExposure: Float = 0.55
 // ---- the sky: the same function the light came from (Tracer's sky), with soft clouds, on a dome that doesn't care where you stand
 func skyColour(_ d: SIMD3<Float>) -> SIMD3<Float> {
     let t = pow(max(0, min(1, max(d.y, 0))), 0.45)
@@ -816,7 +818,7 @@ skyPixels.withUnsafeMutableBytes { raw in
             let cover = cloudNoise(d.x * scale * 2.2 + 3, d.z * scale * 2.2 + 7)
             let amount = max(0, min(1, (cover - 0.5) / 0.22)) * max(0, min(1, d.y * 6))
             c = c * (1 - amount) + SIMD3<Float>(1.5, 1.48, 1.45) * amount
-            let l = c * exposure * 0.32
+            let l = c * outdoorExposure
             let at = (y * skyW + x) * 4
             base[at] = UInt8(toSRGB(tone(l.x)) * 255 + 0.5)
             base[at + 1] = UInt8(toSRGB(tone(l.y)) * 255 + 0.5)
@@ -848,11 +850,11 @@ do {
     out["sky-dome"] = dome
     // the world's own bands are replaced. Its ground and hills stay, painted: mottled fields, and each hill's colour going to the sky's at its top, as distance does
     for k in out.keys where k.hasPrefix("sky") && k != "sky-dome" { out[k] = nil }
-    let haze = simd_min(skyColour(simd_normalize(SIMD3(0.7, 0.03, 0.7))) * exposure * 0.32, SIMD3(repeating: 1)).toned
-    for k in out.keys where out[k]!.kind == "sky" && k != "sky-dome" {
+    let haze = simd_min(skyColour(simd_normalize(SIMD3(0.7, 0.03, 0.7))) * outdoorExposure, SIMD3(repeating: 1)).toned
+    for k in out.keys where out[k]!.kind == "sky" && k != "sky-dome" && !out[k]!.name.hasPrefix("houses") {
         var g = out[k]!
         let c = SIMD3(toLinear(g.rgba[0]), toLinear(g.rgba[1]), toLinear(g.rgba[2]))
-        let base = c * (exposure * 0.32 / 0.75)
+        let base = c * (outdoorExposure / 0.75)
         if g.name == "ground" {
             let size = 1024
             var px = [UInt8](repeating: 255, count: size * size * 4)
@@ -881,23 +883,52 @@ do {
             // around the centre of the world's own footprint is close enough: nobody walks to the horizon
             out[k] = g
         } else {
-            // a hill: 2 x 16 pixels up its height
-            var px = [UInt8](repeating: 255, count: 2 * 32 * 4)
-            for y in 0..<32 {
-                let t = Float(y) / 31       // 0 at its top
-                let far: Float = g.name.contains("far") ? 0.55 : 0.2
-                let col = simd_min(base, SIMD3(repeating: 1)).toned * (1 - far) * (0.86 + 0.14 * t) + haze * (far + (1 - t) * 0.15)
-                for x in 0..<2 {
-                    let at = (y * 2 + x) * 4
-                    px[at] = UInt8(toSRGB(col.x) * 255 + 0.5); px[at + 1] = UInt8(toSRGB(col.y) * 255 + 0.5); px[at + 2] = UInt8(toSRGB(col.z) * 255 + 0.5)
+            // A hill or a mountain: a landscape round the horizon. u: the way round, v: up it. Forest low down, rock and snow on what's high, the side facing the sun lit
+            // and the other in shade, and the further one hazed into the sky, as distance does.
+            let W = 1024, Hh = 128
+            let top = g.positions.map(\.y).max() ?? 1, bottom = g.positions.map(\.y).min() ?? 0
+            let cx = g.positions.map(\.x).reduce(0, +) / Float(max(g.positions.count, 1)), cz = g.positions.map(\.z).reduce(0, +) / Float(max(g.positions.count, 1))
+            let radius = g.positions.map { simd_length(SIMD2($0.x - cx, $0.z - cz)) }.max() ?? 100
+            let far: Float = max(0.22, min(0.7, (radius - 60) / 260 + (g.name.contains("far") ? 0.25 : 0)))
+            let tall = top - bottom
+            let sunFlat = simd_normalize(SIMD2(rig.sunDir.x, rig.sunDir.z))
+            var px = [UInt8](repeating: 255, count: W * Hh * 4)
+            px.withUnsafeMutableBytes { raw in
+                let b = raw.bindMemory(to: UInt8.self).baseAddress!
+                DispatchQueue.concurrentPerform(iterations: Hh) { y in
+                    for x in 0..<W {
+                        let u = Float(x) / Float(W), t = 1 - Float(y) / Float(Hh - 1)       // t: 0 at its foot, 1 at its top
+                        let height = bottom + t * tall
+                        let th = u * 2 * .pi
+                        // a slope's facing: the ridge's own noise gives gullies and spurs, lit by the sun's side
+                        let ridge = albedoNoise(u * 40, t * 6) - 0.5
+                        let facing = SIMD2(sin(th + ridge * 1.2), cos(th + ridge * 1.2))
+                        let light: Float = 0.62 + 0.5 * max(0, simd_dot(-facing, sunFlat)) + 0.25 * ridge
+                        let detail = albedoNoise(u * 300, t * 40) * 0.25 + 0.88
+                        let forest = SIMD3<Float>(0.13, 0.21, 0.10), meadow = base * 0.9, rock = SIMD3<Float>(0.3, 0.3, 0.29), snow = SIMD3<Float>(0.9, 0.92, 0.95)
+                        // what grows where, in metres above the floor's ground: trees to ~300 m above here, rock, and snow above ~600
+                        let alt = height + 6
+                        var c = alt < 25 ? meadow * 0.8 + forest * 0.2 : forest
+                        let rocky = max(0, min(1, (alt - 90 - 30 * ridge) / 60))
+                        c = c * (1 - rocky) + rock * rocky
+                        let snowy = max(0, min(1, (alt - 130 - 20 * ridge + albedoNoise(u * 120, t * 12) * 30) / 15))
+                        c = c * (1 - snowy) + snow * snowy
+                        c *= light * detail
+                        let col = simd_min(c * (outdoorExposure / 0.75) * 1.6, SIMD3(repeating: 1)).toned * (1 - far) + haze * far
+                        let at = (y * W + x) * 4
+                        b[at] = UInt8(toSRGB(col.x) * 255 + 0.5); b[at + 1] = UInt8(toSRGB(col.y) * 255 + 0.5); b[at + 2] = UInt8(toSRGB(col.z) * 255 + 0.5)
+                    }
                 }
             }
             let tex = textures.count
-            textures.append((["name": g.name, "width": 2, "height": 32, "mips": false], pngData(&px, width: 2, height: 32)))
+            textures.append((["name": g.name, "width": W, "height": Hh, "mips": true], pngData(&px, width: W, height: Hh)))
             g.texture = tex
             g.finish = Finish(name: "sky", pattern: .plain, unlit: true, roughness: 1, metallic: 0, specular: 0, culling: "none", density: 1)
-            let top = g.positions.map(\.y).max() ?? 1, bottom = g.positions.map(\.y).min() ?? 0
-            g.uvs = g.positions.map { SIMD2(0.5, 1 - ($0.y - bottom) / max(top - bottom, 0.01) * 0.97 - 0.015) }
+            g.uvs = g.positions.map { p in
+                var u = atan2(p.x - cx, p.z - cz) / (2 * .pi)
+                if u < 0 { u += 1 }
+                return SIMD2(u, 1 - (p.y - bottom) / max(tall, 0.01) * 0.98 - 0.01)
+            }
             out[k] = g
         }
     }

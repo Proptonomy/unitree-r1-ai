@@ -38,6 +38,8 @@ import wire  # noqa: E402
 ELBOW_OUT = 0.35        # how far out a relaxed elbow hangs, per unit down
 MAX_JOINT_SPEED = 3.0   # rad/s on arm targets: a person can outrun the arm, the robot should lag and not jerk
 STAND_HEIGHT = 0.74     # GR00T's base height command when standing
+YIELD_FROM_DEG, YIELD_SPAN_DEG = 18.0, 4.0     # a hand pressing on a counter reaches 15, walking about 11
+YIELD_MAX_RAD, YIELD_MIN_RAD = 0.3, 0.05         # rad from where a joint is to its target, tilting from there to span further
 TIPPED_DEG, TIPPED_S = 45.0, 1.0        # walking: leaning this far for this long is a fall, even if furniture holds its pelvis up
 MAX_CROUCH = 0.16       # m. Lower tipped the robot with arms out in the pillow runs (docs/g1-whole-body-control.md)
 CROUCH_RATE = 0.15      # m/s on the height command
@@ -203,7 +205,7 @@ class G1Mirror:
         self.d.qpos[self.r.qadr] = self.r.default
         mujoco.mj_forward(self.m, self.d)
         self.walker = W.Walker(W.Clearance(self.m, self.d)) if walk else None     # the person's walk, in the robot's legs
-        self.arm_give = 0.0     # rad from where each arm joint is now to its target, if set. 0: no limit, as everything measured so far
+        self.arms_yield = False     # off: as everything measured here so far. xr_server turns it on
         self.dec = int(round(self.r.step_dt / self.m.opt.timestep))
         self.arm_q = {s: np.array(self.d.qpos[self.r.qadr[self.r.arms[s]]]) for s in SIDES}
         self.t = 0.0
@@ -305,9 +307,14 @@ class G1Mirror:
         lim = MAX_JOINT_SPEED * self.r.step_dt
         for s in SIDES:
             self.arm_q[s] = self.arm_q[s] + np.clip(want[s] - self.arm_q[s], -lim, lim)
-            if self.arm_give:     # a blocked arm stops pushing, rather than lever the whole robot over the furniture it's against
-                now = self.d.qpos[self.r.qadr[self.r.arms[s]]]
-                self.arm_q[s] = np.clip(self.arm_q[s], now - self.arm_give, now + self.arm_give)
+            if self.arms_yield:
+                # Tipping, with its arms against something: they stop pushing, rather than lever the whole robot over the furniture. Only then: a hand needs its strength to slide past
+                # what it's against, and a constant limit left it stuck on the edge of a bed (48 cm short of the pillow, against 8).
+                tilt = float(np.degrees(np.arccos(np.clip(self.d.xmat[self.r.pelvis].reshape(3, 3)[2, 2], -1, 1))))
+                if tilt > YIELD_FROM_DEG:
+                    give = max(YIELD_MIN_RAD, YIELD_MAX_RAD * (1 - (tilt - YIELD_FROM_DEG) / YIELD_SPAN_DEG))
+                    now = self.d.qpos[self.r.qadr[self.r.arms[s]]]
+                    self.arm_q[s] = np.clip(self.arm_q[s], now - give, now + give)
             for i, q in zip(self.r.arms[s], self.arm_q[s]):
                 self.r.arm_override[i] = float(q)
             self.r.hand_target[s] = five_finger_pose(s, tg.closed[s], tg.curls[s]) if self.five else G1M.hand_pose(s, tg.closed[s])

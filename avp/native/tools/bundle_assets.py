@@ -44,15 +44,24 @@ def bundle(world: str, robots: list[str]) -> int:
     if scene.exists():
         info = json.loads((src / "world.json").read_text())
         stale = [r for r in robots if not (out / f"{r}.mjb").exists() or (out / f"{r}.mjb").stat().st_mtime < max(scene.stat().st_mtime, (ROBOTS / r / "robot.json").stat().st_mtime)]
+        old_clearance = (out / "clearance.bin").exists() and (out / "clearance.bin").stat().st_mtime < scene.stat().st_mtime
+        if old_clearance and not stale:
+            stale = robots[:1]
         if stale:
             import mujoco
             import build_world_physics as B
             grips = [m for m in info.get("movables", []) if not m.startswith(NOT_GRIPPED)]
-            B.build(world, lambda: mujoco.MjSpec.from_file(str(scene)), stale, grips, out=out, clearance=not (out / "clearance.bin").exists())
+            B.build(world, lambda: mujoco.MjSpec.from_file(str(scene)), stale, grips, out=out, clearance=not (out / "clearance.bin").exists() or (out / "clearance.bin").stat().st_mtime < scene.stat().st_mtime)
     else:
         # no scene: a world whose physics were compiled where it was made (the apartment, from the simulator's own builder)
         for p in (src / "physics").glob("*"):
             link(p, out / p.name)
+    model = scene if scene.exists() else out / f"{robots[0]}.mjb"
+    defs = {r: ROBOTS / r / "robot.json" for r in robots}
+    reach = out / "reach.json"
+    if model.exists() and (not reach.exists() or reach.stat().st_mtime < max(model.stat().st_mtime, (src / "world.json").stat().st_mtime, *(p.stat().st_mtime for p in defs.values()))):
+        import task_reach
+        task_reach.write(src, out, model, {r: json.loads(p.read_text()) for r, p in defs.items()})
     return sum(p.stat().st_size for p in (DEST / world).rglob("*") if p.is_file())
 
 

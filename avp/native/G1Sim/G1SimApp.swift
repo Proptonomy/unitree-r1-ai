@@ -730,8 +730,10 @@ struct MenuView: View {
                 if let world = model.currentWorld, !world.tasks.isEmpty, !model.drawsSplat {
                     section("Task") {
                         choice(title: "Just walk around", detail: "No clock, no score.", selected: model.taskID == nil) { m.taskID = nil }
+                        let reach = model.library?.reach(world: world.id) ?? [:]
                         ForEach(world.tasks) { t in
-                            choice(title: t.title, detail: "\(Int(t.seconds)) seconds", selected: model.taskID == t.id) { m.taskID = t.id }
+                            let why = reach[t.id]?[model.robotID] ?? ""
+                            choice(title: t.title, detail: why.isEmpty ? "\(Int(t.seconds)) seconds" : "\(Int(t.seconds)) seconds. Probably not with this robot: \(why).", selected: model.taskID == t.id) { m.taskID = t.id }
                         }
                     }
                 }

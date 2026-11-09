@@ -49,9 +49,10 @@ def add_floor(spec: mujoco.MjSpec):
 
 
 def add_grasp_sites(spec: mujoco.MjSpec, robot: str = "g1"):
-    """Where a pinch closes, in the wrist_yaw_link frame: between the thumb and the first two fingers (dex5.GRASP), or in the R1's fist."""
+    """Where a pinch closes, in the wrist_yaw_link frame: between the thumb and the first two fingers (dex5.GRASP), or in the fist of a robot without fingers."""
     for side in ("left", "right"):
-        pos = dex5.GRASP[side].tolist() if robot == "g1" else [0.07, 0, 0]
+        # the T1's forearm runs along its hand link's y, ours past the wrist; the rest along x
+        pos = dex5.GRASP[side].tolist() if robot == "g1" else [0, 0.07 if side == "left" else -0.07, 0] if robot == "t1" else [0.07, 0, 0]
         spec.body(f"{side}_wrist_yaw_link").add_site(name=f"{side}_grasp", pos=pos, size=[0.01, 0.01, 0.01], group=5)
 
 

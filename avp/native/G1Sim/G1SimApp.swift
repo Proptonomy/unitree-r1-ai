@@ -481,8 +481,16 @@ final class RoomSession {
     /// Once a second: why the world is or isn't showing. Goes in timing.jsonl, and onto the panel while the look around is what it's waiting for.
     private func logSafety(sample: RoomSensors.Sample, out: SafetyOutput, multiplier: Float, model: AppModel) {
         let area = sample.grid.seenArea, directions = gate.roomGuard.safety.directionsSeen, config = gate.roomGuard.safety.config
-        model.safetyDetail = out.reason == .scanning
-            ? String(format: "Seen %.1f of %.0f m², looked %d of %d ways (or %.0f m² on its own)", area, config.scanArea, directions, config.scanDirections, config.scanEnoughArea) : ""
+        switch out.reason {
+        case .scanning:
+            model.safetyDetail = String(format: "Seen %.1f of %.0f m², looked %d of %d ways (or %.0f m² on its own)", area, config.scanArea, directions, config.scanDirections, config.scanEnoughArea)
+        case .nearSomething:
+            // A hotel room leaves little floor with 0.7 m clear all round: say what, where, and what they can do, rather than nothing.
+            let what = gate.roomGuard.nearestWords(sample.reading).map { "Nearest: \($0)." } ?? ""
+            model.safetyDetail = String(format: "%@ The world shows where nothing real is within %.1f m of you, from %.0f cm above the floor to above your head. Step somewhere more open, or switch off Fade near real objects and watch your step.", what, config.fadeStart, BodyBand.aboveFloor * 100)
+        default:
+            model.safetyDetail = ""
+        }
         var row: [String: Any] = ["kind": "safety", "at": Date().timeIntervalSince1970, "opacity": out.opacity * multiplier, "guard_opacity": out.opacity, "fade": multiplier, "reason": "\(out.reason)",
                                   "scanned": gate.roomGuard.scanned, "seen_m2": area, "directions": directions, "floor_y": gate.roomGuard.floorY, "head": sample.head != nil, "tracked": sample.tracked, "running": sample.running,
                                   "denied": sample.denied, "failed": sample.failed, "failure": sample.failure ?? "", "providers": sensors.providerStates, "frame": loop?.currentFrame.frame != nil, "splat": splatting]

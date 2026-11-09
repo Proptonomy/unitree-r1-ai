@@ -200,6 +200,8 @@ case "fall":
     try fallReplay(assets: URL(fileURLWithPath: args[2]), path: args[3], follow: args.contains("follow"))
 case "recorder":
     try recorderCheck(assets: URL(fileURLWithPath: args[2]), out: URL(fileURLWithPath: args[3]))
+case "hotel":
+    try hotelCheck(assets: URL(fileURLWithPath: args[2]), world: args[3], robot: args[4])
 case "gate":
     try gateCheck(assets: URL(fileURLWithPath: args[2]), world: args[3], robot: args[4])
 case "spawns":

@@ -517,7 +517,12 @@ def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bo
     T.draw_props(vis, shell, furn, movables)
     reach = reachability(shell, grid, spawns)
     views = preview_views(shell, grid, spawns)
-    start = next((s["id"] for s in spawns if s["id"] in [r.id for r in shell.rooms if r.kind == "hall"]), spawns[0]["id"] if spawns else "")
+    # where a person starts: a hall if there is one, on the largest floor, not whichever room came first
+    main_labels, _ = ndimage.label(grid.clear > ROBOT_R)
+    main = _main_floor(grid, main_labels)
+    on_main = [s for s in spawns if not s.get("chore") and main_labels[int((s["x"] - grid.lo[0]) / CELL), int((s["y"] - grid.lo[1]) / CELL)] == main] or spawns
+    halls = {r.id for r in shell.rooms if r.kind == "hall"}
+    start = next((s["id"] for s in on_main if s["id"] in halls), on_main[0]["id"] if on_main else "")
     raw = deps.CACHE / "_work" / f"{world_id}.raw.g1h"
     sun = choose_sun(shell) if hasattr(shell, "openings") and shell.openings else {"azimuth_deg": 215.0, "elevation_deg": SUN_ELEVATION}
     hdr = vis.write(raw, {**header(shell, furn, spawns, start, boxes), "sun": sun})

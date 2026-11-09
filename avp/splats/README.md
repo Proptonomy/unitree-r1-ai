@@ -26,6 +26,11 @@ on an M1 Max at this size, so 45,000 steps take about 2 h 15 min.
 Alignment: the set is in the scan's map frame (metres, z up), which `tools/scan_scene/build_scene.py` and the world built from it share, so no fit is needed. ARKit's floor drifts up to 14 cm across this scan and the
 simulator's is flat, so `finish_splat.py` bends the splat's z by `build_scene.py`'s own floor map and prints the floor's height against z = 0. `overlay.py` draws the colliders over the splat from above and at eye height.
 
+Off-path smear, tried 2026-11-09 on the M1 (Brush 0.3.0 has no depth loss, so only its own regularisers; same set and schedule as runB): scale and opacity loss 30x the default (regA) collapsed,
+held-out 18.2 dB at 10k steps against runB's 23.1; 10x (regB) held 22.9 dB at 10k, but `shape_stats.py` shows what it did: fewer sharp needles, more faint veils (18 % of coverage against runA's 3 %),
+and from off the route it reads softer, not cleaner (`_previews/splat_worlds/framdrift/`). Stopped at 10k. What would help is LiDAR depth in the loss (the scan pipeline's `train.py`, CUDA) or Brush with a
+depth term added.
+
 ## Public scenes
 
 Worlds from public captures, for rooms we haven't scanned. Only data whose licence allows a company to use it; the raw files stay in `~/.cache/r1ai/avp_worlds/_src/` and out of git, and

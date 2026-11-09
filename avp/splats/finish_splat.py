@@ -64,6 +64,9 @@ def floor_report(a: np.ndarray, bounds: tuple[float, float, float, float] | None
         h, e = np.histogram(z[s], bins=np.arange(-0.3, 0.31, 0.01))
         tops.append(e[h.argmax()] + 0.005)
     tops = np.array(tops)
+    if not len(tops):
+        print("floor against z = 0: no 1 m cell has 200 opaque splats near z = 0 (a faint training?)")
+        return
     print(f"floor against z = 0, {len(tops)} cells of 1 m: median {100 * np.median(tops):+.1f} cm, 5-95 % {100 * np.percentile(tops, 5):+.1f} to {100 * np.percentile(tops, 95):+.1f} cm")
 
 

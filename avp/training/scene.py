@@ -1,0 +1,286 @@
+"""A task's world and the robot in it: the G1 of avp/mac/g1_live.py, its Mapper, its IK, its Walker, its pinch (avp/mac/house.py), unchanged. Simulation only.
+
+TaskMirror is G1Mirror with a task's props in the house and the pinch knowing them. What a person sends and what a trained policy sends go through
+the same G1Mirror.step: a policy's numbers enter where Mapper's and Walker's come out (PolicyInput), so nothing downstream can differ.
+
+The pinch is house.py's: a closed hand near a thing welds it to the hand. That's an assumed grip, not a grasp a hand has been shown to make; contact and
+the thing's weight are physics, and house.hold_at's spring keeps a standing robot where it stands, which a real one wouldn't have.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import sys
+from pathlib import Path
+
+os.environ.setdefault("R1AI_G1_POLICY", "groot")
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(Path(__file__).resolve().parent), str(ROOT / "avp/mac"), str(ROOT / "sim/teleop"), str(ROOT / "sim/household")]
+
+import mujoco  # noqa: E402
+import numpy as np  # noqa: E402
+
+import apartment as A  # noqa: E402
+import dex5  # noqa: E402
+import g1_live as L  # noqa: E402
+import house  # noqa: E402
+import manip  # noqa: E402
+import retarget as RT  # noqa: E402
+import sim as S  # noqa: E402
+
+SIDES = ("left", "right")
+BUILTIN = {"pillow", "sponge", "laundry"}       # apartment.py and house.py make these; a task moves them
+LOOSE_PREFIXES = ("crumb", "tcrumb", "rubbish", "item")
+ONE_TO_ONE = dict(human_arm_m=RT.Geometry.robot_arm_m)       # as xr_server's --house: at the robot's own scale a person's hand at their waist leaves its hand 25 cm above a bed
+
+
+def _add_prop(spec: mujoco.MjSpec, p: dict):
+    wb = spec.worldbody
+    b = wb.add_body(name=p["name"], pos=p["pos"])
+    if not p["fixed"]:
+        b.add_freejoint()
+    if p["kind"] == "open_box":
+        for part, c, h in p["parts"]:
+            b.add_geom(name=f'{p["name"]}_{part}', type=mujoco.mjtGeom.mjGEOM_BOX, pos=list(c), size=list(h), rgba=p["rgba"])
+        return
+    kind = {"box": mujoco.mjtGeom.mjGEOM_BOX, "cylinder": mujoco.mjtGeom.mjGEOM_CYLINDER}[p["kind"]]
+    half = (*p["half"], 0)[:3]
+    kw = {} if p["fixed"] else {"mass": p["mass"]}
+    b.add_geom(name=p["name"], type=kind, size=list(half), rgba=p["rgba"], friction=p["friction"], **kw)
+
+
+def tools_of(task: dict) -> dict:
+    """Things a hand can grip: name -> half sizes. A cylinder's box around it."""
+    out = {}
+    for p in task["props"]:
+        if p.get("tool"):
+            h = p["half"]
+            out[p["name"]] = (h[0], h[0], h[1]) if p["kind"] == "cylinder" else tuple(h)
+    return out
+
+
+def add_robot_and_grips(spec: mujoco.MjSpec, tools, sheet_vertices: int = 0) -> mujoco.MjSpec:
+    """The G1 with five-finger hands, grasp sites, the grip constraints, arms that pass through cloth: as house.build_spec does it. For worldbuilder's
+    physics/g1.mjb: call it on a world's spec with the movables a hand can grip."""
+    g1 = L.g1_with_hands(True)
+    manip.add_grasp_sites(g1)
+    for side in SIDES:
+        g1.site(f"{side}_grasp").pos = dex5.GRASP[side]
+    spec.worldbody.add_frame().attach_body(g1.body("pelvis"), "", "")
+    if sheet_vertices:
+        manip.add_pinch_constraints(spec, "sheet", sheet_vertices)
+    for tool in tools:
+        for side in SIDES:
+            manip.add_tool_weld(spec, tool, side)
+    S._arms_through_cloth(spec, "g1")
+    return spec
+
+
+def build_model(task: dict) -> mujoco.MjModel:
+    """The synthetic apartment, unfurnished (the physics a browser runs: colliders, no meshes), with this task's props, and the cloth only if the task wants it."""
+    sheet = "sheet" in task.get("cloth", ())
+    spec = A.build(house.LAYOUT, sheet=sheet, dirt=False, rooms=house.ROOMS, furnish=False)
+    house._stairs(spec)
+    task_props = {p["name"] for p in task["props"]}
+    for p in task["props"]:
+        if p["name"] not in BUILTIN:
+            _add_prop(spec, p)
+    if "pillow" not in task_props:      # out of the way on the floor: an unused pillow on the sheet would be dragged with it
+        spec.body("pillow").pos = [0.45, 2.75, 0.07]
+    S._freeze_props(spec, keep=tuple(task_props) + LOOSE_PREFIXES)
+    n = sum(1 for b in spec.bodies if b.name.startswith("sheet_") and b.name[6:].isdigit())
+    add_robot_and_grips(spec, tools_of(task), n)
+    spec.visual.global_.offwidth, spec.visual.global_.offheight = 1920, 1080
+    return spec.compile()
+
+
+_cache: dict = {}
+
+
+def model_for(task: dict) -> tuple[mujoco.MjModel, str]:
+    """(model, hash), once per process and task. The hash is taken before anything sets a grip: grips write the model's eq_data."""
+    key = task["id"]
+    if key not in _cache:
+        m = build_model(task)
+        size = mujoco.mj_sizeModel(m)
+        buf = np.empty(size, np.uint8)
+        mujoco.mj_saveModel(m, None, buf)
+        _cache[key] = (m, hashlib.sha256(buf.tobytes()).hexdigest()[:16])
+    return _cache[key]
+
+
+def rest_wrist(side: str, g: RT.Geometry) -> tuple[np.ndarray, np.ndarray]:
+    """Where a hand waits, in Mapper's frame, and how it's turned: down at the side, fingers down."""
+    import person as P
+    return np.array([g.robot_shoulder_x, (1 if side == "left" else -1) * 0.22, g.robot_shoulder_z - 0.3]), P.tilt_down(P.PALM_DOWN[side], 1.2)
+
+
+class TaskHands(house.Hands):
+    """house.Hands with a task's things to grip, and no cloth when the task has none."""
+
+    def __init__(self, m: mujoco.MjModel, tools: dict | None = None):
+        self.m = m
+        self.has_cloth = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_FLEX, "sheet") >= 0
+        self.pinch = manip.Pinch(m, ["sheet"] if self.has_cloth else [])
+        self.sizes = tools if tools is not None else {}
+        self.tool = {t: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, t) for t in self.sizes}
+        self.holding = {"left": None, "right": None}
+
+    def _grip(self, d, side: str) -> str | None:
+        at = d.site_xpos[self.pinch.site[side]]
+        taken = set(self.holding.values())
+        gaps = []
+        for t, b in self.tool.items():
+            if t not in taken:
+                inside = d.xmat[b].reshape(3, 3).T @ (at - d.xpos[b])
+                gaps.append((float(np.linalg.norm(np.maximum(np.abs(inside) - np.array(self.sizes[t]), 0.0))), t))
+        if gaps:
+            gap, tool = min(gaps)
+            if gap < house.GRIP_REACH:
+                manip.grip_tool(self.m, d, tool, side)
+                return tool
+        if self.has_cloth and self.pinch.close(d, side, cloths=["sheet"], radius=house.CLOTH_R):
+            return "sheet"
+        return None
+
+    def is_held(self, name: str) -> bool:
+        return name in self.holding.values()
+
+
+class TaskMirror(L.G1Mirror):
+    """A G1Mirror for one attempt: the task's model, the robot where the seed puts it, the props where the seed puts them."""
+
+    def __init__(self, task: dict, seed: int, video: str | None = None, walk: bool = True, size=(960, 720), start_noise: float = 1.0):
+        model, self.model_hash = model_for(task)
+        self.task, self.seed = task, seed
+        self.rng = np.random.default_rng(seed)
+        keep_build, keep_hands = L.build_house, house.Hands
+        L.build_house = lambda five=False: model
+        tools = tools_of(task)
+        house.Hands = lambda m: TaskHands(m, tools)
+        try:
+            super().__init__(RT.Geometry(**ONE_TO_ONE), anchor="head", crouch=True, size=size, video=video, in_house=True, five_fingers=True, walk=walk)
+        finally:
+            L.build_house, house.Hands = keep_build, keep_hands
+        st = task["stand"]
+        j = float(st.get("jitter", 0.0)) * start_noise
+        self.home = (st["x"] + self.rng.uniform(-j, j), st["y"] + self.rng.uniform(-j, j), st["yaw"] + self.rng.uniform(-1, 1) * float(st.get("yaw_jitter", 0.0)) * start_noise)
+        self.r.place(self.d, *self.home)
+        self.d.qpos[self.r.qadr] = self.r.default
+        self.starts = self._place_props(start_noise)
+        mujoco.mj_forward(self.m, self.d)
+        self._arms_at_rest()
+        self.last_targets = None
+        self.map.update = self._capture(self.map.update)
+        self.settle(3.0 if task.get("cloth") else 1.0)
+
+    def _arms_at_rest(self):
+        """Arms down at the sides from the first tick. The model's zero pose has the forearms out ahead, over a counter 18 cm away, and a hand that starts there has nowhere to go but through it."""
+        base, yaw = self.base()
+        Rz = RT.rotz(yaw)
+        wrists = {}
+        for s in SIDES:
+            p, R = rest_wrist(s, self.map.g)
+            wrists[s] = (base + Rz @ (p - np.array([0, 0, 0.793])), RT.mat_to_quat_wxyz(Rz @ R))
+        self.arm_q = {s: np.array(self.d.qpos[self.r.qadr[self.r.arms[s]]]) for s in SIDES}
+        self.arm_q = self.ik.solve(self.d.qpos, self.arm_q, wrists, {}, iters=60)
+        for s in SIDES:
+            self.d.qpos[self.r.qadr[self.r.arms[s]]] = self.arm_q[s]
+            for i, q in zip(self.r.arms[s], self.arm_q[s]):
+                self.r.arm_override[i] = float(q)
+        mujoco.mj_forward(self.m, self.d)
+
+    def _capture(self, update):
+        def run(head, hands, dt=0.02):
+            self.last_targets = update(head, hands, dt)
+            return self.last_targets
+        return run
+
+    def _place_props(self, noise: float) -> dict:
+        """Where this seed starts each free prop. A task's own jitter; crumbs anywhere in their area."""
+        m, d = self.m, self.d
+        out = {}
+        for p in self.task["props"]:
+            if p["fixed"]:
+                continue
+            j = m.body_jntadr[m.body(p["name"]).id]
+            adr = m.jnt_qposadr[j]
+            x, y, z = p["pos"]
+            if "area" in p:
+                c, h = p["area"]["center"], p["area"]["half"]
+                x, y = c[0] + self.rng.uniform(-h[0], h[0]) * noise, c[1] + self.rng.uniform(-h[1], h[1]) * noise
+            else:
+                x += self.rng.uniform(-1, 1) * p["jitter"][0] * noise
+                y += self.rng.uniform(-1, 1) * p["jitter"][1] * noise
+            yaw = self.rng.uniform(-1, 1) * p["yaw_jitter"] * noise
+            d.qpos[adr:adr + 3] = x, y, z
+            d.qpos[adr + 3:adr + 7] = np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)
+            out[p["name"]] = [float(x), float(y), float(z), float(yaw)]
+        return out
+
+    def base(self) -> tuple[np.ndarray, float]:
+        return self.d.qpos[self.r.root_q:self.r.root_q + 3].copy(), self.r.yaw(self.d)
+
+    def to_robot_frame(self, world: np.ndarray) -> np.ndarray:
+        """Inverse of G1Mirror.step's place(): world to Mapper's frame, feet at the origin, pelvis at the model's 0.793, facing +x."""
+        base, yaw = self.base()
+        return RT.rotz(-yaw) @ (np.asarray(world) - base) + np.array([0, 0, 0.793])
+
+    def grasp(self, side: str) -> np.ndarray:
+        return self.d.site_xpos[self.hands.pinch.site[side]].copy()
+
+
+class WalkerShim:
+    """Where Walker sat in G1Mirror.step, for input with its own base command: a policy's. Standing, hold_at keeps it where it last stopped, as with a person."""
+
+    def __init__(self, mirror: TaskMirror):
+        self.mirror = mirror
+        self.cmd = np.zeros(3)
+        self.walking = False
+        self.anchor = None
+
+    def forget(self):
+        self.__init__(self.mirror)
+
+    def stood_up(self, home, now):
+        return tuple(home)
+
+    def update(self, neck, low, person_yaw, heading, home, base, velocity, yaw, dt) -> np.ndarray:
+        if self.anchor is None:
+            self.anchor = (float(base[0]), float(base[1]), float(yaw))
+        moving = float(np.linalg.norm(self.cmd)) >= 0.05
+        if self.walking and not moving:
+            self.anchor = (float(base[0]), float(base[1]), float(yaw))
+        self.walking = moving
+        return self.cmd if moving else np.zeros(3)
+
+
+class PolicyInput:
+    """A policy's output where Mapper's and Walker's come out, so it runs the very same G1Mirror.step as a person.
+
+        pi = PolicyInput(mirror); pi.set(wrists, closed, crouch, cmd); mirror.step(pi.HEAD, pi.NO_HANDS)
+    wrists: side -> (position, 3x3) in Mapper's frame; closed: side -> 0..1; crouch: m; cmd: vx, vy, wz."""
+
+    HEAD = np.array([0, 1.5, 0, 0, 0, 0, 1.0])
+    NO_HANDS = {"left": (None, False), "right": (None, False)}
+
+    def __init__(self, mirror: TaskMirror):
+        self.mirror = mirror
+        self.wrists = {}
+        self.closed = {"left": 0.0, "right": 0.0}
+        self.crouch = 0.0
+        mirror.walker = WalkerShim(mirror)
+        mirror.map.update = mirror._capture(self._update)
+        mirror.map.top_z = 0.0
+        self.home = {s: (np.array([0.2, (1 if s == "left" else -1) * 0.15, RT.Geometry.robot_shoulder_z - 0.2]), np.eye(3)) for s in SIDES}
+
+    def set(self, wrists: dict, closed: dict, crouch: float, cmd):
+        self.wrists, self.closed, self.crouch = wrists, closed, float(crouch)
+        self.mirror.walker.cmd = np.asarray(cmd, float)
+
+    def _update(self, head, hands, dt=0.02):
+        w, R = {}, {}
+        for s in SIDES:
+            w[s], R[s] = self.wrists.get(s, self.home[s])
+        return RT.Targets(wrist=w, wrist_R=R, elbow={s: None for s in SIDES}, closed=dict(self.closed), tracked={s: True for s in SIDES}, crouch=max(0.0, self.crouch), curls={s: {} for s in SIDES})

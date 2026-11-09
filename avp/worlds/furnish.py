@@ -143,9 +143,13 @@ def frame_of(o: dict, yaw: float) -> P.Frame:
     return P.Frame(o["rect"]["c"][0], o["rect"]["c"][1], yaw)
 
 
+CHAIR_PULL = 0.22       # m a chair can be pushed in towards its table, when that's all that stops the robot reaching a room
+
+
 class Furnisher:
-    def __init__(self, shell: S.Shell, vis: M.Visual, seed: int):
+    def __init__(self, shell: S.Shell, vis: M.Visual, seed: int, pull_chairs: bool = False):
         self.shell, self.vis, self.seed = shell, vis, seed
+        self.pull_chairs = pull_chairs
         self.boxes: list[P.Box] = []
         self.surfaces: list[Surface] = []
         self.beds: list[Placed] = []
@@ -155,7 +159,28 @@ class Furnisher:
         self.fridge_done = False
         self.stove_done = False
 
+    def _push_in_chairs(self):
+        """A scan catches chairs wherever they stood. Pushed in, as they'd be between meals."""
+        tables = [o for o in self.objects if o["type"] == "table"]
+        moved = 0
+        for c in self.objects:
+            if c["type"] != "chair" or not tables:
+                continue
+            p = plan_dxf.rect_polygon(c["rect"])
+            t = min(tables, key=lambda q: plan_dxf.rect_polygon(q["rect"]).distance(p))
+            if plan_dxf.rect_polygon(t["rect"]).distance(p) > 0.25:
+                continue
+            d = np.array(t["rect"]["c"]) - np.array(c["rect"]["c"])
+            n = np.linalg.norm(d)
+            if n > 0.2:
+                c["rect"]["c"] = (np.array(c["rect"]["c"]) + d / n * min(CHAIR_PULL, n - 0.2)).tolist()
+                moved += 1
+        if moved:
+            self.notes.append(f"{moved} chairs pushed in up to {CHAIR_PULL} m towards their tables from where the scan had them: as scanned, they left the robot no way through")
+
     def run(self):
+        if self.pull_chairs:
+            self._push_in_chairs()
         self._drop_contained()
         runs = self._kitchen_runs()
         in_kitchen = {id(o) for run in runs for o in run}
@@ -475,7 +500,9 @@ class Furnisher:
         else:
             f = P.Frame(rect["c"][0], rect["c"][1], rect["yaw"])
             w, d = rect["w"], rect["d"]
-        if has_chairs or area >= 0.7:
+        if o.get("height"):         # a traced plan can say
+            height, wood, kind = float(o["height"]), "walnut", "coffee" if o["height"] < 0.6 else "dining"
+        elif has_chairs or area >= 0.7:
             height, wood, kind = 0.75, "oak", "dining"
         elif any(q["type"] == "sofa" and plan_dxf.rect_polygon(q["rect"]).distance(plan_dxf.rect_polygon(rect)) < 0.9 for q in self.objects):
             height, wood, kind = 0.42, "walnut", "coffee"

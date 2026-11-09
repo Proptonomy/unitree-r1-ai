@@ -39,6 +39,7 @@ CELL = 0.03             # m: the plan's raster, for what's free to stand on
 ROBOT_R = 0.27          # the G1 from above with its arms at its sides: 0.45 m across the shoulders, plus its elbows and a margin
 ROBOT_TALL = 1.32       # m
 EYE = 1.6
+SPAWN_EVERY_M2 = 30.0
 LEAF_OPEN = math.radians(92)
 LEAF_MAY_COST = 0.97    # of the reachable floor: a leaf can't take more of it than this
 PREVIEW_BIN = Path.home() / ".cache/avpworlds-swiftpm/debug/world-preview"
@@ -102,6 +103,18 @@ def choose_spawns(shell: S.Shell, grid: Grid) -> list[dict]:
         i, j = np.unravel_index(int(np.argmax(score)), score.shape)
         x, y = float(grid.X[i, j]), float(grid.Y[i, j])
         spawns.append({"id": r.id, "label": r.label, "x": round(x, 3), "y": round(y, 3), "yaw": round(_best_look(grid, x, y), 3)})
+        # a big open floor with one room in it gets more than one place: spaced out from those it already has
+        for k in range(int(r.interior.area // SPAWN_EVERY_M2)):
+            far = np.full(grid.shape, np.inf)
+            for s in spawns:
+                far = np.minimum(far, np.hypot(grid.X - s["x"], grid.Y - s["y"]))
+            far[~ok] = 0
+            far[grid.clear < 0.45] = 0
+            i, j = np.unravel_index(int(np.argmax(far)), far.shape)
+            if far[i, j] < 2.5:
+                break
+            x, y = float(grid.X[i, j]), float(grid.Y[i, j])
+            spawns.append({"id": f"{r.id}_{k + 2}", "label": f"{r.label} {k + 2}", "x": round(x, 3), "y": round(y, 3), "yaw": round(_best_look(grid, x, y), 3)})
     return spawns
 
 
@@ -280,9 +293,9 @@ def draw_reach(shell: S.Shell, grid: Grid, spawns: list[dict], path: Path):
     im.save(path)
 
 
-def scale_check(shell: S.Shell) -> dict:
-    """Each labelled room's floor as built (its polygon less the walls) against the CSV. Worst percentage."""
-    rows, worst = [], 0.0
+def scale_check(shell: S.Shell) -> tuple[dict, list[str]]:
+    """Each labelled room's floor as built (its polygon less the walls) against the CSV. Worst percentage. Over 5 % gets a reason: the CSV rounds to 0.1 m2, so a nook's percentage is mostly that."""
+    rows, worst, notes = [], 0.0, []
     for r in shell.rooms:
         if not r.label or not r.area_plan:
             continue
@@ -290,44 +303,110 @@ def scale_check(shell: S.Shell) -> dict:
         pct = 100 * abs(built - r.area_plan) / r.area_plan
         rows.append({"name": r.label, "plan_m2": r.area_plan, "built_m2": round(built, 2), "pct": round(pct, 1)})
         worst = max(worst, pct)
-    return {"rooms": rows, "worst_pct": round(worst, 1)}
+        if pct > 5:
+            rounding = abs(built - r.area_plan) <= 0.06
+            notes.append(f"scale: {r.label} is {pct:.1f}% off ({built:.2f} against {r.area_plan} m2)" + (": within the 0.05 m2 of the CSV's rounding, on a room this small" if rounding else ""))
+    return {"rooms": rows, "worst_pct": round(worst, 1)}, notes
+
+
+def pinches(shell: S.Shell, grid: Grid, spawns: list[dict], boxes: list[P.Box]) -> list[str]:
+    """Why a room is cut off: the widest way to it from the first room, and what stands at the narrowest point. The plan's real furniture is left where it is, so it gets said."""
+    if not spawns:
+        return []
+    cell = lambda s: (int((s["x"] - grid.lo[0]) / CELL), int((s["y"] - grid.lo[1]) / CELL))     # noqa: E731
+    notes = []
+    start = cell(spawns[0])
+    labels, _ = ndimage.label(grid.clear > ROBOT_R)
+    for s in spawns[1:]:
+        if labels[cell(s)] == labels[start]:
+            continue
+        width, at = None, None
+        for thr in np.arange(ROBOT_R - CELL, 0.03, -CELL):
+            lab, _ = ndimage.label(grid.clear > thr)
+            if lab[cell(s)] == lab[start]:
+                wider, _ = ndimage.label(grid.clear > thr + CELL)
+                # the narrow place: the cell nearest both sides
+                thin = (lab == lab[start]) & (wider != wider[start]) & (wider != wider[cell(s)])
+                if thin.any():
+                    both = ndimage.distance_transform_edt(wider != wider[start]) + ndimage.distance_transform_edt(wider != wider[cell(s)])
+                    both[~thin] = np.inf
+                    i, j = np.unravel_index(int(np.argmin(both)), both.shape)
+                    at = np.array([grid.X[i, j], grid.Y[i, j]])
+                width = 2 * thr
+                break
+        if width is None:
+            notes.append(f"{s['label']}: closed off from {spawns[0]['label']} for the robot, by walls or a door it can't use. A spawn puts it there")
+            continue
+        names = []
+        if at is not None:
+            near = sorted(((F.Furnisher._box_poly(b).distance(Point(*at)), b.name) for b in boxes if b.c[2] - b.h[2] < ROBOT_TALL))
+            names = list(dict.fromkeys(("wall" if F.structural(P.Box(n, (0, 0, 0), (0, 0, 0))) else n.split("_")[0]) for d, n in near if d < 0.4))[:3]
+        notes.append(f"{s['label']}: cut off for the robot's {2 * ROBOT_R:.2f} m width: the widest way there is {width:.2f} m" + (" between " + ", ".join(names) if names else "") + ". A spawn puts it there")
+    return notes
 
 
 def closed_check(shell: S.Shell) -> dict:
-    """Every room's edge lies on a wall or on another room: nowhere to fall out of the plan."""
-    from shapely.ops import unary_union
-    outline = unary_union([r.poly for r in shell.rooms]).buffer(0)
+    """The floor's outline lies on walls all the way round: nowhere to walk out of the plan."""
     bad = 0.0
-    for g in M.polygons(outline):
-        line = g.exterior
-        rest = line.difference(shell.solid.buffer(0.06))
-        bad += rest.length
+    for g in M.polygons(shell.footprint):
+        bad += g.exterior.difference(shell.solid.buffer(0.06)).length
     return {"open_outline_m": round(float(bad), 3), "closed": bool(bad < 0.05)}
 
 
 def build(world_id: str, source: dict, physics: bool = True, render: bool = True) -> dict:
+    """Once as scanned; again with the chairs pushed in if chairs are what cuts a room off."""
+    world = _build(world_id, source, physics=False, render=False, pull_chairs=False)
+    pinched = any("cut off" in n and "chair" in n for n in world["notes"])     # the words pinches() writes
+    return _build(world_id, source, physics, render, pull_chairs=pinched)
+
+
+def _build(world_id: str, source: dict, physics: bool, render: bool, pull_chairs: bool) -> dict:
     t0 = time.time()
     src = deps.SRC / world_id
-    plan = plan_dxf.parse(src / "plan.dxf", src / "plan.csv" if (src / "plan.csv").exists() else None)
+    if (src / "hand.json").exists():
+        import plan_raster
+        plan = plan_raster.parse(src)
+    else:
+        plan = plan_dxf.parse(src / "plan.dxf", src / "plan.csv" if (src / "plan.csv").exists() else None)
     out = deps.CACHE / world_id
     out.mkdir(parents=True, exist_ok=True)
     plan_dxf.write(plan, out / "plan.json")
     seed = fnv(world_id) % 97
     shell = S.Shell(plan, source.get("options", {}))
     vis = M.Visual()
+    _nudge(plan, shell, source.get("options", {}))
+    if plan.get("traced"):
+        shell.notes.append("hand-traced from a picture of the plan, at 100 pixels a metre: walls by their colour, openings and furniture by eye from it. No plan file exists; room names and areas are the picture's, ceiling height a guess")
     F.classify_rooms(shell)
-    furn = F.Furnisher(shell, vis, seed)
+    furn = F.Furnisher(shell, vis, seed, pull_chairs)
     furn.run()
+    return package(world_id, source, shell, vis, furn, physics, render, t0)
+
+
+def _nudge(plan: dict, shell, options: dict):
+    """sources.json can move a scanned piece a little ({"type": "sofa", "index": 0, "by": [dx, dy]}) when a real gap is narrower than the robot. It says so."""
+    for n in options.get("nudges", []):
+        same = [o for o in plan["objects"] if o["type"] == n["type"]]
+        o = same[n.get("index", 0)]
+        o["rect"]["c"] = [o["rect"]["c"][0] + n["by"][0], o["rect"]["c"][1] + n["by"][1]]
+        shell.notes.append(f"the {n['type']} is moved {math.hypot(*n['by']):.2f} m from where the scan had it, so the robot fits past it")
+
+
+def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bool, render: bool, t0: float) -> dict:
+    """What every kind of world shares from here on: door leaves, colliders, floors, spawns, chores, the files, and the checks."""
+    out = deps.CACHE / world_id
+    out.mkdir(parents=True, exist_ok=True)
     shell_boxes = shell.wall_colliders()
-    leaves, leaf_notes = door_leaves(shell, furn, vis, furn.boxes)
-    boxes = shell_boxes + furn.boxes + leaves
+    leaves, leaf_notes = door_leaves(shell, furn, vis, shell_boxes + furn.boxes)
     wood = vis.material("floor", "floor", [0.70, 0.54, 0.38, 1], 0.6)
     tile = vis.material("tile", "tile", [0.86, 0.87, 0.87, 1], 0.35)
     shell.draw(vis, {"bathroom": tile, "laundry": tile, "default": wood})
     outside.draw(vis, shell, source.get("options", {}))
+    boxes = shell_boxes + furn.boxes + leaves
     grid = Grid(shell, boxes)
     spawns = choose_spawns(shell, grid)
     movables, tasks, task_notes = T.plan_tasks(shell, furn, grid, spawns)
+    boxes = shell_boxes + furn.boxes + leaves          # the basket's walls came with the chores
     T.draw_props(vis, shell, furn, movables)
     reach = reachability(shell, grid, spawns)
     views = preview_views(shell, grid, spawns)
@@ -335,9 +414,11 @@ def build(world_id: str, source: dict, physics: bool = True, render: bool = True
     hdr = vis.write(out / "visual.g1h", header(shell, furn, spawns, start, boxes))
     xml = Y.scene_xml(boxes, movables)
     (out / "scene.xml").write_text(xml)
-    notes = list(dict.fromkeys(shell.notes + furn.notes + leaf_notes + task_notes))
-    notes.insert(0, f"door head {shell.door_h} m, window {shell.sill}-{shell.head} m ({source.get('options', {}).get('openings_from', 'assumed defaults')}); walls {0.1} m thick as Polycam draws them; furniture heights assumed")
-    world = {"format": 1, "id": world_id, "name": source["name"], "kind": source.get("kind", "floorplan"), "scale_check": scale_check(shell),
+    scale, scale_notes = scale_check(shell)
+    notes = list(dict.fromkeys(shell.notes + furn.notes + leaf_notes + task_notes + scale_notes + pinches(shell, grid, spawns, boxes)))
+    if not source.get("kind", "floorplan") == "scan":
+        notes.insert(0, f"door head {shell.door_h} m, window {shell.sill}-{shell.head} m ({source.get('options', {}).get('openings_from', 'assumed defaults')}); walls 0.1 m thick as Polycam draws them; furniture heights assumed")
+    world = {"format": 1, "id": world_id, "name": source["name"], "kind": source.get("kind", "floorplan"), "scale_check": scale,
              "floors": [{"z": 0.0, "height": round(shell.height, 3)}],
              "rooms": [{"id": r.id, "label": r.label, "kind": r.kind, "polygon": [[round(x, 3), round(y, 3)] for x, y in list(r.poly.exterior.coords)[:-1]], "floor": 0} for r in shell.rooms if r.label],
              "spawns": spawns, "movables": [m.name for m in movables], "tasks": tasks, "notes": notes,
@@ -370,9 +451,13 @@ def main():
     ap.add_argument("--no-render", action="store_true")
     args = ap.parse_args()
     sources = deps.sources()
-    ids = [k for k, v in sources.items() if v.get("files", {}).get("dxf")] if args.all else args.ids
+    ids = list(sources) if args.all else args.ids
     for i in ids:
-        build(i, sources[i], physics=not args.no_physics, render=not args.no_render)
+        if sources[i].get("scene"):
+            import office
+            office.build(i, sources[i], physics=not args.no_physics, render=not args.no_render)
+        else:
+            build(i, sources[i], physics=not args.no_physics, render=not args.no_render)
 
 
 if __name__ == "__main__":

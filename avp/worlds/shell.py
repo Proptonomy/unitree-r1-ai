@@ -26,6 +26,8 @@ WALL_T_FILL = 0.1
 SKIRT_H, SKIRT_T = 0.07, 0.012
 HEIGHT_SNAP = 0.12              # rooms within this of the common height share it: scan noise, and a step in a ceiling you can walk under looks like a mistake
 LEAF_T = 0.04
+NOTCH_REACH = 1.2               # m
+SLIT = 0.08                     # m
 DOOR_HEAD_CLEAR = 0.05          # a door head stays this far under a low ceiling
 
 
@@ -72,7 +74,7 @@ class Shell:
         self._rooms()
         self._openings()
         self._close_gaps()
-        self.footprint = unary_union([r.poly for r in self.rooms] + [self.solid]).buffer(0)
+        self.footprint = unary_union([r.poly for r in self.rooms] + [self.solid]).buffer(SLIT, join_style=2).buffer(-SLIT, join_style=2).buffer(0)
         self.cuts = unary_union([o.cut for o in self.openings])
         self.solid_cut = self.solid.difference(self.cuts).buffer(0)
         self.height = max(r.height for r in self.rooms)
@@ -116,10 +118,32 @@ class Shell:
             outside = [not rooms.contains(Point(p)) for p in sides]
             self.openings.append(Opening(o["kind"], rect, z0, z1, exterior=any(outside), u=u, v=v, centre=c, width=rect["w"], cut=cut))
         self.solid = unary_union(self.walls_raw + [plan_dxf.rect_polygon({"c": o.rect["c"], "w": o.rect["w"], "d": max(o.rect["d"], 0.06), "yaw": o.rect["yaw"]}) for o in self.openings]).buffer(0)
+        self._bridge_notches()
+
+    def _bridge_notches(self):
+        """A door whose far side is outside every room polygon but with a room just beyond it: a real passage the scan left out of its rooms (a door, a metre of nothing, then a gap in the next room's wall). It becomes floor."""
+        for o in self.openings:
+            if o.kind == "window" or not o.exterior:
+                continue
+            rooms = unary_union([r.poly for r in self.rooms])
+            for sign in (1.0, -1.0):
+                if rooms.contains(Point(*(o.centre + sign * 0.35 * o.v))):
+                    continue
+                reach = next((t for t in np.arange(0.2, NOTCH_REACH, 0.05) if rooms.contains(Point(*(o.centre + sign * t * o.v)))), None)
+                if reach is None:
+                    continue
+                a, b = o.centre + sign * 0.02 * o.v, o.centre + sign * (reach + 0.03) * o.v
+                notch = LineString([a, b]).buffer(o.width / 2, cap_style=2)
+                if notch.intersection(unary_union(self.walls_raw)).area > 0.35 * notch.area:
+                    continue        # a wall is in the way: it really is outside
+                self.rooms.append(Room(len(self.rooms), None, notch, self.common_height, None, None))
+                o.exterior = False
+                self.notes.append(f"a door {o.width:.2f} m wide at {tuple(round(float(v), 1) for v in o.centre)} opens onto {reach:.2f} m that no room in the plan covers, then another room: drawn as floor")
+                break
 
     def _close_gaps(self):
         """Where the plan's outline has no wall, the scan didn't see one. Nothing lives outside, so a wall goes there: a wall the source doesn't show, and the notes say where."""
-        union = unary_union([r.poly for r in self.rooms]).buffer(0)
+        union = unary_union([r.poly for r in self.rooms]).buffer(SLIT, join_style=2).buffer(-SLIT, join_style=2).buffer(0)      # a traced plan's rooms can leave a slit where they're open to each other
         added = []
         for g in M.polygons(union):
             line = LineString(g.exterior.coords)
@@ -258,7 +282,6 @@ class Shell:
         hx = o.u * (hinge_side * (o.width / 2 - 0.012))
         fy = o.v * (swing * (max(o.rect["d"], 0.06) / 2 + 0.002))
         base = math.atan2(o.u[1], o.u[0]) + (0 if hinge_side < 0 else math.pi)
-        turn = base + swing * (-hinge_side) * angle * (-1 if hinge_side > 0 else 1) * (1 if hinge_side < 0 else -1)
         turn = base + (swing * angle if hinge_side < 0 else -swing * angle)
         f = P.Frame(o.centre[0] + hx[0] + fy[0], o.centre[1] + hx[1] + fy[1], turn)
         w = o.width - 0.03

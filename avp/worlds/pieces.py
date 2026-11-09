@@ -401,3 +401,40 @@ def washer(vis: M.Visual, f: Frame, w: float, d: float, height: float = 0.86) ->
     mat(vis, "chrome").add(f.m(M.moved(M.lathe([(r * 0.82, 0.0, -0.3, 0.95), (r, 0.018, 0.2, 0.98), (r * 1.06, 0.0, 0.8, 0.5)], 40), up, (0, d / 2, zc))))
     mat(vis, "black_glass").add(f.m(M.moved(M.lathe([(0, 0.016, 0, 1), (r * 0.82, 0.006, 0.1, 1)], 40), up, (0, d / 2, zc))))
     return [Box("washer", tuple(f.point((0, 0, height / 2))), (w / 2, d / 2, height / 2), f.yaw)]
+
+
+def desk(vis: M.Visual, f: Frame, w: float, d: float, h: float) -> list[Box]:
+    """A sit-stand office desk: a white top on two T-legs, as the scene describes it."""
+    mat(vis, "white_gloss").add(f.m(M.rounded_box((w / 2, d / 2, 0.014), 0.004, 1, (0, 0, h - 0.014))))
+    legs = mat(vis, "steel")
+    out = [Box("desk", tuple(f.point((0, 0, h - 0.014))), (w / 2, d / 2, 0.014), f.yaw, "desk")]
+    for s in (-1, 1):
+        x = s * (w / 2 - 0.12)
+        legs.add(f.m(M.z_box(0.035, 0.03, 0.03, h - 0.028, x)))
+        legs.add(f.m(M.z_box(0.03, d / 2 - 0.05, 0, 0.03, x)))
+        out.append(Box("desk_leg", tuple(f.point((x, 0, h / 2))), (0.04, 0.04, h / 2), f.yaw))
+    return out
+
+
+def office_chair(vis: M.Visual, f: Frame) -> list[Box]:
+    """A swivel chair facing local +x as the scene has them: five spokes on castors, column, seat and mesh back."""
+    chrome, black = mat(vis, "chrome"), mat(vis, "black")
+    for k in range(5):
+        a = k * 2 * math.pi / 5
+        chrome.add(f.m(M.moved(M.box((0.15, 0.016, 0.014)), M.rz(a), (0.15 * math.cos(a), 0.15 * math.sin(a), 0.06))))
+        black.add(f.m(M.moved(M.ellipsoid((0.025, 0.025, 0.025), 10, 6), t=(0.29 * math.cos(a), 0.29 * math.sin(a), 0.026))))
+    chrome.add(f.m(M.cylinder(0.024, 0.06, 0.44, 12)))
+    seat = mat(vis, "throw")
+    seat.add(f.m(M.rounded_box((0.235, 0.235, 0.04), 0.03, 2, (0, 0, 0.47))))
+    seat.add(f.m(M.rounded_box((0.025, 0.21, 0.26), 0.02, 2, (-0.23, 0, 0.8))))
+    black.add(f.m(M.z_box(0.012, 0.02, 0.45, 0.6, -0.22, 0)))
+    return [Box("chair", tuple(f.point((0, 0, 0.26))), (0.24, 0.24, 0.26), f.yaw), Box("chair_back", tuple(f.point((-0.23, 0, 0.8))), (0.03, 0.21, 0.26), f.yaw)]
+
+
+def monitor(vis: M.Visual, f: Frame, w: float, h: float, z: float):
+    """A screen on a desk at height z, facing local +y."""
+    steel, black = mat(vis, "steel"), mat(vis, "black_glass")
+    steel.add(f.m(M.z_box(0.1, 0.08, z, z + 0.012, 0, -0.06)))
+    steel.add(f.m(M.z_box(0.022, 0.012, z, z + 0.2, 0, -0.06)))
+    mat(vis, "black").add(f.m(M.z_box(w / 2, 0.016, z + 0.12, z + 0.12 + h, 0, -0.02)))
+    black.add(f.m(M.z_box(w / 2 - 0.006, 0.001, z + 0.126, z + 0.114 + h, 0, -0.003)))

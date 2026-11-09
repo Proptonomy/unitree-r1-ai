@@ -67,6 +67,9 @@ it has run on the real robot.
 
 ## What was checked, and what wasn't
 
+The robot's look was only ever judged in Chrome with a software renderer, never on the headset. It's 171k of the page's 387k triangles and the scene is 8.5 MB
+(4.2 MB gzipped for a page on plain requests): about 9-17 s to load at 500 KB/s, so check Enter VR is lit before handing the headset over.
+
 Run 2026-11-08 on the Mac: the server over TLS, an emulated headset in Chrome (socket, socket refused, socket hanging), three guests of different heights in a row,
 junk on the network, Ctrl-C, a pinch with the emulated hand, a crouch from the head going down, and the tunnel from this Mac. Simulator tick 1 ms of its 20 ms. No falls with flailing arms or hands dropping out.
 

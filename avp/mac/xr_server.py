@@ -22,6 +22,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 from collections import deque
+import gzip
 import importlib.util
 import json
 import os
@@ -129,7 +130,10 @@ class Session:
         self.hands: dict = {"left": (None, False), "right": (None, False)}
         self.last_input = 0.0
         self.clients: set[EventClient] = set()
-        self.scene = stream.scene(self.mirror.m, self.mirror.d, title="G1")
+        pelvis = self.mirror.r.pelvis
+        robot = {b for b in range(self.mirror.m.nbody) if self.mirror.m.body_rootid[b] == pelvis}
+        self.scene = stream.scene(self.mirror.m, self.mirror.d, title="G1", fine=robot)
+        self.scene_gz: bytes | None = None
         self.moving = self.scene.pop("_moving")
         self.scene["origin"] = self.origin()
         self.resets = 0
@@ -306,8 +310,13 @@ def make_app(session: Session) -> FastAPI:
 
     # The same three things as the socket, for a browser that won't open it.
     @app.get("/scene")
-    def scene():
-        return Response(json.dumps(session.scene), media_type="application/json")
+    def scene(request: Request):
+        text = json.dumps(session.scene)
+        if "gzip" not in request.headers.get("accept-encoding", ""):
+            return Response(text, media_type="application/json")
+        if session.scene_gz is None:     # half the size, for a slow connection; it never changes
+            session.scene_gz = gzip.compress(text.encode(), 6)
+        return Response(session.scene_gz, media_type="application/json", headers={"Content-Encoding": "gzip"})
 
     @app.get("/events")
     async def events():

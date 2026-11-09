@@ -132,6 +132,7 @@ func walkCheck(assets: URL) throws {
     try route(assets: assets, name: "normal walk 5 m", legs: [stand, Leg(seconds: 5, speed: 1.0, turnRate: 0), stand, stand, stand], controls: follow())
     try route(assets: assets, name: "turn on the spot 90 deg", legs: [stand, Leg(seconds: 2, speed: 0, turnRate: .pi / 4), stand, stand, stand, stand], controls: follow())
     try route(assets: assets, name: "walk, turn left, walk, back up", legs: [stand, Leg(seconds: 4, speed: 0.6, turnRate: 0), Leg(seconds: 2, speed: 0.3, turnRate: .pi / 4), Leg(seconds: 4, speed: 0.6, turnRate: 0), stand, Leg(seconds: 3, speed: -0.3, turnRate: 0), stand, stand], controls: follow())
+    try route(assets: assets, name: "tracking jumps 0.3 m while it stands", legs: [stand, stand, Leg(seconds: 0.02, speed: 15, turnRate: 0), stand, stand, stand], controls: follow())
     var wander = [Leg]()
     for i in 0..<15 {
         let speed: Double = 0.5 + 0.1 * Double(i % 4)
@@ -169,6 +170,54 @@ func waveCheck(assets: URL) throws {
     let end = mirror.d.pointee.xpos[3 * wrist + 2]
     print(String(format: "wave: right wrist rose to %.2f m and ended at %.2f m, fell %@", top, end, mirror.fell ? "yes" : "no"))
     if end > 1.0 || top < 1.05 { die("FAIL: the arm should go up and come down") }
+}
+
+/// A fall the headset recorded, run again here with the app's settings.
+func fallReplay(assets: URL, path: String, follow: Bool) throws {
+    let take = try Take(path: path)
+    let mirror = try Mirror(assets: assets)
+    mirror.setFootFriction(1.2)
+    mirror.settle()
+    let c = ControlState(copyArms: true, mode: follow ? .follow : .stay)
+    print(String(format: "%.1f s of take", take.duration))
+    var nextPrint = 0.0
+    while mirror.time < take.duration && !mirror.fell {
+        let (head, hands) = take.at(mirror.time)
+        mirror.prepareTick(head: head, hands: hands, controls: c)
+        for _ in 0..<mirror.substeps { mirror.substep() }
+        mirror.finishTick()
+        if mirror.time >= nextPrint {
+            nextPrint += 1
+            print(String(format: "%5.1f s tilt %5.1f pelvis %.2f wrist err %4.1f/%4.1f cm seen %d%d crouch %.2f  ", mirror.time, mirror.tilt(), mirror.basePosition().z, mirror.wristError(0) * 100, mirror.wristError(1) * 100,
+                         mirror.lastTracked[0] ? 1 : 0, mirror.lastTracked[1] ? 1 : 0, mirror.robot.height) + mirror.contactPairs().joined(separator: ", "))
+        }
+    }
+    print(String(format: "ended at %.1f s, fell %@, peak tilt %.1f", mirror.time, mirror.fell ? "yes" : "no", mirror.maxTilt))
+}
+
+/// The recorder on a real fall and the guard on a fall loop, through the app's own thread: hard shoves until it falls, and back with what it recorded.
+func recorderCheck(assets: URL, out: URL) throws {
+    let mirror = try Mirror(assets: assets)
+    mirror.setFootFriction(1.2)
+    mirror.shoveNewtons = 900
+    let loop = SimLoop(mirror: mirror)
+    loop.recordTo = out
+    let h = head(x: 0, z: 0, heading: 0)
+    loop.input = { TickInput(head: h, hands: [HandInput(pose: nil, tracked: false), HandInput(pose: nil, tracked: false)]) }
+    loop.controls.change { $0.copyArms = true; $0.mode = .stay }
+    loop.start()
+    let start = Date()
+    while Date().timeIntervalSince(start) < 13 {
+        Thread.sleep(forTimeInterval: 0.2)
+        loop.controls.change { $0.shove = true }
+    }
+    loop.stop()
+    let s = loop.currentStats
+    print("after 13 s of shoves: falls \(s.falls), arm copying stopped \(s.armsStopped)")
+    Thread.sleep(forTimeInterval: 0.5)
+    let dir = out.appendingPathComponent("falls")
+    let files = (try? FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()) ?? []
+    print(files.joined(separator: "\n"))
 }
 
 func shoveCheck(assets: URL, newtons: [Double]) throws {

@@ -22,6 +22,8 @@ Before anyone relies on the app's assets outside our own devices: the GR00T weig
 
     g1sim-check walk G1Assets        # a scripted person through every walking mode: how far ahead it stays, falls, whether the soles slide
     g1sim-check shove G1Assets       # how often it stays up
+    g1sim-check stress G1Assets      # hands on its own body, squats, fast turns; g1sim-check fuzz G1Assets 300 1 [wild] [follow] for random ones, with a Reset and a moving head if wild
+    g1sim-check fall G1Assets <file.avp> [follow]   # a fall from the headset's Documents/falls (build.sh report fetches them), second by second, with the contacts
     sim/household/.venv/bin/python avp/native/tools/synth_walk.py synth.avp     # then reference.py --tracks synth.avp --name w --walk and g1sim-check replay ... --walk: the walking law against walk.py
 
 Judge replays on the metrics, not tick by tick. The stack is chaotic: a 1e-12 nudge to the base in Python moves the trajectory by millimetres and light finger joints by tenths of a radian, with the same wrist metrics.

@@ -36,6 +36,7 @@ final class Walker {
     static let leadForwardMax = 1.0             // the policy's own limit, against walk.py's 0.8: a person's ordinary pace is about this
     static let feedForward = 0.9                // of the person's speed. All of it, and the lag term has it overshoot when they stop
     static let personSpeedTau = 0.25            // s
+    static let maxPersonSpeed = 4.0             // m/s
     static let walkingSpeed = 0.2               // m/s: they're walking
     static let recentreWalkingRad = 10 * Double.pi / 180
     private var personVelocity = V2.zero
@@ -103,8 +104,16 @@ final class Walker {
     /// heading: the same, now. facing: it faces the person instead of the way they face. Returns (vx, vy, wz), body frame.
     func update(neck: V2, low: Bool, personYaw: Double, heading: Double, base at: V2, velocity: V2, yaw: Double, dt: Double, facing: Bool) -> V3 {
         guard mode != .off else { return .zero }
-        if let p = previousNeck, simd_length(neck - p) < Self.jumpM {
-            personVelocity += ((neck - p) / dt - personVelocity) * min(1, dt / Self.personSpeedTau)
+        if let p = previousNeck {
+            let moved = simd_length(neck - p)
+            if leads, moved > Self.maxPersonSpeed * dt {
+                // Nobody moves that fast: the app was suspended, or tracking came back somewhere else. Not a step to chase at full speed: forget the speed, and go in front of them again.
+                personVelocity = .zero
+                if mode == .follow { aheadOnEntry = true }
+                last = neck
+            } else if moved < Self.jumpM {
+                personVelocity += ((neck - p) / dt - personVelocity) * min(1, dt / Self.personSpeedTau)
+            }
         }
         previousNeck = neck
         var wantedYaw = heading

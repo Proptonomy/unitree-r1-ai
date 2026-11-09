@@ -13,8 +13,11 @@ struct SimStats {
     var substepMs = 0.0
     var prepareMs = 0.0
     var realtime = 0.0              // simulated seconds per wall second, over the last report
-    var lateTicks = 0               // since the start: ticks that ended over 20 ms behind the clock
+    var lateTicks = 0               // since the start: ticks that ended 20 to 250 ms behind the clock
     var droppedSeconds = 0.0        // since the start: simulated time given up rather than chasing the clock
+    var stalls = 0                  // since the start: over 250 ms with nothing running. Every thread stops together: the app was suspended, not slow
+    var stalledSeconds = 0.0
+    var armsStopped = false         // it kept falling, so the arm copying was switched off
     var simTime = 0.0
     var fell = false
     var falls = 0
@@ -36,6 +39,9 @@ final class SimLoop: @unchecked Sendable {
     /// Called on the simulation thread. Must not block.
     var input: () -> TickInput = { TickInput(head: nil, hands: []) }
     let controls = SimControls()
+    /// Where falls are written. nil: nowhere.
+    var recordTo: URL?
+    let recorder = FlightRecorder()
     /// Called every 5 s on the simulation thread, for the timing log.
     var onReport: ((SimStats) -> Void)?
 
@@ -133,6 +139,21 @@ final class SimLoop: @unchecked Sendable {
         var late = 0, dropped = 0.0, falls = 0
         var wasCopying = false
         var seenVersion = -1
+        var stalls = 0, stalledSeconds = 0.0
+        var stoodAt = Self.now(), quickFalls = 0
+        var armsStopped = false
+        var leanContacts: [String] = []
+        var lastLeanSave = -100.0
+        var lastControls = ControlState()
+        func save(_ reason: String) {
+            guard let recordTo else { return }
+            let report: [String: Any] = ["reason": reason, "sim_s": mirror.time, "seconds_since_standing_up": Self.now() - stoodAt, "tilt_deg": mirror.tilt(), "pelvis_z": mirror.basePosition().z,
+                                         "contacts_when_it_began_to_lean": leanContacts, "contacts_now": mirror.contactPairs(), "copy_arms": lastControls.copyArms, "facing": lastControls.facing,
+                                         "mode": String(describing: lastControls.mode), "walking": mirror.robot.walkingPolicy, "command": [mirror.robot.cmd.x, mirror.robot.cmd.y, mirror.robot.cmd.z],
+                                         "crouch_height": mirror.robot.height, "wrist_err_cm": [mirror.wristError(0) * 100, mirror.wristError(1) * 100], "tracked": mirror.lastTracked,
+                                         "arm_q": mirror.armQ, "human_arm_m": mirror.map.g.humanArmM]
+            FlightRecorder.save(take: recorder.encoded(), report: report, in: recordTo, name: "\(Int(Date().timeIntervalSince1970))-\(reason)")
+        }
         var last = SimStats()
         while true {
             lock.lock()
@@ -141,11 +162,17 @@ final class SimLoop: @unchecked Sendable {
             lock.unlock()
             if !stay { return }
             if reset || (fellAt.map { Self.now() - $0 > 3 } ?? false) {     // up again 3 s after a fall
+                let afterFall = fellAt != nil
                 mirror.reset()
                 mirror.map.forgetPerson()
                 mirror.settle()
+                mirror.easeArmsIn()
                 publish()
                 fellAt = nil
+                stoodAt = Self.now()
+                if !afterFall { quickFalls = 0 }
+                recorder.clear()
+                leanContacts = []
                 next = Self.now()
                 lock.lock(); resetCount += 1; publishedFrame = nil; lock.unlock()
                 computeSum = 0; computeMax = 0; prepareSum = 0; substepSum = 0; ticks = 0
@@ -163,9 +190,11 @@ final class SimLoop: @unchecked Sendable {
             let tick = Self.now()
             let given = input()
             let c = controls.take()
+            lastControls = c
             if let head = given.head {
                 if c.copyArms && !wasCopying { mirror.map.forgetPerson() }     // the heading it kept is from before they stopped
                 wasCopying = c.copyArms
+                recorder.add(t: mirror.time, head: head, hands: given.hands)
                 mirror.prepareTick(head: head, hands: given.hands, controls: c)
                 if mirror.frameVersion != seenVersion {
                     seenVersion = mirror.frameVersion
@@ -202,14 +231,36 @@ final class SimLoop: @unchecked Sendable {
             computeMax = max(computeMax, compute)
             ticks += 1
             let behind = Self.now() - next
-            if behind > 0.02 { late += 1 }
+            if behind > 0.25 {
+                stalls += 1
+                stalledSeconds += behind
+            } else if behind > 0.02 {
+                late += 1
+            }
             if behind > 0.1 {
                 dropped += behind
                 next = Self.now()
             }
+            let tiltNow = mirror.tilt()
+            if tiltNow > 15 {
+                if leanContacts.isEmpty { leanContacts = mirror.contactPairs() + ["(tilt \(Int(tiltNow)) at \(Int(mirror.time)) s)"] }
+            } else {
+                leanContacts = []
+            }
+            if tiltNow > 25, mirror.time - lastLeanSave > 30, !mirror.fell {
+                lastLeanSave = mirror.time
+                save("lean")
+            }
             if mirror.fell, fellAt == nil {
                 fellAt = Self.now()
                 falls += 1
+                save("fall")
+                // Up again and straight over again, with the person's arms the same: the headset's first fall loop. After two in a row, the arms stop copying and it says why.
+                quickFalls = Self.now() - stoodAt < 10 ? quickFalls + 1 : 0
+                if quickFalls >= 2, c.copyArms {
+                    controls.change { $0.copyArms = false }
+                    armsStopped = true
+                }
             }
             if ticks >= 25 {            // twice a second
                 let wall = Self.now() - windowStart
@@ -220,6 +271,9 @@ final class SimLoop: @unchecked Sendable {
                 last.realtime = (mirror.time - windowSim) / max(wall, 1e-6)
                 last.lateTicks = late
                 last.droppedSeconds = dropped
+                last.stalls = stalls
+                last.stalledSeconds = stalledSeconds
+                last.armsStopped = armsStopped
                 last.simTime = mirror.time
                 last.fell = mirror.fell
                 last.falls = falls

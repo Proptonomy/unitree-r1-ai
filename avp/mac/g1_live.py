@@ -27,6 +27,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent), str(ROOT / "sim/teleop"), 
 import mujoco  # noqa: E402
 import numpy as np  # noqa: E402
 
+import dex5  # noqa: E402
 import g1 as G1M  # noqa: E402
 from g1arms import ARM  # noqa: E402
 
@@ -41,13 +42,30 @@ CROUCH_RATE = 0.15      # m/s on the height command
 SIDES = ("left", "right")
 
 
-def build_house() -> mujoco.MjModel:
-    import house
-    return house.build_spec(G1M.g1_spec()).compile()
-
-
-def build_scene() -> mujoco.MjModel:
+def g1_with_hands(five: bool) -> mujoco.MjSpec:
     spec = G1M.g1_spec()
+    if five:
+        dex5.graft(spec, "g1")
+    return spec
+
+
+def five_finger_pose(side: str, closed: float, curls: dict) -> np.ndarray:
+    """Dex5's 20 joints, each finger as curled as the person's own. A pinch closes thumb, index and middle on each other, as a grip does."""
+    grip = dex5.hand_pose(side, 1.0)
+    amount = np.zeros(20)
+    for i, finger in enumerate(dex5.FINGERS):
+        curl = curls.get(finger, closed)
+        amount[4 * i:4 * i + 4] = max(curl, closed) if finger in ("thumb", "index", "middle") else curl
+    return grip * amount
+
+
+def build_house(five: bool = False) -> mujoco.MjModel:
+    import house
+    return house.build_spec(g1_with_hands(five)).compile()
+
+
+def build_scene(five: bool = False) -> mujoco.MjModel:
+    spec = g1_with_hands(five)
     spec.visual.global_.offwidth, spec.visual.global_.offheight = 1920, 1440
     spec.worldbody.add_geom(name="floor", type=mujoco.mjtGeom.mjGEOM_PLANE, size=[10, 10, 0.1],
                             rgba=[0.32, 0.34, 0.36, 1], condim=3, friction=[1.0, 0.005, 0.0001])
@@ -165,8 +183,9 @@ class ArmIK:
 
 class G1Mirror:
     def __init__(self, geometry: RT.Geometry | None = None, anchor: str = "head", crouch: bool = True, size=(960, 720), video: str | None = None,
-                 fps: int = 30, in_house: bool = False):
-        self.m = build_house() if in_house else build_scene()
+                 fps: int = 30, in_house: bool = False, five_fingers: bool = False):
+        self.five = five_fingers
+        self.m = build_house(five_fingers) if in_house else build_scene(five_fingers)
         self.home = (0.0, 0.0, 0.0)
         self.hands = self.settled = None
         if in_house:
@@ -175,7 +194,7 @@ class G1Mirror:
             s = house.STATIONS[house.FIRST]
             self.home = (s.x, s.y, s.yaw)
         self.d = mujoco.MjData(self.m)
-        self.r = G1M.G1(self.m)
+        self.r = G1M.G1(self.m, hand_joints=dex5.JOINTS) if five_fingers else G1M.G1(self.m)
         self.ik = ArmIK(self.m)
         self.map = RT.Mapper(geometry, anchor=anchor)
         self.r.place(self.d, *self.home)
@@ -274,7 +293,7 @@ class G1Mirror:
             self.arm_q[s] = self.arm_q[s] + np.clip(want[s] - self.arm_q[s], -lim, lim)
             for i, q in zip(self.r.arms[s], self.arm_q[s]):
                 self.r.arm_override[i] = float(q)
-            self.r.hand_target[s] = G1M.hand_pose(s, tg.closed[s])
+            self.r.hand_target[s] = five_finger_pose(s, tg.closed[s], tg.curls[s]) if self.five else G1M.hand_pose(s, tg.closed[s])
         if self.hands is not None:
             import house
             self.hands.update(self.d, tg.closed)

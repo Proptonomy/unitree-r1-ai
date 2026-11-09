@@ -118,7 +118,7 @@ class Session:
         geometry = RT.Geometry()
         if in_house:     # one to one: at the robot's own scale a person's hand at their waist leaves its hand 25 cm above a bed
             geometry = RT.Geometry(human_arm_m=geometry.robot_arm_m)
-        self.mirror = g1_live.G1Mirror(geometry, anchor="head", in_house=in_house)
+        self.mirror = g1_live.G1Mirror(geometry, anchor="head", in_house=in_house, five_fingers=True)
         self.mirror.settle(3.0 if in_house else 1.0)     # the sheet takes its time to drape
         self.stations = {}
         self.station = self.wanted = None

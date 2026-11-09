@@ -17,7 +17,7 @@ Two anchors:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 import numpy as np
 
@@ -87,6 +87,24 @@ def pinch_closed(p: np.ndarray, open_m: float = 0.09, closed_m: float = 0.02) ->
     return float(np.clip(max(pinch, curl), 0.0, 1.0))
 
 
+FINGERS = {"thumb": ("thumbKnuckle", "thumbIntermediateBase", "thumbIntermediateTip", "thumbTip"),
+           "index": ("indexFingerKnuckle", "indexFingerIntermediateBase", "indexFingerIntermediateTip", "indexFingerTip"),
+           "middle": ("middleFingerKnuckle", "middleFingerIntermediateBase", "middleFingerIntermediateTip", "middleFingerTip"),
+           "ring": ("ringFingerKnuckle", "ringFingerIntermediateBase", "ringFingerIntermediateTip", "ringFingerTip"),
+           "little": ("littleFingerKnuckle", "littleFingerIntermediateBase", "littleFingerIntermediateTip", "littleFingerTip")}
+STRAIGHT, CURLED = 0.97, 0.55       # knuckle to tip over the finger's own length: straight, and fully curled
+
+
+def finger_curls(p: np.ndarray) -> dict:
+    """0 straight, 1 curled, for each finger: how far its tip has come towards its knuckle, whatever the size of the hand."""
+    out = {}
+    for finger, names in FINGERS.items():
+        pts = p[[J[n] for n in names]]
+        length = np.linalg.norm(np.diff(pts, axis=0), axis=1).sum()
+        out[finger] = float(np.clip((STRAIGHT - np.linalg.norm(pts[-1] - pts[0]) / max(length, 1e-6)) / (STRAIGHT - CURLED), 0.0, 1.0))
+    return out
+
+
 @dataclass
 class Geometry:
     """The robot's side of the mapping (G1 measured from the model, sim/teleop/g1arms.py) and the person's."""
@@ -116,6 +134,7 @@ class Targets:
     tracked: dict     # side -> this frame's hand was seen (when False the last good target is held)
     body_yaw: float = 0.0
     crouch: float = 0.0     # robot metres below standing (>= 0), from how far the person's shoulders have dropped
+    curls: dict = field(default_factory=dict)     # side -> finger -> 0 straight .. 1 curled
 
     def wrist_pose(self, side) -> tuple[np.ndarray, np.ndarray]:
         return self.wrist[side], mat_to_quat_wxyz(self.wrist_R[side])
@@ -133,11 +152,13 @@ class Mapper:
         self.yaw0: float | None = None
         self.last: dict = {}
         self.top_z: float | None = None       # the highest the shoulders have been: the person standing
+        self.curls: dict = {}
 
     def forget_person(self):
         """Someone else has the headset: their height and heading are their own."""
         self.yaw = self.center0 = self.yaw0 = self.top_z = None
         self.last = {}
+        self.curls = {}
 
     def shoulder_center(self, head: np.ndarray) -> tuple[np.ndarray, float]:
         """The person's shoulder centre (robot axes, not anchored) and heading from the head pose."""
@@ -178,12 +199,14 @@ class Mapper:
                 if np.linalg.norm(fore) > 0.01:
                     elbow = wrist - unit(fore) * self.g.robot_forearm_m
                 self.last[side] = (wrist, hand_frame(p), elbow, pinch_closed(p))
+                self.curls[side] = finger_curls(p)
             held = self.last.get(side)
             if held is None:     # never seen yet: hands at rest in front of the robot
                 sign = 1.0 if side == "left" else -1.0
                 held = (robot_c + np.array([0.2, sign * 0.15, -0.2]), np.eye(3), None, 0.0)
             out.wrist[side], out.wrist_R[side], out.elbow[side], out.closed[side] = held
             out.tracked[side] = bool(ok)
+            out.curls[side] = self.curls.get(side, {})
         return out
 
 

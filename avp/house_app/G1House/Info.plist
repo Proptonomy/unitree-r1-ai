@@ -10,6 +10,7 @@
 	<key>CFBundleShortVersionString</key><string>0.1</string>
 	<key>CFBundleVersion</key><string>1</string>
 	<key>NSWorldSensingUsageDescription</key><string>G1 House maps the walls, furniture and floor around you so it can fade the virtual house and show your real room before you walk into something. The map stays on this headset.</string>
+	<key>NSHandsTrackingUsageDescription</key><string>G1 House moves the simulated robot's hands with yours, and a pinch grips what it's holding. Hand data stays on this headset.</string>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key><true/>

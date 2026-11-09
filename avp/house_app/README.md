@@ -9,6 +9,23 @@ A native visionOS app: walk, at full size, through the simulator's apartment (`s
 
 The asset (`G1House/Generated/house.g1h`, gitignored) holds Unitree's and SimReady's geometry: `export_house.py` makes it, and it never goes in git.
 
+## Be the robot
+
+**Be the robot** in the window: the G1 in the apartment, simulated on the headset by G1 Sim's stack (MuJoCo, GR00T's balance and walk policies, the same Mapper and IK), with `avp/mac`'s house on top: `walk.py`'s clearance and `house.py`'s grips. `G1House/SimCore` is `avp/native/G1Sim/Core` pinned at c324323, because that is being reworked into Robot World; this app should move onto it when it settles.
+
+- **Your hands are its hands.** Its grip goes where your pinch is in the house, not where its body says. Pinch near something and it's held; open your fingers and it drops.
+- **It walks where you walk.** GR00T's Walk policy through its velocity command, never a teleport, stopping at what it can't go through (`walk.py`'s clearance grid). Your eyes are at its head: your shoulders on its shoulders, which sets the house's floor above your real one by what you're taller than it.
+- **Further than your room:** Rooms jumps it and you, with a fade. Walk there, then a pinch on the floor, sends it through the doors by itself (A* on the same grid) and brings you to it. Walk off through a wall it can't pass, and you're brought back to it after a second.
+- **Chores,** checked from where things really are: the sheet off the bed, the pillow in the basket, the crumbs off the counter, the laundry on the stairs.
+
+    avp/house_app/robot_check/build.sh                # a scripted person doing all of it on the Mac, in the real model
+    ~/.cache/g1house-swiftpm/house-robot-check avp/house_app/G1House/Generated/Robot [take.tracks.avp]
+    ~/.cache/g1house-swiftpm/house-robot-check avp/house_app/G1House/Generated/Robot render <dir>      # what you see, offscreen
+
+`Documents/g1house.log` on the headset has every step, and the simulation's numbers each 5 s:
+
+    xcrun devicectl device copy from --device <udid> --domain-type appDataContainer --domain-identifier ai.proptonomy.g1house --source Documents/g1house.log --destination g1house.log
+
 ## Why a `.mixed` space, and what that costs
 
 The system's protection, which fades content about 1.5 m from where you started, applies to full and progressive immersion. An Apple forum reply says a `.mixed` space with occluding content doesn't get it. We still use `.mixed`:

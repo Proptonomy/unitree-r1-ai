@@ -31,6 +31,64 @@ final class RoomSensors: @unchecked Sendable {
     private let world = WorldTrackingProvider()
     private let meshes = SceneReconstructionProvider()
     private let planes = PlaneDetectionProvider(alignments: [.horizontal, .vertical])
+    private let wantHands: Bool
+    private let handProvider = HandTrackingProvider()
+    private var hands: [(pose: HandPose?, tracked: Bool, at: Double)] = [(nil, false, 0), (nil, false, 0)]
+    private var handsDenied_ = false
+    /// ARKit's joints in AVP Capture's order, which the Mapper reads.
+    static let joints: [HandSkeleton.JointName] = [
+        .wrist,
+        .thumbKnuckle, .thumbIntermediateBase, .thumbIntermediateTip, .thumbTip,
+        .indexFingerMetacarpal, .indexFingerKnuckle, .indexFingerIntermediateBase, .indexFingerIntermediateTip, .indexFingerTip,
+        .middleFingerMetacarpal, .middleFingerKnuckle, .middleFingerIntermediateBase, .middleFingerIntermediateTip, .middleFingerTip,
+        .ringFingerMetacarpal, .ringFingerKnuckle, .ringFingerIntermediateBase, .ringFingerIntermediateTip, .ringFingerTip,
+        .littleFingerMetacarpal, .littleFingerKnuckle, .littleFingerIntermediateBase, .littleFingerIntermediateTip, .littleFingerTip,
+        .forearmWrist, .forearmArm,
+    ]
+
+    init(hands: Bool = false) { wantHands = hands }
+
+    var handsDenied: Bool { sync { handsDenied_ } }
+
+    /// As g1_live.Replay: a hand older than 0.2 s is not seen now, even if its last packet said tracked.
+    func handsNow() -> [HandInput] {
+        let now = CACurrentMediaTime()
+        return sync { hands.map { h in now - h.at < 0.2 ? HandInput(pose: h.pose, tracked: h.tracked) : HandInput(pose: nil, tracked: false) } }
+    }
+
+    /// The head right now as the simulation wants it: px py pz qx qy qz qw. nil while it isn't tracked: the robot then stands, and doesn't get the last pose over and over.
+    func headNow() -> [Double]? {
+        guard world.state == .running, let device = world.queryDeviceAnchor(atTimestamp: CACurrentMediaTime()), device.isTracked else { return nil }
+        let m = device.originFromAnchorTransform
+        let q = simd_quatf(m)
+        return [Double(m.columns.3.x), Double(m.columns.3.y), Double(m.columns.3.z), Double(q.imag.x), Double(q.imag.y), Double(q.imag.z), Double(q.real)]
+    }
+
+    private func handLoop() async {
+        for await update in handProvider.anchorUpdates {
+            let anchor = update.anchor
+            let side = anchor.chirality == .left ? 0 : 1
+            var pose: HandPose?
+            if let skeleton = anchor.handSkeleton {
+                var joints = [Double](repeating: 0, count: J.count * 7)
+                var mask: UInt32 = 0
+                for (i, name) in Self.joints.enumerated() {
+                    let joint = skeleton.joint(name)
+                    if joint.isTracked { mask |= 1 << UInt32(i) }
+                    let m = anchor.originFromAnchorTransform * joint.anchorFromJointTransform
+                    let q = simd_quatf(m)
+                    joints[7 * i] = Double(m.columns.3.x); joints[7 * i + 1] = Double(m.columns.3.y); joints[7 * i + 2] = Double(m.columns.3.z)
+                    joints[7 * i + 3] = Double(q.imag.x); joints[7 * i + 4] = Double(q.imag.y); joints[7 * i + 5] = Double(q.imag.z); joints[7 * i + 6] = Double(q.real)
+                }
+                var p = HandPose(joints: joints)
+                p.dropGuessedForearm(mask: mask)
+                pose = p
+            }
+            let tracked = anchor.isTracked && pose != nil
+            let now = CACurrentMediaTime()
+            sync { hands[side] = (pose, tracked, now) }
+        }
+    }
 
     private func sync<T>(_ body: () -> T) -> T {
         lock.lock(); defer { lock.unlock() }
@@ -68,14 +126,22 @@ final class RoomSensors: @unchecked Sendable {
             return
         }
         let session = ARKitSession()
-        let auth = await session.requestAuthorization(for: [.worldSensing])
+        let auth = await session.requestAuthorization(for: wantHands ? [.worldSensing, .handTracking] : [.worldSensing])
         DiagLog.shared.say("worldSensing: \(String(describing: auth[.worldSensing]))")
         guard auth[.worldSensing] == .allowed else {
             sync { denied = true }
             return
         }
+        var providers: [any DataProvider] = [world, meshes, planes]
+        let useHands = wantHands && HandTrackingProvider.isSupported && auth[.handTracking] == .allowed
+        if useHands {
+            providers.append(handProvider)
+        } else if wantHands {
+            sync { handsDenied_ = true }
+            DiagLog.shared.say("hand tracking: \(String(describing: auth[.handTracking]))")
+        }
         do {
-            try await session.run([world, meshes, planes])
+            try await session.run(providers)
         } catch {
             fail("ARKit failed to start: \(error)")
             return
@@ -88,6 +154,7 @@ final class RoomSensors: @unchecked Sendable {
                 group.addTask { await self.planeLoop() }
                 group.addTask { await self.eventLoop(session) }
                 group.addTask { await self.publishLoop() }
+                if useHands { group.addTask { await self.handLoop() } }
             }
         } onCancel: {
             session.stop()

@@ -18,7 +18,8 @@ SWIFTPM="$HOME/.cache/g1house-swiftpm"
 BUNDLE_ID="${BUNDLE_ID:-ai.proptonomy.g1house}"
 MODE="${1:-device}"
 ASSET="G1House/Generated/house.g1h"
-if [ ! -s "$ASSET" ] || [ "${EXPORT:-0}" = "1" ]; then
+[ -f "$HOME/.cache/r1ai/avp_native/lib/xros/libmujoco_engine.a" ] || ../native/build_mujoco.sh
+if [ ! -s "$ASSET" ] || [ ! -s G1House/Generated/Robot/house.mjb ] || [ "${EXPORT:-0}" = "1" ]; then
   R1AI_G1_POLICY=groot "$ROOT/sim/household/.venv/bin/python" export_house.py
 fi
 ARGS=(-project G1House.xcodeproj -scheme G1House -configuration Release -derivedDataPath "$OUT")
@@ -41,7 +42,7 @@ SIGN=(DEVELOPMENT_TEAM="$TEAM" PRODUCT_BUNDLE_IDENTIFIER="$BUNDLE_ID" CODE_SIGN_
 DEST=(-destination "generic/platform=visionOS")
 xcodebuild "${ARGS[@]}" "${DEST[@]}" -allowProvisioningUpdates ${KEY_ARGS[@]+"${KEY_ARGS[@]}"} "${SIGN[@]}" build
 APP="$OUT/Build/Products/Release-xros/G1House.app"
-[ -s "$APP/house.g1h" ] || { echo "house.g1h didn't make it into the app"; exit 1; }
+[ -s "$APP/house.g1h" ] && [ -s "$APP/house.mjb" ] && [ -s "$APP/robot_render.g1h" ] || { echo "the assets didn't make it into the app"; exit 1; }
 [ "$MODE" = signed ] && exit 0
 DEVICE="${DEVICE:-$(xcrun devicectl list devices 2>/dev/null | awk '/Apple Vision Pro|RealityDevice/ {for (i=1;i<=NF;i++) if ($i ~ /^[0-9A-F]{8}-/) print $i}' | head -1)}"
 [ -n "$DEVICE" ] || { echo "No Vision Pro paired."; xcrun devicectl list devices; exit 1; }

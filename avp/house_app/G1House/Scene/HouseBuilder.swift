@@ -30,6 +30,8 @@ enum HouseBuilder {
         let visual: Entity
         /// What a pinch lands on: floor, walls, furniture, treads. Named by kind.
         let targets: Entity
+        /// The image-based light, for anything else in the same room.
+        let light: Entity
         var drawCalls: Int
     }
 
@@ -118,7 +120,8 @@ enum HouseBuilder {
         return material
     }
 
-    static func build(_ asset: HouseAsset) async throws -> Built {
+    /// keep: which groups to draw. The live robot's own bodies and props are drawn from the simulation, not here.
+    static func build(_ asset: HouseAsset, keep: (HouseHeader.Group) -> Bool = { _ in true }) async throws -> Built {
         let root = Entity()
         root.name = "house"
         let visual = Entity()
@@ -136,7 +139,7 @@ enum HouseBuilder {
             receiver = ImageBasedLightReceiverComponent(imageBasedLight: light)
         }
         var drawCalls = 0
-        for m in asset.meshes {
+        for m in asset.meshes where keep(m.group) {
             let g = m.group
             var descriptor = MeshDescriptor(name: g.name)
             descriptor.positions = MeshBuffers.Positions(m.positions)
@@ -159,7 +162,7 @@ enum HouseBuilder {
                 let alpha = g.rgba.count > 3 ? g.rgba[3] : 1
                 if alpha < 0.99 { pbr.blending = .transparent(opacity: .init(floatLiteral: alpha)) }
                 // CAD furniture comes as open shells: seen from behind, a culled panel would be a hole with the real room in it.
-                pbr.faceCulling = g.kind == "static" || g.kind == "robot" ? .none : .back
+                pbr.faceCulling = g.kind == "static" || g.kind == "robot" || g.kind == "prop" ? .none : .back
                 material = pbr
             }
             let mesh = try await MeshResource(from: [descriptor])
@@ -192,7 +195,7 @@ enum HouseBuilder {
         targets.name = "targets"
         root.addChild(targets)
         addTargets(asset.header, to: targets)
-        return Built(root: root, visual: visual, targets: targets, drawCalls: drawCalls)
+        return Built(root: root, visual: visual, targets: targets, light: light, drawCalls: drawCalls)
     }
 
     /// What the eyes' pinch lands on. The walls and furniture are there mainly to stop the look going through to the floor behind them.

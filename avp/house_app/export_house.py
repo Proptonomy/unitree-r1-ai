@@ -26,7 +26,7 @@ from pathlib import Path
 os.environ.setdefault("R1AI_G1_POLICY", "groot")
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path[:0] = [str(ROOT / "avp/mac"), str(ROOT / "sim/teleop"), str(ROOT / "sim/household")]
+sys.path[:0] = [str(ROOT / "avp/mac"), str(ROOT / "sim/teleop"), str(ROOT / "sim/household"), str(ROOT / "avp/native/tools")]
 
 import mujoco  # noqa: E402
 import numpy as np  # noqa: E402
@@ -42,7 +42,7 @@ OUT = HERE / "G1House/Generated/house.g1h"
 ROBOT_AT = (3.0, 5.2, -np.pi / 2)       # beside the bed on its east side, facing the bedroom door. Clear of the hanging sheet and the chest
 SETTLE_S = 3.0                          # the sheet takes its time to drape (xr_server.py)
 ALL_ROOMS = ("bedroom", "kitchen", "living", "hall", "bathroom")
-SKIP_BODIES = ("crumb", "dirt")         # physics props for the wiping task: dark specks on a floor nobody is cleaning here
+SKIP_BODIES = ("dirt",)                 # physics props for a floor-cleaning task nobody does here
 COLOUR_MERGE = 0.05                     # sRGB distance below which two colours are one material: 193 colours were 193 draw calls
 WELD_M = 0.002                          # 0.5 mm left 430k: a loose edge is a border the decimator won't touch. Well under stream.py's 6 mm, which folded thin walls
 VIEW_STEP = 0.4                         # m between the places on the plan a person's eye could be, looking for what can ever be seen
@@ -64,6 +64,13 @@ PLACES = [
     ("landing", "Top of the stairs", 8.95, 5.42, -np.pi / 2),
 ]
 LAMPS = [("bedroom", 2.0, 4.6), ("kitchen", 6.8, 5.7), ("living", 6.8, 2.1), ("hall", 3.3, 1.1), ("bathroom", 1.3, 1.1)]
+
+
+def prop_name(body: str) -> str | None:
+    """What moves when the robot is live, and so is drawn from the simulation there, not from the static house."""
+    if body in ("sponge", "laundry", "pillow"):
+        return body
+    return "crumbs" if body.startswith("crumb") else None
 
 
 def rk(p: np.ndarray) -> np.ndarray:
@@ -480,12 +487,18 @@ def export(out: Path, furniture_budget: int, robot_budget: int):
         return cache[(int(m.geom_dataid[g]), bool(is_robot[g]))][2].shape[0] if m.geom_type[g] == GT.mjGEOM_MESH else 12
 
     wall_bucket = Bucket("wall", "wall", [0.92, 0.91, 0.88, 1], 0.95, 0.0)
+    props: dict[str, Bucket] = {}
 
     def bucket_for(g) -> Bucket:
         rgba = stream._colour(m, g).astype(float)
         rough, metal = surface(m, g)
         if names[g].startswith("wall_"):
             return wall_bucket
+        moving = prop_name(body_name(m, m.geom_bodyid[g]))
+        if moving:
+            if moving not in props:
+                props[moving] = Bucket(moving, "prop", rgba, rough, metal)
+            return props[moving]
         if is_robot[g]:
             key = tuple(np.round(rgba, 2).tolist())
             if key not in robot_palette:
@@ -539,7 +552,7 @@ def export(out: Path, furniture_budget: int, robot_budget: int):
         v, n, f = quad((x0, y0, z + 0.002), (x1, y0, z + 0.002), (x1, y1, z + 0.002), (x0, y1, z + 0.002), (0, 0, 1))
         ceiling.add(rk(v), rk(n), f)
     # The draped sheet, smoothed: MuJoCo's 21 cm cloth grid is physics, and up close its corners read as torn paper.
-    sheet = Bucket("sheet", "static", [0.96, 0.96, 0.98, 1], 0.9, 0.0)
+    sheet = Bucket("sheet", "prop", [0.96, 0.96, 0.98, 1], 0.9, 0.0)
     for k in range(m.nflex):
         if m.flex_dim[k] != 2:
             continue
@@ -549,14 +562,14 @@ def export(out: Path, furniture_budget: int, robot_budget: int):
         pts, normals, faces = stream.crease_normals(p, tri, 180.0)      # no hard edges, and both sides: a thin thing seen from under as well
         sheet.add(rk(pts), rk(normals), faces)
         sheet.add(rk(pts), -rk(normals), faces[:, ::-1])
-    pillow = Bucket("pillow", "static", [0.97, 0.97, 0.99, 1], 0.9, 0.0)
+    pillow = Bucket("pillow", "prop", [0.97, 0.97, 0.99, 1], 0.9, 0.0)
     cx, cy = A.L.bed_center
     for side in (-0.42, 0.42):
         v, n, f = pillow_mesh()
         at = np.array([cx + side, cy + A.L.bed_size[1] / 2 - 0.34, house.LAYOUT.mattress_top + 0.095])
         pillow.add(rk(v + at), rk(n), f)
 
-    buckets = [b for _, b in palette if b.count] + [b for b in robot_palette.values()] + [wall_bucket, floor, tile, ceiling, pillow] + ([sheet] if sheet.count else [])
+    buckets = [b for _, b in palette if b.count] + [b for b in robot_palette.values()] + [wall_bucket, floor, tile, ceiling, pillow] + list(props.values()) + ([sheet] if sheet.count else [])
     groups, blobs = [], []
     total = 0
     bounds_lo, bounds_hi = np.full(3, np.inf), np.full(3, -np.inf)
@@ -608,13 +621,203 @@ def write(out: Path, header: dict, blobs: list):
     tmp.replace(out)
 
 
+# ---- The house as physics, for the robot on the headset: the same model and engine as avp/native's G1 Sim, with the apartment round it.
+
+ROBOT_DIR = HERE / "G1House/Generated/Robot"
+ROBOT_START = (3.3, 0.9, np.pi / 2)         # apartment.Layout.start: the hall, facing north
+LIVE_ROBOT_TRIANGLES = 120_000              # the arms are at arm's length here: more than the statue
+
+
+def robot_spec() -> mujoco.MjSpec:
+    spec = G1M.g1_spec()
+    dex5.graft(spec, "g1")
+    house.ROOMS = ALL_ROOMS
+    built = house.build_spec(spec)
+    for b in list(built.bodies):
+        if b.name.startswith("dirt"):       # free bodies nobody touches: contacts every step for nothing
+            built.delete(b)
+    return built
+
+
+def robot_physics() -> mujoco.MjModel:
+    """No visual geoms, and each collision mesh only its convex hull: what the collision code uses anyway (avp/native/tools/export_assets.py), 166 MB less most of it."""
+    from export_assets import hull_vertices
+    first = robot_spec()
+    first.compiler.discardvisual = True
+    m0 = first.compile()
+    spec = robot_spec()
+    spec.compiler.discardvisual = True
+    for mesh in spec.meshes:
+        i = mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_MESH, mesh.name)
+        if i < 0 or m0.mesh_graphadr[i] < 0:
+            continue
+        mesh.uservert = hull_vertices(m0, i).flatten().tolist()
+        mesh.file = ""
+        mesh.scale = [1, 1, 1]
+        mesh.maxhullvert = -1
+    return spec.compile()
+
+
+def robot_render(full: mujoco.MjModel, physics: mujoco.MjModel, budget: int) -> tuple[dict, list]:
+    """Each moving body's look, in its own frame, for moving as a whole. One group per body and colour: a group is a draw call."""
+    GT = mujoco.mjtGeom
+    pelvis = full.body("pelvis").id
+    flexbody = set()
+    for k in range(full.nflex):
+        a, n = full.flex_vertadr[k], full.flex_vertnum[k]
+        flexbody.update(full.flex_vertbodyid[a:a + n].tolist())
+    shown = []
+    for g in stream._visible(full):
+        b = int(full.geom_bodyid[g])
+        name = body_name(full, b)
+        if b in flexbody or name.startswith(SKIP_BODIES) or name == "pillow":
+            continue
+        if full.body_rootid[b] == pelvis or prop_name(name):
+            shown.append(g)
+    parts: dict[int, int] = {}
+    for g in shown:
+        if full.geom_type[g] == GT.mjGEOM_MESH:
+            parts[int(full.geom_bodyid[g])] = parts.get(int(full.geom_bodyid[g]), 0) + 1
+    counts = [(int(full.mesh_facenum[full.geom_dataid[g]]), parts[int(full.geom_bodyid[g])] > 1) for g in shown if full.geom_type[g] == GT.mjGEOM_MESH]
+    density = fit_density(counts, budget, robot_faces)
+    buckets: dict[tuple, Bucket] = {}
+    bodies: dict[str, int] = {}
+    for g in shown:
+        b = int(full.geom_bodyid[g])
+        name = body_name(full, b)
+        pid = mujoco.mj_name2id(physics, mujoco.mjtObj.mjOBJ_BODY, name)
+        if pid < 0:
+            raise SystemExit(f"{name} isn't in the physics model")
+        if full.geom_type[g] == GT.mjGEOM_MESH:
+            v, f = mesh_arrays(full, int(full.geom_dataid[g]))
+            keep = robot_faces(len(f), parts[b] > 1, density)
+            if full.body_rootid[b] != pelvis:
+                v, f = stream.thin_mesh(v, f, WELD_M)
+            v, n, f = fine(v, f, keep)
+        else:
+            made = primitive(int(full.geom_type[g]), full.geom_size[g])
+            if made is None:
+                continue
+            v, n, f = made
+        R = np.zeros(9)
+        mujoco.mju_quat2Mat(R, full.geom_quat[g])
+        R = R.reshape(3, 3)
+        rgba = stream._colour(full, g).astype(float)
+        robot = full.body_rootid[b] == pelvis
+        key = (pid, tuple(np.round(rgba, 2).tolist()))
+        if key not in buckets:
+            buckets[key] = Bucket(f"{name}:{len(buckets)}", "robot" if robot else "prop", rgba, 0.42 if robot else 0.7, 0.25 if robot else 0.0)
+            buckets[key].body = pid
+        buckets[key].add(v @ R.T + full.geom_pos[g], n @ R.T, f)
+        bodies[name] = pid
+    # the pillow: the physics' box, drawn as a pillow its size
+    pid = physics.body("pillow").id
+    v, n, f = pillow_mesh(tuple(house.TOOLS["pillow"]))
+    bucket = Bucket("pillow", "prop", [0.97, 0.97, 0.99, 1], 0.9, 0.0)
+    bucket.body = pid
+    bucket.add(v, n, f)
+    buckets[(pid, "pillow")] = bucket
+    groups, blobs = [], []
+    for b in buckets.values():
+        v, n, f = b.arrays()
+        groups.append({"name": b.name, "kind": b.kind, "body": b.body, "rgba": [round(float(c), 4) for c in b.rgba], "roughness": b.roughness, "metallic": b.metallic,
+                       "vertices": int(len(v)), "triangles": int(len(f)), "lo": np.round(v.min(axis=0), 4).tolist(), "hi": np.round(v.max(axis=0), 4).tolist()})
+        blobs.append((v, n, f))
+    total = sum(g["triangles"] for g in groups)
+    header = {"version": VERSION, "groups": groups, "triangles": total, "robotTriangles": sum(g["triangles"] for g in groups if g["kind"] == "robot"), "wallHeight": A.WALL_H,
+              "rooms": [], "places": [], "lamps": [], "walls": [], "blockers": [], "raised": [], "footprint": [0, 0, 0, 0], "start": ""}
+    return header, blobs
+
+
+def export_robot(out_dir: Path, robot_budget: int):
+    import walk as W
+    t0 = time.time()
+    physics = robot_physics()
+    full = robot_spec().compile()
+    if physics.nbody != full.nbody or physics.nq != full.nq or physics.nv != full.nv:
+        raise SystemExit(f"discarding the visuals changed the model: {physics.nbody}/{physics.nq} vs {full.nbody}/{full.nq}")
+    worst = float(np.abs(physics.body_mass - full.body_mass).max())
+    if worst > 1e-4:        # 1.6 mg, measured: a static SimReady part whose hull rounds a little differently
+        raise SystemExit(f"body masses differ by {worst} kg")
+    out_dir.mkdir(parents=True, exist_ok=True)
+    mujoco.mj_saveModel(physics, str(out_dir / "house.mjb"))
+    print(f"house.mjb {(out_dir / 'house.mjb').stat().st_size / 1e6:.1f} MB: nq {physics.nq}, {physics.ngeom} geoms, {physics.neq} equalities, dt {physics.opt.timestep}; {time.time() - t0:.0f} s")
+
+    d = mujoco.MjData(physics)
+    r = G1M.G1(physics, hand_joints=dex5.JOINTS)
+    mujoco.mj_forward(physics, d)
+    # which flex vertex sits where on the sheet's grid: the app draws it as a surface
+    f = mujoco.mj_name2id(physics, mujoco.mjtObj.mjOBJ_FLEX, "sheet")
+    a, n = physics.flex_vertadr[f], physics.flex_vertnum[f]
+    rest = d.flexvert_xpos[a:a + n].copy()
+    nx, ny = house.LAYOUT.sheet_count
+    if n != nx * ny:
+        raise SystemExit(f"{n} sheet vertices on a {nx} x {ny} grid")
+    order = np.lexsort((rest[:, 1], rest[:, 0]))       # x, then y: grid[i * ny + j] is flex vertex k
+    if np.abs(rest[order].reshape(nx, ny, 3)[:, :, 0].std(axis=1)).max() > 1e-6 or np.abs(rest[order].reshape(nx, ny, 3)[:, :, 1].std(axis=0)).max() > 1e-6:
+        raise SystemExit("the sheet isn't a regular grid in x and y")
+    bodies_of_sheet = [mujoco.mj_id2name(physics, mujoco.mjtObj.mjOBJ_BODY, int(physics.flex_vertbodyid[a + k])) for k in range(n)]
+    if bodies_of_sheet != [f"sheet_{k}" for k in range(n)]:
+        raise SystemExit("flex vertices aren't numbered as their bodies: Pinch's equalities would hold the wrong ones")
+
+    r.place(d, *ROBOT_START)
+    d.qpos[r.qadr] = r.default
+    mujoco.mj_forward(physics, d)
+    dec = int(round(r.step_dt / physics.opt.timestep))
+    for _ in range(int(SETTLE_S / r.step_dt)):
+        r.policy_step(d)
+        for _ in range(dec):
+            r.apply_pd(d)
+            mujoco.mj_step(physics, d)
+    (out_dir / "settled.bin").write_bytes(d.qpos.astype("<f8").tobytes())
+    print(f"settled {SETTLE_S} s: base {np.round(d.qpos[r.root_q:r.root_q + 3], 3).tolist()}, {d.ncon} contacts")
+
+    clear = W.Clearance(physics, d)
+    grid = np.clip(np.round(clear.grid * 1000), 0, 65535).astype("<u2")
+    with (out_dir / "clearance.bin").open("wb") as fh:
+        fh.write(struct.pack("<dddII", float(clear.lo[0]), float(clear.lo[1]), W.CELL, grid.shape[0], grid.shape[1]))
+        fh.write(grid.tobytes())
+    print(f"clearance {grid.shape}, at the start {clear.at(np.array(ROBOT_START[:2])):.2f} m")
+
+    L = house.LAYOUT
+    bx, by = L.basket
+    kx, ky = L.counter
+    meta = {
+        "sheetGrid": {"nx": nx, "ny": ny, "order": order.tolist()},
+        "start": {"x": ROBOT_START[0], "y": ROBOT_START[1], "yaw": ROBOT_START[2]},
+        "tools": {k: list(v) for k, v in house.TOOLS.items()},
+        "crumbs": sum(1 for b in range(physics.nbody) if body_name(physics, b).startswith("crumb")),
+        # places the chores are checked against, in MuJoCo's x, y
+        "bed": [L.bed_center[0] - L.bed_size[0] / 2, L.bed_center[0] + L.bed_size[0] / 2, L.bed_center[1] - L.bed_size[1] / 2, L.bed_center[1] + L.bed_size[1] / 2],
+        "basket": [bx - 0.25, bx + 0.25, by - 0.18, by + 0.18],
+        "counter": [kx - L.counter_size[0] / 2 - 0.1, kx + L.counter_size[0] / 2 + 0.7, ky - L.counter_size[1] / 2, ky + L.counter_size[1] / 2],
+        "counterTop": L.counter_top,
+        "stairs": [house.STAIR_X[0], house.STAIR_X[1], house.STAIR_Y, house.STAIR_Y + house.STEP_RUN * house.STEPS],
+        "stations": {k: {"x": s.x, "y": s.y, "yaw": float(s.yaw), "what": s.what} for k, s in house.STATIONS.items()},
+    }
+    (out_dir / "robot_meta.json").write_text(json.dumps(meta))
+    header, blobs = robot_render(full, physics, robot_budget)
+    write(out_dir / "robot_render.g1h", header, blobs)
+    print(f"robot_render.g1h {(out_dir / 'robot_render.g1h').stat().st_size / 1e6:.1f} MB: {header['triangles']} triangles (robot {header['robotTriangles']}), {len(header['groups'])} groups")
+    assets = ROOT / "avp/native/G1Assets"
+    for name in ("policy_balance.bin", "policy_walk.bin", "LICENSES-assets.txt"):
+        if not (assets / name).exists():
+            raise SystemExit(f"{assets / name} is missing: run avp/native/tools/export_assets.py")
+        (out_dir / name).write_bytes((assets / name).read_bytes())
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, default=OUT)
     ap.add_argument("--furniture-triangles", type=int, default=230_000, help="everything but the robot")
     ap.add_argument("--robot-triangles", type=int, default=90_000, help="the raw robot is about 600k, the browser's 171k")
+    ap.add_argument("--no-robot", action="store_true", help="only the static house")
+    ap.add_argument("--only-robot", action="store_true", help="only the live robot's assets")
     args = ap.parse_args()
-    export(args.out, args.furniture_triangles, args.robot_triangles)
+    if not args.only_robot:
+        export(args.out, args.furniture_triangles, args.robot_triangles)
+    if not args.no_robot:
+        export_robot(ROBOT_DIR, LIVE_ROBOT_TRIANGLES)
 
 
 if __name__ == "__main__":

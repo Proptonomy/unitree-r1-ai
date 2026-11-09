@@ -51,6 +51,22 @@ final class WorldStage {
         }
     }
 
+    /// Which marks a task puts in the world, nil for none.
+    func showTask(_ task: WorldTask?, sim: WorldSim) {
+        guard let task else {
+            view.showTask(regions: [], bodies: [])
+            return
+        }
+        let regions = task.regions.map { r in
+            (center: SIMD3(Float(r.center[0]), Float(r.center[1]), Float(r.center[2])), half: SIMD3(Float(r.half[0]), Float(r.half[1]), Float(r.half[2])))
+        }
+        let bodies = task.needs.compactMap { name -> Int? in
+            let i = Int(mj_name2id(sim.m, Int32(mjOBJ_BODY.rawValue), name))
+            return i >= 0 ? i : nil
+        }
+        view.showTask(regions: regions, bodies: bodies)
+    }
+
     private func addColliders(_ sim: WorldSim, movables: [String]) {
         let m = sim.m
         for name in movables {

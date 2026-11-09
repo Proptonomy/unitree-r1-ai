@@ -26,6 +26,17 @@ struct WorldTask: Decodable, Identifiable {
     var needs: [String]
     var seconds: Double
     var success: TaskSuccess
+
+    /// Where things go, or what's to be cleared, for showing in the world.
+    var regions: [TaskRegion] {
+        func all(_ s: TaskSuccess) -> [TaskRegion] {
+            switch s {
+            case .leaf(_, _, let r, _): return [r]
+            case .all(let parts): return parts.flatMap(all)
+            }
+        }
+        return all(success)
+    }
 }
 
 struct TaskRegion: Decodable {

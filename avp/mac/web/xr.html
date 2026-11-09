@@ -111,22 +111,69 @@ handDots.frustumCulled = false;
 handDots.count = 0;
 scene3.add(handDots);
 
-let ws, wsOpen = false;
-function connect() {
-  ws = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
-  ws.onopen = () => { wsOpen = true; $("status").textContent = "Connected. Waiting for your hands."; };
-  ws.onclose = () => { wsOpen = false; $("status").textContent = "Lost the Mac, retrying…"; setTimeout(connect, 1000); };
-  ws.onmessage = (ev) => {
-    const m = JSON.parse(ev.data);
-    if (m.type === "scene") buildScene(m);
-    else if (m.type === "frame") applyFrame(m);
-    else if (m.type === "status") {
-      const w = m.wrist && m.wrist.left ? `wrist error ${(m.wrist.left.median * 100).toFixed(1)} cm` : "";
-      $("status").textContent = `${m.seen ? "Following your hands" : "No hands"}${w ? " · " + w : ""} · resets ${m.resets}`;
-    }
+// VR has no error messages, so nobody goes in before the robot is here.
+let sceneReady = false, xrReady = false;
+const canEnter = () => { $("enter").disabled = !(sceneReady && xrReady); };
+
+function onMessage(m) {
+  if (m.type === "scene") { buildScene(m); sceneReady = true; canEnter(); }
+  else if (m.type === "frame") applyFrame(m);
+  else if (m.type === "status") {
+    const w = m.wrist && m.wrist.left ? `wrist error ${(m.wrist.left.median * 100).toFixed(1)} cm` : "";
+    $("status").textContent = `${m.seen ? "Following your hands" : "Ready"}${w ? " · " + w : ""} · resets ${m.resets} · ${window.__transport}`;
+  }
+}
+
+// The socket first. Safari can refuse wss:// to a self-signed certificate after the warning was accepted, and that
+// must not end a demo: plain requests to the same address do the same job.
+let send = () => {};
+window.__transport = "none";
+function connectSocket() {
+  const sock = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/ws`);
+  let opened = false;
+  const patience = setTimeout(() => sock.close(), 4000);
+  sock.onopen = () => {
+    opened = true;
+    clearTimeout(patience);
+    window.__transport = "socket";
+    send = (txt) => { if (sock.readyState === WebSocket.OPEN && sock.bufferedAmount < 1 << 18) sock.send(txt); };     // a stall loses poses, not time
+    $("status").textContent = "Connected. Waiting for your hands.";
+  };
+  sock.onmessage = (ev) => onMessage(JSON.parse(ev.data));
+  sock.onclose = () => {
+    clearTimeout(patience);
+    send = () => {};
+    if (sceneReady && window.__transport === "socket") { $("status").textContent = "Lost the Mac, retrying…"; setTimeout(connectSocket, 1000); }
+    else connectRequests();
   };
 }
-connect();
+
+async function connectRequests() {
+  $("status").textContent = "Connecting…";
+  try {
+    const r = await fetch("scene");
+    if (!r.ok) throw new Error(r.status);
+    onMessage(await r.json());
+  } catch {
+    $("status").textContent = "Can't reach the Mac, retrying…";
+    setTimeout(connectRequests, 1000);
+    return;
+  }
+  window.__transport = "requests";
+  const events = new EventSource("events");
+  events.onmessage = (ev) => onMessage(JSON.parse(ev.data));
+  events.onerror = () => { $("status").textContent = "Lost the Mac, retrying…"; };
+  let posting = false;       // one at a time: a stall loses poses, not time
+  send = (txt) => {
+    if (posting) return;
+    posting = true;
+    fetch("pose", { method: "POST", headers: { "Content-Type": "application/json" }, body: txt }).catch(() => {}).finally(() => { posting = false; });
+  };
+  $("status").textContent = "Connected. Waiting for your hands.";
+}
+
+if (new URLSearchParams(location.search).get("transport") === "requests") connectRequests();
+else connectSocket();
 
 let session = null, ref = null, lastSend = 0;
 const poses = new Float32Array(16 * 25);
@@ -162,10 +209,10 @@ function xrFrame(time, frame) {
   handDots.count = dots;
   handDots.instanceMatrix.needsUpdate = true;
   window.__xrStats = { frames: (window.__xrStats?.frames || 0) + 1, hands: Object.keys(hands).length };
-  if (wsOpen && time - lastSend >= 1000 / SEND_HZ) {
+  if (time - lastSend >= 1000 / SEND_HZ) {
     lastSend = time;
     const p = pose.transform.position, o = pose.transform.orientation;
-    ws.send(JSON.stringify({ type: "pose", head: [p.x, p.y, p.z, o.x, o.y, o.z, o.w], left: hands.left ?? null, right: hands.right ?? null }));
+    send(JSON.stringify({ type: "pose", head: [p.x, p.y, p.z, o.x, o.y, o.z, o.w], left: hands.left ?? null, right: hands.right ?? null }));
   }
 }
 
@@ -174,13 +221,20 @@ renderer.setAnimationLoop((time, frame) => {
   renderer.render(scene3, camera);
 });
 
+const READY = "Press Enter VR and allow hand tracking.";
 async function enter() {
   try {
-    session = await navigator.xr.requestSession("immersive-vr", { requiredFeatures: ["local-floor"], optionalFeatures: ["hand-tracking"] });
+    session = await navigator.xr.requestSession("immersive-vr", { optionalFeatures: ["local-floor", "hand-tracking"] });
+    session.addEventListener("end", () => { session = null; ref = null; handDots.count = 0; $("note").textContent = READY; });
+    // No floor from this headset: guess it, so the robot still stands on something rather than the session failing.
+    let floor = true;
+    try { ref = await session.requestReferenceSpace("local-floor"); }
+    catch { floor = false; ref = (await session.requestReferenceSpace("local")).getOffsetReferenceSpace(new XRRigidTransform({ y: -1.5 })); }
+    renderer.xr.setReferenceSpaceType(floor ? "local-floor" : "local");
     await renderer.xr.setSession(session);
-    ref = await session.requestReferenceSpace("local-floor");
-    session.addEventListener("end", () => { session = null; ref = null; handDots.count = 0; });
-    $("note").textContent = "In VR. Pinch and hold, or use the Digital Crown, to leave.";
+    if (!floor) renderer.xr.setReferenceSpace(ref);
+    window.__floor = floor;
+    $("note").textContent = "In VR. Press the Digital Crown to leave.";
   } catch (e) {
     $("note").textContent = `Could not enter VR: ${e.message}`;
   }
@@ -189,8 +243,9 @@ $("enter").onclick = enter;
 
 (async () => {
   const ok = navigator.xr && await navigator.xr.isSessionSupported("immersive-vr").catch(() => false);
-  $("enter").disabled = !ok;
-  $("note").textContent = ok ? "Press Enter VR and allow hand tracking." : "No WebXR here: this view only watches the robot.";
+  xrReady = !!ok;
+  canEnter();
+  $("note").textContent = ok ? READY : "No WebXR here: this view only watches the robot.";
   if (navigator.xr) {
     const ar = await navigator.xr.isSessionSupported("immersive-ar").catch(() => false);
     window.__arSupported = ar;

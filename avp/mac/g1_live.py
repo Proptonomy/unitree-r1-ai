@@ -33,6 +33,7 @@ from g1arms import ARM  # noqa: E402
 import retarget as RT  # noqa: E402
 import wire  # noqa: E402
 
+ELBOW_OUT = 0.35        # how far out a relaxed elbow hangs, per unit down
 MAX_JOINT_SPEED = 3.0   # rad/s on arm targets: a person can outrun the arm, the robot should lag and not jerk
 STAND_HEIGHT = 0.74     # GR00T's base height command when standing
 MAX_CROUCH = 0.16       # m. Lower tipped the robot with arms out in the pillow runs (docs/g1-whole-body-control.md)
@@ -74,9 +75,27 @@ class Replay:
         return self.tr.pose["head"][i], hands
 
 
+def natural_elbow(shoulder: np.ndarray, wrist: np.ndarray, outward: np.ndarray, upper: float, fore: float) -> np.ndarray:
+    """Where a relaxed person's elbow would be: on the circle the arm's two lengths allow, hanging down and a little out."""
+    to_wrist = wrist - shoulder
+    dist = float(np.linalg.norm(to_wrist))
+    if dist < 1e-6:
+        return shoulder + np.array([0.0, 0.0, -upper])
+    axis = to_wrist / dist
+    along = float(np.clip((upper ** 2 - fore ** 2 + dist ** 2) / (2 * dist), -upper, upper))
+    hang = np.array([0.0, 0.0, -1.0]) + ELBOW_OUT * outward
+    away = hang - (hang @ axis) * axis
+    if np.linalg.norm(away) < 1e-3:     # the wrist straight along that line: any side will do, outward is the natural one
+        away = outward - (outward @ axis) * axis
+    return shoulder + along * axis + np.sqrt(upper ** 2 - along ** 2) * away / np.linalg.norm(away)
+
+
 class ArmIK:
-    """Damped least squares on each arm's 7 joints, in the dynamic model, from the robot's current base and waist."""
+    """Damped least squares on each arm's 7 joints, in the dynamic model, from the robot's current base and waist.
+    With no forearm to go by (WebXR has none, ARKit loses it) the arm has a free turn about the shoulder-wrist line, and left free it
+    wanders into a folded arm at the joint limit while the hand hardly moves: a relaxed elbow takes its place."""
     ROT_W, ELBOW_W, LAM = 0.3, 0.4, 0.05
+    HINT_W = 0.1
 
     def __init__(self, m: mujoco.MjModel):
         self.m = m
@@ -88,6 +107,10 @@ class ArmIK:
         self.hi = {s: m.jnt_range[[jid(f"{s}_{j}_joint") for j in ARM], 1].copy() for s in SIDES}
         self.wrist = {s: m.body(f"{s}_wrist_yaw_link").id for s in SIDES}
         self.elbow = {s: m.body(f"{s}_elbow_link").id for s in SIDES}
+        self.shoulder = {s: m.body(f"{s}_shoulder_pitch_link").id for s in SIDES}
+        mujoco.mj_kinematics(m, self.kin)
+        self.upper = float(np.linalg.norm(self.kin.xpos[self.elbow["left"]] - self.kin.xpos[self.shoulder["left"]]))
+        self.fore = float(np.linalg.norm(self.kin.xpos[self.wrist["left"]] - self.kin.xpos[self.elbow["left"]]))
         self.err = {s: 0.0 for s in SIDES}
 
     def solve(self, qpos: np.ndarray, start: dict, wrists: dict, elbows: dict, iters: int = 8) -> dict:
@@ -110,10 +133,15 @@ class ArmIK:
                 mujoco.mj_jacBody(m, d, jp, jr, b)
                 va = self.va[s]
                 J, e = np.vstack([jp[:, va], self.ROT_W * jr[:, va]]), np.concatenate([e_pos, self.ROT_W * e_rot])
-                if elbows.get(s) is not None:
+                elbow, weight = elbows.get(s), self.ELBOW_W
+                if elbow is None and self.HINT_W > 0:
+                    other = self.shoulder["right" if s == "left" else "left"]
+                    outward = d.xpos[self.shoulder[s]] - d.xpos[other]
+                    elbow, weight = natural_elbow(d.xpos[self.shoulder[s]], p, outward / np.linalg.norm(outward), self.upper, self.fore), self.HINT_W
+                if elbow is not None:
                     mujoco.mj_jacBody(m, d, je, None, self.elbow[s])
-                    J = np.vstack([J, self.ELBOW_W * je[:, va]])
-                    e = np.concatenate([e, self.ELBOW_W * (elbows[s] - d.xpos[self.elbow[s]])])
+                    J = np.vstack([J, weight * je[:, va]])
+                    e = np.concatenate([e, weight * (elbow - d.xpos[self.elbow[s]])])
                 dq = J.T @ np.linalg.solve(J @ J.T + self.LAM ** 2 * np.eye(len(e)), e)
                 d.qpos[self.qa[s]] = np.clip(d.qpos[self.qa[s]] + dq, self.lo[s], self.hi[s])
                 self.err[s] = float(np.linalg.norm(e_pos))
@@ -179,6 +207,13 @@ class G1Mirror:
         self.r.g_height = STAND_HEIGHT
         self.map.top_z = None
         self.settle()
+
+    def new_person(self):
+        """Back where it started, standing straight, with nothing kept from whoever had the headset before."""
+        self.reset()
+        self.map.forget_person()
+        self.err.clear()
+        self.max_tilt = 0.0
 
     def step(self, head: np.ndarray, hands: dict):
         """One 20 ms policy tick with the person's latest pose."""

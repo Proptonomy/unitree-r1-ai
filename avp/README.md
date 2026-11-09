@@ -3,6 +3,8 @@
 Research, measurements and sources: [docs/vision-pro.md](../docs/vision-pro.md). Nothing here commands a real robot unless
 someone passes `--robot` to `r1_teleop.py` by hand.
 
+**Showing guests the G1 sim from the headset: [DEMO.md](DEMO.md).**
+
 **Nothing here has run on a real headset yet.** "Fake headset" below means the app's own Swift network and file code compiled for the
 Mac (`app/fake_headset`) over a real socket. Everything that needs ARKit or RealityKit is compiled and signed, and has never run.
 
@@ -15,7 +17,7 @@ Mac (`app/fake_headset`) over a real socket. Everything that needs ARKit or Real
 | Is this take any good? | `mac/take_report.py` | run on EgoDex and made-up takes; thresholds are starting points, **unset by real takes** |
 | Retargeting and the dynamic G1 | `mac/retarget.py`, `mac/g1_live.py` | measured on EgoDex: 1.1 cm typical wrist error |
 | G1 in your room, in the capture space | `mac/g1_live.py --live`, `mac/xr_server.py --app` | packets reach the fake headset and land in the right place; **drawing compiled only** |
-| G1 sim in the headset, nothing to install | `mac/xr_server.py` | run in Chrome with an emulated headset; **not yet in Safari on a headset** |
+| G1 sim in the headset, nothing to install | `mac/xr_server.py`, [DEMO.md](DEMO.md) | run in Chrome with an emulated headset, with the socket refused too, and guests one after another; on EgoDex without its forearm, 2.6 cm worst take; **not yet in Safari on a headset** |
 | R1's arms through the bridge | `mac/r1_teleop.py` | run on the simulator bridge with the fake headset, including tracking lost mid-run |
 | Printed markers for the pillow's pose | `app/make_markers.py`, `app/markers_print.pdf` | in the app; **not yet on a headset** |
 | Takes to a training dataset, with video | `mac/export_lerobot.py` | run on EgoDex and a video that is its own clock: 1.7 ms median, 5 ms worst from row to frame |
@@ -86,7 +88,8 @@ sim/household/.venv/bin/python avp/mac/xr_server.py                             
 
 In Safari on the headset: open the https address, accept the certificate warning once, Enter VR, allow hand tracking. The G1 stands
 a metre ahead facing your way, your hands are orange dots. **Check if the room is hidden** (expected: WebXR on this headset is VR
-only).
+only). If Safari won't open the WebSocket the page goes on over plain requests; the status line says which it's using. Headset off for
+3 s and the robot starts over for the next person.
 
 To see the G1 in your room, use AVP Capture instead: `sim/household/.venv/bin/python avp/mac/g1_live.py --live` (or `xr_server.py --app`
 to also watch it on the Mac). The robot appears as sticks in the capture space 1.1 m ahead, grey, and blue while it follows you.
@@ -109,6 +112,7 @@ still at full weight while the other arm goes on. With `--robot` a test stream c
 uv run pytest tests/test_avp_wire.py tests/test_avp_r1.py tests/test_avp_live.py tests/test_avp_report.py tests/test_avp_fake_headset.py tests/test_demo_recorder_avp.py
 sim/household/.venv/bin/python avp/tests/test_roundtrip.py
 sim/household/.venv/bin/python avp/tests/test_export_video.py
+sim/household/.venv/bin/python avp/tests/test_xr_server.py
 uv run --no-project --with numpy python avp/mac/receiver.py --record /tmp/t --seconds 5 & avp/app/fake_headset/run.sh 8
 ```
 

@@ -63,6 +63,9 @@ function primitive(e) {
 
 const PROBE_GAIN = 0.5, PROBE_MAX = 0.6;     // the room's probe on the robot, judged by eye against the walls round it. One probe for a whole home: a windowless room gets a brighter robot than it should
 
+// A baked room has almost no live light, and what isn't baked (cloth, a task's things) would look like concrete beside it. This much of their own colour they show regardless. By eye.
+const LIVE_THINGS_LIFT = 0.55;
+
 export class Stage {
   constructor(scene3, renderer) {
     this.scene3 = scene3;
@@ -208,6 +211,7 @@ export class Stage {
         mesh.position.set(...e.pos);
         mesh.quaternion.set(e.quat[1], e.quat[2], e.quat[3], e.quat[0]);
         mesh.userData.own = own;
+        mesh.userData.layerKind = entry.kind;
         if (e.texture !== undefined) {
           mesh.userData.texture = e.texture;
           mesh.userData.geom = e;
@@ -234,12 +238,15 @@ export class Stage {
     this.lampPlaces = entries.find((x) => x.kind === "world")?.doc.lamps || [];
     this.height = entries.find((x) => x.kind === "world")?.doc.height || 2.4;
     this.cloths = {};
+    const lift = (mat) => { if (this.baked && mat.emissive) { mat.emissive.copy(mat.color).multiplyScalar(LIVE_THINGS_LIFT); } };
+    for (const o of this.objects) if (o.userData.layerKind === "props") lift(o.material);
     for (const f of m.flex || []) {
       const tri = b64(f.tri, Uint32Array);
       const g = new THREE.BufferGeometry();
       g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3 * (Math.max(...tri) + 1)), 3));
       g.setIndex(new THREE.BufferAttribute(tri, 1));
       const mesh = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: new THREE.Color(...f.rgba.slice(0, 3)), side: THREE.DoubleSide, roughness: 0.9 }));
+      lift(mesh.material);
       mesh.frustumCulled = false;
       mesh.userData.own = true;
       this.world.add(mesh);

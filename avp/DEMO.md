@@ -109,7 +109,7 @@ The page's menu switches world, room, robot and task without a restart. The R1 i
 | 25 KB/s | 2.5 | 33 ms / 1.1 s | 20 |
 | 10 KB/s | 3 | 5 / 6 s: too slow to use | 7.5 |
 
-A world is about 1 MB of shapes and 5-17 MB of textures. Shapes first, in plain colours, then the textures, smaller ones if the shapes came slowly. Measured for one 10 MB world in Chrome through that proxy, parsing included:
+A world is 1-3 MB of shapes and 5-20 MB of textures; the apartment is the largest at about 25 MB in all. Shapes first, in plain colours, then the textures, smaller ones if the shapes came slowly. Measured for one 10 MB world in Chrome through that proxy, parsing included:
 
 | Line | You can stand in it | Its light and colours are all in |
 |---|---|---|

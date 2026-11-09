@@ -66,15 +66,71 @@ Things the task geometry had to accept, each measured:
 - **Clearance.** `Walker` won't take the robot nearer than 0.3 m to anything unless it started nearer. A hand then gets only 0.1 m past the edge of what it walks up to. So tasks that end at a bed or a basket start with the robot close to something.
 - **Arms start down.** The model's zero pose has the forearms ahead, over a counter 18 cm away. `TaskMirror` starts them down at the sides.
 
+## Results
+
+Run `v3`, 2026-11-09, G1, on seeds 9000-9049 that no demonstration used (50 per task). Rounds: 0 trains on 2,259 scripted passes out of 2,800 attempts; rounds 1 and 2 add takeovers, where the scripted player finishes from wherever the policy got to (1,050 attempts each).
+An interval on any one of these numbers is about +-13 points, so differences of 10-15 points mean little.
+
+| Task | Scripted | Policy, round 0 | Round 1 | Round 2 | Blind replay | Nobody |
+|---|---|---|---|---:|---:|---:|
+| `strip_sheet` | 98 % | 100 % | 98 % | 98 % | 76 % | 0 % |
+| `wipe_counter` | 84 % | 72 % | **88 %** | 84 % | 38 % | 0 % |
+| `rubbish_to_bin` | 92 % | **62 %** | 58 % | 44 % | 20 % | 0 % |
+| `laundry_to_basket` | 88 % | 46 % | **64 %** | 38 % | 52 % | 0 % |
+| `tidy_to_shelf` | 66 % | 42 % | **54 %** | 16 % | 38 % | 0 % |
+| `pillow_on_bed` | 68 % | 30 % | **48 %** | 46 % | 38 % | 0 % |
+| `sweep_crumbs` | 82 % | 22 % | 38 % | **50 %** | 48 % | 0 % |
+
+Bold: the best round. Choosing it on these same seeds flatters it a little. No held-out attempt by a policy fell. Training loss isn't in this table on purpose: no column of it says whether a task got done.
+
+Read it like this:
+
+- **Blind replay is the baseline that matters.** It plays one demonstration's actions whatever the state. A policy that doesn't beat it isn't shown to be reacting to anything. Clear wins: `wipe_counter`, `rubbish_to_bin`, `strip_sheet`. `laundry_to_basket`, `tidy_to_shelf` and `pillow_on_bed` are ahead by less than the noise; `sweep_crumbs` isn't ahead.
+- **Takeovers helped once and then hurt.** Round 1 gained on most tasks. Round 2 fell back on most, and `tidy_to_shelf` fell to 16 %. Why isn't known yet: the takeover data has more varied states and the same small net, and this run didn't look further.
+- **Grip limits.** Passes within 35 N and 5 N m, best round of each: `strip_sheet` 50 of 50 (there the limit isn't measured, as a cloth pinch isn't a weld), `tidy_to_shelf` 27 of 27, `rubbish_to_bin` 31 of 31, `sweep_crumbs` 23 of 25, `laundry_to_basket` 18 of 32, `wipe_counter` 14 of 44 (the median pass presses 46 N through the hold), `pillow_on_bed` 11 of 24.
+
+Things that went wrong on the way, because they change what to trust:
+
+- **Too-easy tasks.** At +-3 cm and an 11 cm pinch the policy (run `v2`) looked good: 96 % on the pillow. Blind replay got 90 %. Those numbers said nothing, which is why starts are wider and the pinch tighter now, and why the pillow's 96 % became 48 %.
+- **A bug that looked like a result.** `wipe_counter` and `sweep_crumbs` scored 0/50 until the policy got the same forearm its demonstrations had (`scene.PolicyInput`). Those two rows above were rerun with the fix, with no retraining; the others don't use a forearm. Blind replay for those two was rerun with it too. Before finding this I'd blamed the net overfitting the crumbs' positions: crumbs in the state are now a count and a spread, but no measurement separates that from the forearm.
+
+## Worlds from real plans
+
+`world_eval.py`, on this Mac only: the same tasks placed by `avp/worlds/chores.py` on each world's own counters, tables and beds, the policies from the synthetic apartment, 10 seeds each. World names and numbers per world stay on this machine: `~/.cache/r1ai/avp_training/<name>/worlds/summary.txt`.
+
+WORLD_RESULTS
+
+## What the owner should play first
+
+Nobody has played. When someone does, in this order:
+
+1. **`rubbish_to_bin`.** One thing, one hand, a short walk, and it's the clearest sign the loop is learning something: policy 62 %, blind replay 20 %. Light enough to stay within a hand's limits. 20-30 good attempts tell us how far a person's data is from the script's.
+2. **`wipe_counter`.** The most useful chore of these, and the policy does well on it, on a script's data.
+3. Not `pillow_on_bed` yet: it asks for a grip no hand has, one-handed at the edge of a pillow.
+
+The tasks have to be in the app first: `worldbuilder`'s packages carry them, the Safari route is in `avp/mac/xr_tasks.py`. The app's pinch and this one need to agree: see `scene.GRIP_REACH`.
+
 ## What this does not show
 
 These are the assumptions the numbers below rest on. They are in the sim, in both the scripted player and the policy:
 
-- **The pinch is a constraint.** A closed hand within 11 cm of a thing welds to it (`house.GRIP_REACH`, `manip.grip_tool`), with a 0.2 s time constant, and it never slips. The hand doesn't have to reach round anything: the median grip closes a gap of several centimetres. A thing in the hand doesn't collide with that hand. The table's *within grip limits* column counts the passes whose grip stayed under 35 N and 5 N m; nothing enforces those limits.
+- **The pinch is a constraint.** A closed hand whose grasp point is within 6 cm of a thing welds to it (`scene.GRIP_REACH`; `house.py`'s is 11 cm), with a 0.2 s time constant (`manip.grip_tool`), and it never slips. No finger has to go round anything. Things a hand can grip don't collide with arms or hands at all: the hand's hull knocked them 1-3 m otherwise. *Within grip limits* below counts the passes whose grip stayed under 35 N and 5 N m; nothing enforces those limits, and a wipe's or a one-edge pillow's grip mostly doesn't stay under them.
 - **The sheet is pinched** within 20 cm of the hand, with no limit on what it takes.
 - **True state.** The player and the policy both read exact positions. No vision anywhere in this loop.
 - **A spring holds the standing robot** (`house.hold_at`), up to 60 N and 20 N m at the pelvis. A real robot has no such thing.
 - **Rigid things.** Laundry and pillow are boxes. Crumbs are discs. Only the sheet is cloth.
-- **One apartment.** Seeds vary starts by a few centimetres. It is not a policy that has seen a kitchen it doesn't know.
+- **One apartment, narrow starts.** Seeds vary things by 3-8 cm, the robot by 3-7 cm and 9 degrees, and a bin or basket by 6-10 cm. The worlds from real plans below are the only other layouts it has seen, and only in evaluation.
 - **Arms yield on one route only.** The Safari route sets `mirror.arms_yield`: past 18 degrees of pelvis tilt the arms give way, so a blocked arm stops levering the robot over. These runs leave it off. Recordings say which in `meta.json`. It isn't in the state or the action, since the action is the wrist target before it.
 - **The player isn't a person.** It is a script with tremor, drift and a set pace. Real people are slower, more varied and sometimes wrong, and BC does worse on that, by a margin nobody has measured here yet.
+
+## Before any of this reaches a real robot
+
+None of the following has been shown here. All of it would have to be true:
+
+1. A grasp that real fingers make, in place of the weld: contact or a measured grip model, with slip, and the grip within the Dex5's and the wrist's limits on every task. Today it isn't on the pillow, the wipe or half the laundry.
+2. A policy on what the robot can sense: cameras and joints, not true positions of everything. Every number here has true state in it. Reading a crumb's position off a camera at this accuracy is its own project.
+3. Physics that has been checked against the robot: friction, sponge and cloth, the arm's tracking and the balance policy's behaviour under load, measured on hardware and matched, with randomized dynamics in training. None of that is randomized now.
+4. No spring at the pelvis. `hold_at` holds the standing robot here; the real one has to stand by itself with its arms out, pushing on a counter.
+5. Real people's data: this is a script's, and BC usually does worse on people's.
+6. A far wider test: kitchens it didn't train in, things it hasn't seen, moved furniture, and pass rates well above these: 60-90 % in a sim means a dropped or knocked thing several times out of ten.
+7. A safe way to run it, through the bridge, its limits and its stop. Nothing here sends a command anywhere. These policies are for a simulated G1; this repo's real robot is an R1 AIR, which has 5-joint arms and is shorter, so these tasks' heights don't suit it, and no R1 version was built.

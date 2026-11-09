@@ -110,6 +110,7 @@ PARAMS = {
     "place_ts": (0.02, (0.0, 1.0)),
     "place_anchor": (1, (0, 1)),
     "place_restep": (0.0, (0.0, 0.3)),    # before a hold, step along the bed if this far from over the pillow (0: off)
+    "mj_memory_mb": (0, (0, 2048)),        # MuJoCo arena in MB (0: MuJoCo's own size; read by Sim)
     "grip_soft": (0.0, (0.0, 1.0)),       # s, the time constant of a hold on the pillow (0: the stiff 0.02): the give of fingers on something soft
     "grip_slip_nm": (1e9, (0.1, 1e9)),    # a hold also lets go above this torque about the hand (N m)
     "case_margin": (0.02, (0.0, 0.2)),    # m the flat case's edge lies in from the mattress edge

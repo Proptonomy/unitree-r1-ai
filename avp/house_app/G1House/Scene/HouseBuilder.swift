@@ -37,6 +37,13 @@ enum HouseBuilder {
         let outdoors: Entity
         /// The image-based light, for anything else in the same room.
         let light: Entity
+        /// A baked world's light per room, in the house's axes: `probe(near:)` for what moves. Empty without them; `light` stands in.
+        var probes: [(entity: Entity, at: SIMD3<Float>)] = []
+
+        /// The light of the room nearest a point in the house's axes.
+        func probe(near p: SIMD3<Float>) -> Entity {
+            probes.min { simd_distance_squared($0.at, p) < simd_distance_squared($1.at, p) }?.entity ?? light
+        }
         var drawCalls: Int
     }
 
@@ -184,6 +191,23 @@ enum HouseBuilder {
         let outdoors = Entity()
         outdoors.name = "outdoors"
         visual.addChild(outdoors)
+        // A probe per room: each part of the house reflects its own room, and what moves can be lit by where it is.
+        var probes: [(entity: Entity, at: SIMD3<Float>)] = []
+        for (k, p) in (asset.header.probes ?? []).enumerated() {
+            guard let cg = decoded(p.texture) else { continue }
+            let environment = try await EnvironmentResource(equirectangular: cg, withName: "room-\(k)")
+            let e = Entity()
+            e.name = "ibl-\(k)"
+            e.components.set(ImageBasedLightComponent(source: .single(environment), intensityExponent: asset.header.probeExponent ?? 0))
+            visual.addChild(e)
+            probes.append((e, Rig.housePoint(planX: p.x, planY: p.y, height: 1.25)))
+        }
+        func receiverFor(_ g: HouseHeader.Group) -> ImageBasedLightReceiverComponent? {
+            guard !probes.isEmpty, g.lo.count == 3, g.hi.count == 3 else { return receiver }
+            let c = (SIMD3(g.lo[0], g.lo[1], g.lo[2]) + SIMD3(g.hi[0], g.hi[1], g.hi[2])) / 2
+            let near = probes.min { simd_distance_squared($0.at, c) < simd_distance_squared($1.at, c) }!
+            return ImageBasedLightReceiverComponent(imageBasedLight: near.entity)
+        }
         var drawCalls = 0
         var textureResources: [Int: TextureResource] = [:]
         func resource(_ i: Int) async throws -> TextureResource? {
@@ -233,7 +257,7 @@ enum HouseBuilder {
             let mesh = try await MeshResource(from: [descriptor])
             let entity = ModelEntity(mesh: mesh, materials: [material])
             entity.name = g.name
-            if let receiver, g.kind != "sky" { entity.components.set(receiver) }
+            if let r = receiverFor(g), g.kind != "sky" { entity.components.set(r) }
             if g.kind == "sky" { outdoors.addChild(entity) } else { visual.addChild(entity) }
             drawCalls += 1
         }
@@ -243,7 +267,7 @@ enum HouseBuilder {
         let glow = UnlitMaterial(color: PlatformColor(red: 1.0, green: 0.92, blue: 0.78, alpha: 1))
         let warm = CGColor(red: 1.0, green: 0.84, blue: 0.66, alpha: 1)
         for lamp in asset.header.lamps {
-            let at = Rig.housePoint(planX: lamp.x, planY: lamp.y, height: asset.header.wallHeight - 0.02)
+            let at = Rig.housePoint(planX: lamp.x, planY: lamp.y, height: (lamp.z ?? asset.header.wallHeight) - 0.02)
             let e = ModelEntity(mesh: disc, materials: [glow])
             e.name = "lamp-\(lamp.room)"
             e.position = at
@@ -260,7 +284,7 @@ enum HouseBuilder {
         targets.name = "targets"
         root.addChild(targets)
         addTargets(asset.header, to: targets)
-        return Built(root: root, visual: visual, targets: targets, outdoors: outdoors, light: light, drawCalls: drawCalls)
+        return Built(root: root, visual: visual, targets: targets, outdoors: outdoors, light: light, probes: probes, drawCalls: drawCalls)
     }
 
     /// What the eyes' pinch lands on. The walls and furniture are there mainly to stop the look going through to the floor behind them.

@@ -63,6 +63,7 @@ PLACES = [
     ("stairs", "Foot of the stairs", 8.85, 1.55, np.pi / 2),
     ("landing", "Top of the stairs", 8.95, 5.42, -np.pi / 2),
 ]
+SHAFT_H = 2.5        # m above the ceiling: where the floor above would be. There's no floor up there, and the app says so.
 LAMPS = [("bedroom", 2.0, 4.6), ("kitchen", 6.8, 5.7), ("living", 6.8, 2.1), ("hall", 3.3, 1.1), ("bathroom", 1.3, 1.1)]
 
 
@@ -147,9 +148,15 @@ def mesh_arrays(m: mujoco.MjModel, mid: int) -> tuple[np.ndarray, np.ndarray]:
     return m.mesh_vert[va:va + vn], m.mesh_face[fa:fa + fn]
 
 
+SMALL_KEEP = 1800        # triangles, at least, for anything under 70 cm across
+
+
 def furniture_faces(n: int, diagonal: float, density: float) -> int:
     """A big appliance's many panels keep more than a fork's. Weighting by size is why a 4000-triangle mug doesn't cost what a fridge door does."""
-    return min(n, int(60 + density * np.sqrt(n) * np.clip(diagonal / 0.5, 0.3, 1.5)))
+    by_size = int(60 + density * np.sqrt(n) * np.clip(diagonal / 0.5, 0.3, 1.5))
+    # Small things are looked at from close: a tap, a bottle, a chair's back. They keep enough to stay round.
+    near = SMALL_KEEP if diagonal < 0.7 else 0
+    return min(n, max(by_size, near))
 
 
 def robot_faces(n: int, layered: bool, density: float) -> int:
@@ -834,6 +841,16 @@ def export(out: Path, furniture_budget: int, robot_budget: int):
         ceiling.add(rk(v), rk(n), f)
         v, n, f = quad((x0, y0, z + 0.002), (x1, y0, z + 0.002), (x1, y1, z + 0.002), (x0, y1, z + 0.002), (0, 0, 1))
         ceiling.add(rk(v), rk(n), f)
+    # The stairwell: a shaft up to a cap where the next floor would be, painted like the walls. Left open, the sky lit the wall beside the stairs to white and leaked into the kitchen.
+    sx0, sx1 = house.STAIR_X
+    sy0, sy1 = house.STAIR_Y, house.STAIR_Y + house.STEP_RUN * house.STEPS + 0.9
+    top = A.WALL_H + SHAFT_H
+    for lo, hi in (((sx0 - 0.1, sy0 - 0.1, A.WALL_H), (sx0, sy1 + 0.1, top)), ((sx1, sy0 - 0.1, A.WALL_H), (sx1 + 0.1, sy1 + 0.1, top)),
+                   ((sx0, sy0 - 0.1, A.WALL_H), (sx1, sy0, top)), ((sx0, sy1, A.WALL_H), (sx1, sy1 + 0.1, top))):
+        v, n, f = box_between(lo, hi)
+        wall_bucket.add(rk(v), rk(n), f)
+    v, n, f = quad((sx0, sy0, top), (sx0, sy1, top), (sx1, sy1, top), (sx1, sy0, top), (0, 0, -1))
+    ceiling.add(rk(v), rk(n), f)
     # The draped sheet, smoothed: MuJoCo's 21 cm cloth grid is physics, and up close its corners read as torn paper.
     sheet = Bucket("sheet", "prop", [0.96, 0.96, 0.98, 1], 0.9, 0.0, "fabric")
     for k in range(m.nflex):
@@ -878,7 +895,7 @@ def export(out: Path, furniture_budget: int, robot_budget: int):
         "wallHeight": A.WALL_H,
         "rooms": [{"name": n, "x0": x0, "x1": x1, "y0": y0, "y1": y1} for n, x0, x1, y0, y1 in ROOM_RECTS],
         "places": [{"id": i, "title": t, "x": x, "y": y, "yaw": round(float(yaw), 4)} for i, t, x, y, yaw in PLACES],
-        "lamps": [{"room": n, "x": x, "y": y} for n, x, y in LAMPS],
+        "lamps": [{"room": n, "x": x, "y": y} for n, x, y in LAMPS] + [{"room": "stairs", "x": 8.95, "y": 4.6, "z": round(A.WALL_H + SHAFT_H, 3)}],
         "walls": walls,
         "blockers": blockers,
         "raised": raised,
@@ -1096,7 +1113,7 @@ def export_robot(out_dir: Path, robot_budget: int):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--out", type=Path, default=OUT)
-    ap.add_argument("--furniture-triangles", type=int, default=230_000, help="everything but the robot")
+    ap.add_argument("--furniture-triangles", type=int, default=260_000, help="everything but the robot")
     ap.add_argument("--robot-triangles", type=int, default=90_000, help="the raw robot is about 600k, the browser's 171k")
     ap.add_argument("--no-robot", action="store_true", help="only the static house")
     ap.add_argument("--only-robot", action="store_true", help="only the live robot's assets")

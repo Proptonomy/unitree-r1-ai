@@ -18,7 +18,9 @@ func option(_ name: String) -> String? {
 let spp = Int(option("--spp") ?? "") ?? 1024
 let sunOption = option("--sun")
 let exposureOption = option("--exposure").flatMap(Float.init)
-let densityScale = Float(option("--detail") ?? "") ?? 1
+var densityScale = Float(option("--detail") ?? "") ?? 1
+/// MB of lightmapped textures, with mips: past it, every chart's texels grow until it fits. An M5 headset has the memory; a whole app with a world and a robot has other things in it.
+let textureBudgetMB = Float(option("--texture-budget") ?? "") ?? 150
 /// --drop robot,prop: a world for an app that draws those itself. They're never in the way of the light either way.
 let dropKinds = Set((option("--drop") ?? "").split(separator: ",").map(String.init))
 guard args.count == 2 else {
@@ -54,7 +56,8 @@ if let s = sunOption?.split(separator: ",").compactMap({ Float($0) }), s.count =
 // azimuth: degrees from east (+x) towards north (-z here). The direction to the sun.
 rig.sunDir = simd_normalize(SIMD3(cos(sunEl * .pi / 180) * cos(sunAz * .pi / 180), sin(sunEl * .pi / 180), -cos(sunEl * .pi / 180) * sin(sunAz * .pi / 180)))
 // Lamps on low, for the rooms the daylight doesn't reach: a person doesn't notice them until they're in the hall.
-rig.lamps = asset.header.lamps.map { (SIMD3($0.x, asset.header.wallHeight - 0.03, -$0.y), SIMD3<Float>(1.0, 0.86, 0.68) * 5.5) }
+// 2700 K, the colour of an ordinary warm LED. At its own height (`z`, a sloping ceiling's), or under the flat ceiling.
+rig.lamps = asset.header.lamps.map { (SIMD3($0.x, ($0.z ?? asset.header.wallHeight) - 0.03, -$0.y), SIMD3<Float>(1.0, 0.80, 0.58) * 5.0) }
 let tracer = try Tracer(vertices: occV, indices: occI, albedo: occA, rig: rig)
 log("\(occI.count / 3) triangles in the ray tracer; sun az \(sunAz) el \(sunEl); \(rig.lamps.count) lamps")
 
@@ -264,6 +267,14 @@ log("\(samples.count) lattice points")
 
 // A point just inside a wall's end, or under a cabinet, sees back faces: not a surface anyone can see. Its light comes from its neighbours.
 var traced = tracer.trace(samples, spp: spp)
+/// Contact darkening on top of the traced light: the path tracer has it, but a 2.5 cm lattice blurred, and light per vertex, soften it. Real rooms show it where things meet.
+let aoStrength: Float = Float(ProcessInfo.processInfo.environment["BAKE_AO"] ?? "") ?? 0.35
+func applyOcclusion(_ light: inout [(rgb: SIMD3<Float>, back: Float)], _ points: [(p: SIMD3<Float>, n: SIMD3<Float>)]) {
+    guard aoStrength > 0 else { return }
+    let occ = tracer.occlusion(points, spp: 256, distance: 0.35)
+    for i in light.indices { light[i].rgb *= max(0, 1 - aoStrength * min(1, occ[i] * 1.6)) }
+}
+applyOcclusion(&traced, samples)
 // A chart wound the wrong way has its lattice inside the thing. A generator's boxes can be, and without face culling nobody would know until its door comes out black.
 var backSum = [Float](repeating: 0, count: charts.count), backCount = [Float](repeating: 0, count: charts.count)
 for (i, o) in sampleOwner.enumerated() {
@@ -343,6 +354,13 @@ func fillAndSmooth(_ c: inout Chart) {
     c.light = blurred
 }
 for c in charts.indices { fillAndSmooth(&charts[c]) }
+if ProcessInfo.processInfo.environment["BAKE_DEBUG_CHARTS"] != nil {
+    let lumW = SIMD3<Float>(0.2126, 0.7152, 0.0722)
+    for (i, c) in charts.enumerated() where c.finish.name == "paint" {
+        let m = c.light.map { simd_dot($0, lumW) }.reduce(0, +) / Float(max(c.light.count, 1))
+        if abs(c.normal.y) < 0.1, min(c.width, c.height) < 0.3, m > 0.9 { print(String(format: "chart %d %@ %.2f x %.2f at %.2f %.2f %.2f n %.2f %.2f %.2f mean %.2f valid %d/%d", i, asset.meshes[c.group].group.name, c.width, c.height, c.origin.x, c.origin.y, c.origin.z, c.normal.x, c.normal.y, c.normal.z, m, c.valid.filter { $0 }.count, c.valid.count)) }
+    }
+}
 // Sky and sun, drawn to match the light they gave: one dome with a picture on it replaces the world's bands of colour.
 
 // ---- the light at every other vertex
@@ -365,6 +383,7 @@ let vertexSpp = min(spp, 512)
 var vertexTraced = tracer.trace(vertexSamples, spp: vertexSpp)
 // An open shell's normal may face into the thing: a vertex that sees mostly back faces is tried the other way.
 var flipped: [Int] = []
+var vertexFlipped = Set<Int>()
 for i in vertexTraced.indices where vertexTraced[i].back > 0.5 { flipped.append(i) }
 if !flipped.isEmpty {
     let again = tracer.trace(flipped.map { i in
@@ -373,9 +392,14 @@ if !flipped.isEmpty {
     }, spp: vertexSpp / 2)
     // Only if that side really is the lit one: folds and shells show back faces from their good side too, and the side towards the wall is dark.
     let lum = SIMD3<Float>(0.2126, 0.7152, 0.0722)
-    for (k, i) in flipped.enumerated() where again[k].back < vertexTraced[i].back && simd_dot(again[k].rgb, lum) > simd_dot(vertexTraced[i].rgb, lum) { vertexTraced[i] = again[k] }
+    for (k, i) in flipped.enumerated() where again[k].back < vertexTraced[i].back && simd_dot(again[k].rgb, lum) > simd_dot(vertexTraced[i].rgb, lum) {
+        vertexTraced[i] = again[k]
+        vertexFlipped.insert(i)
+    }
 }
 var vertexValid: [[Bool]] = asset.meshes.map { [Bool](repeating: true, count: $0.positions.count) }
+let vertexUsed = vertexSamples.enumerated().map { i, s in vertexFlipped.contains(i) ? (p: s.p - s.n * 0.008, n: -s.n) : s }
+applyOcclusion(&vertexTraced, vertexUsed)
 for (i, o) in vertexOwner.enumerated() {
     vertexLight[o.g][o.v] = vertexTraced[i].rgb
     // Inside something from either side: nobody can see this point lit from where it stands, and a triangle that reaches it mustn't go black on the way there.
@@ -422,7 +446,7 @@ log("vertices traced")
 let wallLums = charts.filter { $0.finish.name == "paint" }.flatMap { c in stride(from: 0, to: c.light.count, by: 7).map { simd_dot(c.light[$0], SIMD3(0.2126, 0.7152, 0.0722)) } }.sorted()
 let median = wallLums.isEmpty ? 1 : wallLums[wallLums.count / 2]
 // radiance off a white wall at that median light, up to about 62% of the screen
-let exposure = exposureOption ?? (0.60 / max(median * 0.85 / .pi, 0.01))
+let exposure = exposureOption ?? (0.74 / max(median * 0.85 / .pi, 0.01))
 log(String(format: "median wall irradiance %.3f, exposure %.2f", median, exposure))
 // White balance: most of the way to neutral on the walls' average, leaving them a little warm. Eyes do this in any room.
 var wallMean = SIMD3<Float>(repeating: 0)
@@ -434,8 +458,8 @@ wallMean /= max(wallN, 1)
 let neutral = simd_dot(wallMean, SIMD3(0.2126, 0.7152, 0.0722))
 let balance: SIMD3<Float> = {
     let raw = SIMD3(neutral / max(wallMean.x, 1e-4), neutral / max(wallMean.y, 1e-4), neutral / max(wallMean.z, 1e-4))
-    let warmth = SIMD3<Float>(1.015, 1.0, 0.975)
-    return raw * warmth
+    // Most of the way, not all: a person's eye adapts, but not so far that a lamp stops looking warm against the daylight, or the shade by a north window cool.
+    return SIMD3(pow(raw.x, 0.92), pow(raw.y, 0.92), pow(raw.z, 0.92))
 }()
 log("white balance \(balance)")
 
@@ -452,9 +476,10 @@ func lit(_ e: SIMD3<Float>) -> SIMD3<Float> {
     let t = tone(l * 1.6) / 1.6 * 1.45
     // a little contrast about the middle, which a room's shade needs and bounce light takes away: corners and contact shadows read
     let mid: Float = 0.42
-    var contrast = mid * pow(max(t, 1e-4) / mid, 1.22)
+    var contrast = mid * pow(max(t, 1e-4) / mid, 1.12)
     // and a shoulder over the top, so a sunlit wall keeps some of its colour rather than going to paper
-    if contrast > 0.85 { contrast = 0.85 + (1.3 - 0.85) * (1 - exp(-(contrast - 0.85) / (1.3 - 0.85))) }
+    // to 1.12 at most: a white wall (albedo 0.85) in full sun comes to 0.95, short of paper white, and keeps its colour
+    if contrast > 0.75 { contrast = 0.75 + (1.12 - 0.75) * (1 - exp(-(contrast - 0.75) / (1.12 - 0.75))) }
     return scene / l * contrast
 }
 
@@ -463,6 +488,8 @@ struct Atlas { var finish: Finish; var width: Int; var height: Int; var charts: 
 var atlases: [Atlas] = []
 let byFinish = Dictionary(grouping: charts.indices, by: { charts[$0].finish.name })
 let maxAtlas = 4096
+while true {
+atlases = []
 for (name, list) in byFinish.sorted(by: { $0.key < $1.key }) {
     var density = finishes[name]!.density * densityScale
     while true {
@@ -496,6 +523,11 @@ for (name, list) in byFinish.sorted(by: { $0.key < $1.key }) {
     let height = y + shelf
     atlases.append(Atlas(finish: finishes[name]!, width: width, height: max(height, 4), charts: order))
     log(String(format: "atlas %@: %d x %d, %.1f mm a texel, %d charts", name, width, max(height, 4), density * 1000, list.count))
+}
+    let mb = Float(atlases.reduce(0) { $0 + $1.width * $1.height }) * 4 * 4 / 3 / 1e6
+    if mb <= textureBudgetMB || densityScale > 4 { break }
+    densityScale *= 1.12
+    log(String(format: "atlases %.0f MB, over the %.0f MB budget: texels %.2f times their size", mb, textureBudgetMB, densityScale))
 }
 
 func lightAt(_ c: Chart, u: Float, v: Float) -> SIMD3<Float> {
@@ -725,7 +757,37 @@ for i in probe.indices {
 }
 let probeTex = textures.count
 textures.append((["name": "probe", "width": probeW, "height": probeH, "mips": false], pngData(&probePixels, width: probeW, height: probeH)))
-log("probe traced")
+// A probe per room, at chest height in its middle: what moves (the robot, what it carries) is lit by the room it's in, not by the flat's average
+var roomProbes: [[String: Any]] = []
+for room in asset.header.rooms {
+    var at = SIMD3((room.x0 + room.x1) / 2, 1.25, -(room.y0 + room.y1) / 2)
+    var rays: [(p: SIMD3<Float>, n: SIMD3<Float>)] = []
+    func fill(_ at: SIMD3<Float>) {
+        rays = []
+        for y in 0..<64 {
+            for x in 0..<128 {
+                let lon = (Float(x) + 0.5) / 128 * 2 * .pi, lat = (Float(y) + 0.5) / 64 * .pi
+                rays.append((at, SIMD3(sin(lat) * sin(lon), cos(lat), sin(lat) * cos(lon))))
+            }
+        }
+    }
+    fill(at)
+    var r = tracer.trace(rays, spp: 64, radianceMode: true)
+    // in a piece of furniture: up to where it's clear
+    if r.map(\.back).reduce(0, +) / Float(r.count) > 0.15 {
+        at.y = 1.75
+        fill(at)
+        r = tracer.trace(rays, spp: 64, radianceMode: true)
+    }
+    var px = [UInt8](repeating: 255, count: 128 * 64 * 4)
+    for i in r.indices {
+        let l = r[i].rgb * balance * exposure
+        px[4 * i] = UInt8(toSRGB(tone(l.x)) * 255 + 0.5); px[4 * i + 1] = UInt8(toSRGB(tone(l.y)) * 255 + 0.5); px[4 * i + 2] = UInt8(toSRGB(tone(l.z)) * 255 + 0.5)
+    }
+    roomProbes.append(["texture": textures.count, "x": at.x, "y": -at.z])
+    textures.append((["name": "probe-\(room.name)", "width": 128, "height": 64, "mips": false], pngData(&px, width: 128, height: 64)))
+}
+log("probe traced, and \(roomProbes.count) for the rooms")
 
 // ---- the sky: the same function the light came from (Tracer's sky), with soft clouds, on a dome that doesn't care where you stand
 func skyColour(_ d: SIMD3<Float>) -> SIMD3<Float> {
@@ -874,6 +936,7 @@ header["triangles"] = totalTris
 header["robotTriangles"] = robotTris
 header["baked"] = true
 header["probe"] = probeTex
+header["probes"] = roomProbes
 header["probeExponent"] = 1.0
 var meta = [[String: Any]]()
 var texBlob = Data()

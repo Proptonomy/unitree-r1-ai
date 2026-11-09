@@ -79,7 +79,8 @@ final class AssetTests: XCTestCase {
         XCTAssertGreaterThan(wound.y, 0, "counter-clockwise from above, or it's culled")
         // The ceiling's underside is what a person sees: down-facing triangles wound to face down.
         let ceiling = a.meshes.first { $0.group.kind == "ceiling" }!
-        XCTAssertEqual(ceiling.positions[0].y, a.header.wallHeight, accuracy: 0.01)
+        let lowest = a.meshes.filter { $0.group.kind == "ceiling" }.flatMap(\.positions).map(\.y).min()!
+        XCTAssertEqual(lowest, a.header.wallHeight, accuracy: 0.01, "the ceiling, and above it only the stairwell's cap")
         let down = a.meshes.filter { $0.group.kind == "ceiling" }.contains { m in m.normals.contains { $0.y < -0.99 } }
         XCTAssertTrue(down, "it has an underside")
         XCTAssertEqual(abs(ceiling.normals[0].y), 1, accuracy: 0.001)

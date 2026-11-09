@@ -21,10 +21,10 @@ First time: the two extra packages in `deps.py`, `avp/house_app/bake/build.sh` (
 | | `office.py` | A scan already reduced to a simulator scene (`src/r1ai/simworld/scenes/`) |
 | Building | `shell.py` | Walls extruded with real openings, lintels, sills, frames, glass, floors, ceilings, skirting, door leaves. Closes outlines the scan left open, and says so |
 | Furniture | `furnish.py`, `pieces.py`, `simlib.py` | Every piece at its footprint. SimReady's where it holds up (chairs, sofas, toilets, vanities); otherwise generated: their decimated appliance CAD looked torn |
-| Chores | `chores.py` | Movable things by room kind, the tasks on them, anchors for `avp/training/tasks.py` |
+| Chores | `chores.py` | Anchors for each room in `avp/training/tasks.py`'s vocabulary, and that library's chores with their props built into the world where they fit; its own simpler ones where the library has nothing to stand on |
 | Physics | `physics.py` | Box colliders, `scene.xml`, `physics/g1.mjb` through `avp/training/scene.py`'s robot and grips, and the stand test |
 | Light | `avp/house_app/bake` | Path-traced daylight and bounce into the textures. Sun direction is chosen, not measured |
-| Checks | `build_world.py` | Scale against the plan, outline closed, who fits through which door, what cuts a room off, tick time |
+| Checks | `build_world.py` | Scale against the plan, built walls against the plan's own picture (`plan_match`, IoU), outline closed, who fits through which door, what cuts a room off, that free bodies stay put when left alone, stand test and tick time |
 
 `preview/` renders a package through the app's own `HouseBuilder` and RealityKit, offscreen; its `Logic` and `Scene` are symlinks to the app's folders.
 
@@ -38,5 +38,7 @@ Every world's `notes` say what's assumed. Across them all:
 - **Invented:** wall cabinets, rugs, curtains, pictures, plants, panel heaters, kettles, wet-room panels, the view out of the window, the sun's direction.
 - **Moved:** chairs pushed in up to 0.22 m when they alone cut a room off; a piece named in `sources.json`'s `nudges`. Both noted.
 - Polycam's room names stay as labels, however odd. `kind` comes from what's in the room.
+
+`previews/_reach.png` shows where the robot can walk: a colour per connected floor, doors green if it fits and red if not, orange an exterior door that stays shut. Tick times in `checks` are from whatever else the machine was doing at build time: time one alone to quote it.
 
 Object types come from Polycam's template line counts, measured over the plans we have rather than from any spec of theirs: a new plan's `unknown` objects are dropped, so look at `previews/` and `_reach.png`.

@@ -3,7 +3,7 @@ import PackageDescription
 
 let package = Package(
     name: "SplatWorld",
-    platforms: [.macOS(.v15), .visionOS(.v2)],
+    platforms: [.macOS(.v15), .visionOS("26.0")],
     products: [
         .library(name: "SplatWorldCore", targets: ["SplatWorldCore"]),
         .executable(name: "splatworld-check", targets: ["splatworld-check"]),

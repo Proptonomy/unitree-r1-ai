@@ -1,7 +1,8 @@
 // The app's own renderer on the Mac, offscreen: PNGs from given viewpoints, and stereo frame times along a walk.
 //
-//   splatworld-check render <splat> <views.json> <outdir> [--assets G1Assets --poses poses.bin] [--size 1600x1200]
-//   splatworld-check bench  <splat> <views.json> [--assets G1Assets --poses poses.bin] [--seconds 20] [--eye 1920x1824]
+//   splatworld-check render <splat> <views.json> <outdir> [--robot G1Assets/robots/g1 --poses poses.bin] [--size 1600x1200]
+//   splatworld-check bench  <splat> <views.json> [--robot G1Assets/robots/g1 --poses poses.bin] [--seconds 20] [--eye 1920x1824]
+//   splatworld-check fade   <splat> <views.json> [--robot ... --poses ...]   the safety fade: opacity 1, 0.5, 0, NaN and a stale source, with what's actually in the frame
 //
 // views.json: [{"name": "...", "eye": [x, y, z], "yaw": rad, "pitch": rad, "fov_y": rad}]; a bench walks through them in order, 0.5 s each, interpolating.
 // A Mac is a stand-in for the headset: it says nothing certain about the headset's speed. This one has twice its GPU cores and no foveation.
@@ -56,14 +57,18 @@ func main() async throws {
     let device = MTLCreateSystemDefaultDevice()!
     let queue = device.makeCommandQueue()!
     let colorFormat = MTLPixelFormat.bgra8Unorm_srgb, depthFormat = MTLPixelFormat.depth32Float
-    let viewCount = mode == "bench" ? 2 : 1
+    let viewCount = mode == "render" ? 1 : 2
     let renderer = try WorldRenderer(device: device, colorFormat: colorFormat, depthFormat: depthFormat, viewCount: viewCount, framesInFlight: 3)
     let t0 = Date()
     try await renderer.loadSplat(splat)
     print(String(format: "%d splats loaded in %.1f s", renderer.splatCount, Date().timeIntervalSince(t0)))
     var poses: [Float] = []
-    if let assets = option("--assets"), let posesPath = option("--poses") {
-        try renderer.loadRobot(assets: URL(fileURLWithPath: assets), colorFormat: colorFormat, depthFormat: depthFormat, viewCount: viewCount)
+    if let robot = option("--robot"), let posesPath = option("--poses") {
+        // poses.bin is in the model's own order: render.json's body list
+        struct Names: Decodable { let bodies: [String] }
+        let names = try JSONDecoder().decode(Names.self, from: Data(contentsOf: URL(fileURLWithPath: robot).appendingPathComponent("render.json"))).bodies
+        let index = Dictionary(uniqueKeysWithValues: names.enumerated().map { ($1, $0) })
+        try renderer.loadRobot(folder: URL(fileURLWithPath: robot), bodyIndex: { index[$0] }, colorFormat: colorFormat, depthFormat: depthFormat, viewCount: viewCount)
         poses = try Data(contentsOf: URL(fileURLWithPath: posesPath)).withUnsafeBytes { Array($0.bindMemory(to: Float.self)) }
     }
     while !renderer.isReady { try await Task.sleep(nanoseconds: 10_000_000) }
@@ -81,7 +86,7 @@ func main() async throws {
             // two renders: the first camera change only starts the sort for this view
             for pass in 0..<2 {
                 let c = queue.makeCommandBuffer()!
-                _ = try renderer.render(eyes: [eye], poses: poses, color: color, depth: depth, rateMap: nil, arrayLength: 1, to: c)
+                _ = renderer.render(eyes: [eye], poses: poses, color: color, depth: depth, rateMap: nil, arrayLength: 1, to: c)
                 c.commit()
                 c.waitUntilCompleted()
                 if pass == 0 {
@@ -94,6 +99,70 @@ func main() async throws {
             print("wrote", v.name)
         }
         return
+    }
+
+    if mode == "fade" {
+        // Stereo, as the headset draws: read back both layers and say what's in them.
+        let (w, h) = (640, 480)
+        let color = texture(device, colorFormat, w, h, layers: 2, shared: true)
+        let depth = texture(device, depthFormat, w, h, layers: 2)
+        let port = MTLViewport(originX: 0, originY: 0, width: Double(w), height: Double(h), znear: 0, zfar: 1)
+        let v = views[0]
+        let eyes = [-0.032, 0.032].map { (off: Float) in
+            WorldEye(viewport: port, projection: reversedZProjection(fovY: v.fov_y, aspect: Float(w) / Float(h), near: 0.05),
+                     viewFromWorld: viewFromWorld(eye: SIMD3(v.eye[0] + off, v.eye[1], v.eye[2]), yaw: v.yaw, pitch: v.pitch), screenSize: SIMD2(w, h))
+        }
+        func frame(_ opacity: Float) -> (drawn: Bool, nonzero: Double, meanA: Double, sum: UInt64) {
+            let c = queue.makeCommandBuffer()!
+            let drawn = renderer.render(eyes: eyes, poses: poses, opacity: opacity, color: color, depth: depth, rateMap: nil, arrayLength: 2, sortTimeout: 2, to: c)
+            c.commit()
+            c.waitUntilCompleted()
+            var nz = 0, a = 0
+            var sum: UInt64 = 0
+            var bytes = [UInt8](repeating: 0, count: 4 * w * h)
+            for layer in 0..<2 {
+                color.getBytes(&bytes, bytesPerRow: 4 * w, bytesPerImage: 4 * w * h, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0, slice: layer)
+                for i in stride(from: 0, to: bytes.count, by: 4) {
+                    if bytes[i] != 0 || bytes[i + 1] != 0 || bytes[i + 2] != 0 || bytes[i + 3] != 0 { nz += 1 }
+                    a += Int(bytes[i + 3])
+                    sum += UInt64(bytes[i]) + UInt64(bytes[i + 1]) + UInt64(bytes[i + 2])
+                }
+            }
+            return (drawn, Double(nz) / Double(2 * w * h), Double(a) / Double(2 * w * h) / 255, sum)
+        }
+        var ok = true
+        let settle = frame(1)  // the first frame only starts the sort
+        _ = settle
+        try await Task.sleep(nanoseconds: 300_000_000)
+        let full = frame(1), half = frame(0.5), none = frame(0), nan = frame(.nan), neg = frame(-1), after = frame(1)
+        func say(_ name: String, _ f: (drawn: Bool, nonzero: Double, meanA: Double, sum: UInt64), _ pass: Bool) {
+            print(String(format: "%@ opacity %@: drawn %@, %.1f %% of pixels not zero, mean alpha %.3f", pass ? "ok  " : "FAIL", name, f.drawn ? "yes" : "no", 100 * f.nonzero, f.meanA))
+            ok = ok && pass
+        }
+        say("1", full, full.drawn && full.nonzero > 0.5)
+        say("0.5", half, half.drawn && abs(half.meanA - 0.5 * full.meanA) < 0.02)
+        say("0", none, !none.drawn && none.nonzero == 0)
+        say("NaN", nan, !nan.drawn && nan.nonzero == 0)
+        say("-1", neg, !neg.drawn && neg.nonzero == 0)
+        say("1 again", after, after.drawn && after.nonzero > 0.5)
+        // A stale source reads 0
+        final class Clock: @unchecked Sendable { var t = 100.0 }
+        let clock = Clock()
+        let fresh = FreshOpacity(maxAge: 0.25, clock: { clock.t })
+        let never = fresh.current()
+        fresh.set(0.8)
+        let set = fresh.current()
+        clock.t += 0.2
+        let young = fresh.current()
+        clock.t += 0.1
+        let old = fresh.current()
+        fresh.set(.nan)
+        let badValue = fresh.current()
+        let freshOK = never == 0 && abs(set - 0.8) < 1e-6 && abs(young - 0.8) < 1e-6 && old == 0 && badValue == 0
+        print(freshOK ? "ok   FreshOpacity: never set 0, fresh 0.8, stale 0, NaN 0" : "FAIL FreshOpacity: \(never) \(set) \(young) \(old) \(badValue)")
+        ok = ok && freshOK
+        print(ok ? "fade: all good (on the Mac)" : "fade: FAILED")
+        exit(ok ? 0 : 1)
     }
 
     // bench: amplified stereo into one layered target, 64 mm apart, as the headset draws
@@ -127,7 +196,7 @@ func main() async throws {
             lock.lock(); gpu.append(buf.gpuEndTime - buf.gpuStartTime); lock.unlock()
             inFlight.signal()
         }
-        if try !renderer.render(eyes: eyes, poses: poses, color: color, depth: depth, rateMap: nil, arrayLength: 2, sortTimeout: 0, to: c) { dropped += 1 }
+        if !renderer.render(eyes: eyes, poses: poses, color: color, depth: depth, rateMap: nil, arrayLength: 2, sortTimeout: 0, to: c) { dropped += 1 }
         c.commit()
         let now = Date()
         wall.append(now.timeIntervalSince(last))

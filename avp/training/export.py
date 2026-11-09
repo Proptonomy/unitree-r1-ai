@@ -27,25 +27,32 @@ def stats(x: np.ndarray) -> dict:
     return {"min": x.min(0).tolist(), "max": x.max(0).tolist(), "mean": x.mean(0).tolist(), "std": x.std(0).tolist(), "count": [len(x)]}
 
 
-def export_task(folders: list[Path], task: dict, out: Path, val_frac: float, heldout_from: int | None = None) -> dict:
+HELDOUT = range(9000, 10000)        # evaluation's seeds: never data
+
+
+def export_task(folders: list[Path], task: dict, out: Path, val_frac: float) -> dict:
     import pyarrow as pa
     import pyarrow.parquet as pq
     (out / "data/chunk-000").mkdir(parents=True, exist_ok=True)
     (out / "meta").mkdir(parents=True, exist_ok=True)
     good, skipped = [], []
+    model_hash = scene.model_for(task)[1]
     for f in folders:
         meta = json.loads((f / "meta.json").read_text())
         if not meta["success"]:
             skipped.append({"folder": f.name, "why": "did not pass"})
             continue
-        if heldout_from is not None and meta["seed"] >= heldout_from:
+        if meta["seed"] in HELDOUT:
             skipped.append({"folder": f.name, "why": "held-out seed"})
+            continue
+        if meta.get("model_hash") != model_hash:
+            skipped.append({"folder": f.name, "why": "another model"})
             continue
         good.append((meta["seed"], f))
     good.sort(key=lambda x: (x[0], str(x[1])))
     seeds = sorted({s for s, _ in good})
-    n_val = max(1, int(len(seeds) * val_frac)) if len(seeds) > 1 else 0
-    val_seeds = set(seeds[-n_val:]) if n_val else set()
+    every = max(2, round(1 / val_frac))     # by seed, and through demonstrations and takeovers alike
+    val_seeds = {s for s in seeds if s % every == 0} if len(seeds) > 1 else set()
     eps, ep_stats = [], []
     gi = 0
     names = O.state_names(task)
@@ -75,7 +82,7 @@ def export_task(folders: list[Path], task: dict, out: Path, val_frac: float, hel
     (out / "meta/tasks.jsonl").write_text(json.dumps({"task_index": 0, "task": task["title"]}) + "\n")
     (out / "meta/split.json").write_text(json.dumps({"train_seeds": [s for s in seeds if s not in val_seeds], "val_seeds": sorted(val_seeds)}))
     (out / "meta/task.json").write_text(json.dumps(task))
-    return {"task": task["id"], "episodes": len(eps), "frames": gi, "skipped_failed": sum(1 for s in skipped if s["why"] == "did not pass"), "skipped_heldout": sum(1 for s in skipped if s["why"] == "held-out seed")}
+    return {"task": task["id"], "episodes": len(eps), "frames": gi, "skipped_failed": sum(1 for s in skipped if s["why"] == "did not pass"), "skipped_heldout": sum(1 for s in skipped if s["why"] == "held-out seed"), "skipped_other_model": sum(1 for s in skipped if s["why"] == "another model")}
 
 
 def load_dataset(root: Path) -> dict:
@@ -95,18 +102,17 @@ def load_dataset(root: Path) -> dict:
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("recordings")
+    ap.add_argument("recordings", nargs="+")
     ap.add_argument("--out", required=True)
     ap.add_argument("--tasks", default="all")
     ap.add_argument("--val-frac", type=float, default=0.1)
-    ap.add_argument("--heldout-from", type=int, default=None, help="seeds from this one up are for evaluation: never exported")
     a = ap.parse_args()
     by_id = T.synthetic_by_id()
     ids = sorted(by_id) if a.tasks == "all" else a.tasks.split(",")
-    root = Path(a.recordings).expanduser()
+    roots = [Path(r).expanduser() for r in a.recordings]
     for tid in ids:
-        folders = R.find(root / R.WORLD_SYNTHETIC / tid)
-        print(json.dumps(export_task(folders, by_id[tid], Path(a.out).expanduser() / tid, a.val_frac, a.heldout_from)), flush=True)
+        folders = [f for root in roots for f in R.find(root / R.WORLD_SYNTHETIC / tid)]
+        print(json.dumps(export_task(folders, by_id[tid], Path(a.out).expanduser() / tid, a.val_frac)), flush=True)
 
 
 if __name__ == "__main__":

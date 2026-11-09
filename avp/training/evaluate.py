@@ -18,6 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 os.environ.setdefault("OMP_NUM_THREADS", "1")
+os.environ.setdefault("MKL_NUM_THREADS", "1")
 os.environ.setdefault("R1AI_G1_POLICY", "groot")
 
 
@@ -55,6 +56,34 @@ class PolicyDriver:
             self.pi.set(wrists, closed, crouch, cmd)
         self.ticks += 1
         return self.pi.HEAD, self.pi.NO_HANDS
+
+
+class TakeoverDriver:
+    """A policy for a while, then the scripted player from wherever it got to. What the player does from there are demonstrations in the states the policy really reaches (DAgger's idea, by takeover: labels
+    only after the switch, and it has to finish the task to count)."""
+    source = None
+
+    def __init__(self, mirror, policy, seed: int, switch_s: float, dart: float = 0.0):
+        self.m = mirror
+        self.policy_driver = PolicyDriver(mirror, policy, seed)
+        self.seed, self.dart = seed, dart
+        self.switch_s = switch_s
+        self.player = None
+        self.done = False
+        self.events = []
+
+    def next_input(self):
+        import scripted as B
+        if self.m.t < self.switch_s:
+            return self.policy_driver.next_input()
+        if self.player is None:
+            self.policy_driver.pi.detach()
+            self.player = B.Takeover(self.m, self.seed, dart=self.dart)
+            self.events = self.player.events
+            self.player.note("takeover", self.m.t)
+        out = self.player.next_input()
+        self.done = self.player.done
+        return out
 
 
 class ReplayDriver:
@@ -99,6 +128,14 @@ def _one(job: dict) -> dict:
                 _cached_policy[key] = TB.Policy(key)
             pol = _cached_policy[key]
             res = PL.Attempt(task, seed, lambda m, s: PolicyDriver(m, pol, s), "policy", Path(job["record"]) if job.get("record") else None, video=job.get("video")).run()
+        elif who == "takeover":
+            key = job["policy"]
+            if key not in _cached_policy:
+                _cached_policy[key] = TB.Policy(key)
+            pol = _cached_policy[key]
+            frac = float(np.random.default_rng(seed + 77).uniform(0.02, job.get("max_frac", 0.7)))
+            sw = frac * float(job.get("typical_s") or task["seconds"])
+            res = PL.Attempt(task, seed, lambda m, s: TakeoverDriver(m, pol, s, sw, dart=job.get("dart", 0.3)), "scripted", Path(job["record"]) if job.get("record") else None, note={"takeover_s": sw}).run()
         elif who == "scripted":
             res = PL.Attempt(task, seed, PL.scripted_driver(), "scripted", video=job.get("video")).run()
         elif who == "noone":
@@ -147,6 +184,8 @@ def main():
     ap.add_argument("--who", default="policy,scripted,noone")
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--dart", type=float, default=0.3)
+    ap.add_argument("--record", help="takeover: keep the recordings here")
     a = ap.parse_args()
     import collect as C
     import tasks as T
@@ -155,12 +194,12 @@ def main():
     jobs = []
     for t in ids:
         for who in a.who.split(","):
-            if who == "policy":
+            if who in ("policy", "takeover"):
                 p = Path(a.policies).expanduser() / f"{t}.pt"
                 if not p.exists():
                     print("no policy for", t)
                     continue
-                jobs += [{"task": t, "seed": s, "who": who, "policy": str(p)} for s in seeds]
+                jobs += [{"task": t, "seed": s, "who": who, "policy": str(p), "dart": a.dart, "record": a.record} for s in seeds]
             elif who == "replay":
                 jobs += [{"task": t, "seed": s, "who": who, "data": str(Path(a.data).expanduser() / t)} for s in seeds]
             else:

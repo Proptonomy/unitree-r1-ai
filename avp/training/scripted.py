@@ -229,6 +229,10 @@ class Player:
 
     def _pick(self, side: str, name: str, above: float = ABOVE, into: float = 0.08, clear_z: float | None = None):
         """Over it, down onto it, pinch, up."""
+        if self.m.hands.holding[side] == name:     # taken over with it in the hand
+            return
+        if self.m.hands.holding[side] is not None:
+            yield from self.pinch([side], False)
         self.note("pick", name)
         at = self.pos(name)
         top = self._top_of(name)
@@ -353,6 +357,19 @@ class Player:
         yield from self.go_room(base[0], plan["back_to_y"], yaw, speed=0.25, tol=0.15, timeout=30.0)
         yield from self.wait(1.0)
         yield from self.pinch(SIDES, False)
+
+
+class Takeover(Player):
+    """Takes over from whatever just had the robot, as it stands, hands where they are. For learning from the states a policy gets itself into, where demonstrations never went."""
+
+    def __init__(self, mirror, seed: int = 0, tremor: float = 1.0, dart: float = 0.0):
+        super().__init__(mirror, seed, tremor, dart)
+        for s in SIDES:
+            self.body[s] = mirror.to_robot_frame(mirror.d.xpos[self.wrist_id[s]])
+            self.closed[s] = float(mirror.last_targets.closed[s])
+            self.R[s] = mirror.last_targets.wrist_R[s].copy()
+            if mirror.hands.holding[s] is None:
+                self.closed[s] = 0.0
 
 
 class NoOne:

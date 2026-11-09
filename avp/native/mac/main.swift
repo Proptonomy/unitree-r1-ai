@@ -10,6 +10,7 @@ import simd
 ///     g1sim-check render <assets> <out dir> [tracks.avp t]    what the person would see, by RealityKit's own renderer, with the app's own RobotView
 ///     g1sim-check walk <assets>                           a scripted person walking about, through every walking mode: lag, falls, how far stance feet slide
 ///     g1sim-check shove <assets> [newtons]                how often it stays up
+///     g1sim-check fall <assets> <file.avp> [follow]      a fall the headset recorded (Documents/falls), run again here second by second
 ///     g1sim-check loop <assets> <seconds> [tracks.avp]    the app's real-time thread, paced by the clock, standing or replaying a take
 let args = CommandLine.arguments
 func die(_ s: String) -> Never { print(s); exit(1) }
@@ -118,7 +119,7 @@ func timing(assets: URL, ticks: Int) throws {
     print(report.text)
 }
 
-func paced(assets: URL, seconds: Double, tracks: String?) throws {
+func paced(assets: URL, seconds: Double, tracks: String?, resetAt: Double? = nil, recordTo: URL? = nil) throws {
     let mirror = try Mirror(assets: assets)
     let loop = SimLoop(mirror: mirror)
     if let tracks {
@@ -130,13 +131,20 @@ func paced(assets: URL, seconds: Double, tracks: String?) throws {
             return TickInput(head: head, hands: hands)
         }
     }
+    loop.recordTo = recordTo
     loop.start()
+    if let resetAt {
+        DispatchQueue.global().asyncAfter(deadline: .now() + resetAt) { loop.requestReset() }
+    }
+    var worstRealtime = 1.0
     var poses = [Float](), seq: UInt64 = 0, updates = 0, polls = 0
     var seen = Set<[Float]>()
     let end = Date().addingTimeInterval(seconds)
     while Date() < end {
         Thread.sleep(forTimeInterval: 1.0 / 90)     // as the render thread would
         polls += 1
+        let now = loop.currentStats
+        if now.simTime > 0, now.stalls == 0 { worstRealtime = min(worstRealtime, now.realtime) }
         if loop.copyPoses(into: &poses, since: &seq) {
             updates += 1
             seen.insert(Array(poses[(7 * 2)..<(7 * 2 + 3)]))
@@ -145,6 +153,7 @@ func paced(assets: URL, seconds: Double, tracks: String?) throws {
     loop.stop()
     let s = loop.currentStats
     print(String(format: "real time %.3f, tick %.2f ms (max %.2f), prepare %.2f ms, substep %.3f ms, late ticks %d, dropped %.3f s, falls %d, sim %.1f s", s.realtime, s.tickComputeMs, s.tickComputeMaxMs, s.prepareMs, s.substepMs, s.lateTicks, s.droppedSeconds, s.falls, s.simTime))
+    print(String(format: "stalls %d, %.1f s; lowest real time reported outside a stall %.3f", s.stalls, s.stalledSeconds, worstRealtime))
     print("a 90 Hz reader got a new pose on \(updates) of \(polls) frames, \(seen.count) different")
 }
 
@@ -167,10 +176,21 @@ case "replay":
 case "timing":
     try timing(assets: URL(fileURLWithPath: args[2]), ticks: args.count > 3 ? Int(args[3]) ?? 1500 : 1500)
 case "loop":
-    try paced(assets: URL(fileURLWithPath: args[2]), seconds: Double(args[3]) ?? 10, tracks: args.count > 4 ? args[4] : nil)
+    let flags = Array(args.dropFirst(4))
+    let resetAt = flags.firstIndex(of: "--reset-at").flatMap { Double(flags[$0 + 1]) }
+    let take = flags.first.flatMap { $0.hasPrefix("--") ? nil : $0 }
+    try paced(assets: URL(fileURLWithPath: args[2]), seconds: Double(args[3]) ?? 10, tracks: take, resetAt: resetAt)
+case "fall":
+    try fallReplay(assets: URL(fileURLWithPath: args[2]), path: args[3], follow: args.contains("follow"))
+case "recorder":
+    try recorderCheck(assets: URL(fileURLWithPath: args[2]), out: URL(fileURLWithPath: args[3]))
 case "walk":
     try walkCheck(assets: URL(fileURLWithPath: args[2]))
     try waveCheck(assets: URL(fileURLWithPath: args[2]))
+case "stress":
+    try stressCheck(assets: URL(fileURLWithPath: args[2]))
+case "fuzz":
+    try fuzzCheck(assets: URL(fileURLWithPath: args[2]), trials: args.count > 3 ? Int(args[3]) ?? 200 : 200, seed: args.count > 4 ? UInt64(args[4]) ?? 1 : 1, facing: args.contains("facing"), wild: args.contains("wild"), mode: args.contains("follow") ? .follow : .stay)
 case "shove":
     try shoveCheck(assets: URL(fileURLWithPath: args[2]), newtons: args.count > 3 ? args[3].split(separator: ",").compactMap { Double($0) } : [60, 90, 120, 150, 200])
 case "render":

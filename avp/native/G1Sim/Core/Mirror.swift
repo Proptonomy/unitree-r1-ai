@@ -77,6 +77,8 @@ final class Mirror {
     private var armsHeld = false
     private var waveLeft = 0.0
     private var wavedLastTick = false
+    private var armEase = 1.0
+    let armEaseSeconds = 2.0
     private var shoveLeft = 0.0
     private var shoveForce = V3.zero
     var shoveNewtons = 200.0, shoveSeconds = 0.2      // a visible stagger: 12 of 12 stay up, 22 deg. 300 N fells it 5 times in 12
@@ -236,7 +238,9 @@ final class Mirror {
             }
             if c.copyArms || waving {
                 let want = ik.solve(qpos: d.pointee.qpos, start: armQ, wrists: wrists, elbows: elbows)
-                let lim = maxJointSpeed * G1Robot.stepDt
+                // after standing up again: gently at first, rather than whipping both arms up at full speed on a robot that's only just found its feet
+                armEase = min(1, armEase + G1Robot.stepDt / armEaseSeconds)
+                let lim = maxJointSpeed * G1Robot.stepDt * armEase
                 for s in 0..<2 {
                     for i in 0..<7 { armQ[s][i] += min(max(want[s][i] - armQ[s][i], -lim), lim) }
                     robot.armTarget[s] = armQ[s]
@@ -299,6 +303,27 @@ final class Mirror {
                 pushNewtons = max(pushNewtons, force)
             }
         }
+    }
+
+    /// Standing up again: the arms come back slowly (prepareTick).
+    func easeArmsIn() { armEase = 0.1 }
+
+    /// What's touching what, leaving out the soles on the floor: for working out afterwards why it went over.
+    func contactPairs() -> [String] {
+        let floor = mj_name2id(m, Int32(mjOBJ_GEOM.rawValue), "floor")
+        func name(_ g: Int32) -> String {
+            if g == floor { return "floor" }
+            let b = m.pointee.geom_bodyid[Int(g)]
+            return mj_id2name(m, Int32(mjOBJ_BODY.rawValue), b).map { String(cString: $0) } ?? "\(b)"
+        }
+        var pairs = Set<String>()
+        for i in 0..<Int(d.pointee.ncon) {
+            let c = d.pointee.contact[i]
+            let a = name(c.geom.0), b = name(c.geom.1)
+            if (a == "floor" && b.contains("ankle_roll")) || (b == "floor" && a.contains("ankle_roll")) { continue }
+            pairs.insert([a, b].sorted().joined(separator: " + "))
+        }
+        return pairs.sorted()
     }
 
     func substep() {

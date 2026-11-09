@@ -50,6 +50,7 @@ final class AppModel {
     var headline = ""
     var problem: String?
     var trackingNote = ""
+    private var armsStopNoted = false
 
     let tracking = Tracking()
     private(set) var loop: SimLoop?
@@ -95,6 +96,7 @@ final class AppModel {
             $0.copyArms = copyArms; $0.mode = mode; $0.facing = facing; $0.touch = touch
         }
         loop.input = { TickInput(head: tracking.headNow(), hands: tracking.handsNow()) }
+        loop.recordTo = Self.documents
         let url = Self.documents.appendingPathComponent("timing.jsonl")
         if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
         let log = try? FileHandle(forWritingTo: url)
@@ -102,7 +104,7 @@ final class AppModel {
         timingLog = log
         loop.onReport = { s in
             let row: [String: Any] = ["at": Date().timeIntervalSince1970, "sim_s": s.simTime, "realtime": s.realtime, "tick_ms": s.tickComputeMs, "tick_max_ms": s.tickComputeMaxMs,
-                                      "prepare_ms": s.prepareMs, "substep_ms": s.substepMs, "late_ticks": s.lateTicks, "dropped_s": s.droppedSeconds, "falls": s.falls, "tilt_deg": s.tiltDeg,
+                                      "prepare_ms": s.prepareMs, "substep_ms": s.substepMs, "late_ticks": s.lateTicks, "dropped_s": s.droppedSeconds, "stalls": s.stalls, "stalled_s": s.stalledSeconds, "arms_stopped": s.armsStopped, "falls": s.falls, "tilt_deg": s.tiltDeg,
                                       "seen": s.seen, "wrist_err_cm": s.wristErrorCm, "thermal": ProcessInfo.processInfo.thermalState.rawValue, "frame_hz": FrameRate.shared.hz,
                                       "walking": s.walking, "walk_speed": s.walkSpeed, "to_person_m": s.distanceToPerson, "push_n": s.pushN, "floor_y": tracking.floorY.map { Double($0) } ?? NSNull()]
             if let data = try? JSONSerialization.data(withJSONObject: row) {
@@ -126,10 +128,17 @@ final class AppModel {
         trackingNote = tracking.note
         guard let loop else { status = ""; headline = ""; return }
         let s = loop.currentStats
+        if s.armsStopped, copyArms, !armsStopNoted {     // the simulation switched it off: the toggle says so
+            armsStopNoted = true
+            copyArms = false
+        }
+        if !s.armsStopped { armsStopNoted = false }
         if paused {
             headline = "Paused"
         } else if s.fell {
-            headline = "It fell. Up again in a moment"
+            headline = s.armsStopped ? "It kept falling. Arm copying is off" : "It fell. Up again in a moment"
+        } else if s.armsStopped && !copyArms {
+            headline = "It kept falling, so I stopped copying your arms"
         } else if s.pushN > 1 {
             headline = "You're pushing it"
         } else if s.walking {

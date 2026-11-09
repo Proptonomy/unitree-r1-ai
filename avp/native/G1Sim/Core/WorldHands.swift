@@ -72,8 +72,49 @@ final class WorldHands {
         return M3(rows: [V3(x[0], x[1], x[2]), V3(x[3], x[4], x[5]), V3(x[6], x[7], x[8])])
     }
 
+    // What a hand can carry: avp/training/scene.py's grip_limits, so a person's attempts play under the same hold as training's. Dex5 palm-down about 35 N, the wrist 5 N m;
+    // pressing down, the palm holds sideways too. Over it 3 ticks running, the thing slips: the weld is re-made where it now is. 5 cm or 0.6 rad from where it was taken: lost.
+    static let gripN = 35.0, gripNm = 5.0, palmMu = 0.8, slipTicks = 3, lostM = 0.05, lostRad = 0.6
+    var limits = true
+    private var over = [0, 0]
+    private var taken: [(V3, M3)?] = [nil, nil]
+    private(set) var slips = 0, lost = 0
+
+    private func inHand(_ d: UnsafeMutablePointer<mjData>, side s: Int, tool t: Int) -> (V3, M3) {
+        let Rw = mat(d, wrist[s])
+        return (Rw.transpose * (p3(d.pointee.xpos, body[t]) - p3(d.pointee.xpos, wrist[s])), Rw.transpose * mat(d, body[t]))
+    }
+
+    private func limit(_ d: UnsafeMutablePointer<mjData>, side s: Int, tool t: Int) {
+        let eq = grips[s][t]
+        var rows: [Int] = []
+        for r in 0..<Int(d.pointee.nefc) where d.pointee.efc_type[r] == Int32(mjCNSTR_EQUALITY.rawValue) && Int(d.pointee.efc_id[r]) == eq { rows.append(r) }
+        guard rows.count >= 3 else { return }
+        let f = rows.prefix(3).map { d.pointee.efc_force[$0] }
+        let push = max(0, f[2])
+        let pull = (f[0] * f[0] + f[1] * f[1] + min(0, f[2]) * min(0, f[2])).squareRoot()
+        let torque = rows.count >= 6 ? rows[3..<6].map { d.pointee.efc_force[$0] * d.pointee.efc_force[$0] }.reduce(0, +).squareRoot() : 0
+        over[s] = pull > Self.gripN + Self.palmMu * push || torque > Self.gripNm ? over[s] + 1 : 0
+        guard over[s] >= Self.slipTicks else { return }
+        over[s] = 0
+        slips += 1
+        tie(d, side: s, tool: t, keepTaken: true)
+        guard let (p0, R0) = taken[s] else { return }
+        let (p1, R1) = inHand(d, side: s, tool: t)
+        let c = (R0.transpose * R1)
+        let angle = acos(min(1, max(-1, (c[0][0] + c[1][1] + c[2][2] - 1) / 2)))
+        if simd_length(p1 - p0) > Self.lostM || angle > Self.lostRad {
+            d.pointee.eq_active[eq] = false
+            holding[s] = nil
+            closedOnNothing[s] = true       // still closed on nothing: it doesn't take hold again until the hand opens
+            letGo[t] = Self.clearTicks
+            lost += 1
+        }
+    }
+
     func update(_ d: UnsafeMutablePointer<mjData>, closed: [Double]) {
         guard usable else { return }
+        if limits { for s in 0..<2 { if let t = holding[s] { limit(d, side: s, tool: t) } } }
         for s in 0..<2 {
             if holding[s] == nil, !closedOnNothing[s], closed[s] > Self.closeAt {
                 if let t = nearest(d, side: s) {
@@ -143,7 +184,8 @@ final class WorldHands {
         return nil
     }
 
-    private func tie(_ d: UnsafeMutablePointer<mjData>, side s: Int, tool t: Int) {
+    private func tie(_ d: UnsafeMutablePointer<mjData>, side s: Int, tool t: Int, keepTaken: Bool = false) {
+        if !keepTaken { taken[s] = inHand(d, side: s, tool: t); over[s] = 0 }
         let e = grips[s][t], w = wrist[s], b = body[t]
         let rel = mat(d, w).transpose * (p3(d.pointee.xpos, b) - p3(d.pointee.xpos, w))
         var inv = [mjtNum](repeating: 0, count: 4), out = [mjtNum](repeating: 0, count: 4)

@@ -10,6 +10,7 @@ func openWorld(_ library: AssetLibrary, world id: String, robot: String) throws 
     sim.setFootFriction(1.2)
     if ProcessInfo.processInfo.environment["NO_SPRING"] != nil { sim.holdSpring = false }
     sim.armAccelLimit = ProcessInfo.processInfo.environment["ARM_ACCEL"].flatMap({ Double($0) }) ?? WorldSim.gentleArmAccel      // as the app
+    contactFromEnv(sim)
     return (sim, info)
 }
 
@@ -281,7 +282,7 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
         return simd_length(c)
     } ?? 0
     print(String(format: "RESULT %@ / %@ / %@: phase %@, score %d, %.1f s, held it %@, fell %@. Tick mean %.2f ms, p99 %.2f, max %.2f of 20", info.id, robot, task.id, "\(attempt.phase)", attempt.score, attempt.elapsed, heldEver ? "yes" : "no", fellOnce ? "yes" : "no", mean, ticks[Int(Double(ticks.count) * 0.99)], ticks.last ?? 0))
-    print(String(format: "DETAIL %@ %@ %@ closest_gap_cm %.1f pinch_gap_cm %.1f end_outside_region_cm %.1f counted %d/%d assist_s %.1f of %.1f", info.id, robot, task.id, closestGap * 100, pinchGap * 100, missed * 100, attempt.count.counted, attempt.count.needed, sim.assistSeconds, t))
+    print(String(format: "DETAIL %@ %@ %@ closest_gap_cm %.1f pinch_gap_cm %.1f end_outside_region_cm %.1f counted %d/%d assist_s %.1f of %.1f slips %d lost %d", info.id, robot, task.id, closestGap * 100, pinchGap * 100, missed * 100, attempt.count.counted, attempt.count.needed, sim.assistSeconds, t, sim.hands.slips, sim.hands.lost))
     if let f = recorder?.folder { print("recorded in \(f.path)") }
 }
 

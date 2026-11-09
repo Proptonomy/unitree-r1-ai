@@ -363,20 +363,20 @@ def synthetic_tasks(sheet_vertices: int = 11 * 12) -> list[dict]:
     bed = Surface((1.7, 5.88, 0.72), (0.8, 1.0))                 # mattress
     ltable = Surface((2.95, 4.02, 0.74), (0.2, 0.2))
     ptable = Surface((0.75, 4.36, 0.72), (0.4, 0.28))
-    shelf = Surface((6.55, 4.5, 0.82), (0.14, 0.15))    # a riser on the table, in reach of the same hand as the things to tidy
+    shelf = Surface((6.5, 4.5, 0.82), (0.2, 0.15))    # a riser on the table, in reach of the same hand as the things to tidy
     fixed_top = lambda name, s: prop(name, "box", (s.half[0], s.half[1], s.z / 2), (s.center[0], s.center[1], s.z / 2), fixed=True, rgba=(0.55, 0.38, 0.24, 1))  # noqa: E731
 
     # Reach, measured by IK from a standing base (avp/training/README.md): the grasp point goes about 0.40 m ahead of the base, from 0.1 m across the body to 0.35 m out to
     # its own side, at any height from 0.75 to 1.05 m. So the robot stands 0.18 m from a working edge: a station further back has it reaching with nothing left.
     tasks = [
         wipe_counter(counter, 5.6, (5.33, 6.46), (5.49, 6.48), (0.07, 0.05), stand(5.31, 6.27, UP)),
-        sweep_crumbs(table, (6.97, 4.43), (0.12, 0.05), (6.72, 4.44), stand(6.8, 4.22, UP)),
+        sweep_crumbs(table, (7.02, 4.43), (0.1, 0.05), (6.82, 4.44), stand(6.8, 4.22, UP)),
         strip_sheet(bed, sheet_vertices, stand(1.7, 4.7, UP), 2.75),
         laundry_to_basket(ltable, (2.4, 4.45), (0.25, 0.18), 0.34, stand(2.95, 3.63, UP), [{"x": 2.3, "y": 3.6, "yaw": UP}, {"x": 2.3, "y": 4.1, "yaw": UP}], extra_props=[fixed_top("laundry_table", ltable)]),
         pillow_on_bed(ptable, bed, stand(0.62, 3.92, UP), [{"x": 1.7, "y": 3.9, "yaw": UP}, {"x": 1.7, "y": 4.62, "yaw": UP}], (1.75, 5.02), hand="right", extra_props=[fixed_top("pillow_table", ptable)]),
         rubbish_to_bin(counter, (4.96, 6.52), (4.7, 5.85), (0.16, 0.16), 0.5, stand(5.1, 6.27, UP), {"x": 5.1, "y": 5.72, "yaw": UP}, release_xy=(4.74, 5.85)),
         # two things: one hand reaches 0.4 m across, at most, standing still. Things, then the riser, within that
-        tidy_to_shelf(table, shelf, [(6.9, 4.45), (6.76, 4.47)], [(6.53, 4.45), (6.63, 4.45)], stand(6.6, 4.2, UP), hand="right", extra_props=[fixed_top("shelf", shelf)]),
+        tidy_to_shelf(table, shelf, [(6.9, 4.45), (6.76, 4.47)], [(6.5, 4.45), (6.6, 4.47)], stand(6.6, 4.2, UP), hand="right", extra_props=[fixed_top("shelf", shelf)]),
     ]
     for t in tasks:
         validate_task(t)

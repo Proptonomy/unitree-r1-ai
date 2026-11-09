@@ -46,6 +46,7 @@ class Attempt:
         self.verbose = verbose
         self.grace = grace
         self.note = note or {}
+        self.start_noise = start_noise
 
     def run(self) -> dict:
         m, task = self.mirror, self.task
@@ -91,7 +92,8 @@ class Attempt:
         counted = last
         result = {"success": bool(ok and not m.fell()), "reason": reason, "seconds": round(m.t - t0, 2), "counted": counted["counted"], "needed": counted["needed"], "total": counted["total"], "best_counted": best,
                   "check_at_end": bool(counted["pass"]), "max_tilt_deg": round(m.max_tilt, 1), "fell": bool(m.fell()), "seed": self.seed, "task": task["id"], "who": self.who,
-                  "wall_s": round(time.perf_counter() - wall, 1), "ticks": ticks}
+                  "wall_s": round(time.perf_counter() - wall, 1), "ticks": ticks,
+                  "grip_gap_m": round(m.hands.grip_gap, 3), "peak_grip_n": round(m.hands.peak_n, 1), "peak_grip_nm": round(m.hands.peak_nm, 2), "start_noise": self.start_noise}
         result.update(self.note)
         if getattr(self.driver, "events", None):
             result["events"] = [list(e) for e in self.driver.events]

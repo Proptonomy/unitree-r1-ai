@@ -138,7 +138,12 @@ final class SplatLoop: @unchecked Sendable {
                     return true
                 }
             }
-            if !keepGoing { return }
+            if !keepGoing {
+                // Let the frames in flight finish: a semaphore freed below its starting value traps, which would take the app down as the space closes.
+                for _ in 0..<Self.framesInFlight { inFlight.wait() }
+                for _ in 0..<Self.framesInFlight { inFlight.signal() }
+                return
+            }
         }
     }
 

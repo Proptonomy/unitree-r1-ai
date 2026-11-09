@@ -63,9 +63,39 @@ def draw(vis: M.Visual, shell: S.Shell, options: dict):
     ground_z = -STOREY * float(options.get("storey", 1)) - 0.3
     for i, (a0, a1, rgb) in enumerate(BANDS):
         vis.material(f"sky{i}", "sky", [*rgb, 1], 1.0).add(_dome_band(cx, cy, a0, a1, ground_z))
-    vis.material("hills_far", "sky", [0.58, 0.67, 0.74, 1], 1.0).add(_ridge(cx, cy, ground_z, 5, RADIUS, 75.0))
-    vis.material("hills_near", "sky", [0.36, 0.47, 0.42, 1], 1.0).add(_ridge(cx, cy, ground_z, 11, RADIUS * 0.55, 18.0))
+    view = options.get("look", {}).get("outside", "")
+    if view == "fjord_mountains":       # Odda: a narrow valley, steep green mountainsides close by, snow on the tops beyond
+        vis.material("hills_far", "sky", [0.80, 0.83, 0.86, 1], 1.0).add(_ridge(cx, cy, ground_z, 5, RADIUS, 150.0))
+        vis.material("hills_near", "sky", [0.30, 0.42, 0.28, 1], 1.0).add(_ridge(cx, cy, ground_z, 11, RADIUS * 0.45, 70.0))
+    else:
+        vis.material("hills_far", "sky", [0.58, 0.67, 0.74, 1], 1.0).add(_ridge(cx, cy, ground_z, 5, RADIUS, 75.0))
+        vis.material("hills_near", "sky", [0.36, 0.47, 0.42, 1], 1.0).add(_ridge(cx, cy, ground_z, 11, RADIUS * 0.55, 18.0))
+    if view == "city":                  # a town street: the houses across it, a few storeys, in the facade colours of the neighbourhood
+        _houses(vis, shell, ground_z)
     disc = np.array([[cx + 320 * math.cos(t), cy + 320 * math.sin(t), ground_z] for t in np.linspace(0, 2 * math.pi, 40, endpoint=False)])
     v = np.vstack([[cx, cy, ground_z], disc])
     f = np.array([[0, 1 + i, 1 + (i + 1) % 40] for i in range(40)])
     vis.material("ground", "sky", [0.47, 0.56, 0.42, 1], 1.0).add((v, np.tile([0, 0, 1.0], (len(v), 1)), f))
+
+
+def _houses(vis: M.Visual, shell: S.Shell, ground_z: float):
+    """Blocks round the building at a street's distance: not any real house, only what a window onto a street shows."""
+    x0, y0, x1, y1 = shell.footprint.bounds
+    rng = np.random.default_rng(4)
+    colours = [[0.93, 0.90, 0.80], [0.85, 0.78, 0.62], [0.80, 0.82, 0.80], [0.90, 0.88, 0.85], [0.72, 0.62, 0.52]]
+    for side in range(4):
+        for k in range(7):
+            t = (k + 0.5) / 7
+            w = rng.uniform(6, 10)
+            h = rng.uniform(10, 16)
+            dist = rng.uniform(13, 18)
+            if side in (0, 1):
+                x = x0 - 10 + t * (x1 - x0 + 20)
+                y = (y1 + dist) if side == 0 else (y0 - dist)
+                half = (w / 2, 4.0)
+            else:
+                y = y0 - 10 + t * (y1 - y0 + 20)
+                x = (x1 + dist) if side == 2 else (x0 - dist)
+                half = (4.0, w / 2)
+            i = int(rng.integers(len(colours)))
+            vis.material(f"houses{i}", "sky", colours[i] + [1], 1.0).add(M.box((half[0], half[1], h / 2), (x, y, ground_z + h / 2)))

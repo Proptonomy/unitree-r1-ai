@@ -363,7 +363,7 @@ class Furnisher:
         top = M.extrude(Polygon([(-w / 2, -d / 2), (w / 2, -d / 2), (w / 2, d / 2 + 0.02), (-w / 2, d / 2 + 0.02)],
                                 [[(at - bw / 2, -bd / 2), (at + bw / 2, -bd / 2), (at + bw / 2, bd / 2), (at - bw / 2, bd / 2)]]), body, COUNTER_TOP, top=True)
         P.mat(vis, "worktop").add(f.m(top))
-        steel = P.mat(vis, "steel")
+        steel = P.mat(vis, "sink")
         low = COUNTER_TOP - depth
         steel.add(f.m(M.z_box(bw / 2 + 0.01, bd / 2 + 0.01, low - 0.006, low, at, 0)))
         for sx in (-1, 1):
@@ -371,7 +371,7 @@ class Furnisher:
         for sy in (-1, 1):
             steel.add(f.m(M.z_box(bw / 2 + 0.012, 0.006, low, COUNTER_TOP - 0.002, at, sy * (bd / 2 + 0.006))))
         # the carcass, with its top below the basin; doors and plinth as any other base unit
-        P.mat(vis, "seam").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.05, 0.1, low - 0.01, 0, -0.02)))
+        P.mat(vis, "kitchen_carcass").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.05, 0.1, low - 0.01, 0, -0.02)))
         for sx in (-1, 1):
             side = (w / 2 - abs(at) - bw / 2) if sx * at <= 0 else (w / 2 - abs(at) - bw / 2)
             x0 = at + sx * bw / 2
@@ -381,7 +381,7 @@ class Furnisher:
         P.mat(vis, "seam").add(f.m(M.z_box(bw / 2 + 0.02, 0.02, low - 0.01, body, at, d / 2 - 0.06)))
         P.mat(vis, "seam").add(f.m(M.z_box(bw / 2 + 0.02, 0.02, low - 0.01, body, at, -d / 2 + 0.03)))
         P.mat(vis, "black").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.09, 0, 0.1, 0, -0.04)))
-        P._doors(vis, f, w, d / 2 - 0.03, 0.105, body - 0.004, 0.5, vertical_handle=False)
+        P._doors(vis, f, w, d / 2 - 0.03, 0.105, body - 0.004, 0.5, handle="handle", body="kitchen_front", vertical_handle=False, leather=P.style("handle") == "leather")
         P.faucet(vis, P.Frame(*f.point((at, -bd / 2 - 0.045, 0))[:2], f.yaw), COUNTER_TOP)
         # the collider has the basin in it too: what's wiped over the edge falls in
         for x0, x1, y0, y1, z0, z1 in ((-w / 2, at - bw / 2, -d / 2, d / 2, 0, COUNTER_TOP), (at + bw / 2, w / 2, -d / 2, d / 2, 0, COUNTER_TOP), (at - bw / 2, at + bw / 2, bd / 2, d / 2, 0, COUNTER_TOP),
@@ -434,7 +434,12 @@ class Furnisher:
         elif t == "chair":
             yaw, w, d = orient(self.shell, o)
             f = frame_of(o, yaw)
-            self.boxes += P.dining_chair(vis, f, w, d, "oak" if self.seed % 2 else "walnut", "throw" if self.seed % 3 == 0 else "")
+            if P.style("chair") == "cantilever":
+                self.boxes += P.cantilever_chair(vis, f, w, d)
+            elif P.style("chair") == "shell":
+                self.boxes += P.shell_chair(vis, f, w, d)
+            else:
+                self.boxes += P.dining_chair(vis, f, w, d, "oak" if self.seed % 2 else "walnut", "throw" if self.seed % 3 == 0 else "")
         elif t == "armchair":
             yaw, w, d = orient(self.shell, o)
             f = frame_of(o, yaw)
@@ -491,7 +496,13 @@ class Furnisher:
         self.boxes += P.vanity(vis, f, max(w, 0.45), max(d, 0.22))      # a wall-hung basin is shallow, and it may be beside a door
         # a mirror over it, on the wall behind
         m = P.Frame(*f.point((0, -d / 2 + 0.012, 0))[:2], f.yaw)
-        P.mat(vis, "chrome").add(m.m(M.box((min(w, 0.8) / 2, 0.008, 0.36), (0, 0, 1.45))))
+        if P.style("mirror") == "round":        # a round mirror in a thin black rim
+            r = min(w, 0.8) * 0.42
+            up = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float)
+            P.mat(vis, "mirror").add(m.m(M.moved(M.cylinder(r + 0.012, 0, 0.012, 48), up, (0, 0.006, 1.5))))
+            P.mat(vis, "mirror_glass").add(m.m(M.moved(M.cylinder(r, 0, 0.016, 48), up, (0, 0.012, 1.5))))
+        else:
+            P.mat(vis, "chrome").add(m.m(M.box((min(w, 0.8) / 2, 0.008, 0.36), (0, 0, 1.45))))
 
     def _table(self, o: dict):
         rect, room, vis = o["rect"], o["_room"], self.vis
@@ -513,7 +524,17 @@ class Furnisher:
             height, wood, kind = 0.42, "walnut", "coffee"
         else:
             height, wood, kind = 0.55, "walnut", "side"
-        self.boxes += P.table(vis, f, w, d, height, wood, round_)
+        if kind == "dining" and P.style("dining_table"):     # what the photos show: round on a wooden drum, or round black on crossed legs
+            look = P.style("dining_table")
+            wood, base = ("dining_top", "pedestal") if look == "pedestal" else ("dining_top", "cross")
+            if look in ("pedestal", "round_black") and not round_ and abs(w - d) < 0.35:
+                round_ = True
+            self.boxes += P.table(vis, f, w, d, height, wood, round_, base)
+        elif kind == "coffee" and P.style("coffee_table"):
+            self.boxes += P.table(vis, f, w, d, height, "coffee_top", True, "pedestal" if P.style("coffee_table") == "pedestal" else "cross")
+            round_ = True
+        else:
+            self.boxes += P.table(vis, f, w, d, height, wood, round_)
         self.surfaces.append(Surface("table", f, w, d, height, room, round=round_))
         self.placed.append(Placed("table_" + kind, f, w, d, room, o))
         if kind == "coffee":
@@ -592,27 +613,31 @@ class Furnisher:
             area = r.interior.area
             if r.kind == "bedroom":
                 for p in [q for q in self.beds if q.room is r][:1]:
-                    self._bed_rug(p)
-                    invented.append("rugs")
+                    if P.style("rugs", "yes") != "no":
+                        self._bed_rug(p)
+                    if P.style("rugs", "yes") != "no":
+                        invented.append("rugs")
             if r.kind in ("living", "kitchen", "dining"):
                 for p in [q for q in self.placed if q.room is r and q.type in ("table_dining", "table_coffee")]:
                     if p.type == "table_coffee":
-                        P.rug(vis, p.frame, p.width + 1.1, p.depth + 1.3, "rug_dark" if self.seed % 2 else "rug")
-                        invented.append("rugs")
+                        if P.style("rugs", "yes") != "no":
+                            P.rug(vis, p.frame, p.width + 1.1, p.depth + 1.3, "rug_dark" if self.seed % 2 else "rug")
+                            invented.append("rugs")
         for o in shell.openings:
             if o.kind != "window":
                 continue
             r = shell.room_at(*(o.centre + o.v * shell._inside_sign(o) * 0.3))
             if r and r.kind in ("living", "bedroom", "dining", "other") and o.width > 0.5:
-                self._curtains(o, r)
-                invented.append("curtains")
+                if P.style("curtains", "yes") != "no":
+                    self._curtains(o, r)
+                    invented.append("curtains")
             if r and r.kind in ("living", "bedroom", "dining", "kitchen") and o.width > 0.5 and o.z0 > 0.55:
                 self._heater(o)
                 invented.append("panel heaters")
         placed = self._art()
         if placed:
             invented.append("pictures")
-        if self._plants():
+        if P.style("plant", "yes") != "no" and self._plants():
             invented.append("a plant")
         for r in shell.rooms:
             if r.kind == "bathroom" and r.label:
@@ -644,7 +669,7 @@ class Furnisher:
         solid_hit = any(plan_dxf.rect_polygon({"c": list(at), "w": w, "d": 0.1, "yaw": math.atan2(o.u[1], o.u[0])}).intersects(self._box_poly(b)) for b in self.boxes if b.c[2] - b.h[2] < 0.5 and not structural(b))
         if solid_hit:
             return
-        P.mat(self.vis, "radiator").add(f.m(M.rounded_box((w / 2, 0.022, 0.2), 0.008, 1, (0, 0, 0.42))))
+        P.mat(self.vis, "heater").add(f.m(M.rounded_box((w / 2, 0.022, 0.2), 0.008, 1, (0, 0, 0.42))))
         self.boxes.append(P.Box("heater", (at[0], at[1], 0.42), (w / 2, 0.03, 0.22), f.yaw))
 
     @staticmethod

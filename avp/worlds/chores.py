@@ -28,6 +28,7 @@ WALK_CLEAR = 0.2        # m round where it walks with its arms in
 ON_FLOOR_MARGIN = 0.03  # m round something the chore stands on the floor
 DOORWAY_KEEP = 0.55     # m round a door
 MAY_COST = 0.97         # of the robot's walkable floor: what a chore's table or basket may take
+TARGET_REACH = 0.38     # m from a bin's or basket's centre to where the robot stands to drop in it
 PILLOW_FROM_BED = 0.26  # m from the mattress's edge to the robot's base when it lets go: as the library's synthetic bed
 UP = math.pi / 2
 
@@ -234,7 +235,7 @@ def _target_spots(floor: Floor, room: S.Room, hx: float, hy: float, rng) -> list
             continue
         for face in (0.0, UP, math.pi, -UP):
             ahead = np.array([math.cos(face), math.sin(face)])
-            w = c - ahead * (hy + 0.22 if abs(math.sin(face)) > 0.5 else hx + 0.22)
+            w = c - ahead * min((hy if abs(math.sin(face)) > 0.5 else hx) + 0.22, TARGET_REACH)      # the arm reaches 0.40 m: stand within that of the opening's middle
             if floor.at(*w) >= WALK_CLEAR:
                 out.append((floor.at(*c), c, w, face))
     out.sort(key=lambda q: q[0])

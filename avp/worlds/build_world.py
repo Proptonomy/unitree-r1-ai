@@ -470,6 +470,7 @@ def _build(world_id: str, source: dict, physics: bool, render: bool, pull_chairs
     out.mkdir(parents=True, exist_ok=True)
     plan_dxf.write(plan, out / "plan.json")
     seed = fnv(world_id) % 97
+    P.set_look(source.get("options", {}).get("look"))
     shell = S.Shell(plan, source.get("options", {}))
     vis = M.Visual()
     _nudge(plan, shell, source.get("options", {}))
@@ -506,9 +507,16 @@ def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bo
     out.mkdir(parents=True, exist_ok=True)
     shell_boxes = shell.wall_colliders() + shell.roof_colliders()
     leaves, leaf_notes = door_leaves(shell, furn, vis, shell_boxes + furn.boxes)
-    wood = vis.material("floor", "floor", [0.70, 0.54, 0.38, 1], 0.6)
-    tile = vis.material("tile", "tile", [0.86, 0.87, 0.87, 1], 0.35)
-    shell.draw(vis, {"bathroom": tile, "laundry": tile, "default": wood})
+    look = source.get("options", {}).get("look", {})
+    wood = vis.material("floor", "floor", list(look.get("floor", [0.70, 0.54, 0.38])) + [1.0], 0.6)
+    tile = vis.material("tile", "tile", list(look.get("floor_tile", [0.86, 0.87, 0.87])) + [1.0], 0.35)
+    floors = {"bathroom": tile, "laundry": tile, "default": wood}
+    for kind, rgb in look.get("floor_kinds", {}).items():       # a kind of room the photos show with another floor: linoleum in bedrooms, say
+        b = vis.material(f"floor_{kind}", "floor", list(rgb) + [1.0], 0.6)
+        if look.get("floor_kinds_finish", {}).get(kind, "wood") != "wood":
+            b.made_of = "plastic"        # linoleum: plain, not planks
+        floors[kind] = b
+    shell.draw(vis, floors)
     outside.draw(vis, shell, source.get("options", {}))
     boxes = shell_boxes + furn.boxes + leaves
     grid = Grid(shell, boxes)
@@ -535,6 +543,9 @@ def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bo
     scale, scale_notes = scale_check(shell)
     notes = list(dict.fromkeys(shell.notes + furn.notes + leaf_notes + task_notes + scale_notes + pinches(shell, grid, spawns, boxes)))
     notes.append(f"the sun's direction is chosen, not measured: azimuth {sun['azimuth_deg']} degrees from +x, so it comes in at the biggest window; hills, sky and ground are invented")
+    look = source.get("options", {}).get("look")
+    if look and look.get("from"):
+        notes.append("from the unit's photos: " + look["from"])
     if not source.get("kind", "floorplan") == "scan":
         notes.insert(0, f"door head {shell.door_h} m, window {shell.sill}-{shell.head} m ({source.get('options', {}).get('openings_from', 'assumed defaults')}); walls 0.1 m thick as Polycam draws them; furniture heights assumed")
     world = {"format": 1, "id": world_id, "name": source["name"], "kind": source.get("kind", "floorplan"), "scale_check": scale,
@@ -546,6 +557,7 @@ def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bo
         m = Y.compile_robot(xml, movables, out / "physics" / "g1.mjb")
         world["checks"]["mjb_mb"] = round((out / "physics/g1.mjb").stat().st_size / 1e6, 1)
         Y.settle_stations(m, spawns, tasks)
+        world["notes"] += Y.settle_chores(m, spawns, tasks)
         results = {}
         for s in spawns:
             results[s["id"]] = Y.stand_test(m, s, 10.0 if s is spawns[0] else 2.0)

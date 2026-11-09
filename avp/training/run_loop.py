@@ -10,7 +10,6 @@ Only generic synthetic scenes and numbers go to the PC, never a world from a rea
 from __future__ import annotations
 
 import argparse
-import base64
 import json
 import os
 import subprocess
@@ -70,8 +69,7 @@ def train_on_pc(snap: Path, data_root: Path, policies: Path, tasks: list[str], e
         raise RuntimeError(f"the PC has only {int(free) // 10**6} MB free: not writing to it")
     ssh(f"New-Item -ItemType Directory -Force -Path {remote} | Out-Null")
     subprocess.run(["scp", "-q", str(snap / "avp/training/train_bc.py"), f"{PC}:{remote}/train_bc.py"], check=True, timeout=120)
-    sys.path.insert(0, str(snap / "avp/training"))
-    packer = f"import sys;sys.path.insert(0,'.');import train_bc as T;from pathlib import Path;[T.pack_npz(Path(a),Path(b)) for a,b in zip(sys.argv[1::2],sys.argv[2::2])]"
+    packer = "import sys;sys.path.insert(0,'.');import train_bc as T;from pathlib import Path;[T.pack_npz(Path(a),Path(b)) for a,b in zip(sys.argv[1::2],sys.argv[2::2])]"
     pairs = []
     for t in tasks:
         pairs += [str(data_root / t), str(data_root / f"{t}.npz")]
@@ -150,4 +148,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    base64  # noqa: B018

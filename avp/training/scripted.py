@@ -6,8 +6,6 @@ Seeds vary the starts (TaskMirror), the timing and the tremor. `dart` adds slow 
 
 from __future__ import annotations
 
-import os
-
 import numpy as np
 
 import dex5
@@ -21,7 +19,6 @@ DT = 0.02
 ABOVE = 0.08
 INTEGRAL_GAIN = 2.5     # 1/s: by eye, not by servo
 INTEGRAL_MAX = 0.10     # m
-AIM = os.environ.get("R1AI_BOT_AIM", "0") == "1"
 
 
 def min_jerk(s: float) -> float:
@@ -49,7 +46,6 @@ class Player:
         self.noise = {s: np.zeros(3) for s in SIDES}
         self.drift = {s: np.zeros(3) for s in SIDES}
         self.press = {s: False for s in SIDES}
-        self.aim = {s: False for s in SIDES}
         self.done = False
         self.events = []
         self.script = self._run()
@@ -89,11 +85,6 @@ class Player:
                 # arm flips over to get there and stays flipped
                 lever = RT.rotz(m.base()[1]) @ self.R[s] @ np.asarray(dex5.GRASP[s], float)
                 self.body[s] = m.to_robot_frame(goal + self.integ[s] - lever)
-                if self.aim[s]:     # the forearm points where it's reaching, as an arm does: a straight wrist is what has the reach
-                    local = m.to_robot_frame(goal)
-                    shoulder = np.array([-0.05, 0.13 if s == "left" else -0.13])
-                    heading = float(np.arctan2(local[1] - shoulder[1], max(local[0] - shoulder[0], 0.05)))
-                    self.R[s] = RT.rotz(heading) @ P.tilt_down(P.PALM_DOWN[s], self.work_tilt)
             target = self.body[s] + self.noise[s] + self.drift[s]
             # a forearm, as ARKit tracks most of the time: where a relaxed person's elbow would be. Without one the IK has the arm's free turn to itself. Which works better is
             # measured per task (wipe 4/12 -> 11/12 with it, strip 11/12 -> 4/12): a real person's forearm will be in the recording whichever
@@ -143,9 +134,7 @@ class Player:
             self.R[side] = P.tilt_down(P.PALM_DOWN[side], self.work_tilt)
             yield from self.to({side: np.array([out[0], out[1], clear_z])}, speed=speed, tol=0.05, timeout=1.0)
             local = Rz.T @ (self.world[side] - base)
-        self.aim[side] = AIM
-        if not AIM:
-            self.R[side] = P.tilt_down(P.PALM_DOWN[side], self.work_tilt)
+        self.R[side] = P.tilt_down(P.PALM_DOWN[side], self.work_tilt)
         # ahead first, then across: the straight line across the body runs into it
         if abs(want[1] - local[1]) > 0.1 and local[0] < want[0] - 0.05:
             ahead = base + Rz @ np.array([want[0], local[1], 0.0])
@@ -162,7 +151,6 @@ class Player:
         back = base + RT.rotz(yaw) @ np.array([0.16, (1 if side == "left" else -1) * 0.26, 0.0])
         yield from self.to({side: np.array([back[0], back[1], up[2]])}, speed=0.3, tol=0.06, timeout=0.3)
         self.world[side] = None
-        self.aim[side] = False
         self.R[side] = P.tilt_down(P.PALM_DOWN[side], 1.2)
         self.body[side] = self.rest[side].copy()
         yield from self.wait(0.3)
@@ -177,7 +165,6 @@ class Player:
         """The hands stay where they are relative to the body: walking, a person's arms go with them. at_z: the grasp point's height they should hold, if a load has them sagging."""
         for s in sides:
             self.world[s] = None
-            self.aim[s] = False
             w = self.m.d.xpos[self.wrist_id[s]].copy()
             if at_z is not None:
                 w[2] += at_z - self.m.grasp(s)[2]
@@ -344,7 +331,7 @@ class Player:
     def _strip(self, plan):
         cx, foot, top = plan["center_x"], plan["foot_y"], plan["top"]
         yield from self.crouch(0.08)
-        self.aim = {s: True for s in SIDES}
+        self.R = {s: P.tilt_down(P.PALM_DOWN[s], self.work_tilt) for s in SIDES}
         goals = {"left": np.array([cx - 0.22, foot + 0.04, top + 0.04]), "right": np.array([cx + 0.22, foot + 0.04, top + 0.04])}
         for s in SIDES:
             yield from self.to({s: goals[s] + [0, -0.1, 0.12]}, speed=0.3, tol=0.06, timeout=1.0)
@@ -375,13 +362,10 @@ class Takeover(Player):
 class NoOne:
     """The do-nothing baseline: nobody in the headset. Mapper holds the hands at rest; nothing is pinched. If this ever passes, the check is wrong."""
 
+    HEAD = np.array([0, 1.5, 0, 0, 0, 0, 1.0])
+
     def __init__(self, mirror, seed: int = 0):
-        self.head = FakeHead
         self.done = True
 
     def next_input(self):
-        return FakeHead, {"left": (None, False), "right": (None, False)}
-
-
-FakeHead = np.array([0, 1.5, 0, 0, 0, 0, 1.0])
-RT  # noqa: B018 - the Mapper's module: FakePerson is its inverse
+        return self.HEAD, {"left": (None, False), "right": (None, False)}

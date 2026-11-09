@@ -19,7 +19,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import numpy as np  # noqa: E402
 
 import scene as Sc  # noqa: E402  (first: it finds the rest of the repo)
-import evaluate as E  # noqa: E402
+import evaluate  # noqa: E402,F401  (it has to import)
 import observe as O  # noqa: E402
 import person as P  # noqa: E402
 import play as PL  # noqa: E402
@@ -204,4 +204,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-    E  # noqa: B018 - evaluate must import

@@ -66,6 +66,8 @@ SEND_BUFFER = 64 * 1024                 # bytes the kernel may hold for a slow p
 TUNNEL_CHECK_S = 5.0
 STALE_S = 0.5           # hands older than this are not seen now
 NEW_PERSON_S = 3.0      # no poses for this long: the headset came off
+ARM_GIVE = 0.12         # rad: a blocked arm stops pushing. With hands held out at a table 13 cm away the arms levered the robot over at 55 degrees in 3 s. At 0.12 it stays up at 17. Tighter weakens a hand pressing on a surface: at 0.08 scripted raking scored [0, 0, 1] of 6, against [6, 3, 5] at 0.15. A free arm tracks the same
+ATTEMPT_GONE_S = 15.0   # no poses for this long in the middle of a task: they've gone. It goes on timing meanwhile
 DESKTOP_GONE_S = 60.0   # a laptop's page: nobody takes a headset off
 LOAD_GRACE_S = 45.0     # a page taking in a new world can't send poses meanwhile, and that isn't someone leaving. Until a pose says it has the new scene, or this long
 EVENT_BACKLOG = 2       # frames a page may fall behind before it loses the oldest: old pictures of a robot are worth nothing
@@ -321,8 +323,11 @@ class Session:
             self._end_run("left")
         seed = XT.fresh_seed() if task else 0
         self.mirror = self._mirror_for(world, robot, task, seed, spawn)
+        if task:     # with this seed's own target, where it has one: that's what gets scored and shown
+            task = {**self.mirror.task, "library": task.get("library")} if isinstance(getattr(self.mirror, "task", None), dict) and self.mirror.task.get("id") == task["id"] else task
         self.world, self.robot, self.task = world, robot, task
         self.mirror.robot_id = robot
+        self.mirror.arm_give = ARM_GIVE
         self.gate.private = world.private
         self.tasks = XT.tasks_of(world)
         self._places(world, task, spawn)
@@ -537,6 +542,8 @@ class Session:
             self.grace_until = 0.0
         if isinstance(m.get("stats"), dict):
             self.headset = m["stats"]
+        if self.mirror.walker is not None:      # a head turned to the panel isn't a person turning: a robot 13 cm from a table swung round into it
+            self.mirror.walker.reading = m.get("menu") is True
         self._record()
 
     def _record(self):
@@ -652,7 +659,9 @@ class Session:
         now = time.monotonic()
         fresh = self.head is not None and now - self.last_input < STALE_S
         # Poses stop when a headset comes off. They also stop while a page takes in a new world, and a laptop never has a new person: a tab left alone isn't one.
-        gone_after = NEW_PERSON_S if self.who != "desktop_stand_in" else DESKTOP_GONE_S
+        # And an attempt under way isn't thrown away for a stall on a poor line.
+        running = bool(self.run_task and self.run_task.phase == "running")
+        gone_after = DESKTOP_GONE_S if self.who == "desktop_stand_in" else (ATTEMPT_GONE_S if running else NEW_PERSON_S)
         if self.head is not None and now - self.last_input > gone_after and now >= self.grace_until:
             self.away = True
         elif fresh and self.away:

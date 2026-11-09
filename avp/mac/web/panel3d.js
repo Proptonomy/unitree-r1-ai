@@ -116,6 +116,14 @@ export class Panel3D {
     this.wasIn = inside;
   }
 
+  // Is the head turned to the panel?
+  looked(p, o) {
+    if (!this.mesh.visible) return false;
+    const toPanel = this.mesh.position.clone().sub(new THREE.Vector3(p.x, p.y, p.z)).normalize();
+    const ahead = new THREE.Vector3(0, 0, -1).applyQuaternion(new THREE.Quaternion(o.x, o.y, o.z, o.w));
+    return ahead.dot(toPanel) > Math.cos(0.65);
+  }
+
   pressAtLocal(lx, ly, now) {
     if (now - this.pressAt < 500) return;
     const x = (lx + WIDTH_M / 2) / PX, y = (HEIGHT_M / 2 - ly) / PX;

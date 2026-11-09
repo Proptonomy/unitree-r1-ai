@@ -130,6 +130,7 @@ class Walker:
     wanted_yaw: float | None = None
     walking: bool = False
     held: bool = False                    # it stopped short of where they wanted it
+    reading: bool = False                 # they're looking at a menu: turning their head to it isn't turning round
     anchor: tuple | None = None           # where hold_at keeps it while it stands
     cmd: np.ndarray = field(default_factory=lambda: np.zeros(3))
     last_fall: float = -1e9
@@ -206,7 +207,7 @@ class Walker:
             slow = np.linalg.norm(velocity[:2]) < STOP_SPEED
             if (dist < STOP_M and abs(turn) < STOP_RAD and slow) or self._no_nearer(at, yaw, dt):
                 return self._rest(at, yaw, person_yaw)
-        elif (np.linalg.norm(self.wanted - self.rest) > START_M or (abs(wrap(person_yaw - self.rest_yaw)) > START_RAD and abs(turn) > START_RAD)
+        elif (np.linalg.norm(self.wanted - self.rest) > START_M or (abs(wrap(person_yaw - self.rest_yaw)) > START_RAD and abs(turn) > START_RAD and not self.reading)
               or (self.held and dist > START_M)):     # it stopped short of where they wanted, and the way is clear now
             self.walking = True
             self.held = False

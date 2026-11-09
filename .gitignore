@@ -22,3 +22,5 @@ tools/wbc/runs/
 
 # the native Vision Pro app (avp/native): nothing from Unitree or NVIDIA goes in git; export_assets.py fills this at build time
 avp/native/G1Assets/
+avp/native/G1Sim.xcodeproj/project.xcworkspace/
+MUJOCO_LOG.TXT

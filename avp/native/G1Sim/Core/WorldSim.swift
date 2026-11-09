@@ -558,6 +558,12 @@ final class WorldSim {
         return pairs.sorted()
     }
 
+    /// Where its wrist is in the world, for checks.
+    func wristWorld(_ side: Int) -> V3 {
+        let x = d.pointee.xpos! + 3 * wristBody[side]
+        return V3(x[0], x[1], x[2])
+    }
+
     func substep() {
         if robot.def.isMime {
             mimeSubstep()

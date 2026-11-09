@@ -39,6 +39,8 @@ ONE_TO_ONE = dict(human_arm_m=RT.Geometry.robot_arm_m)       # as xr_server's --
 def _add_prop(spec: mujoco.MjSpec, p: dict):
     wb = spec.worldbody
     b = wb.add_body(name=p["name"], pos=p["pos"])
+    if p["fixed"] and p.get("yaw"):
+        b.quat = [np.cos(p["yaw"] / 2), 0, 0, np.sin(p["yaw"] / 2)]
     if not p["fixed"]:
         b.add_freejoint()
     if p["kind"] == "open_box":
@@ -102,11 +104,27 @@ def build_model(task: dict) -> mujoco.MjModel:
 _cache: dict = {}
 
 
+def build_world_model(task: dict) -> mujoco.MjModel:
+    """A world package's colliders (avp/worlds/FORMAT.md) with this task's props and the G1. On this machine only: worlds from real plans don't leave it. Its own movables stay put as fixed things, those a task brings replace them."""
+    spec = mujoco.MjSpec.from_file(str(Path(task["world_dir"]) / "scene.xml"))
+    spec.option.timestep = 0.004        # as the synthetic apartment, what the policies learned on
+    names = {p["name"] for p in task["props"]}
+    for b in list(spec.bodies):
+        if b.name in names:
+            spec.delete(b)
+    for p in task["props"]:
+        _add_prop(spec, p)
+    S._freeze_props(spec, keep=tuple(names))
+    add_robot_and_grips(spec, tools_of(task), 0)
+    spec.visual.global_.offwidth, spec.visual.global_.offheight = 1920, 1080
+    return spec.compile()
+
+
 def model_for(task: dict) -> tuple[mujoco.MjModel, str]:
     """(model, hash), once per process and task. The hash is taken before anything sets a grip: grips write the model's eq_data."""
-    key = task["id"]
+    key = (task.get("world_dir"), task["id"])
     if key not in _cache:
-        m = build_model(task)
+        m = build_world_model(task) if task.get("world_dir") else build_model(task)
         size = mujoco.mj_sizeModel(m)
         buf = np.empty(size, np.uint8)
         mujoco.mj_saveModel(m, None, buf)
@@ -248,7 +266,7 @@ class TaskMirror(L.G1Mirror):
             else:
                 x += self.rng.uniform(-1, 1) * p["jitter"][0] * noise
                 y += self.rng.uniform(-1, 1) * p["jitter"][1] * noise
-            yaw = self.rng.uniform(-1, 1) * p["yaw_jitter"] * noise
+            yaw = float(p.get("yaw", 0.0)) + self.rng.uniform(-1, 1) * p["yaw_jitter"] * noise
             d.qpos[adr:adr + 3] = x, y, z
             d.qpos[adr + 3:adr + 7] = np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)
             out[p["name"]] = [float(x), float(y), float(z), float(yaw)]

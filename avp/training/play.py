@@ -39,7 +39,7 @@ class Attempt:
         self.driver = driver_factory(self.mirror, seed)
         self.who = who
         self.state = T.MjState(self.mirror.m, self.mirror.d, self.mirror.hands.is_held)
-        self.rec = R.Recorder(self.mirror, out, who, source=getattr(self.driver, "source", None)) if out else None
+        self.rec = R.Recorder(self.mirror, out, who) if out else None
         self.verbose = verbose
         self.grace = grace
 
@@ -60,7 +60,8 @@ class Attempt:
             m.step(head, hands)
             ticks += 1
             if self.rec:
-                self.rec.tick(None if getattr(self.driver, "source", 0) == "policy" else head, None if getattr(self.driver, "source", 0) == "policy" else hands)
+                is_policy = getattr(self.driver, "source", None) == "policy"
+                self.rec.tick(None if is_policy else head, None if is_policy else hands)
             last = T.check(task["success"], self.state)
             best = max(best, last["counted"])
             held_for = held_for + m.r.step_dt if last["pass"] else 0.0
@@ -84,6 +85,8 @@ class Attempt:
         result = {"success": bool(ok and not m.fell()), "reason": reason, "seconds": round(m.t - t0, 2), "counted": counted["counted"], "needed": counted["needed"], "total": counted["total"], "best_counted": best,
                   "check_at_end": bool(counted["pass"]), "max_tilt_deg": round(m.max_tilt, 1), "fell": bool(m.fell()), "seed": self.seed, "task": task["id"], "who": self.who,
                   "wall_s": round(time.perf_counter() - wall, 1), "ticks": ticks}
+        if getattr(self.driver, "events", None):
+            result["events"] = [list(e) for e in self.driver.events]
         if self.rec:
             result["folder"] = str(self.rec.close(result))
         m.close()

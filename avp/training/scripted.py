@@ -6,17 +6,21 @@ Seeds vary the starts (TaskMirror), the timing and the tremor. `dart` adds slow 
 
 from __future__ import annotations
 
+import os
+
 import numpy as np
 
+import dex5
 import person as P
 import retarget as RT
 import scene as Sc
 
 SIDES = ("left", "right")
 DT = 0.02
-ABOVE = 0.13
+ABOVE = 0.08
 INTEGRAL_GAIN = 2.5     # 1/s: by eye, not by servo
 INTEGRAL_MAX = 0.10     # m
+AIM = os.environ.get("R1AI_BOT_AIM", "0") == "1"
 
 
 def min_jerk(s: float) -> float:
@@ -43,12 +47,13 @@ class Player:
         self.noise = {s: np.zeros(3) for s in SIDES}
         self.drift = {s: np.zeros(3) for s in SIDES}
         self.press = {s: False for s in SIDES}
+        self.aim = {s: False for s in SIDES}
         self.done = False
         self.events = []
         self.script = self._run()
         wrist = {s: mirror.m.body(f"{s}_wrist_yaw_link").id for s in SIDES}
         self.wrist_id = wrist
-        self.work_tilt = 0.35
+        self.work_tilt = 0.1     # nearly flat: the grasp point is 8 cm under the palm and 16 ahead of the wrist; tilted more, the wrist has to be higher and nearer, which costs reach
 
     def note(self, *what):
         self.events.append((round(self.m.t, 2), *what))
@@ -78,8 +83,15 @@ class Player:
                     self.integ[s] = np.clip(self.integ[s] + INTEGRAL_GAIN * DT * e, -INTEGRAL_MAX, INTEGRAL_MAX)
                 if self.press[s]:                  # pressing on something: the height is the pressing, not a miss to correct
                     self.integ[s][2] = 0.0
-                lever = site - m.d.xpos[self.wrist_id[s]]
+                # from the hand as it should be turned, not as it is: while it's still hanging down the wrist would be sent 17 cm above the goal, up by the shoulder, where the
+                # arm flips over to get there and stays flipped
+                lever = RT.rotz(m.base()[1]) @ self.R[s] @ np.asarray(dex5.GRASP[s], float)
                 self.body[s] = m.to_robot_frame(goal + self.integ[s] - lever)
+                if self.aim[s]:     # the forearm points where it's reaching, as an arm does: a straight wrist is what has the reach
+                    local = m.to_robot_frame(goal)
+                    shoulder = np.array([-0.05, 0.13 if s == "left" else -0.13])
+                    heading = float(np.arctan2(local[1] - shoulder[1], max(local[0] - shoulder[0], 0.05)))
+                    self.R[s] = RT.rotz(heading) @ P.tilt_down(P.PALM_DOWN[s], self.work_tilt)
             target = self.body[s] + self.noise[s] + self.drift[s]
             hands[s] = (self.person.hand(s, target, self.R[s], self.closed[s], center, Rbody), True)
         return head, hands
@@ -109,7 +121,6 @@ class Player:
 
     def over(self, side: str, point, clear_z: float, speed: float = 0.35):
         """To a point from above: up and ahead of the body, across at clear_z, down. A hand going straight there from its side hits the chest, or the edge of what it's reaching over."""
-        self.R[side] = P.tilt_down(P.PALM_DOWN[side], self.work_tilt)
         base, yaw = self.m.base()
         Rz = RT.rotz(yaw)
         sign = 1.0 if side == "left" else -1.0
@@ -117,9 +128,17 @@ class Player:
         local = Rz.T @ (here - base)
         want = Rz.T @ (np.asarray(point, float) - base)
         if here[2] < clear_z - 0.03:
-            out = base + Rz @ np.array([max(local[0], 0.24), sign * max(sign * local[1], 0.16), 0.0])
+            # fingers still down, close to the body, until it's above what it's reaching over: a hand coming up ahead of it catches the underside of a counter. But not far with
+            # them down: the wrist is 17 cm above the fingers then, and at shoulder height the arm flips over backwards to get it there (IK at its limits, and it stays there)
+            out = base + Rz @ np.array([max(local[0], 0.08), sign * max(sign * local[1], 0.2), 0.0])
+            mid = min(clear_z, max(here[2] + 0.15, 0.82))
+            yield from self.to({side: np.array([out[0], out[1], mid])}, speed=speed, tol=0.05, timeout=0.8)
+            self.R[side] = P.tilt_down(P.PALM_DOWN[side], self.work_tilt)
             yield from self.to({side: np.array([out[0], out[1], clear_z])}, speed=speed, tol=0.05, timeout=1.0)
             local = Rz.T @ (self.world[side] - base)
+        self.aim[side] = AIM
+        if not AIM:
+            self.R[side] = P.tilt_down(P.PALM_DOWN[side], self.work_tilt)
         # ahead first, then across: the straight line across the body runs into it
         if abs(want[1] - local[1]) > 0.1 and local[0] < want[0] - 0.05:
             ahead = base + Rz @ np.array([want[0], local[1], 0.0])
@@ -136,6 +155,7 @@ class Player:
         back = base + RT.rotz(yaw) @ np.array([0.16, (1 if side == "left" else -1) * 0.26, 0.0])
         yield from self.to({side: np.array([back[0], back[1], up[2]])}, speed=0.3, tol=0.06, timeout=0.3)
         self.world[side] = None
+        self.aim[side] = False
         self.R[side] = P.tilt_down(P.PALM_DOWN[side], 1.2)
         self.body[side] = self.rest[side].copy()
         yield from self.wait(0.3)
@@ -146,11 +166,15 @@ class Player:
                 self.closed[s] = i / 15 if on else 1 - i / 15
             yield
 
-    def carry(self, sides=SIDES):
-        """The hands stay where they are relative to the body: walking, a person's arms go with them."""
+    def carry(self, sides=SIDES, at_z: float | None = None):
+        """The hands stay where they are relative to the body: walking, a person's arms go with them. at_z: the grasp point's height they should hold, if a load has them sagging."""
         for s in sides:
             self.world[s] = None
-            self.body[s] = self.m.to_robot_frame(self.m.d.xpos[self.wrist_id[s]])
+            self.aim[s] = False
+            w = self.m.d.xpos[self.wrist_id[s]].copy()
+            if at_z is not None:
+                w[2] += at_z - self.m.grasp(s)[2]
+            self.body[s] = self.m.to_robot_frame(w)
 
     def go_room(self, x: float, y: float, yaw: float, speed: float = 0.3, tol: float = 0.08, timeout: float = 15.0):
         """Walk to a world point. The person walks there in their room: the robot follows via Walker."""
@@ -196,7 +220,7 @@ class Player:
         tools = tools or self.m.hands.sizes
         return float(self.pos(name)[2] + tools[name][2])
 
-    def _pick(self, side: str, name: str, above: float = ABOVE, into: float = 0.05):
+    def _pick(self, side: str, name: str, above: float = ABOVE, into: float = 0.08, clear_z: float | None = None):
         """Over it, down onto it, pinch, up."""
         self.note("pick", name)
         at = self.pos(name)
@@ -206,9 +230,9 @@ class Player:
         half = self.m.hands.sizes[name]
         toward = base[:2] - at[:2]
         toward = toward / max(float(np.linalg.norm(toward)), 1e-6)
-        near = at[:2] + toward * max(0.0, min(half[0], half[1]) - 0.03)
+        near = at[:2] + toward * max(0.0, min(half[0], half[1]) - 0.07)
         for attempt in range(3):
-            yield from self.over(side, np.array([near[0], near[1], top + into]), top + above)
+            yield from self.over(side, np.array([near[0], near[1], top + into]), clear_z or top + above)
             yield from self.pinch([side], True)
             yield from self.wait(0.15)
             if self.m.hands.holding[side] == name:
@@ -219,13 +243,13 @@ class Player:
             yield from self.to({side: self.m.grasp(side) + [0, 0, 0.08]}, speed=0.3, tol=0.05, timeout=0.4)
             at = self.pos(name)
             top = self._top_of(name)
-            near = at[:2] + toward * max(0.0, min(half[0], half[1]) - 0.03)
+            near = at[:2] + toward * max(0.0, min(half[0], half[1]) - 0.07)
 
     def _place(self, plan):
         side = plan["hand"]
         slots = plan.get("slots")
         for k, name in enumerate(plan["items"]):
-            yield from self._pick(side, name)
+            yield from self._pick(side, name, clear_z=plan.get("lift_z"))
             at = self.m.grasp(side)
             lift = plan.get("lift_z") or (plan["drop_z"] + 0.04 if plan["source_z"] is None else max(plan["drop_z"] + 0.04, plan["source_z"] + 0.2))
             yield from self.to({side: np.array([at[0], at[1], lift])}, speed=0.2, tol=0.04, timeout=1.5)
@@ -233,8 +257,8 @@ class Player:
                 base, yaw = self.m.base()
                 # in towards the body before walking: an arm out ahead catches what the robot walks past
                 near = base + RT.rotz(yaw) @ np.array([plan.get("carry_ahead", 0.22), 0.14 if side == "left" else -0.14, 0])
-                yield from self.to({side: np.array([near[0], near[1], lift])}, speed=0.2, tol=0.05, timeout=1.0)
-                self.carry([side])
+                yield from self.to({side: np.array([near[0], near[1], lift])}, speed=0.2, tol=0.04, timeout=2.0)
+                self.carry([side], lift)
                 legs = plan["walk_to"] if isinstance(plan["walk_to"], list) else [plan["walk_to"]]
                 for w in legs:
                     yield from self.go_room(w["x"], w["y"], w["yaw"])
@@ -251,17 +275,17 @@ class Player:
             self.note("release", name, np.round(self.m.grasp(side), 3).tolist(), np.round(self.pos(name), 3).tolist(), self.m.hands.holding[side])
             yield from self.pinch([side], False)
             yield from self.wait(0.4)
-            yield from self.rest_hand(side)
+            if k == len(plan["items"]) - 1:
+                yield from self.rest_hand(side)
+            else:           # straight on to the next: nobody puts their arm down between two things
+                yield from self.to({side: self.m.grasp(side) + [0, 0, 0.13]}, speed=0.3, tol=0.05, timeout=0.3)
             yield from self.wait(0.5)
             self.note("landed", name, np.round(self.pos(name), 3).tolist())
 
     def _wipe(self, plan):
         side = plan["hand"]
         name = "sponge"
-        at = self.pos(name)
-        yield from self.over(side, at + [0, 0, 0.045], at[2] + 0.12)
-        yield from self.pinch([side], True)
-        yield from self.wait(0.15)
+        yield from self._pick(side, name, into=0.03, above=0.07)
         over = self.m.grasp(side)[2] - self.pos(name)[2]            # the hand's height above the sponge's middle
         z_press = plan["top"] + 0.02 + over - 0.018                 # pressed: the counter lays it flat
         z_lift = z_press + 0.07
@@ -270,7 +294,7 @@ class Player:
         x0 = cx - hx - 0.08
         x1 = plan["edge_x"] + 0.04
         rows = np.linspace(cy - hy, cy + hy, 3)
-        for _pass in range(2):
+        for _pass in range(3):
             for y in rows:
                 y = y + self.rng.uniform(-0.008, 0.008)
                 self.press[side] = False
@@ -286,18 +310,18 @@ class Player:
         """The side of the hand as a blade, fingers across the body, palm towards it: drawn back over the near edge, as a person clears crumbs into the other hand."""
         cx, cy = plan["crumb_center"]
         hx, hy = plan["crumb_half"]
-        z_lift, z_rake = plan["top"] + 0.11, plan["top"] + 0.042
+        z_lift, z_rake = plan["top"] + 0.11, plan["top"] + 0.012
         y_far, y_off = cy + hy + 0.05, plan["edge_y"] - 0.05
         blade = {"left": np.column_stack([[0, -1.0, 0], [1.0, 0, 0], [0, 0, 1.0]]), "right": np.column_stack([[0, 1.0, 0], [-1.0, 0, 0], [0, 0, 1.0]])}
         lanes = [(-0.17, "left"), (-0.06, "left"), (0.06, "right"), (0.17, "right")]
-        for _pass in range(2):
+        for _pass in range(3):
             for off, hand in lanes:
                 other = "right" if hand == "left" else "left"
                 if self.world[other] is not None:
                     yield from self.rest_hand(other)
                 x = cx + off * (hx / 0.2) + self.rng.uniform(-0.008, 0.008)
-                self.work_tilt = 0.35
                 yield from self.over(hand, np.array([x, y_far, z_lift]), z_lift, speed=0.4)
+                self.aim[hand] = False
                 self.R[hand] = blade[hand]
                 yield from self.wait(0.25)
                 yield from self.to({hand: np.array([x, y_far, z_rake])}, speed=0.2, tol=0.02, timeout=0.5)
@@ -309,7 +333,7 @@ class Player:
     def _strip(self, plan):
         cx, foot, top = plan["center_x"], plan["foot_y"], plan["top"]
         yield from self.crouch(0.08)
-        self.R = {s: P.tilt_down(P.PALM_DOWN[s], self.work_tilt) for s in SIDES}
+        self.aim = {s: True for s in SIDES}
         goals = {"left": np.array([cx - 0.22, foot + 0.04, top + 0.04]), "right": np.array([cx + 0.22, foot + 0.04, top + 0.04])}
         for s in SIDES:
             yield from self.to({s: goals[s] + [0, -0.1, 0.12]}, speed=0.3, tol=0.06, timeout=1.0)

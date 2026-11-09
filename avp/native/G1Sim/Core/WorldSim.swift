@@ -22,6 +22,9 @@ final class WorldSim {
     private(set) var time = 0.0
     private(set) var height: Double
     private(set) var wristGoal: [V3] = [.zero, .zero]
+    private(set) var wristGoalQuat: [SIMD4<Double>] = [SIMD4(1, 0, 0, 0), SIMD4(1, 0, 0, 0)]
+    private(set) var lastClosed = [0.0, 0.0]
+    private(set) var lastCrouch = 0.0
     private(set) var lastTracked = [false, false]
     private(set) var maxTilt = 0.0
     private(set) var base0: V3?
@@ -390,7 +393,10 @@ final class WorldSim {
                 robot.armTarget[s] = armQ[s]
                 robot.handTarget[s] = robot.handPose(side: s, closed: tg.closed[s], curls: tg.curls[s])
                 wristGoal[s] = wrists[s].0
+                wristGoalQuat[s] = wrists[s].1
             }
+            lastClosed = tg.closed
+            lastCrouch = tg.crouch
             lastTracked = tg.tracked
             robot.armActive = true
             armsHeld = true

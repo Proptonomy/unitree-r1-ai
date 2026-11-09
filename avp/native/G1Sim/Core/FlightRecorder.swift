@@ -29,11 +29,11 @@ final class FlightRecorder {
         }
     }
 
-    static func packet(kind: UInt8, side: UInt8, tracked: Bool, seq: UInt32, t: Double, payload: Data) -> Data {
+    static func packet(kind: UInt8, source: UInt8 = 0, side: UInt8, tracked: Bool, seq: UInt32, t: Double, payload: Data) -> Data {
         var out = Data(capacity: 22 + payload.count)
         let length = UInt16(20 + payload.count)
         withUnsafeBytes(of: length.littleEndian) { out.append(contentsOf: $0) }
-        out.append(contentsOf: [0x41, 0x56, 0x50, 0x31, kind, 0, side, tracked ? 1 : 0])
+        out.append(contentsOf: [0x41, 0x56, 0x50, 0x31, kind, source, side, tracked ? 1 : 0])
         withUnsafeBytes(of: seq.littleEndian) { out.append(contentsOf: $0) }
         withUnsafeBytes(of: t.bitPattern.littleEndian) { out.append(contentsOf: $0) }
         out.append(payload)

@@ -66,22 +66,32 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
     var attempt = TaskAttempt(task: task)
     var recorder: PlayRecorder?
     if let recordings {
-        recorder = try PlayRecorder(in: recordings, world: info.id, task: task.id, robot: robot, modelHash: "check", person: "scripted", sim: sim)
+        recorder = try PlayRecorder(in: recordings, world: info.id, task: task, taskJSON: library.rawTask(world: info.id, id: task.id), robot: robot, modelHash: library.modelHash(robot: robot, world: info.id), person: "scripted", source: 1, sim: sim)
     }
     // A person: walks up, turns to face it, reaches its near edge, pinches, carries it held in front of them, turns to face where it goes, lets go.
-    var headYaw = 0.0
-    func headPose() -> [Double] { [0, 1.6, 0, 0, sin(headYaw / 2), 0, cos(headYaw / 2)] }
+    var headYaw = 0.0, roomX = 0.0, roomZ = 0.0
+    func headPose() -> [Double] { [roomX, 1.6, roomZ, 0, sin(headYaw / 2), 0, cos(headYaw / 2)] }
+    /// Walks, in the room, towards a point in the world: following its person is how a robot gets closer.
+    func stepTowards(_ p: V3, speed: Double = 0.25) {
+        guard let f = sim.frame else { return }
+        let room = AR2R.transpose * (f.origin + rotz(f.yaw) * p)
+        let d = V2(room.x - roomX, room.z - roomZ)
+        let n = simd_length(d)
+        guard n > 0.01 else { return }
+        roomX += d.x / n * speed * Humanoid.stepDt
+        roomZ += d.y / n * speed * Humanoid.stepDt
+    }
     /// Turns the head towards a point in the world, a little each tick. Turning the head is what turns a robot that's with its person.
     func face(_ p: V3) -> Double {
         guard let f = sim.frame else { return 0 }
         let room = AR2R.transpose * (f.origin + rotz(f.yaw) * p)
-        let want = atan2(-room.x, -room.z)
+        let want = atan2(-(room.x - roomX), -(room.z - roomZ))
         let e = wrapAngle(want - headYaw)
         headYaw += min(max(e, -1.2 * Humanoid.stepDt), 1.2 * Humanoid.stepDt)
         return e
     }
     func inFront(_ forward: Double, _ across: Double, _ up: Double) -> V3 {
-        V3(-sin(headYaw) * forward + cos(headYaw) * across, up, -cos(headYaw) * forward - sin(headYaw) * across)
+        V3(roomX - sin(headYaw) * forward + cos(headYaw) * across, up, roomZ - cos(headYaw) * forward - sin(headYaw) * across)
     }
     let none = HandInput(pose: nil, tracked: false)
     var controls = ControlState(copyArms: true, mode: .send, view: .inside)
@@ -108,7 +118,7 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
         bodyAt = state.position(target)
         let base2 = V2(sim.basePosition().x, sim.basePosition().y)
         var want = inFront(0.22, 0.2, 1.3)
-        var pointing = simd_normalize(inFront(1, 0, 1.6) - V3(0, 1.6, 0) + V3(0, 0.1, 0))
+        var pointing = simd_normalize(inFront(1, 0, 1.6) - V3(roomX, 1.6, roomZ) + V3(0, 0.1, 0))
         func roomOf(_ p: V3) -> V3 { sim.frame.map { AR2R.transpose * ($0.origin + rotz($0.yaw) * p) } ?? want }
         switch stage {
         case 0:
@@ -122,7 +132,6 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
                 print(String(format: "%5.1f s there: (%.2f, %.2f), %.2f m from the %@", t, base2.x, base2.y, simd_length(base2 - V2(bodyAt.x, bodyAt.y)), target))
                 sim.placeHere(head: headPose())
                 controls.mode = .follow
-                headYaw = 0
                 next("turning to it")
             }
         case 2:
@@ -135,11 +144,13 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
             let half = sim.hands.reach(of: target, along: toRobot)
             // from above, or the forearm pushes it across the bed before the hand gets there; then down until the pinch would close on it, as a person's eyes would have them do
             if t - stageAt > 2 { descend = min(descend + 0.0015, 0.26) }
+            // still out of reach once there: a step closer, as far as the furniture lets it
+            if sim.wristError(1) > 0.12, t - stageAt > 2.5 { stepTowards(bodyAt, speed: 0.15) }
             let edge = bodyAt + V3(toRobot.x, toRobot.y, 0) * (half + 0.04) + V3(0, 0, 0.28 - descend)
             want = roomOf(edge)
             let fwd = roomOf(bodyAt) - want
             pointing = simd_normalize(fwd + V3(0, -0.05, 0))
-            if sim.hands.gap(sim.d, side: 1, to: target) < 0.085 || t - stageAt > 9 {
+            if sim.hands.gap(sim.d, side: 1, to: target) < 0.085 || t - stageAt > 14 {
                 closed = true
                 next("pinching")
             }
@@ -157,7 +168,7 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
         case 5:
             want = inFront(0.33, 0.1, 1.25)
             if t - stageAt > 1.5 {
-                let spot = standingSpot(sim, near: V2(goal.x, goal.y))
+                let spot = standingSpot(sim, near: nearestInRegion(task, to: base2))
                 controls.mode = .send
                 print(String(format: "%5.1f s to the goal: stand at (%.2f, %.2f); route %@", t, spot.x, spot.y, sim.send(to: spot) ? "found" : "REFUSED"))
                 next("carrying")
@@ -168,7 +179,6 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
                 print(String(format: "%5.1f s at the goal: (%.2f, %.2f), goal (%.2f, %.2f); still holding %@, it's at (%.2f, %.2f, %.2f)", t, base2.x, base2.y, goal.x, goal.y, sim.hands.heldName(1) ?? "nothing", bodyAt.x, bodyAt.y, bodyAt.z))
                 sim.placeHere(head: headPose())
                 controls.mode = .follow
-                headYaw = 0
                 next("turning to the goal")
             }
         case 7:
@@ -177,11 +187,15 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
             if abs(e) < 0.05 && abs(wrapAngle(sim.robot.yaw(sim.d) - atan2(goal.y - base2.y, goal.x - base2.x))) < 0.3 || t - stageAt > 6 { next("over the goal") }
         case 8:
             _ = face(goal)
-            let dir = unitOf(V2(goal.x, goal.y) - base2)
-            let reach = min(simd_length(V2(goal.x, goal.y) - base2), 0.45)
-            let over = V3(base2.x, base2.y, sim.robot.def.geometry.shoulderZ - 0.1) + V3(dir.x, dir.y, 0) * reach
+            // over the nearest of where it may go, as far as an arm reaches: a person doesn't need the middle of the bed
+            let g = nearestInRegion(task, to: base2)
+            let dir = unitOf(g - base2)
+            let reach = min(simd_length(g - base2), 0.42)
+            let over = V3(base2.x, base2.y, max(goal.z + 0.3, sim.robot.def.geometry.shoulderZ - 0.1)) + V3(dir.x, dir.y, 0) * reach
             want = roomOf(over)
-            if t - stageAt > 2.5 {
+            let inRegionXY = simd_length(g - V2(bodyAt.x, bodyAt.y)) < 0.03
+            if !inRegionXY, t - stageAt > 2, simd_length(g - base2) > 0.45 { stepTowards(V3(g.x, g.y, 0), speed: 0.15) }
+            if inRegionXY && t - stageAt > 1.5 || t - stageAt > 12 {
                 closed = false
                 next("letting go")
             }
@@ -211,28 +225,27 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
         }
         if sim.fell { break }
     }
-    recorder?.finish(success: attempt.phase == .succeeded, seconds: attempt.elapsed, score: attempt.score, falls: attempt.falls, assistSeconds: sim.assistSeconds, outcome: "\(attempt.phase)")
+    recorder?.finish(success: attempt.phase == .succeeded, seconds: attempt.elapsed, score: attempt.score, falls: attempt.falls, assistSeconds: sim.assistSeconds, outcome: "\(attempt.phase)", count: attempt.count)
     ticks.sort()
     let mean = ticks.reduce(0, +) / Double(max(ticks.count, 1))
     print(String(format: "RESULT %@ / %@ / %@: phase %@, score %d, %.1f s, held it %@, fell %@. Tick mean %.2f ms, p99 %.2f, max %.2f of 20", info.id, robot, task.id, "\(attempt.phase)", attempt.score, attempt.elapsed, heldEver ? "yes" : "no", fellOnce ? "yes" : "no", mean, ticks[Int(Double(ticks.count) * 0.99)], ticks.last ?? 0))
     if let f = recorder?.folder { print("recorded in \(f.path)") }
 }
 
-/// Where a person would stand to reach this: the nearest spot with room for a body that a route gets to, and within arm's length if there is one.
+/// Where a person would stand to reach this: the nearest spot with room for a body, that a route actually gets to: the nearest by air may be through a wall.
 private func standingSpot(_ sim: WorldSim, near p: V2) -> V2 {
     let from = V2(sim.basePosition().x, sim.basePosition().y)
-    var best: (V2, Double)?
-    for r in stride(from: 0.5, through: 1.3, by: 0.05) {
+    for r in stride(from: 0.45, through: 1.4, by: 0.05) {
+        var candidates: [V2] = []
         for k in 0..<32 {
             let a = Double(k) * .pi / 16
             let q = p + V2(cos(a), sin(a)) * r
-            guard sim.walker.clear.at(q) >= HouseWalker.routeLineM else { continue }
-            let cost = r * 3 + simd_length(q - from) * 0.1
-            if best == nil || cost < best!.1 { best = (q, cost) }
+            if sim.walker.clear.at(q) >= HouseWalker.routeLineM - 0.02 { candidates.append(q) }
         }
-        if best != nil { break }
+        candidates.sort { simd_length($0 - from) < simd_length($1 - from) }
+        for q in candidates where sim.walker.clear.route(from: from, to: q) != nil { return q }
     }
-    return best?.0 ?? p
+    return p
 }
 
 /// "cleared" counts what's already outside its region, so some score at the start is normal there.
@@ -244,6 +257,18 @@ private func isCleared(_ t: WorldTask) -> Bool {
 private func unitOf(_ v: V2) -> V2 {
     let n = simd_length(v)
     return n > 1e-6 ? v / n : V2(1, 0)
+}
+
+/// The point of the task's region nearest a place, on the floor plan.
+private func nearestInRegion(_ t: WorldTask, to p: V2) -> V2 {
+    func region(_ s: TaskSuccess) -> TaskRegion? {
+        switch s {
+        case .leaf(_, _, let r, _): return r
+        case .all(let parts): return parts.first.flatMap(region)
+        }
+    }
+    guard let r = region(t.success) else { return p }
+    return V2(min(max(p.x, r.center[0] - r.half[0] * 0.8), r.center[0] + r.half[0] * 0.8), min(max(p.y, r.center[1] - r.half[1] * 0.8), r.center[1] + r.half[1] * 0.8))
 }
 
 /// Where the task wants things: its region's centre.

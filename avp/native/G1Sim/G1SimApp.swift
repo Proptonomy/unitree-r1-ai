@@ -126,6 +126,8 @@ final class AppModel {
         loop.worldID = worldID
         loop.robotID = robotID
         loop.modelHash = library?.modelHash(robot: robotID, world: worldID) ?? ""
+        let library = self.library, world = worldID
+        loop.taskJSON = { id in library?.rawTask(world: world, id: id) }
         loop.recordTo = Self.documents
         loop.recordingsTo = Self.documents.appendingPathComponent("recordings")
         loop.controls.change { [copyArms, mode = walk.mode, view = viewChoice.view, facing, touch, assist] in
@@ -141,7 +143,7 @@ final class AppModel {
         let log = try? FileHandle(forWritingTo: url)
         _ = try? log?.seekToEnd()
         timingLog = log
-        let world = worldID, robot = robotID
+        let robot = robotID
         loop.onReport = { s in
             let row: [String: Any] = ["at": Date().timeIntervalSince1970, "world": world, "robot": robot, "sim_s": s.simTime, "realtime": s.realtime, "tick_ms": s.tickComputeMs, "tick_max_ms": s.tickComputeMaxMs,
                                       "prepare_ms": s.prepareMs, "substep_ms": s.substepMs, "late_ticks": s.lateTicks, "dropped_s": s.droppedSeconds, "stalls": s.stalls, "stalled_s": s.stalledSeconds, "arms_stopped": s.armsStopped,

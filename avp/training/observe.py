@@ -161,6 +161,8 @@ def from_recording(rec) -> tuple[np.ndarray, np.ndarray]:
     first = int(float(rec.meta["result"].get("takeover_s", 0.0)) / 0.02)
     first += (-first) % EVERY
     rows = range(first, len(rec.frames), EVERY)
+    if not len(rows):       # the policy passed before anyone took over: no demonstration in it
+        return np.zeros((0, obs.dim), np.float32), np.zeros((0, ACTION_DIM), np.float32)
     t = rec.col("t")
     closed = {s: rec.col(f"closed.{s}") for s in SIDES}
     cr = rec.col("crouch")

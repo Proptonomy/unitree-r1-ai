@@ -56,11 +56,15 @@ def export_task(folders: list[Path], task: dict, out: Path, val_frac: float) -> 
     eps, ep_stats = [], []
     gi = 0
     names = O.state_names(task)
-    for e, (seed, f) in enumerate(good):
+    for seed, f in good:
+        e = len(eps)
         rec = R.Recording(f)
         S, A = O.from_recording(rec)
         if S.shape[1] != len(names):
             raise ValueError(f"state of {S.shape[1]}, names {len(names)}")
+        if len(S) < 5:
+            skipped.append({"folder": f.name, "why": "no demonstration in it"})
+            continue
         m = len(S)
         ts = (np.arange(m) / O.FPS).astype(np.float32)
         cols = {"observation.state": pa.array(list(S), type=pa.list_(pa.float32())), "action": pa.array(list(A), type=pa.list_(pa.float32())),

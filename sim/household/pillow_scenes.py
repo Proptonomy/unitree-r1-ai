@@ -137,6 +137,7 @@ PARAMS = {
     "tent_shove_gap": (0.06, (0.0, 0.15)),  # m behind the pillow's end the grasp point starts
     "tent_shove_z": (0.0, (-0.05, 0.08)),   # m above the pillow's centre height the hand pushes
     "tent_clear": (0.06, (0.0, 0.25)),    # tent: how high the hands pass over: at 0.06 they push the pillow 5-25 cm across the bed before the feed starts (batch 136)
+    "tent_park": (0.0, (0.0, 0.3)),       # tent: before the pinch the pillow hand goes this far above the pillow's top (0: stays down): the pinch still shifts the pillow up to 13 cm with tent_clear 0.14 (batch 137)
     "tent_stop": (0.0, (0.0, 1.0)),       # tent feed: at this cover the mouth hand stops drawing, and two feeds later the feeding ends (0: all tent_pushes)
     "place_flat": (0, (0, 1)),            # the held pillow stays flat and may twist under the hands (_flat_hook)
     "place_clear": (0.06, (0.02, 0.3)),   # m the hands travel above the pillow before coming down on it
@@ -1967,11 +1968,16 @@ def _stroke_on_tent(sim, result: dict, top_edge):
     _crouch(sim)
     sim.event("tent phase", phase="crouched", pillow=pp(), case=where())
     ch, ph = ("left", "right") if DRAPE_DIR < 0 else ("right", "left")
+    if P(sim, "tent_park"):
+        g = sim.grasp_point(ph)
+        sim.reach({ph: np.array([g[0], g[1], sim.body_pos("pillow1")[2] + half[2] + P(sim, "tent_park")])}, 0.8)
+        sim.event("tent phase", phase="parked", pillow=pp(), hand=[round(float(v), 3) for v in sim.grasp_point(ph)])
     E = sim.cloth_xyz(ON_CASE)[top_edge]
     near = np.array([-P(sim, "tent_near"), 0.0, 0.0])
     n = _press_grab(sim, ch, top_edge, E.mean(axis=0) + near + np.array([0.0, 0.0, 0.01]), clear=P(sim, "tent_clear"))
     result.setdefault("pinched", []).append(n)
-    sim.event("tent phase", phase="mouth pinched", pillow=pp(), points=int(n))
+    sim.event("tent phase", phase="mouth pinched", pillow=pp(), points=int(n),
+              free_hand=[round(float(v), 3) for v in sim.grasp_point(ph)])
     if not n:
         sim.event("tent", points=0, cover=round(float(cover(sim)), 3))
         _withdraw(sim)

@@ -83,11 +83,13 @@ final class RobotView {
     static func robotMaterial(_ rgba: [Float]) -> PhysicallyBasedMaterial {
         var m = PhysicallyBasedMaterial()
         let tone = (rgba[0] + rgba[1] + rgba[2]) / 3
-        m.baseColor = .init(tint: PlatformColor(red: CGFloat(rgba[0]), green: CGFloat(rgba[1]), blue: CGFloat(rgba[2]), alpha: 1))
+        // a model's near-black reads as a silhouette with nothing to see in it: graphite, with light to catch
+        let lift: Float = tone < 0.15 ? 0.2 - tone : 0
+        m.baseColor = .init(tint: PlatformColor(red: CGFloat(rgba[0] + lift), green: CGFloat(rgba[1] + lift), blue: CGFloat(rgba[2] + lift * 1.1), alpha: 1))
         if tone < 0.35 {
-            m.roughness = .init(floatLiteral: 0.55)
-            m.metallic = .init(floatLiteral: 0.0)
-            m.specular = .init(floatLiteral: 0.5)
+            m.roughness = .init(floatLiteral: 0.42)
+            m.metallic = .init(floatLiteral: 0.2)
+            m.specular = .init(floatLiteral: 0.6)
         } else if tone > 0.72 {       // the hands
             m.roughness = .init(floatLiteral: 0.38)
             m.metallic = .init(floatLiteral: 0.55)

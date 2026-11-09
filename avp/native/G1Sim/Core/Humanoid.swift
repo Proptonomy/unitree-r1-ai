@@ -69,6 +69,7 @@ final class Humanoid {
         switch definition.locomotion.type {
         case "groot": loco = try GrootLocomotion(definition, folder)
         case "mlp_816": loco = try ArmSdkLocomotion(definition, folder)
+        case "lstm_phase": loco = try PhaseLSTMLocomotion(definition, folder)
         case "mime": loco = MimeLocomotion(definition)
         default: throw NSError(domain: "Humanoid", code: 3, userInfo: [NSLocalizedDescriptionKey: "\(definition.id): no locomotion \(definition.locomotion.type)"])
         }
@@ -134,7 +135,10 @@ final class Humanoid {
 
     /// Each hand's joints, each finger as curled as the person's own. A pinch closes thumb, index and middle on each other, as a grip does.
     func handPose(side: Int, closed: Double, curls: [Double]?) -> [Double] {
-        guard def.handJoints.count == 20 else { return [Double](repeating: closed, count: def.handJoints.count) }
+        guard def.handJoints.count == 20 else {
+            // another hand: every finger's joints towards a fist by how closed the hand is. Each finger as the person's own needs a map of its own (below, for the five-finger Dex5).
+            return def.handClosedLeft.map { $0 * max(closed, (curls?.reduce(0, +) ?? 0) / 5) }
+        }
         var grip = def.handClosedLeft
         if side == 1 { grip[def.handMirrorIndex] = -grip[def.handMirrorIndex] }
         var out = [Double](repeating: 0, count: 20)
@@ -279,6 +283,63 @@ final class ArmSdkLocomotion: Locomotion {
         for k in 0..<last.count { last[k] = output[k] }
         r.target = r.def.defaultQ
         for k in 0..<dof.count { r.target[dof[k]] = defaultIsaac[actIdx[k]] + Double(last[k]) * scaleIsaac[actIdx[k]] }
+    }
+}
+
+/// unitree_rl_gym's walking policies: their legs only, a gait clock of its own, and a memory. deploy_mujoco.py's observation: gyro, gravity, command, leg positions and speeds, last action, sin and cos of the phase. It always steps.
+final class PhaseLSTMLocomotion: Locomotion {
+    let net: LSTMPolicy
+    private let s: RobotDefinition.LocomotionSpec
+    private let legs: Int
+    private var action: [Float]
+    private var tick = 0
+    private var o: [Float]
+    private(set) var walking = true
+    private let lo: SIMD3<Double>, hi: SIMD3<Double>
+
+    init(_ def: RobotDefinition, _ folder: URL) throws {
+        s = def.locomotion
+        net = try LSTMPolicy(contentsOf: folder.appendingPathComponent(s.policy ?? ""), inputs: s.lstmInputs ?? 0, hidden: s.lstmHidden ?? 0, layers: s.layers ?? [])
+        legs = s.legs ?? 0
+        action = [Float](repeating: 0, count: legs)
+        o = [Float](repeating: 0, count: s.lstmInputs ?? 0)
+        let l = s.cmdLo ?? [0, 0, 0], h = s.cmdHi ?? [0, 0, 0]
+        lo = SIMD3(l[0], l[1], l[2])
+        hi = SIMD3(h[0], h[1], h[2])
+    }
+
+    func reset() {
+        net.reset()
+        action = [Float](repeating: 0, count: legs)
+        tick = 0
+    }
+
+    func step(_ r: Humanoid, _ d: UnsafeMutablePointer<mjData>) {
+        let qpos = d.pointee.qpos!, qvel = d.pointee.qvel!
+        let q = qpos + r.rootQ + 3
+        let (w, x, y, z) = (q[0], q[1], q[2], q[3])
+        let cmd = simd_clamp(r.cmd, lo, hi)
+        let scale = s.cmdScale ?? [1, 1, 1]
+        let period = s.phasePeriod ?? 0.8
+        let phase = (Double(tick) * Humanoid.stepDt).truncatingRemainder(dividingBy: period) / period
+        let ang = s.angVelScale ?? 1, pos = s.dofPosScale ?? 1, vel = s.dofVelScale ?? 1
+        for k in 0..<3 { o[k] = Float(qvel[r.rootV + 3 + k] * ang) }
+        o[3] = Float(2 * (-z * x + w * y)); o[4] = Float(-2 * (z * y + w * x)); o[5] = Float(1 - 2 * (w * w + z * z))
+        o[6] = Float(cmd.x * scale[0]); o[7] = Float(cmd.y * scale[1]); o[8] = Float(cmd.z * scale[2])
+        for i in 0..<legs {
+            o[9 + i] = Float((qpos[r.qadr[i]] - r.def.defaultQ[i]) * pos)
+            o[9 + legs + i] = Float(qvel[r.vadr[i]] * vel)
+            o[9 + 2 * legs + i] = action[i]
+        }
+        o[9 + 3 * legs] = Float(sin(2 * .pi * phase))
+        o[10 + 3 * legs] = Float(cos(2 * .pi * phase))
+        o.withUnsafeBufferPointer { op in
+            action.withUnsafeMutableBufferPointer { a in net.run(op.baseAddress!, a.baseAddress!) }
+        }
+        r.target = r.def.defaultQ
+        let gain = s.actionScale ?? 0.25
+        for i in 0..<legs { r.target[i] = r.def.defaultQ[i] + Double(action[i]) * gain }
+        tick += 1
     }
 }
 

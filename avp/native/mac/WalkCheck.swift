@@ -252,18 +252,29 @@ func robotCheck(assets: URL, id: String) throws {
     let library = AssetLibrary(root: assets)
     let def = try RobotDefinition.load(library.robotFolder(id))
     let inputs = meta["inputs"] as! Int, outputs = meta["outputs"] as! Int
-    let net = try MLP(contentsOf: library.robotFolder(id).appendingPathComponent(def.locomotion.policy ?? ""), shapes: def.locomotion.layers ?? [])
     let cases = try readFloats(parity.appendingPathComponent("policy.bin").path)
     let row = inputs + outputs
     var worst: Float = 0
     var out = [Float](repeating: 0, count: outputs)
-    cases.withUnsafeBufferPointer { c in
-        for i in 0..<(cases.count / row) {
-            net.run(c.baseAddress! + i * row, &out)
-            for k in 0..<outputs { worst = max(worst, abs(out[k] - c[i * row + inputs + k])) }
+    let policyFile = library.robotFolder(id).appendingPathComponent(def.locomotion.policy ?? "")
+    if def.locomotion.type == "lstm_phase" {
+        let net = try LSTMPolicy(contentsOf: policyFile, inputs: inputs, hidden: def.locomotion.lstmHidden ?? 0, layers: def.locomotion.layers ?? [])
+        cases.withUnsafeBufferPointer { c in
+            for i in 0..<(cases.count / row) {       // in order: it has a memory
+                net.run(c.baseAddress! + i * row, &out)
+                for k in 0..<outputs { worst = max(worst, abs(out[k] - c[i * row + inputs + k])) }
+            }
+        }
+    } else {
+        let net = try MLP(contentsOf: policyFile, shapes: def.locomotion.layers ?? [])
+        cases.withUnsafeBufferPointer { c in
+            for i in 0..<(cases.count / row) {
+                net.run(c.baseAddress! + i * row, &out)
+                for k in 0..<outputs { worst = max(worst, abs(out[k] - c[i * row + inputs + k])) }
+            }
         }
     }
-    print("\(id) policy: \(cases.count / row) recorded inputs, max |swift - onnxruntime| \(worst)")
+    print("\(id) policy: \(cases.count / row) recorded inputs, max |swift - reference| \(worst)")
     if worst > 2e-4 { die("FAIL: over tolerance 2e-4") }
 
     let sim = try makeSim(assets, robot: id)

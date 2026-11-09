@@ -102,7 +102,7 @@ class Recorder:
         m = self.mirror
         meta = {"format": 1, "world": self.world, "task": self.task["id"], "robot": getattr(m, "robot_id", "g1"), "model_hash": m.model_hash, "person": self.person, "success": bool(result["success"]),
                 "seconds": round(self.n * TICK, 2), "app_version": f"avp/training {git_sha()}", "seed": m.seed, "rate_hz": 50, "nq": m.m.nq, "nv": m.m.nv, "columns": self.names,
-                "held_names": self.held_names, "arm_give": float(getattr(m, "arm_give", 0.0)), "home": list(m.home), "starts": m.starts, "result": result, "task_spec": self.task, "note": self.note}
+                "held_names": self.held_names, "arms_yield": bool(getattr(m, "arms_yield", False)), "home": list(m.home), "starts": m.starts, "result": result, "task_spec": self.task, "note": self.note}
         (self.dir / "meta.json").write_text(json.dumps(meta, indent=1))
         return self.dir
 

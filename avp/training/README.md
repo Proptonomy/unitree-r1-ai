@@ -76,5 +76,5 @@ These are the assumptions the numbers below rest on. They are in the sim, in bot
 - **A spring holds the standing robot** (`house.hold_at`), up to 60 N and 20 N m at the pelvis. A real robot has no such thing.
 - **Rigid things.** Laundry and pillow are boxes. Crumbs are discs. Only the sheet is cloth.
 - **One apartment.** Seeds vary starts by a few centimetres. It is not a policy that has seen a kitchen it doesn't know.
-- **Arm give differs by route.** The Safari route runs with `mirror.arm_give` 0.08 rad, which stops a blocked arm pushing; these runs leave it at 0. Recordings carry `arm_give` in `meta.json`. It isn't in the state or the action, since the action is the wrist target before it.
+- **Arms yield on one route only.** The Safari route sets `mirror.arms_yield`: past 18 degrees of pelvis tilt the arms give way, so a blocked arm stops levering the robot over. These runs leave it off. Recordings say which in `meta.json`. It isn't in the state or the action, since the action is the wrist target before it.
 - **The player isn't a person.** It is a script with tremor, drift and a set pace. Real people are slower, more varied and sometimes wrong, and BC does worse on that, by a margin nobody has measured here yet.

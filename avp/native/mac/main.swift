@@ -247,6 +247,20 @@ case "render":
         sem.signal()
     }
     while sem.wait(timeout: .now() + 0.01) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+case "video":
+    let a = URL(fileURLWithPath: args[2]), o = args[3], w = args[4], r = args[5]
+    let rest = Array(args.dropFirst(6))
+    func opt(_ n: String) -> String? { rest.firstIndex(of: n).map { rest[$0 + 1] } }
+    try FileManager.default.createDirectory(atPath: o, withIntermediateDirectories: true)
+    let sem = DispatchSemaphore(value: 0)
+    Task { @MainActor in
+        do {
+            try await videoCheck(assets: a, out: o, world: w, robot: r, tracks: opt("--tracks") ?? "", from: Double(opt("--from") ?? "") ?? 20,
+                                 rooms: Int(opt("--rooms") ?? "") ?? 3, seconds: Double(opt("--seconds") ?? "") ?? 6)
+        } catch { print("video failed: \(error)") }
+        sem.signal()
+    }
+    while sem.wait(timeout: .now() + 0.01) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
 default:
     die("unknown \(args[1])")
 }

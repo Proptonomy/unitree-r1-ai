@@ -297,12 +297,6 @@ struct RoomSpace: View {
             content.add(panelRoot)
             if let panel = attachments.entity(for: "panel") { panelRoot.addChild(panel) }
             session.panel = panelRoot
-            do {
-                try await session.open(model: model)
-            } catch {
-                model.problem = error.localizedDescription
-                model.loading = false
-            }
             session.subscription = content.subscribe(to: SceneEvents.Update.self) { [session] _ in session.frame(model: model) }
         } update: { _, _ in
             session.floorTarget.isEnabled = !model.inWorld && model.walk == .send
@@ -316,6 +310,19 @@ struct RoomSpace: View {
             }
         )
         .upperLimbVisibility(.visible)
+        // Not in the RealityView's own make: nothing it holds shows until that returns, and the panel has to say what's happening while a world loads, or that it didn't.
+        .task {
+            let started = CACurrentMediaTime()
+            DiagLog.shared.say("loading \(model.worldID) with \(model.robotID)")
+            do {
+                try await session.open(model: model)
+                DiagLog.shared.say(String(format: "loaded in %.1f s, built %@", CACurrentMediaTime() - started, session.stage.built == nil ? "no" : "yes"))
+            } catch {
+                DiagLog.shared.say("load failed after \(CACurrentMediaTime() - started) s: \(error)")
+                model.problem = "This world didn't load: \(error.localizedDescription)"
+                model.loading = false
+            }
+        }
         .task {
             if model.inWorld {
                 await session.sensors.run()
@@ -349,12 +356,9 @@ final class RoomSession {
     var panel: Entity?
     var subscription: EventSubscription?
     private var loop: SimLoop?
-    private var roomGuard = RoomGuard()
-    private var floorLocked = false
-    private var teleport = TeleportFade()
+    private var gate = WorldGate()
     private var follow = LazyFollow()
     private var pendingJump: (x: Double, y: Double, yaw: Double, floor: Double)?
-    private var appliedVersion = -1
     private var appliedFloor: Float = 0
     private var floorY: Float = 0
     private var opacitySet: Float = -1
@@ -365,8 +369,6 @@ final class RoomSession {
     private var splatting = false
     private var shownTask: String?
     private var lastSafetyRow = 0.0
-    private var fadeNow: (multiplier: Float, moveNow: Bool) = (1, false)
-    private var fadedPastMove = false
     private var sim: WorldSim?
 
     /// The real floor as something to look at and pinch, invisible, for Tap to send in Your Room. A world has its own (HouseBuilder's targets).
@@ -467,7 +469,7 @@ final class RoomSession {
     /// Through a short fade into the real room, and the robot with them.
     func jump(x: Double, y: Double, yaw: Double?, floor: Double = 0) {
         pendingJump = (x, y, yaw ?? .nan, floor)
-        teleport.begin(now: CACurrentMediaTime())
+        gate.beginFade(now: CACurrentMediaTime())
     }
 
     private func showMarker(at p: SIMD3<Float>) {
@@ -478,11 +480,11 @@ final class RoomSession {
 
     /// Once a second: why the world is or isn't showing. Goes in timing.jsonl, and onto the panel while the look around is what it's waiting for.
     private func logSafety(sample: RoomSensors.Sample, out: SafetyOutput, multiplier: Float, model: AppModel) {
-        let area = sample.grid.seenArea, directions = roomGuard.safety.directionsSeen, config = roomGuard.safety.config
+        let area = sample.grid.seenArea, directions = gate.roomGuard.safety.directionsSeen, config = gate.roomGuard.safety.config
         model.safetyDetail = out.reason == .scanning
             ? String(format: "Seen %.1f of %.0f m², looked %d of %d ways (or %.0f m² on its own)", area, config.scanArea, directions, config.scanDirections, config.scanEnoughArea) : ""
         var row: [String: Any] = ["kind": "safety", "at": Date().timeIntervalSince1970, "opacity": out.opacity * multiplier, "guard_opacity": out.opacity, "fade": multiplier, "reason": "\(out.reason)",
-                                  "scanned": roomGuard.scanned, "seen_m2": area, "directions": directions, "floor_y": roomGuard.floorY, "head": sample.head != nil, "tracked": sample.tracked, "running": sample.running,
+                                  "scanned": gate.roomGuard.scanned, "seen_m2": area, "directions": directions, "floor_y": gate.roomGuard.floorY, "head": sample.head != nil, "tracked": sample.tracked, "running": sample.running,
                                   "denied": sample.denied, "failed": sample.failed, "failure": sample.failure ?? "", "providers": sensors.providerStates, "frame": loop?.currentFrame.frame != nil, "splat": splatting]
         if splatting {
             let (s, fps) = SplatHost.shared.stats
@@ -515,26 +517,19 @@ final class RoomSession {
             head = sample.head
             forward = sample.forward
             let reading = sample.reading
-            let out = roomGuard.step(reading, wantsRoom: model.wantsRoom, watchRoom: model.fadeNearRealObjects, now: now)
-            if roomGuard.scanned, !floorLocked {
-                roomGuard.lockFloor()
-                floorLocked = true
-            }
-            floorY = roomGuard.floorY
+            let fade = gate.step(reading, wantsRoom: model.wantsRoom, watchRoom: model.fadeNearRealObjects, now: now)
+            let out = fade.out
+            floorY = gate.roomGuard.floorY
             model.safetyReason = out.reason
-            let fade = teleport.step(now: now)
             if now - lastSafetyRow >= 1 {
                 lastSafetyRow = now
                 logSafety(sample: sample, out: out, multiplier: fade.multiplier, model: model)
             }
-            fadeNow = fade
-            if fade.moveNow { fadedPastMove = true }
-            if !teleport.active { fadedPastMove = false }
             if fade.moveNow, let j = pendingJump {
                 pendingJump = nil
                 loop.controls.change { $0.jump = (j.x, j.y, j.yaw, j.floor) }
             }
-            opacity = out.opacity * fade.multiplier
+            opacity = fade.opacity
             model.opacity = opacity
             if let task = pendingTask, opacity > 0.9 {
                 pendingTask = nil
@@ -550,13 +545,9 @@ final class RoomSession {
         // Inside, the person's shoulders are on its shoulders and the world's height follows from that. Behind, its floor is theirs.
         let floorOffset: Float = model.viewChoice == .behind ? floorY : 0
         // In a world the room's frame only changes under a fade, whatever changed it: a Reset, a task, a fall, the view. The robot's already there; the world waits until it's dark.
-        var mayMove = true
-        if inWorld, appliedVersion >= 0, version != appliedVersion {
-            mayMove = fadeNow.moveNow || (fadedPastMove && fadeNow.multiplier < 0.3)
-            if !mayMove { teleport.begin(now: now) }
-        }
-        if mayMove, let roomFrame, version != appliedVersion || floorOffset != appliedFloor {
-            appliedVersion = version
+        let mayMove = !inWorld || gate.mayApply(version: version, now: now)
+        if mayMove, let roomFrame, version != gate.appliedVersion || floorOffset != appliedFloor {
+            gate.applied(version: version)
             appliedFloor = floorOffset
             stage.view.apply(frame: roomFrame, floorY: floorOffset)
             floorTarget.position = SIMD3(0, floorOffset, 0)
@@ -624,7 +615,7 @@ struct SpacePanel: View {
                 Text(model.headline).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
                 if !model.safetyDetail.isEmpty { Text(model.safetyDetail).font(.body.monospacedDigit()) }
             }
-            if let problem = model.problem { Text(problem).font(.caption).foregroundStyle(.red) }
+            if let problem = model.problem { Text(problem).font(.title3.bold()).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             if let note = model.note { Text(note).font(.caption).foregroundStyle(.secondary) }
             if model.inWorld {
                 Button(model.wantsRoom ? "Back to the world" : "Show my room") { m.wantsRoom.toggle() }
@@ -769,6 +760,12 @@ struct MenuView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Robot World").font(.extraLargeTitle2.bold())
+                if model.loading { Text("Building the world…").font(.title.bold()) }
+                if let problem = model.problem { Text(problem).font(.title2.bold()).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+                if model.spaceOpen, model.splatSession == nil, model.inWorld, !model.loading, model.safetyReason != .none, model.opacity < 0.99 {
+                    Text(model.headline).font(.title.bold()).fixedSize(horizontal: false, vertical: true)
+                    if !model.safetyDetail.isEmpty { Text(model.safetyDetail).font(.title3.monospacedDigit()) }
+                }
                 if model.splatSession != nil {
                     Text(model.splatLine).font(.largeTitle.bold()).fixedSize(horizontal: false, vertical: true)
                     if !model.safetyDetail.isEmpty { Text(model.safetyDetail).font(.title3.monospacedDigit()) }

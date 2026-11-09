@@ -310,6 +310,18 @@ def rk(p: np.ndarray) -> np.ndarray:
     return np.stack([p[..., 0], p[..., 2], -p[..., 1]], axis=-1)
 
 
+def _outward(mesh):
+    """Every triangle wound the way its normals point: a lathe's ring or a generated piece can come out inside out, which culling and the light bake both care about."""
+    v, n, f = mesh
+    f = np.asarray(f, dtype=np.int64)
+    fn = np.cross(v[f[:, 1]] - v[f[:, 0]], v[f[:, 2]] - v[f[:, 0]])
+    backwards = (fn * np.asarray(n)[f].sum(axis=1)).sum(axis=1) < 0
+    if backwards.any():
+        f = f.copy()
+        f[backwards] = f[backwards][:, [0, 2, 1]]
+    return v, n, f
+
+
 class Bucket:
     def __init__(self, name: str, kind: str, rgba, roughness: float, metallic: float = 0.0):
         self.name, self.kind, self.rgba, self.roughness, self.metallic = name, kind, list(rgba), roughness, metallic
@@ -319,7 +331,7 @@ class Bucket:
 
     def add(self, mesh):
         if len(mesh[0]):
-            self.parts.append(mesh)
+            self.parts.append(_outward(mesh))
             self.triangles += len(mesh[2])
 
     def arrays(self):

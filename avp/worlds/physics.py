@@ -29,13 +29,11 @@ import numpy as np  # noqa: E402
 
 import pieces as P  # noqa: E402
 
-TIMESTEP = 0.002       # as the apartment package
+TIMESTEP = 0.004       # as house.py and the task library: what its policies learned on
 GROUP_STATIC = 1        # what isn't a person's to see: the visual comes from visual.g1h
 ROBOT_NAMES = "pelvis"
-TOOLS = {"pillow": (0.35, 0.22, 0.06), "sponge": (0.06, 0.04, 0.02), "laundry": (0.13, 0.11, 0.045), "rubbish0": (0.035, 0.03, 0.03)}     # house.TOOLS and the task library's: half sizes in m
-CRUMB = (0.012, 0.005)
+TOOLS: dict = {}        # what a hand can grip is said by each Movable, from the task library's props
 REST_MOVES_M = 0.05
-DIRT = (0.015, 0.003)
 
 
 @dataclass
@@ -49,6 +47,7 @@ class Movable:
     friction: tuple = (1.0, 0.01, 0.001)
     hold: bool = False  # a site marking where it's held: sponge_hold, as manip.grip_tool reads it
     tool: bool = False  # a hand can grip it: grip constraints in the model
+    yaw: float = 0.0
 
     @property
     def grippable(self) -> bool:
@@ -70,7 +69,8 @@ def scene_xml(boxes: list[P.Box], movables: list[Movable]) -> str:
         c, s = np.cos(b.yaw / 2), np.sin(b.yaw / 2)
         lines.append(f'<geom name="{name}" type="box" pos="{f(b.c)}" size="{f((hx, hy, hz))}" quat="{c:.6f} 0 0 {s:.6f}" rgba="0.8 0.8 0.78 1" group="{GROUP_STATIC}"/>')
     for m in movables:
-        lines.append(f'<body name="{m.name}" pos="{f(m.pos)}"><freejoint/>')
+        c, s = np.cos(m.yaw / 2), np.sin(m.yaw / 2)
+        lines.append(f'<body name="{m.name}" pos="{f(m.pos)}" quat="{c:.6f} 0 0 {s:.6f}"><freejoint/>')
         lines.append(f'<geom name="{m.name}" type="{m.shape}" size="{f(m.size)}" mass="{m.mass}" rgba="{f(m.rgba)}" friction="{f(m.friction)}"/>')
         if m.hold:
             lines.append(f'<site name="{m.name}_hold" pos="0 0 {m.size[-1]:.4f}" size="0.005"/>')

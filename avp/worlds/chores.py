@@ -1,4 +1,7 @@
-"""Movable cleaning things placed by room, and the chores defined on them from physics state only (FORMAT.md). The agent's training side owns what the chores mean; this file places them.
+"""The chores of a world: avp/training/tasks.py's, which the scripted player has shown can be done, moved to where they fit in this building. The training side owns what they mean; this file finds them room.
+
+Every chore has what it needs within a standing G1's reach: 0.4 m ahead of its base, at 0.75 to 1.05 m, as avp/training/README.md measured it. So nothing starts on the floor or at the head of a bed.
+Where a chore needs a surface the plan doesn't have, a small side table is added and the notes say so. A chore that fits nowhere isn't there, and the notes say that too.
 """
 
 from __future__ import annotations
@@ -11,6 +14,7 @@ import deps
 deps.ready()
 
 import numpy as np  # noqa: E402
+from scipy import ndimage  # noqa: E402
 
 import furnish as F  # noqa: E402
 import mesh as M  # noqa: E402
@@ -18,129 +22,407 @@ import physics as Y  # noqa: E402
 import pieces as P  # noqa: E402
 import shell as S  # noqa: E402
 
-CRUMBS = 10
-DIRT = 8
-STAND_GAP = 0.18         # m from a working edge: what the task library's reach was measured at (avp/training/README.md)
-WALK_TO_GAP = 0.5        # m from what's carried to
-STAND_CLEAR = 0.1        # m of floor round a chore's stand, as avp/training/world_eval.py asks
-BASKET_CLEAR = 0.85     # m from any spawn: the robot's forearms and the basket's half width
-ROBOT_REACH_EDGE = 0.32     # m in from a counter's front edge: the G1's arm, 0.39 m from a shoulder that can't lean over much
+STAND_GAP = 0.18        # m from a working edge: what the library's reach was measured at
+STAND_CLEAR = 0.1       # m of floor round a chore's stand, as avp/training/world_eval.py asks
+WALK_CLEAR = 0.2        # m round where it walks with its arms in
+ON_FLOOR_MARGIN = 0.03  # m round something the chore stands on the floor
+DOORWAY_KEEP = 0.55     # m round a door
+MAY_COST = 0.97         # of the robot's walkable floor: what a chore's table or basket may take
+PILLOW_FROM_BED = 0.26  # m from the mattress's edge to the robot's base when it lets go: as the library's synthetic bed
+UP = math.pi / 2
 
 
-def _nearest_spawn(spawns: list[dict], x: float, y: float) -> dict | None:
-    return min(spawns, key=lambda s: (s["x"] - x) ** 2 + (s["y"] - y) ** 2) if spawns else None
+def library():
+    root = str(deps.ROOT / "avp/training")
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    import tasks as Library
+    return Library
 
 
-def _station(grid, spawns: list[dict], at: np.ndarray, normal: np.ndarray, stand_off: float, room_id: str, sid: str) -> dict | None:
-    """A spawn where the robot stands facing something: the nearest free cell to a point in front of it. Needed because a chore's first frame shouldn't be a walk."""
-    want = at + normal * stand_off
-    dist = np.hypot(grid.X - want[0], grid.Y - want[1])
-    dist[grid.clear <= 0.27] = 99
-    i, j = np.unravel_index(int(np.argmin(dist)), dist.shape)
-    if dist[i, j] > 0.5:
-        return None
-    x, y = float(grid.X[i, j]), float(grid.Y[i, j])
-    return {"id": sid, "label": sid.replace("_", " ").capitalize(), "x": round(x, 3), "y": round(y, 3), "yaw": round(math.atan2(at[1] - y, at[0] - x), 3)}
+class Floor:
+    """What's free, with the chores' own furniture added as it's placed."""
+
+    def __init__(self, grid, spawns: list[dict] | None = None):
+        self.grid = grid
+        self.blocked = grid.blocked.copy()
+        self._update()
+        self.places = [(s["x"], s["y"]) for s in spawns or []]
+        self.no_furniture = np.zeros(grid.shape, bool)
+
+    def _update(self):
+        self.clear = ndimage.distance_transform_edt(~self.blocked) * self.grid.clear_cell
+
+    def at(self, x: float, y: float) -> float:
+        g = self.grid
+        i, j = int((x - g.lo[0]) / g.clear_cell), int((y - g.lo[1]) / g.clear_cell)
+        if 0 <= i < g.shape[0] and 0 <= j < g.shape[1]:
+            return float(self.clear[i, j])
+        return 0.0
+
+    def line_clear(self, a, b, need: float) -> bool:
+        n = max(int(math.dist(a, b) / 0.06), 1)
+        return all(self.at(a[0] + (b[0] - a[0]) * k / n, a[1] + (b[1] - a[1]) * k / n) >= need for k in range(n + 1))
+
+    def _mask(self, x, y, hx, hy, yaw, margin=0.0) -> np.ndarray:
+        g = self.grid
+        c, s = math.cos(yaw), math.sin(yaw)
+        dx, dy = g.X - x, g.Y - y
+        return (np.abs(c * dx + s * dy) <= hx + margin) & (np.abs(-s * dx + c * dy) <= hy + margin)
+
+    def keep_doors_open(self, openings: list):
+        """A chore's furniture stays out of the way of every door."""
+        for o in openings:
+            if o.kind != "window":
+                self.no_furniture |= np.hypot(self.grid.X - o.centre[0], self.grid.Y - o.centre[1]) < o.width / 2 + DOORWAY_KEEP
+
+    def free_rect(self, x, y, hx, hy, yaw) -> bool:
+        return not (self._mask(x, y, hx, hy, yaw, ON_FLOOR_MARGIN) & (self.blocked | self.no_furniture)).any()
+
+    def walkable(self, blocked=None) -> int:
+        free = ndimage.distance_transform_edt(~(self.blocked if blocked is None else blocked)) * self.grid.clear_cell > 0.27
+        labels, n = ndimage.label(free)
+        return int(np.bincount(labels.ravel())[1:].max()) if n else 0
+
+    def route(self, a, b, extra: np.ndarray) -> list[np.ndarray] | None:
+        """A way on foot from a to b, staying WALK_CLEAR from everything and from `extra`: straight if it can be, otherwise through the floor's cells, cut down to a few legs."""
+        g = self.grid
+        blocked = self.blocked | extra
+        clear = ndimage.distance_transform_edt(~blocked) * g.clear_cell
+        free = clear >= WALK_CLEAR
+
+        def cell(p):
+            return int((p[0] - g.lo[0]) / g.clear_cell), int((p[1] - g.lo[1]) / g.clear_cell)
+
+        def in_sight(p, q) -> bool:
+            n = max(int(math.dist(p, q) / 0.06), 1)
+            for k in range(n + 1):
+                i, j = cell((p[0] + (q[0] - p[0]) * k / n, p[1] + (q[1] - p[1]) * k / n))
+                if not (0 <= i < free.shape[0] and 0 <= j < free.shape[1]) or not free[i, j]:
+                    return False
+            return True
+
+        if in_sight(a, b):
+            return [np.array(a, float), np.array(b, float)]
+        start, end = cell(a), cell(b)
+        if not free[start] or not free[end]:
+            return None
+        came = {start: None}
+        frontier = [start]
+        while frontier and end not in came:
+            following = []
+            for i, j in frontier:
+                for q in ((i + 1, j), (i - 1, j), (i, j + 1), (i, j - 1)):
+                    if 0 <= q[0] < free.shape[0] and 0 <= q[1] < free.shape[1] and free[q] and q not in came:
+                        came[q] = (i, j)
+                        following.append(q)
+            frontier = following
+        if end not in came:
+            return None
+        cells = []
+        c = end
+        while c is not None:
+            cells.append(c)
+            c = came[c]
+        points = [np.array([g.X[c], g.Y[c]], float) for c in cells[::-1]]
+        points[0], points[-1] = np.array(a, float), np.array(b, float)
+        legs = [points[0]]
+        i = 0
+        while i < len(points) - 1:
+            k = len(points) - 1
+            while k > i + 1 and not in_sight(points[i], points[k]):
+                k -= 1
+            legs.append(points[k])
+            i = k
+        return legs if len(legs) <= 5 else None
+
+    def _cut_off(self, blocked: np.ndarray) -> int:
+        """How many of the world's rooms aren't on the largest floor: a chore's table doesn't get to add one."""
+        g = self.grid
+        labels, n = ndimage.label(ndimage.distance_transform_edt(~blocked) * g.clear_cell > 0.27)
+        if not n:
+            return len(self.places)
+        main = int(np.argmax(np.bincount(labels.ravel())[1:])) + 1
+        return sum(labels[int((x - g.lo[0]) / g.clear_cell), int((y - g.lo[1]) / g.clear_cell)] != main for x, y in self.places)
+
+    def add_rect_if_cheap(self, rects: list[tuple]) -> bool:
+        """Takes them if the robot keeps its floor."""
+        trial = self.blocked.copy()
+        for r in rects:
+            trial |= self._mask(*r)
+        if self.walkable(trial) < MAY_COST * self.walkable() or self._cut_off(trial) > self._cut_off(self.blocked):
+            return False
+        self.blocked = trial
+        self._update()
+        return True
 
 
-def plan_tasks(shell: S.Shell, furn: F.Furnisher, grid, spawns: list[dict]) -> tuple[list[Y.Movable], list[dict], list[str]]:
-    movables: list[Y.Movable] = []
-    tasks: list[dict] = []
-    notes: list[str] = []
-    rng = np.random.default_rng(3)
-    counters = sorted([s for s in furn.surfaces if s.kind == "counter" and s.width >= 0.5], key=lambda s: -s.width)
-    if counters:
-        s = counters[0]
-        front_edge = s.depth / 2
-        # the crumbs: on the worktop's far end from the sink side, within reach of the front edge
-        lo, hi = s.free_span()
-        mid = (lo + hi) / 2
-        half = max(min((hi - lo) / 2 - 0.06, 0.45), 0.08)
-        xs = rng.uniform(mid - half, mid + half, CRUMBS)
-        ys = rng.uniform(front_edge - ROBOT_REACH_EDGE, front_edge - 0.06, CRUMBS)
-        crumbs = []
-        for i in range(CRUMBS):
-            p = s.frame.point((xs[i], ys[i], s.z + Y.CRUMB[1] + 0.001))
-            name = f"crumb{i}"
-            crumbs.append(name)
-            movables.append(Y.Movable(name, "cylinder", Y.CRUMB, tuple(p), 0.002, (0.25, 0.2, 0.12, 1)))
-        sponge_at = s.frame.point((float(np.clip(mid + half + 0.04, lo + 0.08, hi - 0.08)), front_edge - 0.16, s.z + 0.022))      # still on the free stretch: beyond it may be the sink
-        movables.append(Y.Movable("sponge", "box", Y.TOOLS["sponge"], tuple(sponge_at), 0.04, (0.95, 0.8, 0.2, 1), (1.2, 0.01, 0.001), hold=True))
-        centre = s.frame.point((mid, front_edge - ROBOT_REACH_EDGE / 2, s.z + 0.05))
-        normal = s.frame.R[:2, 1]
-        spawn = _station(grid, spawns, np.array(s.frame.point((mid, 0, 0))[:2]), normal, s.depth / 2 + 0.36, s.room.id, "counter")
-        if spawn:
-            spawns.append(spawn)
-        tasks.append({"id": "wipe_counter", "title": "Wipe the kitchen counter", "room": s.room.id, "spawn": spawn["id"] if spawn else s.room.id, "needs": ["sponge"], "seconds": 120,
-                      "success": {"type": "cleared", "bodies": crumbs, "region": {"center": [round(float(v), 3) for v in centre], "half": [round(float(half) + 0.04, 3), round(ROBOT_REACH_EDGE, 3), 0.06]}, "fraction": 0.8}})
-    # floor dirt in the hall or the living room: a broom-free chore, nudged out of a patch of floor
-    floor_rooms = [r for r in shell.rooms if r.label and r.kind in ("hall", "living", "dining", "kitchen", "other")]
-    if floor_rooms:
-        r = max(floor_rooms, key=lambda q: q.interior.area)
-        free = np.argwhere((grid.clear > 0.35) & _in_room(grid, r))
-        if len(free) > DIRT:
-            picks = free[rng.choice(len(free), 1)[0]]
-            cx, cy = grid.X[tuple(picks)], grid.Y[tuple(picks)]
-            names = []
-            for i in range(DIRT):
-                x, y = cx + rng.uniform(-0.25, 0.25), cy + rng.uniform(-0.25, 0.25)
-                if grid.at(x, y) > 0.05:
-                    names.append(f"dirt{i}")
-                    movables.append(Y.Movable(f"dirt{i}", "cylinder", Y.DIRT, (x, y, Y.DIRT[1] + 0.001), 0.002, (0.25, 0.2, 0.12, 1)))
-            if names:
-                sp = _nearest_spawn([s for s in spawns if s["id"] == r.id] or spawns, cx, cy)
-                tasks.append({"id": "sweep_floor", "title": "Sweep the crumbs off the floor", "room": r.id, "spawn": sp["id"] if sp else r.id, "needs": [], "seconds": 90,
-                              "success": {"type": "cleared", "bodies": names, "region": {"center": [round(float(cx), 3), round(float(cy), 3), 0.02], "half": [0.32, 0.32, 0.03]}, "fraction": 0.8}})
-    beds = sorted(furn.beds, key=lambda p: -p.width)
-    basket_room = None
-    if beds:
-        b = beds[0]
-        hx = b.width / 2
-        pillow_at = b.frame.point((0.0, b.depth / 2 - 0.4, 0.52 + 0.09))
-        movables.append(Y.Movable("pillow", "box", Y.TOOLS["pillow"], tuple(pillow_at), 0.6, (0.95, 0.95, 0.98, 1)))
-        head = b.frame.point((0, -b.depth / 2 + 0.34, 0.65))
-        normal = b.frame.R[:2, 1]
-        spawn = _station(grid, spawns, np.array(pillow_at[:2]), normal, 0.75, b.room.id, "bed")
-        if spawn is None:
-            spawn = _station(grid, spawns, np.array(pillow_at[:2]), b.frame.R[:2, 0], hx + 0.42, b.room.id, "bed")
-        if spawn:
-            spawns.append(spawn)
-        tasks.append({"id": "pillow_on_bed", "title": "Put the pillow back at the head of the bed", "room": b.room.id, "spawn": spawn["id"] if spawn else b.room.id, "needs": ["pillow"], "seconds": 90,
-                      "success": {"type": "moved_to", "bodies": ["pillow"], "region": {"center": [round(float(v), 3) for v in head], "half": [round(hx, 3), 0.36, 0.2]}, "fraction": 1.0}})
-        basket_room = b.room
-    laundry_room = next((r for r in shell.rooms if r.kind == "laundry" and r.label), None) or basket_room
-    if laundry_room is not None:
-        at = _basket_place(grid, laundry_room, spawns)
-        if at is not None:
-            furn.basket = at, laundry_room
-            frame = P.Frame(at[0], at[1], 0.0)
-            furn.boxes += _basket_boxes(frame)
-            laundry_from = _laundry_place(grid, furn, laundry_room, at)
-            movables.append(Y.Movable("laundry", "box", Y.TOOLS["laundry"], (laundry_from[0], laundry_from[1], laundry_from[2] + 0.05), 0.5, (0.93, 0.93, 0.97, 1)))
-            sp = _nearest_spawn([s for s in spawns if s["id"] == laundry_room.id] or spawns, at[0], at[1])
-            tasks.append({"id": "laundry_to_basket", "title": "Put the laundry in the basket", "room": laundry_room.id, "spawn": sp["id"] if sp else laundry_room.id, "needs": ["laundry"], "seconds": 90,
-                          "success": {"type": "placed_in", "bodies": ["laundry"], "region": {"center": [round(at[0], 3), round(at[1], 3), 0.2], "half": [0.25, 0.18, 0.2]}, "fraction": 1.0}})
-    if not tasks:
-        notes.append("no chores: nothing in the plan to do them on")
-    return movables, tasks, notes
+def _face(a: float) -> float:
+    """A surface's outward direction as the direction the robot faces when it stands there."""
+    return math.atan2(math.sin(a + math.pi), math.cos(a + math.pi))
 
 
-def anchors(shell: S.Shell, furn: F.Furnisher, grid, spawns: list[dict]) -> dict:
-    """Per room, avp/training/tasks.py for_room's vocabulary: what's where, so the task library can place its chores. `facing_yaw` is the direction from `stand` to the working edge; every `half` is (along that edge, away from it)."""
-    def stand_at(s: F.Surface, along: float = 0.0, gap: float = STAND_GAP) -> dict:
-        n = s.frame.R[:2, 1]
-        u = s.frame.R[:2, 0]
-        p = s.frame.t[:2] + u * along + n * (s.depth / 2 + gap)
+def _in_room_order(shell: S.Shell, kinds: tuple) -> list[S.Room]:
+    rooms = [r for r in shell.rooms if r.label and r.interior.area > 1.0]
+    return sorted(rooms, key=lambda r: (kinds.index(r.kind) if r.kind in kinds else len(kinds), -r.interior.area))
+
+
+def _rooms_cells(grid, room: S.Room) -> np.ndarray:
+    import shapely
+    return shapely.contains_xy(room.interior, grid.X.ravel(), grid.Y.ravel()).reshape(grid.shape)
+
+
+def place_laundry(floor: Floor, shell: S.Shell, spawns: list[dict], lib) -> dict | None:
+    """The library's laundry chore as it is, table, basket and all, on a patch of floor in the room that suits it best. Its own coordinates: stand (2.95, 3.63), table (2.95, 4.02), basket (2.4, 4.45)."""
+    base = lib.synthetic_by_id()["laundry_to_basket"]
+    basket = lib.open_box("basket", (2.4, 4.45), (0.25, 0.18), 0.34)      # the library's own name for it: it moves the target between attempts
+    task = {**base, "props": base["props"] + [basket]}
+    grid = floor.grid
+    sx, sy = base["stand"]["x"], base["stand"]["y"]
+    for room in _in_room_order(shell, ("laundry", "bathroom", "bedroom", "other", "living", "hall")):
+        cells = np.argwhere(_rooms_cells(grid, room) & (floor.clear > WALK_CLEAR))
+        if not len(cells):
+            continue
+        rng = np.random.default_rng(5)
+        order = rng.permutation(len(cells))[:220]
+        best, score = None, -1.0
+        for k in order:
+            x, y = float(grid.X[tuple(cells[k])]), float(grid.Y[tuple(cells[k])])
+            for yaw in (0.0, UP, math.pi, -UP):
+                f = lib.Frame(sx, sy, x, y, yaw)
+                legs = [f.xy(w["x"], w["y"]) for w in base["plan"]["walk_to"]]
+                table, bx = f.xy(2.95, 4.02), f.xy(2.4, 4.45)
+                theta = f.theta
+                if not (floor.free_rect(*table, 0.2, 0.2, theta) and floor.free_rect(*bx, 0.25, 0.18, theta)):
+                    continue
+                if not (floor.at(*legs[0]) >= WALK_CLEAR and floor.at(*legs[1]) >= WALK_CLEAR and floor.line_clear((x, y), legs[0], WALK_CLEAR) and floor.line_clear(legs[0], legs[1], WALK_CLEAR)):
+                    continue
+                if not room.interior.contains(_point(*table)) or not room.interior.contains(_point(*bx)):
+                    continue
+                # against a wall if it can be: out of the way, as a basket would be
+                s = -(floor.at(*table) + floor.at(*bx))
+                if best is None or s > score:
+                    best, score = (f, table, bx, theta, room), s
+        if best is None:
+            continue
+        f, table, bx, theta, room = best
+        if not floor.add_rect_if_cheap([(*table, 0.2, 0.2, theta), (*bx, 0.25, 0.18, theta)]):
+            continue
+        t = lib.place_task(task, f)
+        t["room"] = room.id
+        return t
+    return _free_laundry(floor, shell, lib)
+
+
+def _to_legs(path: list, final_yaw: float) -> list[dict]:
+    legs = []
+    for i, q in enumerate(path[1:]):
+        before = path[i]
+        yaw = final_yaw if i == len(path) - 2 else math.atan2(q[1] - before[1], q[0] - before[0])
+        legs.append({"x": round(float(q[0]), 3), "y": round(float(q[1]), 3), "yaw": round(float(yaw), 3)})
+    return legs
+
+
+def _target_spots(floor: Floor, room: S.Room, hx: float, hy: float, rng) -> list[tuple]:
+    """Places for something on the floor (a bin, a basket) with somewhere for the robot to stand at it: (centre, where the robot stands, the yaw it faces), against a wall first."""
+    grid = floor.grid
+    cells = np.argwhere(_rooms_cells(grid, room) & (floor.clear >= max(hx, hy)))
+    out = []
+    for k in rng.permutation(len(cells))[:90]:
+        c = np.array([grid.X[tuple(cells[k])], grid.Y[tuple(cells[k])]], float)
+        if not floor.free_rect(*c, hx, hy, 0.0):
+            continue
+        for face in (0.0, UP, math.pi, -UP):
+            ahead = np.array([math.cos(face), math.sin(face)])
+            w = c - ahead * (hy + 0.22 if abs(math.sin(face)) > 0.5 else hx + 0.22)
+            if floor.at(*w) >= WALK_CLEAR:
+                out.append((floor.at(*c), c, w, face))
+    out.sort(key=lambda q: q[0])
+    return out
+
+
+def _table_spots(floor: Floor, room: S.Room, hx: float, hy: float, gap: float, rng) -> list[tuple]:
+    """Places for a side table with room to stand at it: (the stand, the yaw it faces, the table's centre, rotation of the table)."""
+    grid = floor.grid
+    cells = np.argwhere(_rooms_cells(grid, room) & (floor.clear >= WALK_CLEAR))
+    out = []
+    for k in rng.permutation(len(cells))[:140]:
+        st = np.array([grid.X[tuple(cells[k])], grid.Y[tuple(cells[k])]], float)
+        for face in (0.0, UP, math.pi, -UP):
+            ahead = np.array([math.cos(face), math.sin(face)])
+            T = st + ahead * gap
+            if floor.free_rect(*T, hx, hy, face - UP) and room.interior.contains(_point(*T)):
+                out.append((st, face, T, face - UP))
+    return out
+
+
+def _free_laundry(floor: Floor, shell: S.Shell, lib) -> dict | None:
+    """When the rigid shape doesn't fit: the table and the basket each where they can go, in one room, with a way between."""
+    rng = np.random.default_rng(11)
+    for room in _in_room_order(shell, ("laundry", "bathroom", "bedroom", "other", "living", "hall", "kitchen", "dining")):
+        tables = _table_spots(floor, room, 0.2, 0.2, 0.39, rng)
+        for _, bc, w, at_bk in _target_spots(floor, room, 0.25, 0.18, rng)[:25]:
+            for st, face, T, theta in tables[:40]:
+                if (np.abs(T - bc) < np.array([0.5, 0.45])).all():
+                    continue
+                d = _mask_of(floor, (*bc, 0.25, 0.18, 0.0)) | _mask_of(floor, (*T, 0.2, 0.2, theta))
+                path = floor.route(st, w, d)
+                if not path or not floor.add_rect_if_cheap([(*bc, 0.25, 0.18, 0.0), (*T, 0.2, 0.2, theta)]):
+                    continue
+                table = lib.Surface((float(T[0]), float(T[1]), 0.74), (0.2, 0.2))
+                basket = lib.open_box("basket", (float(bc[0]), float(bc[1])), (0.25, 0.18), 0.34)
+                fixed = lib.prop("laundry_table", "box", (0.2, 0.2, 0.37), (float(T[0]), float(T[1]), 0.37), fixed=True, rgba=(0.55, 0.38, 0.24, 1))
+                t = lib.laundry_to_basket(table, tuple(bc.tolist()), (0.25, 0.18), 0.34, lib.stand(float(st[0]), float(st[1]), face), _to_legs(path, at_bk), hand="right", extra_props=[basket, fixed])
+                t["room"] = room.id
+                return t
+    return None
+
+
+def _mask_of(floor: Floor, rect: tuple) -> np.ndarray:
+    return floor._mask(*rect)
+
+
+def _point(x, y):
+    from shapely.geometry import Point
+    return Point(x, y)
+
+
+def place_pillow(floor: Floor, furn: F.Furnisher, lib) -> dict | None:
+    """Pick the pillow off a table, carry it to an edge of a bed the robot can stand at, drop it on. Any edge, and the table anywhere in the room with a way to the bed. The goal is the whole mattress: what's asked is that it lands on the bed, not at its head."""
+    grid = floor.grid
+    edges = []
+    for s in sorted(furn.surfaces_of("bed"), key=lambda q: -q.width * q.depth):
+        u, n = s.frame.R[:2, 0], s.frame.R[:2, 1]
+        for out, half_edge, half_away in ((n, s.width / 2, s.depth / 2), (u, s.depth / 2, s.width / 2), (-u, s.depth / 2, s.width / 2)):
+            for slide in (0.0, -0.3, 0.3, -0.55, 0.55):
+                if abs(slide) > half_edge - 0.25:
+                    continue
+                along = np.array([out[1], -out[0]])
+                m = s.frame.t[:2] + out * half_away + along * slide
+                w = m + out * PILLOW_FROM_BED
+                if floor.at(*w) >= WALK_CLEAR:
+                    edges.append((floor.at(*w), s, out, m, half_edge, half_away, slide, w))
+    edges.sort(key=lambda q: -q[0])
+    rng = np.random.default_rng(7)
+    for _, s, out, m, half_edge, half_away, slide, w in edges:
+        cells = np.argwhere(_rooms_cells(grid, s.room) & (floor.clear >= WALK_CLEAR))
+        if not len(cells):
+            continue
+        best, shortest = None, 1e9
+        for k in rng.permutation(len(cells))[:160]:
+            st = np.array([grid.X[tuple(cells[k])], grid.Y[tuple(cells[k])]], float)
+            for face in (0.0, UP, math.pi, -UP):
+                ahead = np.array([math.cos(face), math.sin(face)])
+                T = st + ahead * 0.44
+                theta = face - UP
+                if not floor.free_rect(*T, 0.38, 0.26, theta) or not s.room.interior.contains(_point(*T)):
+                    continue
+                d = float(np.linalg.norm(st - w))
+                if d < shortest and d > 0.3:
+                    path = floor.route(st, w, _walled(floor, T, theta))
+                    if path:
+                        best, shortest = (st, face, T, theta, path), d
+        if best is None:
+            continue
+        st, face, T, theta, path = best
+        if not floor.add_rect_if_cheap([(*T, 0.38, 0.26, theta)]):
+            continue
+        # In the world's own coordinates: this chore isn't one rigid shape, so nothing's turned, and the mattress is an axis-aligned box
+        table = lib.Surface((float(T[0]), float(T[1]), 0.72), _half_at(face, 0.38, 0.26))
+        c, h = s.frame.t[:2], np.abs(s.frame.R[:2, 0]) * s.width / 2 + np.abs(s.frame.R[:2, 1]) * s.depth / 2
+        bed = lib.Surface((float(c[0]), float(c[1]), s.z), (float(h[0]), float(h[1])))
+        ha, hb = _half_at(face, 0.38, 0.26)
+        fixed = lib.prop("pillow_table", "box", (ha, hb, 0.36), (float(T[0]), float(T[1]), 0.36), fixed=True, rgba=(0.55, 0.38, 0.24, 1))
+        at_bed = math.atan2(-out[1], -out[0])
+        legs = _to_legs(path, at_bed)
+        release = m - out * 0.14
+        t = lib.pillow_on_bed(table, bed, lib.stand(float(st[0]), float(st[1]), face), legs, (float(release[0]), float(release[1])), hand="right", extra_props=[fixed])
+        # the pillow's turned to lie square on its table
+        for p in t["props"]:
+            if p["name"] == "pillow":
+                p["half"] = list(p["half"])
+                p["yaw"] = face - UP
+        t["room"] = s.room.id
+        return t
+    return None
+
+
+def _half_at(face: float, across: float, ahead: float) -> tuple[float, float]:
+    """A rectangle's half sizes along the world's axes, when its `ahead` side runs along direction `face`."""
+    return (ahead, across) if abs(math.cos(face)) > 0.5 else (across, ahead)
+
+
+def _walled(floor: Floor, T, theta) -> np.ndarray:
+    return floor._mask(*T, 0.38, 0.26, theta)
+
+
+def place_rubbish(floor: Floor, counters: list[F.Surface], lib) -> dict | None:
+    """The library's rubbish chore as it is: off a counter, turn round, into a bin behind. Its counter's edge is at (5.1, 6.4) in its own coordinates."""
+    base = lib.synthetic_by_id()["rubbish_to_bin"]
+    for c in counters:
+        n = c.frame.R[:2, 1]
+        u = c.frame.R[:2, 0]
+        face = math.atan2(-n[1], -n[0])
+        for along in sorted(np.arange(-c.width / 2 + 0.2, c.width / 2 - 0.15, 0.1), key=abs):
+            edge = c.frame.t[:2] + u * along + n * (c.depth / 2)
+            f = lib.Frame(5.1, 6.4, float(edge[0]), float(edge[1]), face, c.z - 0.9)
+            st = f.xy(5.1, 6.27)
+            w = f.xy(5.1, 5.72)
+            bx = f.xy(4.7, 5.85)
+            item = f.xy(4.96, 6.52)
+            # the rubbish's own spot, in the counter's terms: not on the sink or a hob
+            at = float((np.array(item) - c.frame.t[:2]) @ u)
+            if any(a - 0.06 < at < b + 0.06 for a, b in c.busy) or abs(at) > c.width / 2 - 0.06:
+                continue
+            if floor.at(*st) < STAND_CLEAR or floor.at(*w) < WALK_CLEAR or not floor.free_rect(*bx, 0.16, 0.16, f.theta) or not floor.line_clear(st, w, 0.1):
+                continue
+            if not floor.add_rect_if_cheap([(*bx, 0.16, 0.16, f.theta)]):
+                continue
+            t = lib.place_task(base, f, None, {"rubbish0": c.z - 0.9})
+            t["room"] = c.room.id
+            return t
+    return _free_rubbish(floor, counters, lib)
+
+
+def _free_rubbish(floor: Floor, counters: list[F.Surface], lib) -> dict | None:
+    """When the rigid shape doesn't fit: the bin wherever it can go in the room, with a way there from the counter."""
+    rng = np.random.default_rng(13)
+    for c in counters:
+        n, u = c.frame.R[:2, 1], c.frame.R[:2, 0]
+        face = math.atan2(-n[1], -n[0])
+        spots = _target_spots(floor, c.room, 0.16, 0.16, rng)[:30]
+        for along in sorted(np.arange(-c.width / 2 + 0.25, c.width / 2 - 0.2, 0.1), key=abs):
+            if any(a - 0.2 < along < b + 0.2 for a, b in c.busy):
+                continue
+            st = c.frame.t[:2] + u * along + n * (c.depth / 2 + 0.13)
+            if floor.at(*st) < STAND_CLEAR:
+                continue
+            for _, bc, w, at_bin in spots:
+                path = floor.route(st + n * 0.1, w, _mask_of(floor, (*bc, 0.16, 0.16, 0.0)))
+                if not path or not floor.add_rect_if_cheap([(*bc, 0.16, 0.16, 0.0)]):
+                    continue
+                item = c.frame.point((along + 0.14, c.depth / 2 - 0.12, c.z + 0.031))
+                surface = lib.Surface((float(c.frame.t[0]), float(c.frame.t[1]), c.z), tuple(float(v) for v in (np.abs(u) * c.width / 2 + np.abs(n) * c.depth / 2)))
+                t = lib.rubbish_to_bin(surface, (float(item[0]), float(item[1])), tuple(bc.tolist()), (0.16, 0.16), 0.5, lib.stand(float(st[0]), float(st[1]), face), _to_legs(path, at_bin), release_xy=tuple(bc.tolist()))
+                t["room"] = c.room.id
+                return t
+    return None
+
+
+def anchors(shell: S.Shell, furn: F.Furnisher, floor: Floor) -> dict:
+    """Per room, for_room's vocabulary, for what stands on a counter or a table: `stand` and `facing_yaw`, then every `half` is (along the edge, away from it). The chores that bring their own furniture are placed above instead."""
+    def stand_at(s: F.Surface, along: float = 0.0) -> dict:
+        n, u = s.frame.R[:2, 1], s.frame.R[:2, 0]
+        p = s.frame.t[:2] + u * along + n * (s.depth / 2 + STAND_GAP)
         return {"x": round(float(p[0]), 3), "y": round(float(p[1]), 3), "yaw": round(float(math.atan2(-n[1], -n[0])), 3)}
 
-    def best_side(s: F.Surface, gap: float = STAND_GAP) -> dict | None:
-        """A table's chairs are round it: whichever side has the most floor. Nothing, if the robot can't stand at any."""
+    def best_side(s: F.Surface) -> dict | None:
         best, clear = None, STAND_CLEAR
         u, n = s.frame.R[:2, 0], s.frame.R[:2, 1]
         for out, half, along in ((n, s.depth / 2, u), (-n, s.depth / 2, u), (u, s.width / 2, n), (-u, s.width / 2, n)):
             for slide in (0.0, -0.25, 0.25):
-                p = s.frame.t[:2] + out * (half + gap) + along * slide
-                c = grid.at(float(p[0]), float(p[1]))
+                p = s.frame.t[:2] + out * (half + STAND_GAP) + along * slide
+                c = floor.at(float(p[0]), float(p[1]))
                 if c > clear:
                     clear = c
                     best = {"x": round(float(p[0]), 3), "y": round(float(p[1]), 3), "yaw": round(float(math.atan2(-out[1], -out[0])), 3)}
@@ -152,220 +434,108 @@ def anchors(shell: S.Shell, furn: F.Furnisher, grid, spawns: list[dict]) -> dict
         half = [abs(s.frame.R[:2, 0] @ d) * s.width / 2 + abs(s.frame.R[:2, 1] @ d) * s.depth / 2 for d in (side, ahead)]
         return {"center": [round(float(s.frame.t[0]), 3), round(float(s.frame.t[1]), 3), round(float(s.z), 3)], "half": [round(float(v), 3) for v in half]}
 
-    def near(x: float, y: float, dist: float = WALK_TO_GAP) -> dict | None:
-        """A free cell about a reach from a point, facing it."""
-        d = np.abs(np.hypot(grid.X - x, grid.Y - y) - dist)
-        d[grid.clear <= 0.27] = 9
-        i, j = np.unravel_index(int(np.argmin(d)), d.shape)
-        if d[i, j] > 0.2:
-            return None
-        px, py = float(grid.X[i, j]), float(grid.Y[i, j])
-        return {"x": round(px, 3), "y": round(py, 3), "yaw": round(math.atan2(y - py, x - px), 3)}
-
     out: dict[str, dict] = {}
-    basket = getattr(furn, "basket", None)
     for r in shell.rooms:
         if not r.label:
             continue
         here = [s for s in furn.surfaces if s.room is r]
         counters = sorted([s for s in here if s.kind == "counter" and s.width >= 0.7], key=lambda s: -s.width)
-        tables = sorted([s for s in here if s.kind == "table" and s.z > 0.6 and not s.round], key=lambda s: -s.width * s.depth)      # a round table's edge isn't where a square library task thinks it is
-        sides = [s for s in here if s.kind in ("sideboard", "table") and s.z > 0.5 and not s.round]
-        beds = [s for s in here if s.kind == "bed"]
+        tables = sorted([s for s in here if s.kind == "table" and s.z > 0.65 and not s.round], key=lambda s: -s.width * s.depth)     # a round table's edge isn't where a square task thinks it is
         a: dict = {"kind": r.kind}
-        counters = [c for c in counters if grid.at(*(c.frame.t[:2] + c.frame.R[:2, 1] * (c.depth / 2 + STAND_GAP))) > STAND_CLEAR or c.width > 1.2]
-        main = (counters or tables or beds or sides or [None])[0]
-        if main is None:
-            s = next((q for q in spawns if q["id"] == r.id), None)
-            if s:
-                a["stand"] = {"x": s["x"], "y": s["y"], "yaw": s["yaw"]}
-            out[r.id] = a
-            continue
-        if counters:
-            # the wiped crumbs go off the far edge of the sink, with the worktop on the robot's left of it. Robot's right is the frame's -x: so what's wiped lies towards +x of the edge
-            c = counters[0]
-            has_room = c.busy and c.width / 2 - c.busy[0][1] >= 0.45
-            edge = c.busy[0][1] if has_room else 0.0
-            if c.busy:
-                x0, x1 = c.busy[0]
-                a["sink_basin"] = {"center": [round(float(v), 3) for v in c.frame.point(((x0 + x1) / 2, 0, 0))[:2]], "half_along": round((x1 - x0) / 2, 3), "yaw": round(float(c.frame.yaw), 3)}
-            if has_room:        # no sink with room beside it: the library has nothing to wipe into, and chores.py's own stays
-                a["sink_xy"] = [round(float(v), 3) for v in c.frame.point((edge, 0, 0))[:2]]
-            a["stand"] = stand_at(c, edge + 0.29 if has_room else 0.0)
-        else:
-            a["stand"] = best_side(main) or (stand_at(main) if main.kind == "bed" else None)
-            if a["stand"] is None:      # chairs on every side: no chore at this table
-                del a["stand"]
-                out[r.id] = a
-                continue
-        facing = a["stand"]["yaw"]
-        a["facing_yaw"] = facing
-        if counters or tables:
-            a["surface"] = top((counters or tables)[0], facing)
-        if beds:
-            a["bed"] = top(beds[0], facing)
-        others = [s for s in sides if s is not (counters or tables or [None])[0]]
-        if others:
-            a["side"] = top(others[0], facing)
-        if len(tables) > 1:
-            a["shelf"] = top(tables[1], facing)
-        target = None
-        if basket and basket[1] is r:
-            (x, y), _ = basket
-            a["basket"] = {"center": [round(x, 3), round(y, 3)], "half": [0.25, 0.18], "rim": 0.34}
-            target = (x, y)
-        elif beds:
-            target = tuple(beds[0].frame.point((0, beds[0].depth / 2 - 0.3, 0))[:2])
-        if counters:
-            bin_at = _basket_place(grid, r, spawns)
-            if bin_at is not None:
-                a["bin"] = {"center": [round(bin_at[0], 3), round(bin_at[1], 3)], "half": [0.16, 0.16], "rim": 0.5}
-                target = bin_at
-        if target is not None:
-            w = near(*target)
-            if w:
-                a["walk_to"] = w
+        c = next((q for q in counters if q.busy and q.width / 2 - q.busy[0][1] >= 0.45 and floor.at(*(q.frame.t[:2] + q.frame.R[:2, 0] * (q.busy[0][1] + 0.29) + q.frame.R[:2, 1] * (q.depth / 2 + STAND_GAP))) > STAND_CLEAR), None)
+        if c is not None:
+            # the crumbs go over the sink's edge, with the worktop on the robot's left of it: towards +x of the edge in the counter's frame
+            edge = c.busy[0][1]
+            a["sink_xy"] = [round(float(v), 3) for v in c.frame.point((edge, 0, 0))[:2]]
+            a["stand"] = stand_at(c, edge + 0.29)
+            a["surface"] = top(c, a["stand"]["yaw"])
+        elif tables:
+            st = best_side(tables[0])
+            if st:
+                a["stand"] = st
+                a["surface"] = top(tables[0], st["yaw"])
+                if len(tables) > 1:
+                    a["shelf"] = top(tables[1], st["yaw"])
+        if a.get("stand"):
+            a["facing_yaw"] = a["stand"]["yaw"]
         out[r.id] = a
     return out
 
 
-def _fits(task: dict, a: dict, placed: list[dict]) -> bool:
-    """What the library starts a chore with has to fit where it says, and not be where something else is: one side table is all a bedroom may have, and it would be asked to hold both a pillow and the laundry."""
-    basin = a.get("sink_basin")
-    for p in task["props"]:
-        if p["fixed"] or p["kind"] != "box":
-            continue
-        if basin:       # nothing starts over the sink's hole, or it starts in the sink
-            along = np.array([math.cos(basin["yaw"]), math.sin(basin["yaw"])])
-            off = np.array(p["pos"][:2]) - np.array(basin["center"])
-            if abs(off @ along) < basin["half_along"] + max(p["half"][:2]) and abs(off @ np.array([-along[1], along[0]])) < 0.3 and p["name"] != "sponge":
-                return False
-        if p["name"] in ("pillow", "laundry") and a.get("side"):
-            hw, hd = a["side"]["half"]
-            if p["half"][0] > hw or p["half"][1] > hd - 0.02:
-                return False
-        for q in placed:
-            if q["name"] == p["name"]:
-                continue
-            reach = np.array(p["half"][:2]) + (np.array(q["half"][:2]) if q["kind"] == "box" else q["half"][0])
-            if (np.abs(np.array(p["pos"][:2]) - np.array(q["pos"][:2])) < reach).all() and abs(p["pos"][2] - q["pos"][2]) < 0.3:
-                return False
-    return True
-
-
-def from_library(anchors_by_room: dict, tasks: list[dict], movables: list[Y.Movable], furn: F.Furnisher, vis) -> tuple[list[dict], list[Y.Movable], list[str]]:
-    """The chores of avp/training/tasks.py where a room's anchors allow them, with their props built into the world. What it can't place stays as chores.py placed it."""
-    root = str(deps.ROOT / "avp/training")
-    if root not in sys.path:
-        sys.path.insert(0, root)
-    import tasks as Library
-
-    notes, got, placed = [], {}, []
-    for room, a in anchors_by_room.items():
+def plan_tasks(shell: S.Shell, furn: F.Furnisher, grid, spawns: list[dict], vis: M.Visual) -> tuple[list[Y.Movable], list[dict], list[str], dict]:
+    lib = library()
+    floor = Floor(grid, spawns)
+    floor.keep_doors_open(shell.openings)
+    notes: list[str] = []
+    tasks: list[dict] = []
+    room_anchors = anchors(shell, furn, floor)
+    for room, a in room_anchors.items():
         if not a.get("stand"):
             continue
         kind = a["kind"]
-        chosen = {k: v for k, v in a.items() if k != "kind"}
-        try:
-            made, _ = Library.for_room(kind, chosen)
-        except Exception as e:      # noqa: BLE001 - the library's shape can change under us: a world still builds, and says so
-            notes.append(f"the task library refused {room}: {e}")
-            continue
+        made, _ = lib.for_room("kitchen" if a.get("sink_xy") else ("dining" if kind not in ("kitchen", "dining", "living") else kind), {k: v for k, v in a.items() if k != "kind"})
         for t in made:
-            if t["id"] in got or not _fits(t, a, placed):
-                continue
-            t["room"] = room
-            got[t["id"]] = t
-            placed += [p for p in t["props"] if not p["fixed"]]
-    if not got:
-        return tasks, movables, notes
-    taken_bodies = {n for t in got.values() for n in Library.success_bodies(t["success"])} | {p["name"] for t in got.values() for p in t["props"]}
-    keep_tasks = [t for t in tasks if t["id"] not in got and not (set(Library.success_bodies(t["success"])) & taken_bodies)]
-    keep_moving = [m for m in movables if m.name not in taken_bodies and not (m.name.startswith("crumb") and any(n.startswith("crumb") for n in taken_bodies))]
-    used = {n for t in keep_tasks for n in Library.success_bodies(t["success"])}
-    keep_moving = [m for m in keep_moving if m.name in used or m.grippable and m.name not in taken_bodies]
-    seen = {m.name for m in keep_moving}
-    for t in got.values():
+            if not any(q["id"] == t["id"] for q in tasks):
+                t["room"] = room
+                tasks.append(t)
+    counters = sorted([s for s in furn.surfaces if s.kind == "counter" and s.width >= 0.7], key=lambda s: -s.width)
+    for name, made in (("rubbish_to_bin", place_rubbish(floor, counters, lib) if counters else None), ("pillow_on_bed", place_pillow(floor, furn, lib)), ("laundry_to_basket", place_laundry(floor, shell, spawns, lib))):
+        if made:
+            tasks.append(made)
+        else:
+            why = {"rubbish_to_bin": "no counter with room behind it for a bin and the robot", "pillow_on_bed": "no bed with an edge the robot can stand at and room for a table beside it", "laundry_to_basket": "no patch of floor with room for its table and basket"}[name]
+            notes.append(f"no {name} here: {why}")
+    # what the chores stand on the floor is real furniture now; what they bring is built into the world
+    movables: list[Y.Movable] = []
+    seen: set[str] = set()
+    added = []
+    for t in tasks:
         for p in t["props"]:
             if p["name"] in seen:
                 continue
             seen.add(p["name"])
             if p["fixed"]:
-                x, y = p["pos"][:2]
-                furn.boxes += [P.Box(f"{p['name']}_{part}", (x + c[0], y + c[1], c[2]), tuple(h), 0.0, "basket") for part, c, h in p.get("parts", [])]
-                fixed = P.mat(vis, "steel" if p["name"] == "bin" else "basket")
-                for part, c, h in p.get("parts", []):
-                    fixed.add(M.box(h, (x + c[0], y + c[1], c[2])))
+                _fixed_prop(vis, furn, p)
+                added.append(p["name"])
                 continue
-            shape = p["kind"]
-            size = tuple(p["half"]) if shape == "box" else (p["half"][0], p["half"][1])
-            keep_moving.append(Y.Movable(p["name"], shape, size, tuple(p["pos"]), p["mass"], tuple(p["rgba"]), tuple(p["friction"]), hold=p["name"] == "sponge", tool=bool(p.get("tool"))))
-    return keep_tasks + list(got.values()), keep_moving, notes
+            size = tuple(p["half"]) if p["kind"] == "box" else (p["half"][0], p["half"][1])
+            movables.append(Y.Movable(p["name"], p["kind"], size, tuple(p["pos"]), p["mass"], tuple(p["rgba"]), tuple(p["friction"]), hold=p["name"] in ("sponge", "brush"), tool=bool(p.get("tool")), yaw=float(p.get("yaw", 0.0))))
+    for t in tasks:
+        t.setdefault("spawn", t["id"])
+        t["spawn"] = t["id"]
+        spawns.append({"id": t["id"], "label": t["title"], "x": round(t["stand"]["x"], 3), "y": round(t["stand"]["y"], 3), "yaw": round(t["stand"]["yaw"], 3), "chore": True})
+    invented = sorted(n.replace("_", " ") for n in added)
+    if invented:
+        notes.append("invented for the chores, not in the plan: " + ", ".join(invented))
+    return movables, tasks, notes, room_anchors
 
 
-def _in_room(grid, room: S.Room) -> np.ndarray:
-    import shapely
-    return shapely.contains_xy(room.poly, grid.X.ravel(), grid.Y.ravel()).reshape(grid.shape)
+def _fixed_prop(vis: M.Visual, furn: F.Furnisher, p: dict):
+    x, y = p["pos"][:2]
+    yaw = float(p.get("yaw", 0.0))
+    f = P.Frame(x, y, yaw)
+    if p["kind"] == "open_box":
+        look = P.mat(vis, "basket" if "laundry" in p["name"] else "steel")
+        for part, c, h in p["parts"]:
+            look.add(f.m(M.box(h, c)))
+            furn.boxes.append(P.Box(f"{p['name']}_{part}", tuple(f.point(c)), tuple(h), yaw, "basket"))
+        return
+    hx, hy, hz = p["half"]
+    top = 2 * hz
+    furn.boxes.append(P.Box(p["name"], (x, y, hz), (hx, hy, hz), yaw, "side_table"))     # solid, as the library has it: hands don't go under
+    wood = "oak" if furn.seed % 2 else "walnut"
+    P.table(vis, f, 2 * hx, 2 * hy, top, wood)
 
 
-def _basket_place(grid, room: S.Room, spawns: list[dict]) -> tuple[float, float] | None:
-    """A free spot beside a wall: little clearance on one side, enough for the basket and a person's feet, and not where the robot starts."""
-    inside = _in_room(grid, room)
-    away = np.ones(grid.shape, bool)
-    for s in spawns:
-        away &= np.hypot(grid.X - s["x"], grid.Y - s["y"]) > BASKET_CLEAR
-    ok = inside & away & (grid.clear > 0.28) & (grid.clear < 0.5)
-    if not ok.any():
-        ok = inside & away & (grid.clear > 0.28)
-    if not ok.any():
-        return None
-    cells = np.argwhere(ok)
-    c = np.array(room.interior.centroid.coords[0])
-    d = np.hypot(grid.X[ok] - c[0], grid.Y[ok] - c[1])
-    i, j = cells[int(np.argmin(d))]
-    return float(grid.X[i, j]), float(grid.Y[i, j])
-
-
-def _laundry_place(grid, furn: F.Furnisher, room: S.Room, basket) -> tuple[float, float, float]:
-    """On something in the room at a height the robot reaches, otherwise on the floor beside the basket."""
-    around = [s for s in furn.surfaces if s.room is room and s.kind in ("table", "sideboard", "bed") and s.z > 0.4]
-    if around:
-        s = min(around, key=lambda q: np.hypot(q.frame.t[0] - basket[0], q.frame.t[1] - basket[1]))
-        p = s.frame.point((0, s.depth / 2 - 0.2, s.z))
-        return float(p[0]), float(p[1]), float(s.z)
-    # on the floor by the basket, where there's floor
-    dist = np.abs(np.hypot(grid.X - basket[0], grid.Y - basket[1]) - 0.5)
-    dist[grid.clear <= 0.16] = 9
-    i, j = np.unravel_index(int(np.argmin(dist)), dist.shape)
-    return float(grid.X[i, j]), float(grid.Y[i, j]), 0.0
-
-
-def _basket_boxes(f: P.Frame) -> list[P.Box]:
-    out = []
-    for nm, c, h in [("bk_floor", (0, 0, 0.01), (0.25, 0.18, 0.01)), ("bk_w", (-0.24, 0, 0.17), (0.01, 0.18, 0.17)), ("bk_e", (0.24, 0, 0.17), (0.01, 0.18, 0.17)),
-                     ("bk_s", (0, -0.17, 0.17), (0.25, 0.01, 0.17)), ("bk_n", (0, 0.17, 0.17), (0.25, 0.01, 0.17))]:
-        out.append(P.Box(nm, tuple(f.point(c)), h, f.yaw, "basket"))
-    return out
-
-
-def draw_props(vis: M.Visual, shell: S.Shell, furn: F.Furnisher, movables: list[Y.Movable]):
-    """Movables in their starting place, kind "prop": the static viewer shows them there, the live app draws them from the simulation by name."""
+def draw_props(vis: M.Visual, movables: list[Y.Movable]):
+    """Movables at their start, kind "prop": a viewer with no simulation shows them there, and the live app draws them from the simulation by name."""
     for m in movables:
-        group = "crumbs" if m.name.startswith(("crumb", "dirt")) else m.name
+        group = "crumbs" if m.name.startswith(("crumb", "tcrumb")) else m.name
         b = vis.material(group, "prop", list(m.rgba), 0.8)
+        R = M.rz(m.yaw)
         if m.shape == "cylinder":
-            b.add(M.moved(M.cylinder(m.size[0], -m.size[1], m.size[1], 10), t=m.pos))
+            b.add(M.moved(M.cylinder(m.size[0], -m.size[1], m.size[1], 10), R, m.pos))
         elif m.name == "pillow":
-            b.add(M.moved(M.pillow(tuple(m.size[:2]) + (m.size[2] + 0.02,)), t=m.pos))
+            b.add(M.moved(M.pillow((m.size[0], m.size[1], m.size[2] + 0.02), 30, 16), R, m.pos))
         else:
-            b.add(M.box(m.size, m.pos))
-    at = getattr(furn, "basket", None)
-    if at:
-        (x, y), _ = at
-        f = P.Frame(x, y, 0.0)
-        bk = P.mat(vis, "basket")
-        bk.add(f.m(M.z_box(0.25, 0.18, 0.0, 0.02)))
-        for sx in (-1, 1):
-            bk.add(f.m(M.z_box(0.01, 0.18, 0.0, 0.34, sx * 0.24, 0)))
-        for sy in (-1, 1):
-            bk.add(f.m(M.z_box(0.25, 0.01, 0.0, 0.34, 0, sy * 0.17)))
+            b.add(M.moved(M.box(m.size), R, m.pos))

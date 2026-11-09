@@ -25,7 +25,7 @@ import shell as S  # noqa: E402
 COUNTER_TOP = 0.9
 SINK_W = 0.5            # m
 KITCHEN_REACH = 0.35        # m: storage this close to an appliance is part of its kitchen run
-BUDGET = {"couch": 20000, "dining_chair": 5000, "toilet": 8000, "vanity_sink_faucet": 8000, "tv": 3000, "kettle": 3000, "toaster": 3000}
+BUDGET = {"couch": 20000}     # SimReady's sofa holds up decimated. Its chair, toilet, wash-stand and appliances didn't: those are generated (pieces.py)
 LABELS = {"Kitchen": "kitchen", "Dining Room": "dining", "Living Room": "living", "Bathroom": "bathroom", "Laundry": "laundry", "Bedroom": "bedroom"}
 
 
@@ -161,6 +161,9 @@ class Furnisher:
         self.objects = shell.plan["objects"]
         self.fridge_done = False
         self.stove_done = False
+
+    def surfaces_of(self, kind: str) -> list[Surface]:
+        return [s for s in self.surfaces if s.kind == kind]
 
     def _push_in_chairs(self):
         """A scan catches chairs wherever they stood. Pushed in, as they'd be between meals."""
@@ -316,7 +319,7 @@ class Furnisher:
                     continue
                 mid = c + u * ((s0 + s1) / 2)
                 f = P.Frame(mid[0], mid[1], yaw)
-                sink_here = not placed_sink and sw >= 0.8 and (sinks or room.kind == "kitchen")
+                sink_here = not placed_sink and sw >= 0.8 and (sinks or appliances or room.kind == "kitchen")
                 if sink_here:
                     placed_sink = True
                     at = 0.0
@@ -405,8 +408,8 @@ class Furnisher:
         a, b = s.free_span()
         if b - a < 1.0:
             return
-        P.model(self.vis, P.Frame(*s.frame.point((b - 0.16, -0.04, 0))[:2], s.frame.yaw), "kettle", BUDGET["kettle"], None, None, 0.24, s.z)
-        P.model(self.vis, P.Frame(*s.frame.point((b - 0.5, -0.04, 0))[:2], s.frame.yaw), "toaster", BUDGET["toaster"], None, None, 0.19, s.z)
+        P.kettle(self.vis, P.Frame(*s.frame.point((b - 0.14, -s.depth / 2 + 0.16, 0))[:2], s.frame.yaw + 0.5), s.z)
+        P.toaster(self.vis, P.Frame(*s.frame.point((b - 0.44, -s.depth / 2 + 0.14, 0))[:2], s.frame.yaw), s.z)
         s.busy.append((b - 0.68, b))
 
     # ---- single pieces
@@ -434,9 +437,7 @@ class Furnisher:
         elif t == "chair":
             yaw, w, d = orient(self.shell, o)
             f = frame_of(o, yaw)
-            P.model(vis, f, "dining_chair", BUDGET["dining_chair"], min(w, 0.48), min(d, 0.5), 0.85)
-            self.boxes.append(P.Box("chair", tuple(f.point((0, 0, 0.23))), (min(w, 0.48) / 2, min(d, 0.5) / 2, 0.23), f.yaw))
-            self.boxes.append(P.Box("chair_back", tuple(f.point((0, -min(d, 0.5) / 2 + 0.03, 0.62))), (min(w, 0.48) / 2, 0.03, 0.23), f.yaw))
+            self.boxes += P.dining_chair(vis, f, w, d, "oak" if self.seed % 2 else "walnut", "throw" if self.seed % 3 == 0 else "")
         elif t == "armchair":
             yaw, w, d = orient(self.shell, o)
             f = frame_of(o, yaw)
@@ -446,10 +447,7 @@ class Furnisher:
         elif t == "toilet":
             yaw, w, d = orient(self.shell, o, prefer="short")
             f = frame_of(o, yaw)
-            P.model(vis, f, "toilet", BUDGET["toilet"], w, d, 0.8)
-            self.boxes.append(P.Box("toilet", (*rect["c"], 0.2), (rect["w"] / 2, rect["d"] / 2, 0.2), rect["yaw"]))
-            back = f.point((0, -d / 2 + 0.1, 0.55))
-            self.boxes.append(P.Box("toilet_tank", tuple(back), (w / 2, 0.1, 0.25), f.yaw))
+            self.boxes += P.toilet(vis, f, w, d)
         elif t == "sink":
             yaw, w, d = orient(self.shell, o)
             f = frame_of(o, yaw)
@@ -491,11 +489,7 @@ class Furnisher:
 
     def _vanity(self, f: P.Frame, w: float, d: float):
         vis = self.vis
-        if 0.45 < w < 1.05:
-            P.model(vis, f, "vanity_sink_faucet", BUDGET["vanity_sink_faucet"], w, d, 0.95)
-        else:
-            self._sink_counter(f, max(w, 0.7), max(d, 0.45), 0.0)
-        self.boxes.append(P.Box("vanity", tuple(f.point((0, 0, 0.42))), (w / 2, d / 2, 0.42), f.yaw, "vanity"))
+        self.boxes += P.vanity(vis, f, max(w, 0.45), max(d, 0.22))      # a wall-hung basin is shallow, and it may be beside a door
         # a mirror over it, on the wall behind
         m = P.Frame(*f.point((0, -d / 2 + 0.012, 0))[:2], f.yaw)
         P.mat(vis, "chrome").add(m.m(M.box((min(w, 0.8) / 2, 0.008, 0.36), (0, 0, 1.45))))
@@ -581,11 +575,13 @@ class Furnisher:
             if base is None and from_wall > TV_ON_WALL:      # not on anything and not on a wall: it stood on something the scan didn't call furniture
                 self.boxes += P.sideboard(self.vis, f, w * 0.92, 0.36, 0.44, "walnut")
                 z = 0.46
+                on_something = True
                 self.notes.append("a TV away from any wall gets a low bench the plan doesn't show")
             else:
-                z = base.z + 0.02 if base else 0.75
-            size = P.model(self.vis, f, "tv", BUDGET["tv"], w, None, None, z, uniform=True)
-            self.boxes.append(P.Box("tv", (*rect["c"], z + size[2] / 2), (rect["w"] / 2, 0.04, size[2] / 2), rect["yaw"]))
+                on_something = base is not None
+                z = base.z + 0.002 if base else 0.8
+            h = P.tv(self.vis, f, rect["w"], z, on_something)
+            self.boxes.append(P.Box("tv", (*rect["c"], z + h / 2), (rect["w"] / 2, 0.04, h / 2), rect["yaw"]))
 
     # ---- dressing
     def _dress(self):

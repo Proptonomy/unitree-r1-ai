@@ -259,6 +259,18 @@ def flat(p: Polygon, z: float, up: bool = True):
     return v, n, np.arange(len(v)).reshape(-1, 3)
 
 
+def flat_fine(p: Polygon, z: float, step: float = 0.05):
+    """A horizontal face in small triangles: light is baked per vertex on anything small, and the long slivers round a hole show as a star."""
+    x0, y0, x1, y1 = p.bounds
+    out = []
+    for x in np.arange(x0, x1, step):
+        for y in np.arange(y0, y1, step):
+            cell = p.intersection(shapely.box(x, y, x + step, y + step))
+            for q in polygons(cell):
+                out.append(flat(q, z, True))
+    return join(out)
+
+
 def _rings(p: Polygon) -> list:
     """Each boundary with the polygon's inside on its left: shapely's orient gives that."""
     p = shapely.geometry.polygon.orient(p, 1.0)

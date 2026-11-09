@@ -220,6 +220,8 @@ def door_leaves(shell: S.Shell, furn: F.Furnisher, vis: M.Visual, others: list[P
                     continue
                 if any(F.Furnisher._box_poly(b).intersects(leaf) for b in others if b.c[2] - b.h[2] < 1.8 and not F.structural(b)):
                     continue
+                if any(q is not o and q.kind != "window" and leaf.distance(Point(*q.centre)) < q.width / 2 + 0.1 for q in shell.openings):       # not across the way to the next door
+                    continue
                 cells = shapely.contains_xy(leaf, grid.X.ravel(), grid.Y.ravel()).reshape(grid.shape)
                 after = reachable(blocked | cells)
                 score = (after, -shell.solid_cut.distance(Point(*tip)))

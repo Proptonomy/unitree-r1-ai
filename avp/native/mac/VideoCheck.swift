@@ -88,6 +88,7 @@ func videoCheck(assets: URL, out: String, world: String, robot: String, tracks: 
             sim.settle()
         }
         let frames = Int(seconds * 25)
+        let anchor = sim.basePosition()     // the camera belongs to the room: a robot that falls isn't followed through a wall
         // Where a camera has room: the clearest way out from the robot by the world's own colliders, with a preference for behind it.
         func clear(_ angle: Double) -> Double {
             let b = sim.basePosition()
@@ -127,13 +128,11 @@ func videoCheck(assets: URL, out: String, world: String, robot: String, tracks: 
             }
             showRobot()
             startMaxTilt = max(startMaxTilt, sim.tilt())
-            let b = sim.basePosition()
-            let yaw = sim.robot.yaw(sim.d)
+            let b = anchor
             let a = bestAngle + (Double(f) / Double(frames) - 0.5) * 0.5      // a slow arc, through the clear way
             let ex = b.x + cos(a) * reach, ey = b.y + sin(a) * reach
             let eye = SIMD3(Float(ex), 1.45, Float(-ey))
             let look = SIMD3(Float(b.x), 0.95, Float(-b.y))
-            _ = yaw
             cam.look(at: look, from: eye, relativeTo: nil)
             let settle = (f == 0 ? 3 : 1)      // the first frames have no lighting probes yet
             for _ in 0..<settle { try await render() }

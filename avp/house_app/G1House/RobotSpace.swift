@@ -116,7 +116,7 @@ final class RobotController {
         let off = opacity <= 0.001 || !everApplied
         if scene.world.isEnabled == off { scene.world.isEnabled = !off }
         if !off, abs(opacity - opacitySet) > 0.002 || (opacity >= 1 && opacitySet < 1) {
-            scene.world.components.set(OpacityComponent(opacity: opacity))
+            HouseBuilder.fade(scene.built, entity: scene.world, opacity: opacity)
             opacitySet = opacity
         }
         scene.built.targets.isEnabled = model.armedWalk && !off && opacity > 0.25

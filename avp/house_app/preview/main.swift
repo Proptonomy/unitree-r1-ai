@@ -48,7 +48,7 @@ func run() async throws {
     print("built \(built.drawCalls) draw calls in \(Date().timeIntervalSince(t)) s")
 
     // OPACITY=0.5: the fade, as the frame loop sets it
-    if let o = ProcessInfo.processInfo.environment["OPACITY"], let value = Float(o) { built.visual.components.set(OpacityComponent(opacity: value)) }
+    if let o = ProcessInfo.processInfo.environment["OPACITY"], let value = Float(o) { HouseBuilder.fade(built, entity: built.visual, opacity: value) }
     let renderer = try RealityRenderer()
     renderer.entities.append(built.root)
     if wanted.contains("no-ceiling") || views.contains(where: { wanted.contains($0.name) && $0.name == "above" }) {

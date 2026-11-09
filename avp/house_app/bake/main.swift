@@ -514,6 +514,26 @@ for (ai, atlas) in atlases.enumerated() {
             }
         }
     }
+    // What no chart covers: the mean of what they do, not white, or its mip levels bleed a pale edge round every chart seen from afar.
+    do {
+        var sum = SIMD3<Double>.zero, n = 0.0
+        var covered = [Bool](repeating: false, count: atlas.width * atlas.height)
+        for k in atlas.charts {
+            let c = charts[k]
+            for y in c.py..<min(c.py + c.ph, atlas.height) {
+                for x in c.px..<min(c.px + c.pw, atlas.width) {
+                    covered[y * atlas.width + x] = true
+                    let at = (y * atlas.width + x) * 4
+                    sum += SIMD3(Double(pixels[at]), Double(pixels[at + 1]), Double(pixels[at + 2]))
+                    n += 1
+                }
+            }
+        }
+        let mean = sum / max(n, 1)
+        for i in covered.indices where !covered[i] {
+            pixels[4 * i] = UInt8(mean.x); pixels[4 * i + 1] = UInt8(mean.y); pixels[4 * i + 2] = UInt8(mean.z)
+        }
+    }
     let png = pngData(&pixels, width: atlas.width, height: atlas.height)
     atlasTexture.append(textures.count)
     textures.append((["name": "atlas-\(atlas.finish.name)", "width": atlas.width, "height": atlas.height, "mips": true], png))

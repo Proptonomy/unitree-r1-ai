@@ -109,7 +109,7 @@ final class SpaceController {
         built.root.position = rig.translation
         built.root.orientation = rig.rotation
         if abs(opacity - opacitySet) > 0.002 || (opacity >= 1 && opacitySet < 1) {
-            built.visual.components.set(OpacityComponent(opacity: opacity))
+            HouseBuilder.fade(built, entity: built.visual, opacity: opacity)
             opacitySet = opacity
         }
     }

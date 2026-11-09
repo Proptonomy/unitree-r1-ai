@@ -625,6 +625,11 @@ struct SpacePanel: View {
             }
             if let problem = model.problem { Text(problem).font(.title3.bold()).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             if let note = model.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+            if model.currentRobot?.isMime == false {
+                // Always in view, not under Numbers: how long an invisible hand has held it up, which a real robot wouldn't have had.
+                Label(model.assist ? String(format: "Balance help: %.0f s so far", model.stats.assistSeconds) : "Balance help off: as a real robot", systemImage: model.assist ? "hand.raised" : "figure.stand")
+                    .font(.callout.monospacedDigit()).foregroundStyle(model.assist && model.stats.assistSeconds > 0 ? .orange : .secondary)
+            }
             if model.inWorld {
                 Button(model.wantsRoom ? "Back to the world" : "Show my room") { m.wantsRoom.toggle() }
                     .buttonStyle(.borderedProminent)
@@ -805,7 +810,7 @@ struct MenuView: View {
                 }
                 if model.currentRobot?.isMime == false {
                     Toggle("Help it balance", isOn: $m.assist)
-                    Text(model.assist ? "An invisible hand steadies it past 14° of lean, which a real robot doesn't have. Off shows how it really behaves. How long it helped goes in the recording." : "Off: it falls when it would really fall.")
+                    Text(model.assist ? "An invisible hand steadies it past 14° of lean, and a soft spring holds it where it stands while you work: a real robot has neither. Off shows how it really behaves. How long it helped goes in the recording." : "Off: no hand, no spring. It falls when it would really fall.")
                         .font(.footnote).foregroundStyle(.secondary)
                 }
                 if model.splatFile != nil {

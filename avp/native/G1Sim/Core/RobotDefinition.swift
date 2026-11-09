@@ -31,6 +31,8 @@ struct RobotDefinition: Decodable {
     var handMirrorIndex: Int
     var geometry: BodyGeometry
     var placeZ: Double, fellZ: Double, standHeight: Double, maxCrouch: Double
+    /// The soles' contact time constant, where MuJoCo's default 0.02 lets a loaded foot creep (the G1 slid 11% of the way it walked). Nil: the model's own.
+    var footTimeconst: Double?
     var walk: WalkLimits
     var locomotion: LocomotionSpec
     var anklePairs: [AnklePair]

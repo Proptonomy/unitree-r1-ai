@@ -113,6 +113,7 @@ final class WorldSim {
             if b >= 0 { touchBodies.append((b, radius)) }
         }
         reset()
+        if let tc = robot.def.footTimeconst { setFootContact(timeconst: tc) }
     }
 
     deinit {
@@ -128,6 +129,25 @@ final class WorldSim {
 
     /// Rubber on a floor, for the app: Menagerie's 0.6 lets a loaded sole skate at up to 11 cm/s at a walk (p95), 1.2 at 7. Twice that is worse again. The rest is the policy's gait.
     /// Left out of the replays against Python, whose model is Menagerie's. The feet's contact priority means the floor's friction doesn't count.
+    /// How contact is solved: MuJoCo's defaults (a pyramidal cone, impratio 1) let a loaded sole creep. For checks: env GRIP_CONE=elliptic, GRIP_IMPRATIO, GRIP_NOSLIP.
+    func setContactModel(elliptic: Bool, impratio: Double, noslip: Int) {
+        m.pointee.opt.cone = Int32(elliptic ? mjCONE_ELLIPTIC.rawValue : mjCONE_PYRAMIDAL.rawValue)
+        m.pointee.opt.impratio = impratio
+        m.pointee.opt.noslip_iterations = Int32(noslip)
+    }
+
+    /// Stiffer contact at the soles only: a contact's solref is the pair's, from either geom (the larger time constant), so the floor's stays and the soles'
+    /// stiffen only where MuJoCo takes the mix of the two. For checks first: FOOT_SOLREF.
+    func setFootContact(timeconst: Double) {
+        for name in ["left_ankle_roll_link", "right_ankle_roll_link", "left_ankle_link", "right_ankle_link"] {
+            let b = mj_name2id(m, Int32(mjOBJ_BODY.rawValue), name)
+            for g in 0..<Int(m.pointee.ngeom) where m.pointee.geom_bodyid[g] == b {
+                m.pointee.geom_solref[2 * g] = timeconst
+                m.pointee.geom_solmix[g] = 1000      // this geom's solref wins the pair's mix
+            }
+        }
+    }
+
     func setFootFriction(_ mu: Double) {
         for name in ["left_ankle_roll_link", "right_ankle_roll_link", "left_ankle_link", "right_ankle_link"] {
             let b = mj_name2id(m, Int32(mjOBJ_BODY.rawValue), name)
@@ -514,7 +534,8 @@ final class WorldSim {
         let x = d.pointee.xfrc_applied!
         // what a person is doing to it: walker.anchor's soft spring (house.hold_at) keeps a robot with its hands in the furniture from being shoved out of reach
         // Let go if it's stumbling: 60 N at the pelvis against a robot trying to catch itself is what tips it over (t32_101's laundry: the same reach falls with it, stands without).
-        if holdSpring, view == .inside, !walker.walking, !goingAlone, tilt() < Self.holdMaxTiltDeg, let hold = walker.anchor {
+        // Part of the help a real robot doesn't have: off with the assist, as training's spring_off.
+        if holdSpring, c.assist, view == .inside, !walker.walking, !goingAlone, tilt() < Self.holdMaxTiltDeg, let hold = walker.anchor {
             let at = basePosition()
             let p = robot.pelvis
             x[6 * p] = min(max((hold.x - at.x) * 300, -60), 60)

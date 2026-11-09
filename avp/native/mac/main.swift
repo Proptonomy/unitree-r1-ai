@@ -27,7 +27,20 @@ func makeSim(_ assets: URL, robot: String = "g1", arm: Double? = nil) throws -> 
     let sim = try WorldSim(model: model, robotFolder: library.robotFolder(robot))
     if let arm { sim.map.g.humanArmM = arm }
     if let a = ProcessInfo.processInfo.environment["ARM_ACCEL"].flatMap({ Double($0) }) { sim.armAccelLimit = a }
+    contactFromEnv(sim)
     return sim
+}
+
+/// GRIP_CONE=elliptic GRIP_IMPRATIO=10 GRIP_NOSLIP=3: a contact model to try, in any check.
+func contactFromEnv(_ sim: WorldSim) {
+    let env = ProcessInfo.processInfo.environment
+    if let mu = env["GRIP_MU"].flatMap({ Double($0) }) { sim.setFootFriction(mu) }
+    if let tc = env["GRIP_SOLREF"].flatMap({ Double($0) }) {
+        for g in 0..<Int(sim.m.pointee.ngeom) { sim.m.pointee.geom_solref[2 * g] = tc }
+    }
+    if let tc = env["FOOT_SOLREF"].flatMap({ Double($0) }) { sim.setFootContact(timeconst: tc) }
+    guard env["GRIP_CONE"] != nil || env["GRIP_IMPRATIO"] != nil || env["GRIP_NOSLIP"] != nil else { return }
+    sim.setContactModel(elliptic: env["GRIP_CONE"] == "elliptic", impratio: env["GRIP_IMPRATIO"].flatMap { Double($0) } ?? 1, noslip: env["GRIP_NOSLIP"].flatMap { Int($0) } ?? 0)
 }
 
 func readFloats(_ path: String) throws -> [Float] {
@@ -272,7 +285,7 @@ case "game":
     Task { @MainActor in
         do {
             try await gameCheck(assets: a, out: o, world: w, robot: r, chores: opt("--chores").map { $0.split(separator: ",").map(String.init) }, level: ShiftLevel(rawValue: Int(opt("--level") ?? "") ?? 0) ?? .standard,
-                                recordings: opt("--recordings").map { URL(fileURLWithPath: $0) }, fps: Double(opt("--fps") ?? "") ?? 5, video: !rest.contains("--no-video"))
+                                recordings: opt("--recordings").map { URL(fileURLWithPath: $0) }, fps: Double(opt("--fps") ?? "") ?? 5, video: !rest.contains("--no-video"), tutorial: rest.contains("--tutorial"))
         } catch { print("game failed: \(error)"); exit(1) }
         sem.signal()
     }

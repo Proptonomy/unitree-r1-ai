@@ -549,6 +549,7 @@ def groot_definition() -> dict:
         "override_kp": G1M.OVERRIDE_KP, "override_kd": G1M.OVERRIDE_KD,
         "hand_joints": dex5.JOINTS, "hand_kp": G1M.HAND_KP, "hand_kd": G1M.HAND_KD, "hand_closed_left": dex5.CLOSED_L.tolist(), "hand_mirror_index": 1,
         "geometry": {"shoulder_z": 1.085, "shoulder_x": 0.0, "arm_m": 0.39, "forearm_m": 0.184, "pelvis_z": 0.793},
+        "foot_timeconst": 0.005,        # stiffer soles: slid 4.5% of the distance walked instead of 10.9% (g1sim-check walk), no more falls; not in Python's G1
         "place_z": 0.79, "fell_z": 0.45, "stand_height": 0.74, "max_crouch": 0.16,
         "walk": {"forward": 1.0, "back": 0.4, "side": 0.3, "turn": 1.0},
         "locomotion": {"type": "groot", "balance": "policy_balance.bin", "walk": "policy_walk.bin", "cmd_lo": [-0.5, -0.3, -1.0], "cmd_hi": [1.0, 0.3, 1.0]},

@@ -126,6 +126,162 @@ def r1_air_spec() -> mujoco.MjSpec:
     return s
 
 
+AIR_PACK = "locomotion_armsdk_831_legs_new.zip"      # the AIR's own 831 net from firmware 1.0.2.223: legs only, walks with the arms free (docs/community-firmware-and-sim.md)
+
+
+def r1_air_gait_definition(cfg: dict) -> dict:
+    """The AIR on its own policy: sim/mujoco-web's R1GaitDriver's numbers, mapped onto the model's motors (the EDU's names; waist and wrist roll weightless)."""
+    r = cfg["r1"]
+    names = [n.replace("_joint", "") for n in r["joint_names"]]
+    motors = list(R1M.MOTORS)
+    motor_of = [motors.index(n) for n in names]
+    kp, kd, default = [20.0] * len(motors), [1.0] * len(motors), [0.0] * len(motors)     # the weightless joints: held, they carry nothing
+    for p, mi in enumerate(motor_of):
+        kp[mi], kd[mi], default[mi] = float(r["kp"][p]), float(r["kd"][p]), float(r["default_dof_pos"][p])
+    m = spec("r1_air").compile()
+    d = mujoco.MjData(m)
+    d.qpos[0:3] = 0         # the model's own qpos0 has the pelvis at 0.735
+    d.qpos[3] = 1
+    for n, q in zip(motors, default):
+        d.qpos[m.jnt_qposadr[m.joint(n + "_joint").id]] = q
+    mujoco.mj_kinematics(m, d)
+    mujoco.mj_collision(m, d)
+    feet = [m.body(n).id for n in R1M.FOOT_BODIES]
+    low = min(d.geom_xpos[g][2] - m.geom_rbound[g] for g in range(m.ngeom) if m.geom_bodyid[g] in feet and m.geom_type[g] == mujoco.mjtGeom.mjGEOM_SPHERE)
+    pos = lambda n: d.xpos[m.body(n).id].copy()     # noqa: E731
+    upper = float(np.linalg.norm(pos("left_elbow_link") - pos("left_shoulder_pitch_link")))
+    fore = float(np.linalg.norm(pos("left_wrist_yaw_link") - pos("left_elbow_link")))
+    arms = [R1M.ARM_L[:4], R1M.ARM_R[:4]]
+    return {
+        "id": "r1_air", "name": "Unitree R1 AIR", "height_m": 1.23, "balance": "simulated",
+        "note": "The AIR's own body, as Unitree describes it (26.7 kg, four-joint arms, fixed hands, no waist), on the AIR's own walking policy from its firmware: the arm-SDK net that walks with the arms free.",
+        "motors": motors, "kp": kp, "kd": kd, "default_q": default,
+        "arm_motors": arms, "arm_joint_names": R1_ARM_NAMES[:4], "arm_rest_left": [default[i] for i in arms[0]], "arm_mirror": [1, -1, -1, 1],
+        "override_kp": R1M.OVERRIDE_KP, "override_kd": R1M.OVERRIDE_KD,
+        "hand_joints": [], "hand_kp": 0, "hand_kd": 0, "hand_closed_left": [], "hand_mirror_index": 0,
+        "geometry": {"shoulder_z": 0.0, "shoulder_x": 0.0, "arm_m": upper + fore, "forearm_m": fore, "pelvis_z": 0.0},
+        "place_z": round(float(-low) + 0.003, 4), "fell_z": 0.0, "stand_height": 0.0, "max_crouch": 0.0,
+        "walk": {"forward": 0.6, "back": 0.4, "side": 0.4, "turn": 0.8},
+        "locomotion": {"type": "r1_gait", "policy": "policy.bin", "layers": [[512, 610], [256, 512], [128, 256], [12, 128]], "memory": int(r["memory"]),
+                       "obs_idx": r["obs_joint_idx"], "gait_act_idx": r["action_joint_idx"], "policy_motor": motor_of, "default_policy": list(map(float, r["default_dof_pos"])),
+                       "action_scale": float(r["action_scale"]), "vel_range": list(map(float, r["vel_range"])), "vx_limit": float(r["default_vx_forward_limit"]),
+                       "coupling": float(r["angular_coupling_strength"]), "deadband": float(r.get("joystick_deadband", 0.08)), "acc": list(map(float, r.get("acc", [0.03, 0.06, 0.03, 0.06, 0.05, 0.13])))},
+        "ankle_pairs": [{"a": a, "b": b, "m": list(mm)} for (a, b), mm in R1M.ANKLE_PAIRS],
+    }
+
+
+def run_r1_gait_reference(physics: mujoco.MjModel, definition: dict, t: dict, out: Path) -> dict:
+    """numpy, as R1GaitLocomotion and Humanoid.applyPD do it: what Swift has to match."""
+    L = definition["locomotion"]
+    motors = definition["motors"]
+    d = mujoco.MjData(physics)
+    jid = lambda n: mujoco.mj_name2id(physics, mujoco.mjtObj.mjOBJ_JOINT, n + "_joint")      # noqa: E731
+    qa = np.array([physics.jnt_qposadr[jid(n)] for n in motors])
+    va = np.array([physics.jnt_dofadr[jid(n)] for n in motors])
+    act = np.array([mujoco.mj_name2id(physics, mujoco.mjtObj.mjOBJ_ACTUATOR, n) for n in motors])
+    root_q = physics.jnt_qposadr[mujoco.mj_name2id(physics, mujoco.mjtObj.mjOBJ_JOINT, "floating_base_joint")]
+    root_v = physics.jnt_dofadr[mujoco.mj_name2id(physics, mujoco.mjtObj.mjOBJ_JOINT, "floating_base_joint")]
+    default, kp, kd = np.array(definition["default_q"]), np.array(definition["kp"]), np.array(definition["kd"])
+    d.qpos[root_q:root_q + 3] = [0, 0, definition["place_z"]]
+    d.qpos[root_q + 3] = 1
+    d.qpos[qa] = default
+    mujoco.mj_forward(physics, d)
+    perm, aidx, motor_of, dp = L["obs_idx"], L["gait_act_idx"], L["policy_motor"], np.array(L["default_policy"])
+    nd, na, mem = len(perm), len(aidx), L["memory"]
+    vr, vxl, coup, dbd, acc = L["vel_range"], L["vx_limit"], L["coupling"], L["deadband"], L["acc"]
+    keys = [0, 2, 4, 6]
+
+    def net(x):
+        y = x.astype(np.float32)
+        for i, k in enumerate(keys):
+            y = t[f"actor.{k}.weight"] @ y + t[f"actor.{k}.bias"]
+            if i < 3:
+                y = np.where(y > 0, y, np.expm1(y)).astype(np.float32)
+        return y
+
+    pairs = []
+    for p in definition["ankle_pairs"]:
+        mm = p["m"]
+        det = mm[0] * mm[3] - mm[1] * mm[2]
+        pairs.append((p["a"], p["b"], mm, [mm[3] / det, -mm[1] / det, -mm[2] / det, mm[0] / det]))
+    cmd = np.zeros(3)
+
+    def command(want):
+        m = [vxl, max(abs(vr[2]), abs(vr[3])), max(abs(vr[4]), abs(vr[5]))]
+        db = lambda v: v if abs(v) >= dbd else 0.0     # noqa: E731
+        sx, sy, sw = (db(min(max(w / mm, -1), 1)) for w, mm in zip(want, m))
+        vx = vxl * sx if sx >= 0 else abs(sx) * vr[0]
+        vy = vr[3] * sy if sy >= 0 else abs(sy) * vr[2]
+        k = 1 - coup * min(np.hypot(vx, vy) / np.hypot(vxl, vr[3]), 1)
+        wz = sw * vr[5] * k if sw >= 0 else abs(sw) * vr[4] * k
+
+        def ramp(n, o, up, dn):
+            lim = up if abs(n) > abs(o) else dn
+            dd = n - o
+            return o + (max(dd, -lim) if dd <= 0 else min(dd, lim))
+        return np.array([ramp(vx, cmd[0], acc[0], acc[1]), ramp(vy, cmd[1], acc[2], acc[3]), ramp(wz, cmd[2], acc[4], acc[5])])
+
+    last = np.zeros(na, np.float32)
+
+    def frame():
+        R = np.zeros(9)
+        mujoco.mju_quat2Mat(R, d.qpos[root_q + 3:root_q + 7])
+        f = np.zeros(9 + 2 * nd + na, np.float32)
+        f[0:3] = d.qvel[root_v + 3:root_v + 6]
+        f[3:6] = -R[6:9]
+        f[6:9] = cmd
+        for k, p in enumerate(perm):
+            mi = motor_of[p]
+            f[9 + k] = d.qpos[qa[mi]] - dp[p]
+            f[9 + nd + k] = d.qvel[va[mi]]
+        f[9 + 2 * nd:] = last
+        return f
+
+    hist = [frame()] * mem
+    legs_seq = [((0, 0, 0), 4.0), ((0.4, 0, 0), 4.0), ((0, 0.25, 0), 2.0), ((0, 0, 0.6), 2.0), ((0.3, 0, 0.3), 3.0), ((0, 0, 0), 3.0)]
+    rows, cases, settled = [], [], None
+    for want, seconds in legs_seq:
+        for _ in range(int(seconds / 0.02)):
+            cmd = command(want)
+            f = frame()
+            hist = hist[1:] + [f]
+            obs = np.concatenate(hist)
+            raw = net(obs)
+            cases.append(np.concatenate([obs, raw]))
+            last = raw[:na].astype(np.float32)
+            target = default.copy()
+            for p in range(nd):
+                target[motor_of[p]] = dp[p]
+            for k, p in enumerate(aidx):
+                target[motor_of[p]] = dp[p] + float(last[k]) * L["action_scale"]
+            for _ in range(10):
+                ctrl = kp * (target - d.qpos[qa]) - kd * d.qvel[va]
+                for a, b, mm, mi in pairs:
+                    kda = kd[a] * mm[0] ** 2 + kd[b] * mm[2] ** 2
+                    kdb = kd[a] * mm[1] ** 2 + kd[b] * mm[3] ** 2
+                    dqa, dqb = d.qvel[va[a]], d.qvel[va[b]]
+                    ta, tb = kda * (mi[0] * dqa + mi[1] * dqb), kdb * (mi[2] * dqa + mi[3] * dqb)
+                    ctrl[a] = kp[a] * (target[a] - d.qpos[qa[a]]) - (mi[0] * ta + mi[2] * tb)
+                    ctrl[b] = kp[b] * (target[b] - d.qpos[qa[b]]) - (mi[1] * ta + mi[3] * tb)
+                d.ctrl[act] = ctrl
+                mujoco.mj_step(physics, d)
+            rows.append(np.concatenate([d.qpos[root_q:root_q + 7], d.qpos[qa]]))
+        if settled is None:
+            settled = {"pelvis_z": float(d.qpos[root_q + 2]), "shoulder_z": float((d.xpos[physics.body("left_shoulder_pitch_link").id][2] + d.xpos[physics.body("right_shoulder_pitch_link").id][2]) / 2),
+                       "shoulder_x": float((d.xpos[physics.body("left_shoulder_pitch_link").id][0] + d.xpos[physics.body("right_shoulder_pitch_link").id][0]) / 2 - d.qpos[root_q])}
+    out.mkdir(parents=True, exist_ok=True)
+    np.array(rows, "<f8").tofile(out / "trace.bin")
+    np.array(cases[::10], "<f4").tofile(out / "policy.bin")
+    fell = float(d.qpos[root_q + 2]) < 0.4
+    meta = {"ticks": len(rows), "row": len(rows[0]), "legs": [[list(c), s] for c, s in legs_seq], "place_z": definition["place_z"], "settled": settled, "fell": fell,
+            "inputs": 610, "outputs": 12, "cases": len(cases[::10]), "end": d.qpos[root_q:root_q + 3].round(3).tolist()}
+    (out / "meta.json").write_text(json.dumps(meta))
+    print(f"r1_air on its own policy, numpy: {meta['ticks']} ticks, fell {fell}, ended at {meta['end']}, pelvis {settled['pelvis_z']:.3f}, shoulders {settled['shoulder_z']:.3f}")
+    if fell:
+        raise SystemExit("the AIR fell on its own policy's reference run")
+    return meta
+
+
 def r1_finish(s: mujoco.MjSpec):
     """The model comes in one flat blue-grey with its ankle rods painted red and blue to tell them apart. Retail R1 AIRs ship in a grey base finish; dark joints, feet and fists are a judgement from
     the G1's look until someone holds this against the real one. Only colours: nothing here is physics."""
@@ -668,7 +824,20 @@ def export(robot: str):
         for name, file in (("policy_balance.bin", G1M.GROOT_FILES[0]), ("policy_walk.bin", G1M.GROOT_FILES[1])):
             g = onnx_lite.load(G1M.CACHE / "groot_wbc" / file)
             (out / name).write_bytes(b"".join(g.init[k].astype("<f4").tobytes() for k in GROOT_ORDER))
-    elif robot in ("r1", "r1_air"):
+    elif robot == "r1_air":
+        cfg, main, _ = R1M.load_pack(AIR_PACK)
+        tmp = out / ".air.onnx"
+        tmp.write_bytes(main)
+        g = onnx_lite.load(tmp)
+        tmp.unlink()
+        t = {k: v.astype(np.float32) for k, v in g.init.items()}
+        (out / "policy.bin").write_bytes(b"".join(t[f"actor.{i}.{k}"].astype("<f4").tobytes() for i in (0, 2, 4, 6) for k in ("weight", "bias")))
+        definition = r1_air_gait_definition(cfg)
+        ref = run_r1_gait_reference(physics, definition, t, PARITY / "robot_r1_air")
+        s = ref["settled"]
+        definition["geometry"].update(shoulder_z=s["shoulder_z"], shoulder_x=s["shoulder_x"], pelvis_z=s["pelvis_z"])
+        definition.update(fell_z=round(0.57 * s["pelvis_z"], 3), stand_height=s["pelvis_z"])
+    elif robot == "r1":
         cfg, main, _ = R1M.load_pack("816")
         tmp = out / ".816.onnx"
         tmp.write_bytes(main)

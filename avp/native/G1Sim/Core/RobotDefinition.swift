@@ -10,6 +10,8 @@ struct RobotDefinition: Decodable {
         var type: String        // groot | mlp_816 | mime
         var balance: String?, walk: String?, cmdLo: [Double]?, cmdHi: [Double]?
         var policy: String?, layers: [[Int]]?, memory: Int?, actionIdx: [Int]?, defaultIsaac: [Double]?, scaleIsaac: [Double]?, controlDof: [Int]?, controlAct: [Int]?, cmdScale: [Double]?
+        // the R1 firmware's gait scheme (830/831): sim/mujoco-web's R1GaitDriver
+        var obsIdx: [Int]?, gaitActIdx: [Int]?, policyMotor: [Int]?, defaultPolicy: [Double]?, velRange: [Double]?, vxLimit: Double?, coupling: Double?, deadband: Double?, acc: [Double]?
         var lstmInputs: Int?, lstmHidden: Int?, phasePeriod: Double?, legs: Int?, angVelScale: Double?, dofPosScale: Double?, dofVelScale: Double?, actionScale: Double?, firstLeg: Int?, gaitFrequency: Double?
     }
 

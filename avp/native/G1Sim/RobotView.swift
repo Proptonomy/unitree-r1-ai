@@ -36,6 +36,11 @@ final class RobotView {
     var hasPoses: Bool { !poses.isEmpty }
     /// The world's light, for the robot to be lit the same: ImageBasedLightReceiverComponent.
     var lightReceiver: ImageBasedLightReceiverComponent?
+    /// A baked world's light per room (HouseBuilder's probes): each body is lit by the room it's in, looked up every 15 frames. Nil: one light for all.
+    var probeNear: ((SIMD3<Float>) -> Entity)?
+    private var lit: [Int: [Entity]] = [:]
+    private var bodyProbe: [Int: ObjectIdentifier] = [:]
+    private var litFrames = 0
 
     /// A robot's meshes, by what its render.json says. bodyIndex: the same robot's bodies in this world's model, which has others in it.
     func load(robot folder: URL, bodyIndex: (String) -> Int?, shiny: Bool = true) async throws {
@@ -68,6 +73,7 @@ final class RobotView {
             entity.orientation = simd_quatf(ix: geom.quat[1], iy: geom.quat[2], iz: geom.quat[3], r: geom.quat[0])
             if let lightReceiver { entity.components.set(lightReceiver) }
             body(b).addChild(entity)
+            lit[b, default: []].append(entity)
         }
         triangles += manifest.triangles
         root.isEnabled = false
@@ -92,14 +98,12 @@ final class RobotView {
             m.roughness = .init(floatLiteral: 0.42)
             m.metallic = .init(floatLiteral: 0.2)
             m.specular = .init(floatLiteral: 0.6)
-        } else if tone > 0.72 {       // the hands
-            m.roughness = .init(floatLiteral: 0.38)
-            m.metallic = .init(floatLiteral: 0.55)
         } else {
-            m.roughness = .init(floatLiteral: 0.3)
-            m.metallic = .init(floatLiteral: 0.45)
-            m.clearcoat = .init(floatLiteral: 0.6)
-            m.clearcoatRoughness = .init(floatLiteral: 0.2)
+            // painted shells, not metal: metallic took the room's bright probe and washed the arms out to white (house-walk saw it grey them, in another light)
+            m.roughness = .init(floatLiteral: 0.5)
+            m.metallic = .init(floatLiteral: 0)
+            m.clearcoat = .init(floatLiteral: 0.4)
+            m.clearcoatRoughness = .init(floatLiteral: 0.25)
         }
         m.faceCulling = .none        // CAD parts come as open shells: a culled panel seen from behind is a hole
         return m
@@ -122,6 +126,7 @@ final class RobotView {
             let e = ModelEntity(mesh: resource, materials: [material])
             if let lightReceiver { e.components.set(lightReceiver) }
             body(b).addChild(e)
+            lit[b, default: []].append(e)
         }
     }
 
@@ -249,12 +254,27 @@ final class RobotView {
             let (p, _) = at(7 * d.body)
             d.entity.position = SIMD3(p.x, p.y, p.z + 0.16)
         }
+        relight()
         for s in shadowFollowers {
             let (p, _) = at(7 * s.body)
             s.entity.position = SIMD3(p.x, p.y, s.lift)
             // lying flat on MuJoCo's floor, z up: a plane's normal is y. Fainter as it lifts off.
             s.entity.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3(1, 0, 0))
             s.entity.scale = SIMD3(repeating: s.size) * (1 + min(p.z, 1) * 0.35)
+        }
+    }
+
+    /// Each body lit by its room's probe, as G1 House's RobotScene does it. MuJoCo's x, y, z are the house's x, -z, y.
+    private func relight() {
+        defer { litFrames += 1 }
+        guard litFrames % 15 == 0, let probeNear else { return }
+        for (b, entities) in lit where poses.count > 7 * b + 2 {
+            let probe = probeNear(SIMD3(poses[7 * b], poses[7 * b + 2], -poses[7 * b + 1]))
+            let id = ObjectIdentifier(probe)
+            guard bodyProbe[b] != id else { continue }
+            bodyProbe[b] = id
+            let receiver = ImageBasedLightReceiverComponent(imageBasedLight: probe)
+            for e in entities { e.components.set(receiver) }
         }
     }
 

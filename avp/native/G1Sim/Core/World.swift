@@ -163,6 +163,13 @@ struct AssetLibrary {
         }
     }
 
+    /// A world's task as its world.json has it, untouched, for recordings.
+    func rawTask(world: String, id: String) -> Any? {
+        guard let data = try? Data(contentsOf: worldFolder(world).appendingPathComponent("world.json")),
+              let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any], let tasks = json["tasks"] as? [[String: Any]] else { return nil }
+        return tasks.first { $0["id"] as? String == id }
+    }
+
     /// What's recorded with an attempt, so training data says what it came from.
     func modelHash(robot: String, world: String) -> String {
         guard world != Self.yourRoomID, let data = try? Data(contentsOf: worldFolder(world).appendingPathComponent("physics/\(robot).json")),

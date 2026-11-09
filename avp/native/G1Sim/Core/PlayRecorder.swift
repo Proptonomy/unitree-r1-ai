@@ -13,15 +13,18 @@ final class PlayRecorder {
     private var seq: UInt32 = 0
     private let meta: [String: Any]
     private let started = Date()
-    private(set) var columns: [[String: Any]]
+    private(set) var columns: [String]
+    private let heldNames: [String]
+    private let source: UInt8
     private let rowFloats: Int
 
-    /// row: the layout of frames.bin, as FORMAT.md lists it.
-    init(in recordings: URL, world: String, task: String, robot: String, modelHash: String, person: String, sim: WorldSim) throws {
+    /// The columns are avp/training/recording.py's column_names, so its reader and validator work on what a person records here.
+    init(in recordings: URL, world: String, task: WorldTask, taskJSON: Any?, robot: String, modelHash: String, person: String, source: UInt8, sim: WorldSim) throws {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withFullDate, .withTime, .withTimeZone]
-        let stamp = f.string(from: started).replacingOccurrences(of: ":", with: "")
-        folder = recordings.appendingPathComponent("\(world)/\(task)/\(stamp)")
+        let stamp = f.string(from: started).replacingOccurrences(of: ":", with: "").replacingOccurrences(of: "-", with: "")
+        folder = recordings.appendingPathComponent("\(world)/\(task.id)/\(stamp)_s0")
+        self.source = source
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         FileManager.default.createFile(atPath: folder.appendingPathComponent("frames.bin").path, contents: nil)
         FileManager.default.createFile(atPath: folder.appendingPathComponent("input.avp").path, contents: nil)
@@ -29,16 +32,22 @@ final class PlayRecorder {
         inputFile = try FileHandle(forWritingTo: folder.appendingPathComponent("input.avp"))
         let nq = Int(sim.m.pointee.nq), nv = Int(sim.m.pointee.nv)
         let armN = sim.armQ.map(\.count).reduce(0, +), handN = sim.robot.handTarget.map(\.count).reduce(0, +)
-        var at = 0
-        func col(_ name: String, _ n: Int) -> [String: Any] {
-            defer { at += n }
-            return ["name": name, "start": at, "count": n]
-        }
-        columns = [col("t", 1), col("qpos", nq), col("qvel", nv), col("arm_targets", armN), col("hand_targets", handN), col("base_cmd", 3), col("wrist_targets", 6), col("tracked", 2)]
-        rowFloats = at
-        meta = ["format": 1, "world": world, "task": task, "robot": robot, "model_hash": modelHash, "person": person,
-                "app_version": Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "check", "rate_hz": 50, "columns": columns, "started": f.string(from: started)]
-        writeMeta(extra: ["finished": false])
+        var names = ["t"]
+        names += (0..<nq).map { "qpos[\($0)]" }
+        names += (0..<nv).map { "qvel[\($0)]" }
+        names += (0..<armN).map { "arm_target[\($0)]" }
+        names += (0..<handN).map { "hand_target[\($0)]" }
+        names += ["vx", "vy", "wz"].map { "base_cmd[\($0)]" }
+        names.append("height")
+        for s in sideNames { names += ["x", "y", "z", "qw", "qx", "qy", "qz"].map { "wrist_target.\(s).\($0)" } }
+        names += ["closed.left", "closed.right", "crouch", "tracked.left", "tracked.right", "holding.left", "holding.right"]
+        columns = names
+        rowFloats = names.count
+        heldNames = sim.hands.names + ["sheet", "nothing"]
+        meta = ["format": 1, "world": world, "task": task.id, "robot": robot, "model_hash": modelHash, "person": person, "seed": 0, "rate_hz": 50, "nq": nq, "nv": nv,
+                "app_version": "avp/native " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "check"), "columns": columns, "held_names": heldNames,
+                "task_spec": taskJSON ?? ["id": task.id], "started": f.string(from: started), "note": "Robot World"]
+        writeMeta(extra: ["finished": false, "success": false, "seconds": 0, "result": ["finished": false]])
     }
 
     private func writeMeta(extra: [String: Any]) {
@@ -58,20 +67,29 @@ final class PlayRecorder {
         for s in sim.armQ { for v in s { row.append(Float(v)) } }
         for s in sim.robot.handTarget { for v in s { row.append(Float(v)) } }
         row.append(Float(sim.robot.cmd.x)); row.append(Float(sim.robot.cmd.y)); row.append(Float(sim.robot.cmd.z))
-        for s in 0..<2 { for k in 0..<3 { row.append(Float(sim.wristGoal[s][k])) } }
+        row.append(Float(sim.robot.height))
+        for s in 0..<2 {
+            for k in 0..<3 { row.append(Float(sim.wristGoal[s][k])) }
+            for k in 0..<4 { row.append(Float(sim.wristGoalQuat[s][k])) }
+        }
+        row.append(Float(sim.lastClosed[0])); row.append(Float(sim.lastClosed[1])); row.append(Float(sim.lastCrouch))
         row.append(sim.lastTracked[0] ? 1 : 0); row.append(sim.lastTracked[1] ? 1 : 0)
+        for s in 0..<2 {
+            let name = sim.hands.heldName(s)
+            row.append(Float(name.flatMap { heldNames.firstIndex(of: $0) } ?? -1))
+        }
         row.withUnsafeBytes { pendingFrames.append(contentsOf: $0) }
         rows += 1
         if let head {
             seq += 1
-            pendingInput.append(FlightRecorder.packet(kind: 2, side: 255, tracked: true, seq: seq, t: t, payload: FlightRecorder.floats(head.map { Float($0) })))
+            pendingInput.append(FlightRecorder.packet(kind: 2, source: source, side: 255, tracked: true, seq: seq, t: t, payload: FlightRecorder.floats(head.map { Float($0) })))
             for s in 0..<2 {
                 guard s < hands.count, let joints = hands[s].pose?.joints else { continue }
                 seq += 1
                 var payload = Data()
                 withUnsafeBytes(of: UInt32((1 << 27) - 1).littleEndian) { payload.append(contentsOf: $0) }
                 payload.append(FlightRecorder.floats(joints.map { Float($0) }))
-                pendingInput.append(FlightRecorder.packet(kind: 1, side: UInt8(s), tracked: hands[s].tracked, seq: seq, t: t, payload: payload))
+                pendingInput.append(FlightRecorder.packet(kind: 1, source: source, side: UInt8(s), tracked: hands[s].tracked, seq: seq, t: t, payload: payload))
             }
         }
         if rows % 50 == 0 { flush() }
@@ -88,7 +106,7 @@ final class PlayRecorder {
     }
 
     /// Everything on disk when this returns.
-    func finish(success: Bool, seconds: Double, score: Int, falls: Int, assistSeconds: Double, outcome: String) {
+    func finish(success: Bool, seconds: Double, score: Int, falls: Int, assistSeconds: Double, outcome: String, count: TaskCount) {
         flush()
         queue.sync {
             try? framesFile?.close()
@@ -96,6 +114,7 @@ final class PlayRecorder {
         }
         framesFile = nil
         inputFile = nil
-        writeMeta(extra: ["finished": true, "success": success, "seconds": seconds, "score": score, "falls": falls, "rows": rows, "assist_seconds": assistSeconds, "outcome": outcome])
+        let result: [String: Any] = ["success": success, "outcome": outcome, "score": score, "falls": falls, "assist_seconds": assistSeconds, "counted": count.counted, "needed": count.needed, "total": count.total, "check_at_end": count.pass]
+        writeMeta(extra: ["finished": true, "success": success, "seconds": Double(rows) * 0.02, "rows": rows, "assist_seconds": assistSeconds, "result": result])
     }
 }

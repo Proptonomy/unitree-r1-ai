@@ -30,6 +30,7 @@ from shapely.ops import unary_union  # noqa: E402
 TOL = 0.002             # m: line ends closer than this are joined
 SPLIT_M = 0.25          # m: lines of one run further apart than this are two things
 FILE_GAP = 60           # lines further apart in the file than this are two icons that merely touch: a stove's burner and the next cabinet shared an end point
+STAIR_LINES = (15, 20, 25, 30, 35, 40)  # five lines a tread: a plain outline is 5, a flight of seven 35. What Polycam saw of a stair, seen from the top, can be three
 FURNITURE, FIXTURES, APPLIANCES = "Poly-Furniture", "Poly-Fixtures", "Poly-Appliances"
 
 
@@ -236,12 +237,10 @@ def _classify_fixtures(runs: list[Run]) -> list[dict]:
             out.append({"type": "toilet", "layer": r.layer, "rect": r.rect, "lines": n, "front": _toilet_front(r)})
         elif n in (33, 51, 52) and 0.25 < w < 1.3 and d > 0.15:
             out.append({"type": "sink", "layer": r.layer, "rect": r.rect, "lines": n})
-        elif abs(n - 35) <= 1 and d > 0.4:
+        elif n in STAIR_LINES and d > 0.4 and w > 0.6:
             out.append({"type": "stairs", "layer": r.layer, "rect": r.rect, "lines": n, "treads": _tread_axis(r)})
         elif n == 80 and d > 0.5:
             out.append({"type": "bathtub", "layer": r.layer, "rect": r.rect, "lines": n})
-        elif n == 15 and w > 0.6 and d > 0.5:
-            out.append({"type": "shower", "layer": r.layer, "rect": r.rect, "lines": n})
         elif d >= 0.25 and w >= 0.3:
             storages.append(r)
         elif d < 0.12 or w < 0.25:

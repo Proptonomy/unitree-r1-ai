@@ -25,6 +25,7 @@ deps.ready()
 
 import numpy as np  # noqa: E402
 from scipy import ndimage  # noqa: E402
+import shapely  # noqa: E402
 from shapely.geometry import Point  # noqa: E402
 
 import furnish as F  # noqa: E402
@@ -81,6 +82,8 @@ class Grid:
             c, s = math.cos(b.yaw), math.sin(b.yaw)
             dx, dy = self.X - cx, self.Y - cy
             blocked |= (np.abs(c * dx + s * dy) <= b.h[0]) & (np.abs(-s * dx + c * dy) <= b.h[1])
+        if shell.roof:      # too low to stand under
+            blocked |= shell.roof.at(self.X, self.Y) < S.HEAD
         self.blocked = blocked
         self.clear = ndimage.distance_transform_edt(~blocked) * CELL
 
@@ -234,7 +237,16 @@ def header(shell: S.Shell, furn: F.Furnisher, spawns: list[dict], start: str, bo
     for r in lit:
         c = r.interior.centroid
         p = c if r.interior.contains(c) else r.interior.representative_point()
-        lamps.append({"room": r.id, "x": round(p.x, 3), "y": round(p.y, 3)})
+        if shell.roof:      # the highest place in the room: a lamp under a slope hangs from where there's height
+            x0_, y0_, x1_, y1_ = r.interior.bounds
+            X, Y = np.meshgrid(np.linspace(x0_, x1_, 16), np.linspace(y0_, y1_, 16))
+            inside = shapely.contains_xy(r.interior.buffer(-0.15), X.ravel(), Y.ravel())
+            if inside.any():
+                xs, ys = X.ravel()[inside], Y.ravel()[inside]
+                score = shell.roof.at(xs, ys) - 0.05 * np.hypot(xs - c.x, ys - c.y)
+                k = int(np.argmax(score))
+                p = Point(xs[k], ys[k])
+        lamps.append({"room": r.id, "x": round(p.x, 3), "y": round(p.y, 3), "z": round(shell.ceiling_at(p.x, p.y) - 0.03, 3)})
     rooms = [{"name": r.id, "x0": round(r.poly.bounds[0], 3), "x1": round(r.poly.bounds[2], 3), "y0": round(r.poly.bounds[1], 3), "y1": round(r.poly.bounds[3], 3)} for r in shell.rooms if r.label]
     return {"note": "A world from a floor plan. Coordinates: metres, x east, y up, z = -north. Plans in MuJoCo's: [x0, x1, y0, y1] with y north.",
             "wallHeight": round(shell.height, 3), "rooms": rooms,
@@ -262,6 +274,8 @@ def preview_views(shell: S.Shell, grid: Grid, spawns: list[dict]) -> list[dict]:
             continue
         inside = shapely.contains_xy(r.poly, grid.X.ravel(), grid.Y.ravel()).reshape(grid.shape)
         ok = inside & (grid.clear > 0.22)
+        if shell.roof:
+            ok &= shell.roof.at(grid.X, grid.Y) > EYE + 0.12
         if not ok.any():
             continue
         c = np.array(r.interior.centroid.coords[0])
@@ -282,7 +296,7 @@ def preview_views(shell: S.Shell, grid: Grid, spawns: list[dict]) -> list[dict]:
             if score > best:
                 best, chosen = score, (x, y, to)
         x, y, yaw = chosen
-        views.append({"name": r.id, "x": x, "y": y, "eye": min(EYE, r.height - 0.15), "yaw": yaw, "pitch": -0.12, "fov": 75})
+        views.append({"name": r.id, "x": x, "y": y, "eye": min(EYE, shell.ceiling_at(x, y) - 0.15), "yaw": yaw, "pitch": -0.12, "fov": 75})
     x0, y0, x1, y1 = shell.footprint.bounds
     span = max(x1 - x0, y1 - y0)
     views.append({"name": "above", "x": (x0 + x1) / 2, "y": (y0 + y1) / 2, "eye": span * 0.5 / math.tan(math.radians(25)) + 0.5, "yaw": math.pi / 2, "pitch": -math.pi / 2 + 0.001, "fov": 55, "ceiling": False})
@@ -432,7 +446,7 @@ def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bo
     """What every kind of world shares from here on: door leaves, colliders, floors, spawns, chores, the files, and the checks."""
     out = deps.CACHE / world_id
     out.mkdir(parents=True, exist_ok=True)
-    shell_boxes = shell.wall_colliders()
+    shell_boxes = shell.wall_colliders() + shell.roof_colliders()
     leaves, leaf_notes = door_leaves(shell, furn, vis, shell_boxes + furn.boxes)
     wood = vis.material("floor", "floor", [0.70, 0.54, 0.38, 1], 0.6)
     tile = vis.material("tile", "tile", [0.86, 0.87, 0.87, 1], 0.35)
@@ -462,7 +476,7 @@ def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bo
     world = {"format": 1, "id": world_id, "name": source["name"], "kind": source.get("kind", "floorplan"), "scale_check": scale,
              "floors": [{"z": 0.0, "height": round(shell.height, 3)}],
              "rooms": [{"id": r.id, "label": r.label, "kind": r.kind, "polygon": [[round(x, 3), round(y, 3)] for x, y in list(r.poly.exterior.coords)[:-1]], "floor": 0} for r in shell.rooms if r.label],
-             "spawns": spawns, "movables": [m.name for m in movables], "tasks": tasks, "anchors": T.anchors(shell, furn, spawns), "notes": notes,
+             "spawns": spawns, "movables": [m.name for m in movables if m.name in Y.TOOLS], "loose": [m.name for m in movables if m.name not in Y.TOOLS], "tasks": tasks, "anchors": T.anchors(shell, furn, spawns), "notes": notes,
              "checks": {"walls": closed_check(shell), "reach": reach}, "triangles": hdr["triangles"], "draw_calls": len(hdr["groups"])}
     if physics:
         m = Y.compile_robot(xml, movables, out / "physics" / "g1.mjb")
@@ -486,6 +500,7 @@ def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bo
 
 
 def main():
+    sys.modules["build_world"] = sys.modules[__name__]      # office.py imports this module: not a second copy of it
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("ids", nargs="*")
     ap.add_argument("--all", action="store_true")

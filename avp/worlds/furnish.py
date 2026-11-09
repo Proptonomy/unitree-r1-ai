@@ -59,7 +59,7 @@ class Surface:
         return best
 
 
-STRUCTURE = re.compile(r"(wall\d|lintel|sill|window|closed_door)")
+STRUCTURE = re.compile(r"(wall\d|wall_roof|lintel|sill|window|closed_door)")
 
 
 def structural(b: P.Box) -> bool:
@@ -269,7 +269,8 @@ class Furnisher:
             if o["type"] == "stove" and not self.stove_done:
                 self.stove_done = True
                 self.boxes += P.stove(vis, f, w, d)
-                P.hood(vis, f, min(w, 0.7), 1.62, d)
+                if self.shell.ceiling_at(*f.t[:2]) > 2.1:
+                    P.hood(vis, f, min(w, 0.7), 1.62, d)
                 blocks.append(plan_dxf.rect_polygon(o["rect"]))
             elif o["type"] == "stove":
                 hobs.append(o)
@@ -384,7 +385,10 @@ class Furnisher:
             return
         ud = 0.33
         at = P.Frame(*f.point((0, -d / 2 + ud / 2, 0))[:2], f.yaw)
-        top = min(self.shell.common_height - 0.1, 2.2)
+        over = min(self.shell.ceiling_at(*f.point((x, -d / 2 + ud * k, 0))[:2]) for x in (-w / 2, w / 2) for k in (0, 1))
+        if over < 1.75:         # under a slope there's no room for them
+            return
+        top = min(over - 0.08, 2.2)
         self.boxes += P.wall_cabinet(self.vis, at, w, ud, 1.45, top)
         if not any("wall cabinets" in n for n in self.notes):
             self.notes.append("kitchens' wall cabinets are invented: the plan doesn't see above the worktop")
@@ -524,8 +528,9 @@ class Furnisher:
             self._vanity(f, w, d)
             return
         wet = room.kind in ("bathroom", "laundry")
-        if d >= 0.5 and w >= 0.7 and not wet or d >= 0.45 and w >= 1.2 and room.kind in ("bedroom", "hall", "other"):
-            self.boxes += P.wardrobe(vis, f, w, d, min(2.1, room.height - 0.12))
+        over = min(self.shell.ceiling_at(*f.point((x, y, 0))[:2]) for x in (-w / 2, w / 2) for y in (-d / 2, d / 2))
+        if d >= 0.5 and w >= 0.7 and not wet and over > 1.5 or d >= 0.45 and w >= 1.2 and room.kind in ("bedroom", "hall", "other") and over > 1.5:
+            self.boxes += P.wardrobe(vis, f, w, d, min(2.1, over - 0.06))
             self.placed.append(Placed("wardrobe", f, w, d, room, o))
         elif wet:
             self.boxes += P.counter(vis, f, w, d, 0.85, doors=True, top="white_gloss", overhang=0.01)
@@ -623,7 +628,7 @@ class Furnisher:
         for side in (-1, 1):
             at = o.centre + o.u * side * (o.width / 2 + 0.03) + o.v * s * (max(o.rect["d"], 0.06) / 2 + 0.05)
             f = P.Frame(at[0], at[1], math.atan2(o.u[1], o.u[0]))
-            top = min(o.z1 + 0.14, r.height - 0.04)
+            top = min(o.z1 + 0.14, self.shell._ceiling_over(o) - 0.04)
             low = 0.02 if r.kind in ("living", "bedroom") else o.z0 - 0.05
             P.mat(self.vis, "curtain").add(f.m(M.moved(M.curtain(0.34, top - low, 4, 0.03, 48), t=(0, 0, low))))
         rail = P.Frame(*(o.centre + o.v * s * (max(o.rect["d"], 0.06) / 2 + 0.05)), math.atan2(o.u[1], o.u[0]))
@@ -680,6 +685,8 @@ class Furnisher:
             for k, (mid, n, length) in enumerate(spots[:(2 if r.kind == "living" else 1)]):
                 f = P.Frame(mid[0], mid[1], math.atan2(n[1], n[0]) - math.pi / 2)
                 w = min(length * 0.45, 0.9)
+                if self.shell.ceiling_at(*mid) < 1.48 + w * 0.5:      # the wall is cut off by a slope here
+                    continue
                 P.picture(self.vis, f, w, w * 0.72, 1.48, "art_a" if (count + self.seed) % 2 else "art_b")
                 count += 1
         return count

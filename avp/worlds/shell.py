@@ -14,6 +14,7 @@ import deps
 deps.ready()
 
 import numpy as np  # noqa: E402
+import shapely  # noqa: E402
 from shapely.geometry import LineString, Point, Polygon, box as sbox  # noqa: E402
 from shapely.ops import unary_union  # noqa: E402
 
@@ -28,8 +29,63 @@ HEIGHT_SNAP = 0.12              # rooms within this of the common height share i
 LEAF_T = 0.04
 NOTCH_REACH = 1.2               # m
 SLIT = 0.08                     # m
+KNEE = 0.6                      # m: where a slope meets the wall at the lowest, whatever the fit says
+ROOF_FITS_RMS = 0.03            # m: a gable this good, with rooms this different in height, is what's there
+ROOF_HEIGHT_RANGE = 0.35        # m
+HEAD = 1.34                     # m: the robot's height and a little: lower than this under a slope, it can't stand
 TILE_SKIN = 0.006               # m
+WINDOW_MIN = 0.7                # m tall
 DOOR_HEAD_CLEAR = 0.05          # a door head stays this far under a low ceiling
+
+
+@dataclass
+class Roof:
+    """A gable fitted to the rooms' mean heights: the source's volumes hold the shape of a sloping ceiling. Flat for half_flat each side of the ridge, then falling at `tan` per metre, down to a knee wall."""
+    axis: int           # the ridge's coordinate is along this axis of the plan: 0 x, 1 y
+    ridge: float
+    half_flat: float
+    tan: float
+    top: float
+    rms: float
+
+    def at(self, x, y):
+        t = np.abs((x if self.axis == 0 else y) - self.ridge)
+        return np.maximum(self.top - self.tan * np.maximum(t - self.half_flat, 0.0), KNEE)
+
+    @property
+    def pitch_deg(self) -> float:
+        return math.degrees(math.atan(self.tan))
+
+
+def fit_roof(rooms: list[dict]) -> tuple[Roof | None, float]:
+    """The gable that best explains each room's mean height: a search over ridge axis and place, pitch and flat part, with the height following. Returns it and what a plain flat ceiling's error would be."""
+    cells = []
+    for r in rooms:
+        p = Polygon(r["polygon"])
+        p = p if p.is_valid else p.buffer(0)
+        x0, y0, x1, y1 = p.bounds
+        X, Y = np.meshgrid(np.arange(x0, x1, 0.1), np.arange(y0, y1, 0.1))
+        inside = shapely.contains_xy(p, X.ravel(), Y.ravel())
+        if inside.any():
+            cells.append((X.ravel()[inside], Y.ravel()[inside], r["height"], r["area"]))
+    if len(cells) < 3:
+        return None, 0.0
+    h, w = np.array([c[2] for c in cells]), np.array([c[3] for c in cells])
+    plain = float(np.sqrt(np.average((h - np.average(h, weights=w)) ** 2, weights=w)))
+    best = None
+    for axis in (0, 1):
+        lo, hi = min(c[axis].min() for c in cells), max(c[axis].max() for c in cells)
+        for ridge in np.arange(lo, hi, 0.2):
+            for pitch in range(20, 60, 5):
+                tan = math.tan(math.radians(pitch))
+                for half_flat in np.arange(0, 3.1, 0.5):
+                    down = np.array([(tan * np.maximum(np.abs(c[axis] - ridge) - half_flat, 0.0)).mean() for c in cells])
+                    top = float(np.sum(w * (h + down)) / w.sum())
+                    err = float(np.sqrt(np.sum(w * (h - (top - down)) ** 2) / w.sum()))
+                    if best is None or err < best[0]:
+                        best = (err, axis, float(ridge), float(half_flat), tan, top)
+    err, axis, ridge, half_flat, tan, top = best
+    return Roof(axis, round(ridge, 3), half_flat, tan, round(top, 3), round(err, 3)), plain
 
 
 @dataclass
@@ -82,6 +138,18 @@ class Shell:
         for r in self.rooms:
             r.interior = r.poly.difference(self.solid).buffer(0)
         self.colliders: list[P.Box] = []
+        self._cap_openings()
+
+    def _cap_openings(self):
+        """Nothing goes through its ceiling: door heads stop under a low one, and a window under a slope comes down with it. Before colliders and drawing, which both use the result."""
+        for o in self.openings:
+            over = self._ceiling_over(o) - DOOR_HEAD_CLEAR
+            if o.kind == "window":
+                if self.roof and o.z1 > over:
+                    o.z1 = over
+                    o.z0 = max(min(o.z0, o.z1 - WINDOW_MIN), 0.2)
+            else:
+                o.z1 = min(o.z1, over)
 
     def _rooms(self):
         labelled = [r for r in self.plan["rooms"] if r.get("label")]
@@ -97,6 +165,17 @@ class Shell:
             h = r.get("height") or common
             snapped = common if abs(h - common) < HEIGHT_SNAP else h
             self.rooms.append(Room(i, r.get("label"), p, round(snapped, 3), r.get("height"), r.get("area")))
+        self.roof = None
+        known = [r for r in self.plan["rooms"] if r.get("label") and r.get("height") and (r.get("area") or 0) >= 0.8]
+        wanted = self.opts.get("roof")
+        if known and wanted is not False and (wanted or max(r["height"] for r in known) - min(r["height"] for r in known) >= ROOF_HEIGHT_RANGE):
+            roof, plain = fit_roof(known)
+            if roof and (wanted or roof.rms <= ROOF_FITS_RMS):
+                self.roof = roof
+                for r in self.rooms:
+                    r.height = roof.top
+                why = " The fit is loose; photos of the unit show slopes" if wanted else ""
+                self.notes.append(f"a sloping ceiling, fitted to the rooms' volumes: a gable of {roof.pitch_deg:.0f} degrees with its ridge at {'xy'[roof.axis]} = {roof.ridge} m, {roof.top} m high, flat for {roof.half_flat} m each side. It explains the rooms' mean heights to {roof.rms * 100:.1f} cm, against {plain * 100:.1f} cm for a flat one.{why}")
         low = [r for r in self.rooms if r.label and r.height < common - HEIGHT_SNAP]
         if low:
             self.notes.append("flat ceilings at each room's mean height (volume over floor area) where the source's rooms are lower, so a sloping ceiling is drawn flat: " + ", ".join(f"{r.label} {r.height:.2f} m" for r in low))
@@ -160,6 +239,12 @@ class Shell:
             self.solid = unary_union([self.solid] + added).buffer(0)
             self.walls_raw += added
 
+    def ceiling_at(self, x: float, y: float) -> float:
+        if self.roof:
+            return float(self.roof.at(x, y))
+        r = self.room_at(x, y)
+        return r.height if r else self.height
+
     def room_at(self, x: float, y: float) -> Room | None:
         p = Point(x, y)
         for r in self.rooms:
@@ -198,8 +283,6 @@ class Shell:
         for o in self.openings:
             piece = plan_dxf.rect_polygon({"c": o.rect["c"], "w": o.rect["w"], "d": max(o.rect["d"], 0.06), "yaw": o.rect["yaw"]})
             piece = piece.intersection(self.solid).buffer(0)
-            top = min(o.z1, self._ceiling_over(o) - DOOR_HEAD_CLEAR) if o.kind != "window" else o.z1
-            o.z1 = top if o.kind != "window" else o.z1
             if o.z1 < H:
                 wall.add(M.extrude(piece, o.z1, H, top=True, bottom=True))
             if o.z0 > 0:
@@ -214,14 +297,64 @@ class Shell:
             mat.add(M.flat(r.poly.buffer(0.052, join_style=2), 0.0, True))
         # ceilings
         ceil = vis.material("ceiling", "ceiling", P.Palette.MATERIALS["ceiling"][1], 0.92)
-        for r in self.rooms:
-            for p in M.polygons(r.poly.buffer(0.052, join_style=2)):
-                ceil.add(M.flat(p, r.height, False))
-        self._soffits(vis)
+        if self.roof:
+            self._draw_roof(ceil)
+        else:
+            for r in self.rooms:
+                for p in M.polygons(r.poly.buffer(0.052, join_style=2)):
+                    ceil.add(M.flat(p, r.height, False))
+            self._soffits(vis)
         self._skirting(vis)
         self._wet_walls(vis)
 
+    def _draw_roof(self, ceil: M.Bucket):
+        """The floor's outline cut along the roof's fold lines: each piece is one plane, its height from the gable. Walls run on above it, where nobody sees them."""
+        whole = self.footprint.buffer(0.06, join_style=2)
+        x0, y0, x1, y1 = whole.bounds
+        roof = self.roof
+        flat_half = roof.half_flat
+        foot = (roof.top - KNEE) / roof.tan + flat_half
+        marks = [-1e3, -foot, -flat_half, flat_half, foot, 1e3]
+        for a, b, slope in zip(marks[:-1], marks[1:], (0.0, 1.0, 0.0, -1.0, 0.0)):
+            t0, t1 = roof.ridge + a, roof.ridge + b
+            band = sbox(t0, y0 - 1, t1, y1 + 1) if roof.axis == 0 else sbox(x0 - 1, t0, x1 + 1, t1)
+            for piece in M.polygons(whole.intersection(band)):
+                v, n, f = M.flat(piece, 0.0, False)
+                if not len(v):
+                    continue
+                v = v.copy()
+                v[:, 2] = roof.at(v[:, 0], v[:, 1])
+                # down the slope: the normal leans towards the eaves
+                lean = np.zeros(3)
+                lean[roof.axis] = roof.tan * slope
+                nrm = np.array([0.0, 0.0, -1.0]) + lean
+                nrm = nrm / np.linalg.norm(nrm)
+                ceil.add((v, np.tile(nrm, (len(v), 1)), f))
+
+    def roof_colliders(self) -> list[P.Box]:
+        """Where the slope is too low for the robot to stand: a bar at head height over the whole strip, so it stops there. Not the slope itself: nothing the robot does reaches higher."""
+        if not self.roof:
+            return []
+        roof = self.roof
+        reach = (roof.top - HEAD) / roof.tan + roof.half_flat
+        x0, y0, x1, y1 = self.footprint.bounds
+        low, high = (x0, x1) if roof.axis == 0 else (y0, y1)
+        out = []
+        for a, b in ((low - 0.2, roof.ridge - reach), (roof.ridge + reach, high + 0.2)):
+            if b - a < 0.02:
+                continue
+            c = (a + b) / 2
+            if roof.axis == 0:
+                centre, half = (c, (y0 + y1) / 2, HEAD + 0.1), ((b - a) / 2, (y1 - y0) / 2 + 0.2, 0.1)
+            else:
+                centre, half = ((x0 + x1) / 2, c, HEAD + 0.1), ((x1 - x0) / 2 + 0.2, (b - a) / 2, 0.1)
+            out.append(P.Box("wall_roof", centre, half, 0.0, "roof"))
+        return out
+
     def _ceiling_over(self, o: Opening) -> float:
+        if self.roof:
+            ends = [o.centre + s * o.u * o.width / 2 for s in (-1, 1)]
+            return min(float(self.roof.at(*p)) for p in ends)
         hs = [r.height for r in self.rooms if r.poly.buffer(0.1).contains(Point(*o.centre)) or r.poly.distance(Point(*o.centre)) < 0.12]
         return min(hs) if hs else self.height
 
@@ -258,7 +391,7 @@ class Shell:
             free = r.interior
             ring = free.difference(free.buffer(-TILE_SKIN, join_style=2)).buffer(0)
             ring = ring.difference(self.cuts.buffer(0.01)).buffer(0)
-            skin.add(M.extrude(ring, SKIRT_H, min(2.1, r.height - 0.02), top=True))
+            skin.add(M.extrude(ring, SKIRT_H, min(2.1, r.height - 0.02) if not self.roof else min(2.1, KNEE + 0.3), top=True))
             any_wet = True
         if any_wet:
             self.notes.append("panelled walls in wet rooms are assumed: the plan doesn't say what they are")

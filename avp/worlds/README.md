@@ -34,7 +34,7 @@ Every world's `notes` say what's assumed. Across them all:
 
 - **From the source:** wall footprints, opening positions and widths, room polygons and areas, room heights (CSV volume over area), furniture footprints and positions.
 - **Assumed:** door and window heights unless a size note gives them, wall thickness (Polycam draws 0.1 m), furniture heights, which way a door swings, a stair's direction.
-- **A sloping ceiling is drawn flat** at its room's mean height: the source has no shape for it.
+- **Sloping ceilings are fitted, not scanned:** the CSV's volumes over areas give each room's mean height, and a gable that explains them to 2 cm is drawn; a looser fit only where `sources.json` says so, because photos show slopes. Where nothing fits, a room's ceiling is flat at its mean height.
 - **Invented:** wall cabinets, rugs, curtains, pictures, plants, panel heaters, kettles, wet-room panels, the view out of the window, the sun's direction.
 - **Moved:** chairs pushed in up to 0.22 m when they alone cut a room off; a piece named in `sources.json`'s `nudges`. Both noted.
 - Polycam's room names stay as labels, however odd. `kind` comes from what's in the room.

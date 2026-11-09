@@ -34,6 +34,7 @@ class OfficeShell(S.Shell):
 
     def __init__(self, scene: dict):
         self.scene, self.plan, self.opts, self.notes = scene, {"objects": []}, {}, []
+        self.roof = None
         self.door_h, self.sill, self.head = 2.1, 0.0, scene["ceiling_h"]
         self.height = self.common_height = float(scene["ceiling_h"])
         self.walls = scene["walls"]

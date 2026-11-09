@@ -120,6 +120,75 @@ Nobody has played. When someone does, in this order:
 
 The tasks have to be in the app first: `worldbuilder`'s packages carry them, the Safari route is in `avp/mac/xr_tasks.py`. The app's pinch and this one need to agree: see `scene.GRIP_REACH`.
 
+## Realism
+
+The numbers above rest on a spring at the pelvis, a grip with no limits, one set of exact dynamics, and rigid boxes for a pillow and a pile of laundry. `R1AI_REALISM` takes those away one at a time. Every attempt records which switches it ran with, in `realism` and `dyn`.
+
+| Switch | What changes |
+|---|---|
+| `spring_off` | No `house.hold_at` force: the robot stands on GR00T's balance policy alone. |
+| `grip_limits` | The weld that holds a thing gives way when the hand would need more than 35 N sideways or in tension, or 5 N m about the hand, for 3 ticks (60 ms) in a row. Then the weld is re-made where the thing has got to, so it slides in the hand. Once it has slid 5 cm or 0.6 rad since it was taken, the hand loses it. Pressing a thing down is the palm's job and isn't limited, and pressing lets the palm hold 0.8 N sideways per N of press. The sheet's pinch slips at manip's 20 N a point. |
+| `dyn_rand` | Per attempt, from the seed on its own stream, so the starts don't change. Friction ×0.7-1.3 per thing, ×0.8-1.2 for all furniture and floor. Mass ×0.7-1.3 per thing. Size ×0.92-1.08 per thing. Arm torque limits ×0.8-1.05, leg and waist ×0.9-1.05. 0-60 ms latency on the arm and hand commands. |
+| `soft` | Pillow and laundry as three sections on spring hinges (droop and turn), gripped and scored by the middle one. Stiffness 1.5 and 1.0 N m/rad, guessed. Not cloth: no section bends within itself. |
+
+### What each step costs
+
+Seeds 9000-9029, 30 attempts per cell, for the same starts in every column. Each step adds one switch to the one before. An interval on one cell is about ±17 points: read the large moves.
+
+**The scripted player.** "Old player" is the player before 2026-11-09 afternoon. "Steps in" is the player as it is now: when the robot has been pushed 5 cm off its stand, the person steps past it so that Walker brings it back. Columns 3-6 ran on the M1, a different CPU, so the trajectories differ.
+
+| Task | Nothing | No spring, old player | No spring, steps in | + grip limits | + randomized dynamics | + soft things (all) |
+|---|---:|---:|---:|---:|---:|---:|
+| `laundry_to_basket` | 29 | 24 | 21 | 24 | 17 | 22 |
+| `pillow_on_bed` | 19 | 24 | 23 | 24 | 18 | 19 |
+| `rubbish_to_bin` | 28 | 22 | 22 | 22 | 25 | 25 |
+| `strip_sheet` | 29 | 23 | 22 | 22 | 17 | 17 |
+| `sweep_crumbs` | 24 | 15 | 21 | 20 | 20 | 20 |
+| `tidy_to_shelf` | 17 | 14 | 13 | 13 | 10 | 10 |
+| `wipe_counter` | 26 | 6 | 14 | 13\* | 8 | 8 |
+
+\* The grip-limit column for `wipe_counter` and `sweep_crumbs` ran with a fault since fixed: their ball-held sponge and brush counted every slip as a lost grip. The next two columns are with the fix.
+
+**Policies and blind replay.** The round-1 policies above (trained with nothing switched on, on 300+ scripted passes per task), then the same under everything. Then the policies retrained under everything, on 90-130 passes each, for three tasks only, which was what the time allowed. Blind replay is the same baseline as before; "new" replays the new demonstrations.
+
+| Task | Policy, nothing | Replay, nothing | Policy, no spring | Old policy, all | Replay, all | **Retrained, all** | Replay of new demos, all |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `laundry_to_basket` | 18 | 17 | 12 | 16 | 13 | | |
+| `pillow_on_bed` | 18 | 14 | 16 | 13 | 11 | 8 | 15 |
+| `rubbish_to_bin` | 18 | 6 | 10 | 9 | 3 | **16** | 3 |
+| `strip_sheet` | 29 | 22 | 30 | 29 | 12 | | |
+| `sweep_crumbs` | 11 | 15 | 5 | 2 | 7 | | |
+| `tidy_to_shelf` | 15 | 9 | 1 | 0 | 11 | | |
+| `wipe_counter` | 26 | 11 | 10 | 5 | 2 | 2 | 3 |
+
+What these say:
+
+- **The robot stands without the spring.** Falls stay at 0-2 per 30 in every cell, about what they were with it. What the spring did was hold position: pressing on the counter pushes the robot back 15 cm, out of reach (traced on `wipe_counter`), and nothing brings it back. `wipe_counter` falls from 26 to 6 and `sweep_crumbs` from 24 to 15. When the player steps back in, as a person would, they recover to 14 and 21. Wiping still loses most: each stroke shoves the robot sideways and turns it, and a lighter press didn't change that, since the grip's load stays near 100 N either way.
+- **Grip limits as enforced cost little on their own:** 0-3 per task. Most of the forces over 35 N were short spikes or pressing down, which the palm carries. They matter once dynamics vary: `wipe_counter` and `sweep_crumbs` then slip 200-500 times in 30 attempts, and lose the sponge or brush 13-29 times.
+- **Randomized dynamics cost the most of any one switch for the scripted player.** It loses 4-7 per task on laundry, pillow, the sheet and wiping. The player reads true state and corrects as it goes; it still drops things.
+- **Soft pillow and laundry cost nothing measurable.** This is with the hinged sections they have, which are not cloth.
+- **Policies trained without realism don't survive it.** Under everything: `tidy_to_shelf` 15 → 0, `sweep_crumbs` 11 → 2, `wipe_counter` 26 → 5, `rubbish_to_bin` 18 → 9. `tidy_to_shelf` breaks already on the spring's removal (15 → 1), cause not traced. Only `strip_sheet` holds at 29.
+- **Retraining under realism recovered one task of three.** `rubbish_to_bin` 9 → 16, against 3 for blind replay of the same demonstrations: a policy that reacts. `pillow_on_bed` 8 is under its own replay's 15, and `wipe_counter` 2 is no better than replay's 3. Those had 90 and 62 passing demonstrations, against 130 for the rubbish. Fewer passes, harder data: not enough here to say which.
+
+Faults found and fixed on the way, so none of the numbers above carry them:
+- Randomized masses without recomputing MuJoCo's derived constants blew up grips, and MuJoCo silently reset the robot to the origin. `rubbish_to_bin` fell to 11/142. Attempts now stop with `diverged` if MuJoCo resets; none of the runs above did.
+- The same code restored the bin's and the basket's positions from the first attempt in each process, undoing their per-seed move.
+- Ball-held tools counted slips as lost grips (\* above).
+
+Video: `~/.cache/r1ai/avp_worlds/_previews/policy_rubbish_to_bin_realism.mp4`, the retrained rubbish policy under all four switches, seed 9006, a pass. Numbers: `~/.cache/r1ai/avp_training/real/ladder.md`.
+
+## The R1 AIR
+
+The owner's robot is an R1 AIR, not a G1. None of these seven tasks suits it as they're defined, for three reasons:
+
+- **No hands to pinch with.** The app's R1 has fixed fists, and every task here but one starts with a pinch. Wiping, sweeping with a brush, rubbish, laundry, pillow, tidying and stripping the sheet all need a grip the AIR doesn't have. A gripper on the wrist would change that; no such hand was modelled here.
+- **Five-joint arms.** Shoulder (3), elbow and wrist roll: no wrist pitch or yaw, so a hand can't be laid flat on a counter or turned under a pillow's edge, whatever the shoulder does. The wipe and the brush stroke both depend on that.
+- **Its arms aren't reachable over Wi-Fi.** Over WebRTC the arm SDK answers 3203 (docs/robot.md). Arm streaming runs only on the robot, through `rt/arm_sdk`, behind the bridge's safety path, and nothing here goes near it.
+
+Size is not the problem. In `sim/household/r1.py`'s model (the EDU's body, standing), the shoulder is at about 1.00 m against the G1's 1.04 m, and the arm is 0.23 + 0.22 = 0.45 m to the wrist against the G1's 0.39 m. These are measured on that model, not on the AIR. So counter (0.90 m) and table heights would be in reach.
+
+Of the library, the one that could fit is sweeping crumbs off a table with the **side of a fist** and no tool. A bare-hand sweep was the first version here; with the G1's open hand it cleared 3-5 of 8 crumbs in 80 s, before the brush replaced it. A pushing task (a cup slid to a mark, a door pushed to) would fit too. Neither has been built for the R1.
+
 ## What this does not show
 
 These are the assumptions the numbers below rest on. They are in the sim, in both the scripted player and the policy:
@@ -127,7 +196,7 @@ These are the assumptions the numbers below rest on. They are in the sim, in bot
 - **The pinch is a constraint.** A closed hand whose grasp point is within 6 cm of a thing welds to it (`scene.GRIP_REACH`; `house.py`'s is 11 cm), with a 0.2 s time constant (`manip.grip_tool`), and it never slips. No finger has to go round anything. Things a hand can grip don't collide with arms or hands at all: the hand's hull knocked them 1-3 m otherwise. *Within grip limits* below counts the passes whose grip stayed under 35 N and 5 N m; nothing enforces those limits, and a wipe's or a one-edge pillow's grip mostly doesn't stay under them.
 - **The sheet is pinched** within 20 cm of the hand, with no limit on what it takes.
 - **True state.** The player and the policy both read exact positions. No vision anywhere in this loop.
-- **A spring holds the standing robot** (`house.hold_at`), up to 60 N and 20 N m at the pelvis. A real robot has no such thing.
+- **A spring holds the standing robot** (`house.hold_at`), up to 60 N and 20 N m at the pelvis, unless `spring_off`. See [Realism](#realism) for what it costs to take it away.
 - **Rigid things.** Laundry and pillow are boxes. Crumbs are discs. Only the sheet is cloth.
 - **One apartment, narrow starts.** Seeds vary things by 3-8 cm, the robot by 3-7 cm and 9 degrees, and a bin or basket by 6-10 cm. The worlds from real plans below are the only other layouts it has seen, and only in evaluation.
 - **Arms yield on one route only.** The Safari route sets `mirror.arms_yield`: past 18 degrees of pelvis tilt the arms give way, so a blocked arm stops levering the robot over. These runs leave it off. Recordings say which in `meta.json`. It isn't in the state or the action, since the action is the wrist target before it.
@@ -137,10 +206,10 @@ These are the assumptions the numbers below rest on. They are in the sim, in bot
 
 None of the following has been shown here. All of it would have to be true:
 
-1. A grasp that real fingers make, in place of the weld: contact or a measured grip model, with slip, and the grip within the Dex5's and the wrist's limits on every task. Today it isn't on the pillow, the wipe or half the laundry.
+1. A grasp that real fingers make, in place of the weld. `grip_limits` makes the weld slip and let go beyond the Dex5's and the wrist's ratings, but it is still a weld that a hand within 6 cm turns on. No contact grasp with friction was tried here: making the Dex5's fingers close round a sponge or a pillow's edge stably is its own piece of work.
 2. A policy on what the robot can sense: cameras and joints, not true positions of everything. Every number here has true state in it. Reading a crumb's position off a camera at this accuracy is its own project.
-3. Physics that has been checked against the robot: friction, sponge and cloth, the arm's tracking and the balance policy's behaviour under load, measured on hardware and matched, with randomized dynamics in training. None of that is randomized now.
-4. No spring at the pelvis. `hold_at` holds the standing robot here; the real one has to stand by itself with its arms out, pushing on a counter.
+3. Physics that has been checked against the robot: friction, sponge and cloth, the arm's tracking and the balance policy's behaviour under load, measured on hardware and matched. `dyn_rand` now varies friction, mass, size, motor strength and latency by guessed amounts. Nothing has measured how far the robot is from the sim, so nothing says those ranges cover it.
+4. No spring at the pelvis: `spring_off` does it, and the robot stands. It gets pushed off its stand when it presses on things, and something, a person or the policy, has to bring it back. Whether the real G1 is pushed the same 15 cm by the same press is unmeasured.
 5. Real people's data: this is a script's, and BC usually does worse on people's.
 6. A far wider test: kitchens it didn't train in, things it hasn't seen, moved furniture, and pass rates well above these: 60-90 % in a sim means a dropped or knocked thing several times out of ten.
 7. A safe way to run it, through the bridge, its limits and its stop. Nothing here sends a command anywhere. These policies are for a simulated G1; this repo's real robot is an R1 AIR, which has 5-joint arms and is shorter, so these tasks' heights don't suit it, and no R1 version was built.

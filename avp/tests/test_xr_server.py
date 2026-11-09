@@ -109,7 +109,8 @@ def small_circles(hint: float) -> dict:
     """Hands making small circles in front of a standing person, no forearm. Left to itself the arm folds up to its elbow limit."""
     import g1_live as L
     import retarget as RT
-    L.ArmIK.HINT_W, was = hint, L.ArmIK.HINT_W
+    was = L.ArmIK.HINT_W, L.ArmIK.POSTURE_W
+    L.ArmIK.HINT_W, L.ArmIK.POSTURE_W = hint, was[1] if hint else 0.0
     try:
         m = L.G1Mirror(RT.Geometry(), anchor="head")
         m.settle()
@@ -124,7 +125,7 @@ def small_circles(hint: float) -> dict:
                 worst = max(worst, m.err[-1]["left"], m.err[-1]["right"])
         return {"worst_after_2s": round(worst, 3), "tilt": round(m.max_tilt, 1)}
     finally:
-        L.ArmIK.HINT_W = was
+        L.ArmIK.HINT_W, L.ArmIK.POSTURE_W = was
 
 
 def test_arm_without_forearm():
@@ -133,6 +134,89 @@ def test_arm_without_forearm():
     print("without a forearm, relaxed elbow:", fixed, " free elbow:", free)
     assert fixed["worst_after_2s"] < 0.08 and fixed["tilt"] < 6, fixed
     assert free["worst_after_2s"] > 0.12, f"this motion no longer shows the fault, so it no longer tests the fix: {free}"
+
+
+class Guest:
+    """A person in the house, steering a hand onto something by eye: the page's poses, into the session, no sockets."""
+
+    def __init__(self, session, eye=1.65):
+        self.s, self.eye = session, eye
+        self.at = {"left": np.array([-0.3, 1.15, -0.3]), "right": np.array([0.3, 1.15, -0.3])}
+        self.pinch = {"left": False, "right": False}
+
+    def tick(self, seconds=0.02):
+        for _ in range(max(1, int(seconds / 0.02))):
+            m = {"head": [0, self.eye, 0, 0, 0, 0, 1]}
+            for side in self.at:
+                j = relaxed_hand(side, self.at[side])[0]
+                if self.pinch[side]:
+                    j[4, :3] = j[9, :3]
+                m[side] = j[:25].round(4).reshape(-1).tolist()
+            self.s.receive(m)
+            self.s.tick()
+
+    def grasp(self, side):
+        h = self.s.mirror.hands
+        return self.s.mirror.d.site_xpos[h.pinch.site[side]].copy()
+
+    def steer(self, side, world_point, seconds=6.0):
+        """Eyes on the hand and the thing: move the hand towards it. Robot faces +y here: +y is ahead, +x the right."""
+        for _ in range(int(seconds / 0.1)):
+            e = world_point - self.grasp(side)
+            self.at[side] = self.at[side] + 0.25 * np.array([e[0], e[2], -e[1]])
+            self.tick(0.1)
+        return float(np.linalg.norm(world_point - self.grasp(side)))
+
+
+def test_house():
+    import mujoco
+    s = X.Session(None, in_house=True)
+    m, d = s.mirror.m, s.mirror.d
+    body = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n)  # noqa: E731
+    # Walls, floor and counters reach the page: a visual-only geom on the world body once hid them all.
+    drawn = {tuple(g["size"]) for g in s.scene["geoms"] if g["body"] == -1}
+    assert len(drawn) > 30 and sum(g["type"] == "plane" for g in s.scene["geoms"]) == 1, len(drawn)
+    assert s.scene["flex"], "the sheet isn't drawn"
+    # The sheet, the pillow, the sponge and the laundry can each be taken, carried and dropped, from where the robot stands.
+    def take(room, side, what, carry):
+        if room != s.station:
+            s.station = s.wanted = room
+            s.tick()
+        g = Guest(s)
+        b = body(what)
+        start = d.xpos[b].copy()
+        if what == "sheet":
+            verts = np.array([body(f"sheet_{k}") for k in range(m.flex_vertnum[0])])
+            aim = d.xpos[verts[np.argmin(np.linalg.norm(d.xpos[verts] - g.grasp(side), axis=1))]].copy()
+            before = d.xpos[verts].copy()
+        else:
+            aim = start + [0, -0.03, 0.04]
+        off = g.steer(side, aim)
+        g.pinch[side] = True
+        g.tick(0.3)
+        held = s.mirror.hands.holding[side]
+        g.steer(side, np.array(carry), 3.0)
+        if what == "sheet":
+            moved = float(np.linalg.norm(d.xpos[verts] - before, axis=1).max())
+        else:
+            moved = float(np.linalg.norm(d.xpos[b] - start))
+        g.pinch[side] = False
+        g.tick(1.5)
+        print(f"{room}: {side} hand {off * 100:.0f} cm from the {what}, holding {held}, moved it {moved * 100:.0f} cm, falls {s.resets}, tilt {s.mirror.max_tilt:.0f}")
+        assert held == what, (what, held, off)
+        assert moved > 0.1, (what, moved)
+    st = s.stations["bedroom"]
+    take("bedroom", "left", "sheet", [st.x - 0.25, st.y + 0.15, 1.0])
+    take("bedroom", "right", "pillow", [st.x + 0.42, st.y + 0.05, 0.95])
+    st = s.stations["kitchen"]
+    take("kitchen", "right", "sponge", [st.x - 0.15, st.y + 0.3, 0.96])
+    st = s.stations["stairs"]
+    take("stairs", "right", "laundry", [st.x + 0.0, st.y + 0.5, 0.75])
+    assert s.resets == 0
+    # A new person, or the operator's button: the house as it was.
+    s.mirror.new_person()
+    assert s.mirror.hands.holding == {"left": None, "right": None}
+    print("house ok")
 
 
 def test_addresses():
@@ -198,5 +282,6 @@ def test_server():
 if __name__ == "__main__":
     test_addresses()
     test_arm_without_forearm()
+    test_house()
     test_server()
     print("ok")

@@ -43,7 +43,11 @@ def bundle(world: str, robots: list[str]) -> int:
     scene = src / "scene.xml"
     if scene.exists():
         info = json.loads((src / "world.json").read_text())
-        stale = [r for r in robots if not (out / f"{r}.mjb").exists() or (out / f"{r}.mjb").stat().st_mtime < max(scene.stat().st_mtime, (ROBOTS / r / "robot.json").stat().st_mtime)]
+        def ours(r: str) -> bool:
+            """Built here, and not the generator's own model linked in while its scene was being rewritten: that one has no island sleeping."""
+            a, b = out / f"{r}.mjb", src / "physics" / f"{r}.mjb"
+            return a.exists() and not (b.exists() and a.stat().st_ino == b.stat().st_ino)
+        stale = [r for r in robots if not ours(r) or (out / f"{r}.mjb").stat().st_mtime < max(scene.stat().st_mtime, (ROBOTS / r / "robot.json").stat().st_mtime)]
         old_clearance = (out / "clearance.bin").exists() and (out / "clearance.bin").stat().st_mtime < scene.stat().st_mtime
         if old_clearance and not stale:
             stale = robots[:1]
@@ -52,6 +56,8 @@ def bundle(world: str, robots: list[str]) -> int:
             import build_world_physics as B
             grips = [m for m in info.get("movables", []) if not m.startswith(NOT_GRIPPED)]
             B.build(world, lambda: mujoco.MjSpec.from_file(str(scene)), stale, grips, out=out, clearance=not (out / "clearance.bin").exists() or (out / "clearance.bin").stat().st_mtime < scene.stat().st_mtime)
+    elif json.loads((src / "world.json").read_text()).get("kind") != "synthetic":
+        print(f"{world}: no scene.xml just now, being rebuilt? Its physics stay as they were")
     else:
         # no scene: a world whose physics were compiled where it was made (the apartment, from the simulator's own builder)
         for p in (src / "physics").glob("*"):
@@ -63,6 +69,23 @@ def bundle(world: str, robots: list[str]) -> int:
         import task_reach
         task_reach.write(src, out, model, {r: json.loads(p.read_text()) for r, p in defs.items()})
     return sum(p.stat().st_size for p in (DEST / world).rglob("*") if p.is_file())
+
+
+def licences() -> str:
+    """What's in the bundle and under what terms, from the licence files themselves. The app's own README says what isn't settled."""
+    cache = Path.home() / ".cache/r1ai/household"
+    def text(rel: str) -> str:
+        f = cache / rel
+        return f.read_text() if f.exists() else f"(not in this cache: {rel})\n"
+    parts = [
+        ("G1 model and meshes: MuJoCo Menagerie unitree_g1. Dex5-1 hand: Unitree unitree_ros, same licence", "mujoco_menagerie/unitree_g1/LICENSE"),
+        ("H1 and H1-2 models and walking policies: MuJoCo Menagerie unitree_h1, Unitree unitree_rl_gym", "unitree_rl_gym/LICENSE"),
+        ("T1 model: MuJoCo Menagerie booster_t1", "mujoco_menagerie/booster_t1/LICENSE"),
+        ("T1 walking policy: Booster booster_gym", "booster_gym/LICENSE"),
+    ]
+    out = "".join(f"{name}\n\n{text(rel)}\n\n" for name, rel in parts)
+    return out + ("G1's GR00T policies: their Hugging Face repo states no licence. R1's model and arm policy: copied from community sources on the GPU PC, not published by Unitree under any licence we've seen. Both are unsettled: "
+                  "private devices only until they are.\n\nMuJoCo: Apache-2.0, Google DeepMind. libccd: BSD-3, Daniel Fiser. MetalSplatter: MIT, Sean Cier. spz-swift: MIT, Niantic Labs and Sean Cier.\n")
 
 
 def main():
@@ -77,6 +100,7 @@ def main():
     for gone in [p for p in DEST.iterdir() if p.is_dir() and not (SOURCE / p.name / "world.json").exists()]:
         shutil.rmtree(gone)
         print(f"{gone.name}: gone from the source, removed")
+    (HERE.parent / "G1Assets/LICENSES-assets.txt").write_text(licences())
     print(f"{len(wanted)} worlds, {len(robots)} robots, {total / 1e6:.0f} MB")
 
 

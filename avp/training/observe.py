@@ -5,7 +5,8 @@ positions like this; the scripted player and the policy both do. Names in `state
     base.z, gravity in the pelvis frame (3), base velocity (vx, vy in the yaw frame; wz), where the base is against where the task starts it (x, y, yaw sine, cosine)
     arm joints (14), waist (3)
     grasp point of each hand (6), what each hand holds (2: 1 if anything of the task's), how closed each hand has been told to be (2)
-    per thing in the task (props that move, `things`): position (3), held (1)
+    per thing in the task (props that move, `things`): position (3), held (1). Crumbs, not one by one: the share still in the region, where the rest are on average, and how far they spread (8). One by one they're 32 numbers
+        that are different in every attempt and say nothing about what to do next, and a net fits them: wipe_counter's policy, seeing each crumb, stalled in every held-out attempt (0/50) at training L1 0.06, validation 0.17
     the sheet, if there is one: mean position of its vertices, of its nearest row, share off the region (7)
     the target region's centre (3) and half sizes (3)
     t / task seconds (1)
@@ -26,8 +27,19 @@ EVERY = 5       # ticks of 50 Hz per row
 SIXD = ("r00", "r10", "r20", "r01", "r11", "r21")
 
 
+CRUMBS = ("crumb", "tcrumb")
+
+
+def is_crumb(name: str) -> bool:
+    return name.rstrip("0123456789") in CRUMBS
+
+
 def things_of(task: dict) -> list[str]:
-    return [p["name"] for p in task["props"] if not p["fixed"]]
+    return [p["name"] for p in task["props"] if not p["fixed"] and not is_crumb(p["name"])]
+
+
+def crumbs_of(task: dict) -> list[str]:
+    return [p["name"] for p in task["props"] if not p["fixed"] and is_crumb(p["name"])]
 
 
 def has_sheet(task: dict) -> bool:
@@ -46,6 +58,8 @@ def state_names(task: dict) -> list[str]:
     names += [f"grasp.{s}.{a}" for s in SIDES for a in "xyz"] + [f"holding.{s}" for s in SIDES] + [f"closed.{s}" for s in SIDES]
     for t in things_of(task):
         names += [f"{t}.{a}" for a in "xyz"] + [f"{t}.held"]
+    if crumbs_of(task):
+        names += ["crumbs.left"] + [f"crumbs.mean.{a}" for a in "xyz"] + ["crumbs.min.x", "crumbs.min.y", "crumbs.max.x", "crumbs.max.y"]
     if has_sheet(task):
         names += [f"sheet.mean.{a}" for a in "xyz"] + [f"sheet.near.{a}" for a in "xyz"] + ["sheet.off"]
     names += [f"region.c{a}" for a in "xyz"] + [f"region.h{a}" for a in "xyz"] + ["t_frac"]
@@ -74,6 +88,7 @@ class Observer:
         self.waist_q = np.array([m.jnt_qposadr[jid(n + "_joint")] for n in MOTORS[12:15]])
         self.site = {s: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_SITE, f"{s}_grasp") for s in SIDES}
         self.things = [(t, m.body(t).id) for t in things_of(task)]
+        self.crumbs = np.array([m.body(t).id for t in crumbs_of(task)], int)
         self.sheet = None
         if has_sheet(task):
             f = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_FLEX, "sheet")
@@ -108,6 +123,11 @@ class Observer:
         for name, b in self.things:
             row.append(rel(d.xpos[b]))
             row.append([float(name in held)])
+        if len(self.crumbs):
+            p = d.xpos[self.crumbs]
+            on = p[(np.abs(p - self.region_c) <= self.region_h).all(axis=1)]
+            local = (Rt @ (on - [base[0], base[1], 0.0]).T).T if len(on) else np.zeros((1, 3))
+            row += [[len(on) / len(p)], local.mean(0), local[:, :2].min(0), local[:, :2].max(0)]
         if self.sheet is not None:
             p = d.xpos[self.sheet]
             mean = p.mean(0)

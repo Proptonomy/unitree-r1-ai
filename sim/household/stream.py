@@ -174,8 +174,9 @@ def _visible(m: mujoco.MjModel) -> list[int]:
     return out
 
 
-def scene(m: mujoco.MjModel, d: mujoco.MjData, title: str = "", fine: set[int] | None = None) -> dict:
-    """fine: bodies whose meshes the viewer will see close up (the module's docstring)."""
+def scene(m: mujoco.MjModel, d: mujoco.MjData, title: str = "", fine: set[int] | None = None, only: set[int] | None = None) -> dict:
+    """fine: bodies whose meshes the viewer will see close up (the module's docstring). only: these bodies and nothing else, for a page
+    that fetches a scene in parts."""
     fine = fine or set()
     geoms, meshes = [], {}
     flexbody = set()
@@ -184,6 +185,8 @@ def scene(m: mujoco.MjModel, d: mujoco.MjData, title: str = "", fine: set[int] |
         flexbody.update(m.flex_vertbodyid[a:a + n].tolist())
     moving = []
     shown = _visible(m)
+    if only is not None:
+        shown = [g for g in shown if int(m.geom_bodyid[g]) in only]
     parts = {b: sum(1 for g in shown if m.geom_bodyid[g] == b and m.geom_type[g] == GT.mjGEOM_MESH) for b in fine}
     for g in shown:
         b = int(m.geom_bodyid[g])

@@ -18,6 +18,7 @@ import tasks as T
 SIDES = ("left", "right")
 DT = 0.02
 ABOVE = 0.08
+REACH = 0.36            # m ahead of the base, comfortably: 0.40 is where IK runs out
 INTEGRAL_GAIN = 2.5     # 1/s: by eye, not by servo
 INTEGRAL_MAX = 0.10     # m
 
@@ -197,8 +198,9 @@ class Player:
             self.person.heading = start_h + a * (want_h - start_h)
             yield
         for _ in range(int(timeout / DT)):
-            base, _ = self.m.base()
-            if not w.walking and w.goal is not None and np.linalg.norm(base[:2] - w.goal) < tol + 0.04 and np.linalg.norm(w.wanted - w.rest) < 0.05:
+            base, now = self.m.base()
+            turned = abs((yaw - now + np.pi) % (2 * np.pi) - np.pi) < 0.2
+            if not w.walking and w.goal is not None and np.linalg.norm(base[:2] - w.goal) < tol + 0.04 and np.linalg.norm(w.wanted - w.rest) < 0.05 and turned:
                 return      # it's where it's going, or as near as Clearance lets it: a person sees that and goes on from there
             yield
 
@@ -222,7 +224,7 @@ class Player:
         tools = tools or self.m.hands.sizes
         return float(self.pos(name)[2] + tools[name][2])
 
-    def _pick(self, side: str, name: str, above: float = ABOVE, into: float = 0.08, clear_z: float | None = None):
+    def _pick(self, side: str, name: str, above: float = ABOVE, into: float = 0.02, clear_z: float | None = None):
         """Over it, down onto it, pinch, up."""
         if self.m.hands.holding[side] == name:     # taken over with it in the hand
             return
@@ -271,6 +273,13 @@ class Player:
                     self.note("walked", np.round(self.m.base()[0], 3).tolist(), w)
                 yield from self.wait(0.4)
             xy = np.array(slots[k] if slots else plan["release_xy"], float)
+            if not slots:       # the near part of the opening, if the middle is further than an arm: it only has to go in
+                base2 = self.m.base()[0][:2]
+                far = float(np.linalg.norm(xy - base2)) - REACH
+                region = self.task["success"]["region"]
+                room = min(region["half"][:2]) - max(self.m.hands.sizes[name][:2]) - 0.02
+                if far > 0 and room > 0:
+                    xy = xy + (base2 - xy) / np.linalg.norm(xy - base2) * min(far, room)
             # the thing goes over the target, not the hand: it hangs where it was gripped (a person sees that)
             off = (self.pos(name) - self.m.grasp(side))[:2]
             over = np.array([*(xy - off), self.m.grasp(side)[2]])
@@ -291,7 +300,7 @@ class Player:
     def _wipe(self, plan):
         side = plan["hand"]
         name = "sponge"
-        yield from self._pick(side, name, into=0.03, above=0.07)
+        yield from self._pick(side, name, into=0.02, above=0.07)
         over = self.m.grasp(side)[2] - self.pos(name)[2]            # the hand's height above the sponge's middle
         z_press = plan["top"] + 0.02 + over - 0.018                 # pressed: the counter lays it flat
         z_lift = z_press + 0.07
@@ -316,7 +325,7 @@ class Player:
         """A hand brush, drawn back over the near edge in lanes. (A bare hand rakes badly: crumbs go between the fingers and under the palm, 3-5 of 8 in 80 s.)"""
         side = plan["hand"]
         name = plan["tool"]
-        yield from self._pick(side, name, into=0.03, above=0.07)
+        yield from self._pick(side, name, into=0.02, above=0.07)
         over = self.m.grasp(side)[2] - self.pos(name)[2]
         z_press = plan["top"] + 0.02 + over - 0.016
         z_lift = z_press + 0.06

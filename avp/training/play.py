@@ -34,8 +34,9 @@ class Attempt:
     """Runs one attempt until the check has held, or the task's time is up, or the robot falls."""
 
     def __init__(self, task: dict, seed: int, driver_factory, who: str, out: Path | None = None, video: str | None = None, verbose: bool = False, start_noise: float = 1.0, grace: float = 4.0, note: dict | None = None):
-        self.task, self.seed = task, seed
+        self.seed = seed
         self.mirror = Sc.TaskMirror(task, seed, video=video, start_noise=start_noise)
+        self.task = task = self.mirror.task     # with its target where this seed moved it
         if video:
             cam = self.mirror.cam
             cam.distance, cam.elevation, cam.azimuth = 2.0, -28, np.degrees(self.mirror.home[2]) + 28

@@ -93,6 +93,11 @@ class Sim:
                 add_tool_weld(spec, tool, side)
         if arms_through_cloth:
             _arms_through_cloth(spec, robot)
+        mb = float((params or {}).get("mj_memory_mb", 0) or 0)
+        if mb:
+            # MuJoCo's arena (default 87 MB here): 5 % of pillow runs died at 26-27 thousand contacts
+            # (mj_stackAlloc out of memory, batches 134-141); allocation only, the dynamics are the same
+            spec.memory = int(mb * (1 << 20))
         self.m = spec.compile()
         if solver_iters:
             self.m.opt.iterations = int(solver_iters)

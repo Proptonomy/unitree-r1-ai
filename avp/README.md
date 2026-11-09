@@ -20,6 +20,7 @@ Mac (`app/fake_headset`) over a real socket. Everything that needs ARKit or Real
 | Retargeting and the dynamic G1 | `mac/retarget.py`, `mac/g1_live.py` | measured on EgoDex: 1.1 cm typical wrist error |
 | G1 in your room, in the capture space | removed from the app 2026-11-09, after it worked on a real headset as a stick figure | `g1_live.py --live` and `xr_server.py --app` still send it, nothing draws it |
 | G1 sim in the headset, nothing to install | `mac/xr_server.py`, [DEMO.md](DEMO.md) | run in Chrome with an emulated headset, with the socket refused too, and guests one after another; on EgoDex without its forearm, 2.6 cm worst take; **not yet in Safari on a headset** |
+| G1 walks where you walk, in the apartment | `mac/walk.py`, `mac/xr_server.py --house` (`--no-walk` to turn off, `--walk` on the bare floor) | headless and with an emulated headset; **not yet on a headset**, flat ground only: it stops short of the stairs |
 | R1's arms through the bridge | `mac/r1_teleop.py` | run on the simulator bridge with the fake headset, including tracking lost mid-run |
 | Printed markers for the pillow's pose | `app/make_markers.py`, `app/markers_print.pdf` | in the app; **not yet on a headset** |
 | Takes to a training dataset, with video | `mac/export_lerobot.py` | run on EgoDex and a video that is its own clock: 1.7 ms median, 5 ms worst from row to frame |
@@ -93,6 +94,9 @@ a metre ahead facing your way, your hands are orange dots. **Check if the room i
 only). If Safari won't open the WebSocket the page goes on over plain requests; the status line says which it's using. Headset off for
 3 s and the robot starts over for the next person.
 
+With `--house` (`avp/demo.sh`) the robot walks when you walk, by its walking policy, and stops at anything it would walk into. Neither
+that nor the cleaner robot mesh has been tried on a real headset.
+
 To see the G1 in your room: the stick figure in AVP Capture worked and was taken out on request; the native app in `avp/native/` is its replacement.
 
 ## The R1's arms, simulator
@@ -114,6 +118,7 @@ uv run pytest tests/test_avp_wire.py tests/test_avp_r1.py tests/test_avp_live.py
 sim/household/.venv/bin/python avp/tests/test_roundtrip.py
 sim/household/.venv/bin/python avp/tests/test_export_video.py
 sim/household/.venv/bin/python avp/tests/test_xr_server.py
+sim/household/.venv/bin/python avp/tests/test_walk.py     # --all: every walk in every station, about 15 minutes
 uv run --no-project --with numpy python avp/mac/receiver.py --record /tmp/t --seconds 5 & avp/app/fake_headset/run.sh 8
 ```
 

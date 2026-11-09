@@ -187,7 +187,10 @@ def test_house():
         start = d.xpos[b].copy()
         if what == "sheet":
             verts = np.array([body(f"sheet_{k}") for k in range(m.flex_vertnum[0])])
-            aim = d.xpos[verts[np.argmin(np.linalg.norm(d.xpos[verts] - g.grasp(side), axis=1))]].copy()
+            # the part of the sheet nearest the hand that isn't under the pillow: a pinch beside the pillow rightly takes the pillow
+            pillow = d.xpos[body("pillow")]
+            clear = verts[np.abs(d.xpos[verts][:, 0] - pillow[0]) > 0.55]
+            aim = d.xpos[clear[np.argmin(np.linalg.norm(d.xpos[clear] - g.grasp(side), axis=1))]].copy()
             before = d.xpos[verts].copy()
         else:
             aim = start + [0, -0.03, 0.04]

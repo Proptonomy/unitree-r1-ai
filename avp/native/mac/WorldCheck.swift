@@ -188,6 +188,34 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
         case 8:
             _ = face(goal)
             // over the nearest of where it may go, as far as an arm reaches: a person doesn't need the middle of the bed
+            if isCleared(task), let r = regionOf(task) {
+                // Wiping: lanes across the region, each dragged towards the person and off its near edge, the thing in the hand kept on the surface by eye.
+                let c = V2(r.center[0], r.center[1])
+                let toMe = unitOf(base2 - c), across = V2(-toMe.y, toMe.x)
+                let along = abs(toMe.x) * r.half[0] + abs(toMe.y) * r.half[1], wide = abs(across.x) * r.half[0] + abs(across.y) * r.half[1]
+                let lanes = max(1, Int(2 * wide / 0.07))
+                let run = (t - stageAt) / 2.5
+                let lane = Int(run) % lanes
+                let phase = run - run.rounded(.down)
+                let off = -wide + (Double(lane) + 0.5) * 2 * wide / Double(lanes)
+                func inReach(_ p: V2) -> V2 {
+                    let v = p - base2, n = simd_length(v)
+                    return n > 0.55 ? base2 + v / n * 0.55 : p
+                }
+                let from = inReach(c - toMe * along + across * off), to = inReach(c + toMe * (along + 0.1) + across * off)
+                let drag = max(0, min(1, (phase - 0.3) / 0.6))
+                let at = from + (to - from) * drag
+                let onSurface = phase > 0.2 && phase < 0.92
+                let top = r.center[2] + r.half[2]
+                let held = bodyAt
+                let wristNow = sim.wristWorld(1)
+                let lift = onSurface ? 0.0 : 0.08
+                let aim = V3(at.x, at.y, top + 0.035 + lift)
+                want = roomOf(aim + (wristNow - held))
+                pointing = simd_normalize(roomOf(V3(at.x, at.y, top)) - roomOf(V3(base2.x, base2.y, top)) + V3(0, -0.3, 0))
+                if simd_length(c - base2) > 0.5, t - stageAt > 2 { stepTowards(V3(c.x, c.y, 0), speed: 0.1) }
+                break
+            }
             let g = nearestInRegion(task, to: base2, inset: 0.12)
             let dir = unitOf(g - base2)
             let reach = min(simd_length(g - base2), 0.5)
@@ -319,6 +347,16 @@ private func standingSpot(_ sim: WorldSim, near p: V2) -> V2 {
         for q in candidates where sim.walker.clear.route(from: from, to: q) != nil { return q }
     }
     return p
+}
+
+private func regionOf(_ t: WorldTask) -> TaskRegion? {
+    func region(_ s: TaskSuccess) -> TaskRegion? {
+        switch s {
+        case .leaf(_, _, let r, _): return r
+        case .all(let parts): return parts.first.flatMap(region)
+        }
+    }
+    return region(t.success)
 }
 
 /// "cleared" counts what's already outside its region, so some score at the start is normal there.

@@ -1,0 +1,1445 @@
+{
+ "about": "State -> answer for the task checks, avp/training/tasks.py. Port them to Swift and run these.",
+ "rest_speed": 0.05,
+ "success_hold_s": 1.0,
+ "fallen_z": 0.45,
+ "cases": [
+  {
+   "name": "cleared: all out",
+   "success": {
+    "type": "cleared",
+    "bodies": [
+     "a",
+     "b"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 1.0
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "b": {
+     "pos": [
+      1.0,
+      2.0,
+      0.74
+     ],
+     "speed": 0.0,
+     "held": false
+    }
+   },
+   "pass": true,
+   "counted": 2,
+   "needed": 2,
+   "total": 2
+  },
+  {
+   "name": "cleared: one still in",
+   "success": {
+    "type": "cleared",
+    "bodies": [
+     "a",
+     "b"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 1.0
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "b": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    }
+   },
+   "pass": false,
+   "counted": 1,
+   "needed": 2,
+   "total": 2
+  },
+  {
+   "name": "cleared: boundary is inside",
+   "success": {
+    "type": "cleared",
+    "bodies": [
+     "a"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 1.0
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      1.5,
+      2.5,
+      1.25
+     ],
+     "speed": 0.0,
+     "held": false
+    }
+   },
+   "pass": false,
+   "counted": 0,
+   "needed": 1,
+   "total": 1
+  },
+  {
+   "name": "cleared: a held body has not left",
+   "success": {
+    "type": "cleared",
+    "bodies": [
+     "a"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 1.0
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": true
+    }
+   },
+   "pass": false,
+   "counted": 0,
+   "needed": 1,
+   "total": 1
+  },
+  {
+   "name": "cleared: moving doesn't matter",
+   "success": {
+    "type": "cleared",
+    "bodies": [
+     "a"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 1.0
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 3.0,
+     "held": false
+    }
+   },
+   "pass": true,
+   "counted": 1,
+   "needed": 1,
+   "total": 1
+  },
+  {
+   "name": "cleared: fraction 0.75 of 8 needs 6",
+   "success": {
+    "type": "cleared",
+    "bodies": [
+     "c0",
+     "c1",
+     "c2",
+     "c3",
+     "c4",
+     "c5",
+     "c6",
+     "c7"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 0.75
+   },
+   "bodies": {
+    "c0": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c1": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c2": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c3": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c4": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c5": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c6": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c7": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    }
+   },
+   "pass": true,
+   "counted": 6,
+   "needed": 6,
+   "total": 8
+  },
+  {
+   "name": "cleared: fraction 0.75 of 8, 5 is short",
+   "success": {
+    "type": "cleared",
+    "bodies": [
+     "c0",
+     "c1",
+     "c2",
+     "c3",
+     "c4",
+     "c5",
+     "c6",
+     "c7"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 0.75
+   },
+   "bodies": {
+    "c0": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c1": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c2": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c3": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c4": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c5": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c6": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c7": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    }
+   },
+   "pass": false,
+   "counted": 5,
+   "needed": 6,
+   "total": 8
+  },
+  {
+   "name": "cleared: fraction 0.7 of 3 needs 3 (ceil)",
+   "success": {
+    "type": "cleared",
+    "bodies": [
+     "a",
+     "b",
+     "c"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 0.7
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "b": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    }
+   },
+   "pass": false,
+   "counted": 2,
+   "needed": 3,
+   "total": 3
+  },
+  {
+   "name": "cleared: exact product doesn't round up (0.1 x 30 = 3)",
+   "success": {
+    "type": "cleared",
+    "bodies": [
+     "c0",
+     "c1",
+     "c2",
+     "c3",
+     "c4",
+     "c5",
+     "c6",
+     "c7",
+     "c8",
+     "c9",
+     "c10",
+     "c11",
+     "c12",
+     "c13",
+     "c14",
+     "c15",
+     "c16",
+     "c17",
+     "c18",
+     "c19",
+     "c20",
+     "c21",
+     "c22",
+     "c23",
+     "c24",
+     "c25",
+     "c26",
+     "c27",
+     "c28",
+     "c29"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 0.1
+   },
+   "bodies": {
+    "c0": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c1": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c2": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c3": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c4": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c5": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c6": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c7": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c8": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c9": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c10": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c11": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c12": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c13": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c14": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c15": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c16": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c17": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c18": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c19": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c20": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c21": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c22": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c23": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c24": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c25": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c26": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c27": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c28": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c29": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    }
+   },
+   "pass": true,
+   "counted": 3,
+   "needed": 3,
+   "total": 30
+  },
+  {
+   "name": "placed_in: inside, still",
+   "success": {
+    "type": "placed_in",
+    "bodies": [
+     "a"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 1.0
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    }
+   },
+   "pass": true,
+   "counted": 1,
+   "needed": 1,
+   "total": 1
+  },
+  {
+   "name": "placed_in: on the boundary",
+   "success": {
+    "type": "placed_in",
+    "bodies": [
+     "a"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 1.0
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      1.5,
+      2.5,
+      1.25
+     ],
+     "speed": 0.0,
+     "held": false
+    }
+   },
+   "pass": true,
+   "counted": 1,
+   "needed": 1,
+   "total": 1
+  },
+  {
+   "name": "placed_in: outside",
+   "success": {
+    "type": "placed_in",
+    "bodies": [
+     "a"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 1.0
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    }
+   },
+   "pass": false,
+   "counted": 0,
+   "needed": 1,
+   "total": 1
+  },
+  {
+   "name": "placed_in: speed just under the limit",
+   "success": {
+    "type": "placed_in",
+    "bodies": [
+     "a"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 1.0
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0499,
+     "held": false
+    }
+   },
+   "pass": true,
+   "counted": 1,
+   "needed": 1,
+   "total": 1
+  },
+  {
+   "name": "placed_in: speed at the limit is moving",
+   "success": {
+    "type": "placed_in",
+    "bodies": [
+     "a"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 1.0
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.05,
+     "held": false
+    }
+   },
+   "pass": false,
+   "counted": 0,
+   "needed": 1,
+   "total": 1
+  },
+  {
+   "name": "placed_in: held in the air over it",
+   "success": {
+    "type": "placed_in",
+    "bodies": [
+     "a"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 1.0
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": true
+    }
+   },
+   "pass": false,
+   "counted": 0,
+   "needed": 1,
+   "total": 1
+  },
+  {
+   "name": "placed_in: fraction, one of two",
+   "success": {
+    "type": "placed_in",
+    "bodies": [
+     "a",
+     "b"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 0.5
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "b": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    }
+   },
+   "pass": true,
+   "counted": 1,
+   "needed": 1,
+   "total": 2
+  },
+  {
+   "name": "moved_to: inside, still",
+   "success": {
+    "type": "moved_to",
+    "bodies": [
+     "a"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 1.0
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    }
+   },
+   "pass": true,
+   "counted": 1,
+   "needed": 1,
+   "total": 1
+  },
+  {
+   "name": "moved_to: still falling",
+   "success": {
+    "type": "moved_to",
+    "bodies": [
+     "a"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 1.0
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 1.0,
+     "held": false
+    }
+   },
+   "pass": false,
+   "counted": 0,
+   "needed": 1,
+   "total": 1
+  },
+  {
+   "name": "covered: moving and held vertices still count",
+   "success": {
+    "type": "covered",
+    "bodies": [
+     "a",
+     "b"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 1.0
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 2.0,
+     "held": true
+    },
+    "b": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    }
+   },
+   "pass": true,
+   "counted": 2,
+   "needed": 2,
+   "total": 2
+  },
+  {
+   "name": "covered: half of them, fraction 0.5",
+   "success": {
+    "type": "covered",
+    "bodies": [
+     "a",
+     "b"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 0.5
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "b": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    }
+   },
+   "pass": true,
+   "counted": 1,
+   "needed": 1,
+   "total": 2
+  },
+  {
+   "name": "covered: too few",
+   "success": {
+    "type": "covered",
+    "bodies": [
+     "a",
+     "b",
+     "c"
+    ],
+    "region": {
+     "center": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "half": [
+      0.5,
+      0.5,
+      0.25
+     ]
+    },
+    "fraction": 0.9
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "b": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "c": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    }
+   },
+   "pass": false,
+   "counted": 2,
+   "needed": 3,
+   "total": 3
+  },
+  {
+   "name": "all: both",
+   "success": {
+    "type": "all",
+    "of": [
+     {
+      "type": "cleared",
+      "bodies": [
+       "a"
+      ],
+      "region": {
+       "center": [
+        1.0,
+        2.0,
+        1.0
+       ],
+       "half": [
+        0.5,
+        0.5,
+        0.25
+       ]
+      },
+      "fraction": 1.0
+     },
+     {
+      "type": "placed_in",
+      "bodies": [
+       "b"
+      ],
+      "region": {
+       "center": [
+        1.0,
+        2.0,
+        1.0
+       ],
+       "half": [
+        0.5,
+        0.5,
+        0.25
+       ]
+      },
+      "fraction": 1.0
+     }
+    ]
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      3.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "b": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    }
+   },
+   "pass": true,
+   "counted": 2,
+   "needed": 2,
+   "total": 2
+  },
+  {
+   "name": "all: one fails",
+   "success": {
+    "type": "all",
+    "of": [
+     {
+      "type": "cleared",
+      "bodies": [
+       "a"
+      ],
+      "region": {
+       "center": [
+        1.0,
+        2.0,
+        1.0
+       ],
+       "half": [
+        0.5,
+        0.5,
+        0.25
+       ]
+      },
+      "fraction": 1.0
+     },
+     {
+      "type": "placed_in",
+      "bodies": [
+       "b"
+      ],
+      "region": {
+       "center": [
+        1.0,
+        2.0,
+        1.0
+       ],
+       "half": [
+        0.5,
+        0.5,
+        0.25
+       ]
+      },
+      "fraction": 1.0
+     }
+    ]
+   },
+   "bodies": {
+    "a": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    },
+    "b": {
+     "pos": [
+      1.0,
+      2.0,
+      1.0
+     ],
+     "speed": 0.0,
+     "held": false
+    }
+   },
+   "pass": false,
+   "counted": 1,
+   "needed": 2,
+   "total": 2
+  }
+ ]
+}

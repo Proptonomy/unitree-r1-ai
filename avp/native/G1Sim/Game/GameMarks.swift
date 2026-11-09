@@ -99,7 +99,7 @@ final class GameMarks {
             tagString = s
             tagText?.removeFromParent()
             tagBack?.removeFromParent()
-            let font = MeshResource.Font.systemFont(ofSize: 0.045, weight: .semibold)
+            let font = MeshResource.Font.systemFont(ofSize: 0.065, weight: .bold)
             let mesh = MeshResource.generateText(s, extrusionDepth: 0.002, font: font, containerFrame: .zero, alignment: .center, lineBreakMode: .byWordWrapping)
             let text = ModelEntity(mesh: mesh, materials: [UnlitMaterial(color: .white)])
             let b = mesh.bounds

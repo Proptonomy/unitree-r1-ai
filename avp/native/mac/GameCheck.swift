@@ -77,11 +77,11 @@ func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [
         let b = sim.basePosition()
         let f = SIMD2(Float(Double(focus.x) - b.x), Float(Double(focus.y) - b.y))
         let dir = simd_length(f) > 0.2 ? simd_normalize(f) : SIMD2(Float(cos(sim.robot.yaw(sim.d))), Float(sin(sim.robot.yaw(sim.d))))
-        // back from the robot, away from the focus, as far as the room allows
-        var back: Float = 1.5
-        while back > 0.6, sim.walker.clear.at(V2(b.x - Double(dir.x * back), b.y - Double(dir.y * back))) < 0.25 { back -= 0.1 }
-        let side = SIMD2(-dir.y, dir.x) * 0.3
-        let e = SIMD3(Float(b.x) - dir.x * back + side.x, Float(b.y) - dir.y * back + side.y, 1.75)
+        // about where the player's eyes are: just behind the robot's head, a little to the side, never further back than the floor around it is clear
+        var back: Float = 0.75
+        while back > 0.2, sim.walker.clear.at(V2(b.x - Double(dir.x * back), b.y - Double(dir.y * back))) < 0.15 { back -= 0.05 }
+        let side = SIMD2(-dir.y, dir.x) * 0.15
+        let e = SIMD3(Float(b.x) - dir.x * back + side.x, Float(b.y) - dir.y * back + side.y, 1.7)
         let l = SIMD3(focus.x, focus.y, max(0.5, focus.z))
         eye = eye.map { $0 + (e - $0) * 0.15 } ?? e
         look = look.map { $0 + (l - $0) * 0.2 } ?? l
@@ -139,6 +139,7 @@ func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [
     try FileManager.default.createDirectory(atPath: framesDir, withIntermediateDirectories: true)
     var lastPhase = ""
     var heldWas = false
+    var lastFrameAt = 0.0
     var wantStill: [(String, Int)] = []      // name, ticks from now
     while now < limit {
         // the person's half, then the physics: SimLoop's order
@@ -180,7 +181,8 @@ func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [
                 return SIMD3(Float(p.x), Float(p.y), Float(p.z))
             } ?? SIMD3(Float(sim.basePosition().x), Float(sim.basePosition().y), 0.8)
             let viewer = camera(focus: focus)
-            let cmds = director.frame(GameSignals(stats: stats, tally: director.tally.snapshot.tally, opacity: 1), poses: poses, viewer: viewer, wantsRoom: false, now: now, dt: Float(dt * 12))
+            let cmds = director.frame(GameSignals(stats: stats, tally: director.tally.snapshot.tally, opacity: 1), poses: poses, viewer: viewer, wantsRoom: false, now: now, dt: Float(now - lastFrameAt))
+            lastFrameAt = now
             for c in cmds {
                 switch c {
                 case .startTask(let id): startTask(id)
@@ -212,9 +214,7 @@ func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [
         if (video && tick % frameEvery == 0) || !due.isEmpty {
             readPoses()
             stage.view.show(poses: poses)
-            let steps = video ? frameEvery : 1
-            director.marks.advance(seconds: Float(dt) * Float(steps), step: Float(dt) * Float(steps) / 2)
-            try await render(Float(dt) * Float(steps))
+            try await render(Float(dt) * Float(video ? frameEvery : 1))
             if rendered < 3 { try await render(0.02); try await render(0.02) }     // the first frames have no lighting probes yet
             let caption = gameCaption(director, info: info, robot: robot, now: now)
             if video, tick % frameEvery == 0 {

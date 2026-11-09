@@ -165,6 +165,7 @@ final class WorldSim {
         stand(x: spawn?.x ?? 0, y: spawn?.y ?? 0, yaw: spawn?.yaw ?? 0, floor: spawn.flatMap { s in s.floor.flatMap { worldInfo?.floors[$0].z } } ?? 0)
         time = 0
         maxTilt = 0
+        assistSeconds = 0       // per attempt: a task starts with a reset, and a recording carries this as its own
     }
 
     /// Stand it somewhere, as everything else is. Not a physics move: the robot is the only thing that jumps.

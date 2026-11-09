@@ -151,6 +151,27 @@ final class GridTests: XCTestCase {
         XCTAssertEqual(out.reason, .nearSomething)
     }
 
+    func testNearestSaysWhereAndHowHigh() {
+        // A low box 0.3 m towards +x, from 0.2 m to 0.45 m up
+        let a = SIMD3<Float>(0.3, 0.2, -0.1), b = SIMD3<Float>(0.3, 0.45, -0.1), c = SIMD3<Float>(0.3, 0.45, 0.1)
+        let g = grid([[a, b, c]])
+        let found = g.nearestBySector(at: SIMD2(0, 0), low: 0.12, high: 1.8).compactMap { $0 }
+        XCTAssertFalse(found.isEmpty)
+        let n = found.min { $0.distance < $1.distance }!
+        XCTAssertEqual(n.distance, 0.3, accuracy: ObstacleGrid.cell + 0.01)
+        XCTAssertGreaterThan(n.offset.x, 0.2)
+        XCTAssertGreaterThanOrEqual(n.lowest, 0.15)
+        XCTAssertLessThanOrEqual(n.highest, 0.55)
+    }
+
+    func testDirectionWords() {
+        let f = SIMD3<Float>(0, 0, -1)     // looking towards -z: right is +x in RealityKit's axes
+        XCTAssertEqual(Direction.words(offset: SIMD2(0, -1), forward: f), "in front of you")
+        XCTAssertEqual(Direction.words(offset: SIMD2(0, 1), forward: f), "behind you")
+        XCTAssertEqual(Direction.words(offset: SIMD2(1, 0), forward: f), "to your right")
+        XCTAssertEqual(Direction.words(offset: SIMD2(-1, 0), forward: f), "to your left")
+    }
+
     func testUnseenGroundOnTheWay() {
         // Floor seen only behind the person: walking on, the map runs out and the house goes.
         let a = SIMD3<Float>(-3, 0, -1), b = SIMD3<Float>(3, 0, -1), c2 = SIMD3<Float>(3, 0, 3), d = SIMD3<Float>(-3, 0, 3)

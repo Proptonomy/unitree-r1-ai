@@ -78,6 +78,8 @@ struct SafetyInput {
     var permissionDenied: Bool = false
     var sensorsFailed: Bool = false
     var userWantsRoom: Bool = false
+    /// The owner's switch. Off: no look-round first, and neither real surfaces nor unseen ground fade the house. The speed, backing-up and lost-tracking fades stay.
+    var watchRoom: Bool = true
     /// False when ARKit says the head isn't fully tracked.
     var tracked: Bool
     /// World space, from ARKit; never moved by a teleport.
@@ -156,6 +158,7 @@ struct SafetyController {
         let angle = atan2(look.x, look.y)
         let bin = Int(((angle + .pi) / (2 * .pi) * 8).rounded(.down)) & 7
         yawSeen |= 1 << UInt8(bin)
+        if !input.watchRoom { scanned = true }
         if !scanned && yawSeen.nonzeroBitCount >= config.scanDirections && input.scannedArea >= config.scanArea { scanned = true }
 
         var target: Float = 1
@@ -170,11 +173,11 @@ struct SafetyController {
         let ahead = level + velocity * config.lookAheadSeconds
         let near = min(input.clearance(level), input.clearance(ahead))
         // NaN from the map is not "far away".
-        consider(near.isNaN ? 0 : Self.ramp(near, start: config.fadeStart, clear: config.clearAt), .nearSomething)
+        if input.watchRoom { consider(near.isNaN ? 0 : Self.ramp(near, start: config.fadeStart, clear: config.clearAt), .nearSomething) }
         consider(Self.ramp(speed, start: config.speedFadeStart, clear: config.speedClearAt), .movingFast)
         consider(Self.ramp(-simd_dot(velocity, look), start: config.backwardFadeStart, clear: config.backwardClearAt), .backingUp)
         let known = min(input.knownGround(level), input.knownGround(ahead))
-        consider(known.isNaN ? 0 : Self.ramp(known, start: config.knownFadeStart, clear: config.knownClearAt), .unseenGround)
+        if input.watchRoom { consider(known.isNaN ? 0 : Self.ramp(known, start: config.knownFadeStart, clear: config.knownClearAt), .unseenGround) }
 
         if target < opacity {
             opacity = max(target, opacity - config.fadeOutPerSecond * dt)
@@ -245,6 +248,22 @@ extension FloorEstimate {
     static func refined(current: Float, planes: [Plane]) -> Float {
         let same = planes.filter { $0.area >= 0.5 && $0.y.isFinite && abs($0.y - current) < 0.3 }
         return same.map(\.y).min() ?? current
+    }
+}
+
+/// Where a level offset lies from someone looking along `forward`, in their terms.
+enum Direction {
+    static func words(offset: SIMD2<Float>, forward: SIMD3<Float>) -> String {
+        var f = SIMD2(forward.x, forward.z)
+        guard simd_length(f) > 0.05, simd_length(offset) > 0.001 else { return "beside you" }
+        f = simd_normalize(f)
+        let o = simd_normalize(offset)
+        let ahead = simd_dot(o, f)
+        // RealityKit's axes seen from above: right of forward (fx, fz) is (-fz, fx).
+        let right = simd_dot(o, SIMD2(-f.y, f.x))
+        if ahead > 0.707 { return "in front of you" }
+        if ahead < -0.707 { return "behind you" }
+        return right > 0 ? "to your right" : "to your left"
     }
 }
 

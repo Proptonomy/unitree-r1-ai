@@ -16,9 +16,10 @@ private struct Walk {
     var failed = false
     var user = false
     var area: Float = 10
+    var watchRoom = true
 
     func input(poseAge: Double = 0) -> SafetyInput {
-        SafetyInput(now: now, sensorsRunning: running, permissionDenied: denied, sensorsFailed: failed, userWantsRoom: user, tracked: tracked,
+        SafetyInput(now: now, sensorsRunning: running, permissionDenied: denied, sensorsFailed: failed, userWantsRoom: user, watchRoom: watchRoom, tracked: tracked,
                     head: head, headForward: forward, poseTime: now - poseAge,
                     clearance: { p in wallZ.map { abs(p.y - $0) } ?? .infinity }, knownGround: { _ in known }, scannedArea: area)
     }
@@ -325,6 +326,32 @@ final class SafetyTests: XCTestCase {
         w.forward = SIMD3(0, -1, 0)
         let out = w.settle(1)
         XCTAssertEqual(out.opacity, 1, accuracy: 0.01)
+    }
+
+    func testWithTheRoomWatchOffTheHouseShows() {
+        var w = Walk()
+        w.watchRoom = false
+        w.wallZ = -0.2
+        w.known = 0
+        w.area = 0
+        XCTAssertEqual(w.settle(4).opacity, 1, accuracy: 0.001, "no look-round, a wall at 20 cm, ground unseen")
+        // What stays: asking for the room, and lost tracking.
+        w.user = true
+        XCTAssertEqual(w.settle(1).opacity, 0, accuracy: 0.001)
+        w.user = false
+        XCTAssertEqual(w.settle(3).opacity, 1, accuracy: 0.001)
+        w.tracked = false
+        w.now += 0.01
+        XCTAssertEqual(w.controller.step(w.input()).opacity, 0)
+    }
+
+    func testTheRoomWatchComesBackOn() {
+        var w = Walk()
+        w.watchRoom = false
+        w.wallZ = -0.2
+        _ = w.settle(4)
+        w.watchRoom = true
+        XCTAssertEqual(w.settle(1).opacity, 0, accuracy: 0.001)
     }
 
     func testTeleportFade() {

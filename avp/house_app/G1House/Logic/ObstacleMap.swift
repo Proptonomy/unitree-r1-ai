@@ -81,6 +81,44 @@ struct ObstacleGrid {
         return found ? best.squareRoot() : .infinity
     }
 
+    struct Nearest: Equatable {
+        var distance: Float
+        var offset: SIMD2<Float>       // from `at` to the cell's centre, x and z
+        var lowest: Float
+        var highest: Float
+    }
+
+    /// The nearest occupied cell in the band in each of `sectors` directions round the point, for saying what's close and where. Index 0 starts at +x, going towards +z.
+    func nearestBySector(at: SIMD2<Float>, low: Float, high: Float, radius: Float = 1.6, sectors: Int = 8) -> [Nearest?] {
+        var out = [Nearest?](repeating: nil, count: sectors)
+        guard Self.index(x: at.x, z: at.y) != nil else { return out }
+        let band = Self.band(low: low, high: high)
+        guard band != 0 else { return out }
+        let c = Self.cell
+        let reach = Int((radius / c).rounded(.up))
+        let ci = Int(((at.x + Self.halfWidth) / c).rounded(.down)), cj = Int(((at.y + Self.halfWidth) / c).rounded(.down))
+        for j in max(0, cj - reach)...min(Self.side - 1, cj + reach) {
+            for i in max(0, ci - reach)...min(Self.side - 1, ci + reach) {
+                let bits = cells[j * Self.side + i] & band
+                if bits == 0 { continue }
+                let x0 = -Self.halfWidth + Float(i) * c, z0 = -Self.halfWidth + Float(j) * c
+                let dx = max(max(x0 - at.x, at.x - (x0 + c)), 0), dz = max(max(z0 - at.y, at.y - (z0 + c)), 0)
+                let d = (dx * dx + dz * dz).squareRoot()
+                if d > radius { continue }
+                let offset = SIMD2(x0 + c / 2 - at.x, z0 + c / 2 - at.y)
+                var angle = atan2(offset.y, offset.x)
+                if angle < 0 { angle += 2 * .pi }
+                let k = min(sectors - 1, Int(angle / (2 * .pi) * Float(sectors)))
+                if out[k] == nil || d < out[k]!.distance {
+                    let lowest = Self.bottom + Float(bits.trailingZeroBitCount) * Self.binHeight
+                    let highest = Self.bottom + Float(64 - bits.leadingZeroBitCount) * Self.binHeight
+                    out[k] = Nearest(distance: d, offset: offset, lowest: lowest, highest: highest)
+                }
+            }
+        }
+        return out
+    }
+
     /// The share of the disc round `at` where ARKit has seen something at or below `below`: the floor, or what stands on it. A ceiling seen over ground that wasn't says nothing about the ground.
     func knownFraction(at: SIMD2<Float>, below: Float, radius: Float = 0.5) -> Float {
         guard Self.index(x: at.x, z: at.y) != nil else { return 0 }

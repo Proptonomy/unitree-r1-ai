@@ -341,6 +341,10 @@ def test_fall():
     assert s.resets == 2 and np.linalg.norm(m.d.qpos[m.r.root_q:m.r.root_q + 2] - np.array(m.home[:2])) < 0.25, "a second fall goes home"
     log.hold(3)
     assert s.resets == 2 and not m.walker.walking, "it should stand there, not march after them"
+    # tipped onto the bed: its pelvis stays up, and nothing else would ever stand it up again
+    m.tipped = 2.0
+    s.tick()
+    assert s.resets == 3 and m.tipped == 0.0, "tipped over and left there"
     print("fall ok")
 
 
@@ -387,6 +391,27 @@ def test_walk():
     print("walk ok")
 
 
+def test_started_turned():
+    """Someone not facing the XR space's -z when they start: the walk is the same walk in the world the page draws (robot +x is XR -z)."""
+    s = X.Session(None, in_house=False, walk=True)
+    s.mirror.new_person()
+    p = Person(s)
+    p.hands_up, p.yaw = 0.2, np.radians(30)
+    for _ in range(50):
+        p.step()
+    m = s.mirror
+    log = Log(p)
+    start = m.d.qpos[m.r.root_q:m.r.root_q + 2].copy()
+    walked = np.array([-np.sin(p.yaw), -np.cos(p.yaw)])     # XR x, z
+    log.go(*walked, 0.8)
+    log.hold(4)
+    d = m.d.qpos[m.r.root_q:m.r.root_q + 2] - start
+    miss = float(np.linalg.norm(np.array([-d[1], -d[0]]) - walked))
+    print(f"started turned 30 degrees: {100 * miss:.1f} cm from the person's walk")
+    assert miss < 0.15 and s.resets == 0, (miss, s.resets)
+    assert not X.Session(None, in_house=True, from_app=True).mirror.walker, "--app's picture is placed by heading: it doesn't walk"
+
+
 def test_still():
     out = still(None, 15.0)
     assert out["walk_ticks"] == 0, out
@@ -408,6 +433,7 @@ if __name__ == "__main__":
         test_clearance()
         test_still()
         test_walk()
+        test_started_turned()
         test_fall()
         for row in not_walking():
             assert row["walk_ticks"] == 0 and row["falls"] == 0, row

@@ -119,7 +119,8 @@ class Session:
         geometry = RT.Geometry()
         if in_house:     # one to one: at the robot's own scale a person's hand at their waist leaves its hand 25 cm above a bed
             geometry = RT.Geometry(human_arm_m=geometry.robot_arm_m)
-        self.mirror = g1_live.G1Mirror(geometry, anchor="head", in_house=in_house, five_fingers=True, walk=in_house if walk is None else walk)
+        self.mirror = g1_live.G1Mirror(geometry, anchor="head", in_house=in_house, five_fingers=True,
+                                       walk=(in_house and not from_app) if walk is None else walk)
         self.mirror.settle(3.0 if in_house else 1.0)     # the sheet takes its time to drape
         self.stations = {}
         self.station = self.wanted = None
@@ -372,8 +373,10 @@ def main():
     ap.add_argument("--app-port", type=int, default=5444)
     ap.add_argument("--house", action="store_true", help="in the apartment, with things to clean: the bed, the kitchen, the stairs (avp/mac/house.py)")
     ap.add_argument("--walk", action=argparse.BooleanOptionalAction, default=None,
-                    help="the robot walks where you walk (avp/mac/walk.py). On in the house, off on the empty floor; --no-walk keeps it at its station")
+                    help="the robot walks where you walk (avp/mac/walk.py). On in the house, off on the empty floor and with --app; --no-walk keeps it at its station")
     args = ap.parse_args()
+    if args.app and args.walk:
+        ap.error("--walk is for the page: AVPCapture's robot is placed by the person's heading, and walk.py's target isn't")
     lan_ips, certificate = demo_recorder_certs()
     ips = lan_ips()
     # The same certificate on every network, so a headset accepts it once and a bookmark on the .local name keeps working.

@@ -21,11 +21,14 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+from collections import deque
 import importlib.util
 import json
 import os
+import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 
 os.environ.setdefault("R1AI_G1_POLICY", "groot")
@@ -46,9 +49,10 @@ import wire  # noqa: E402
 
 THREE = ROOT / "sim/teleop/app/node_modules/three"
 FRAME_HZ = 30
+HOUSE_FRAME_HZ = 20     # a house's frame is 8 KB, with cloth and props: 1.3 Mb/s for each page, on a hotel's 5
 STALE_S = 0.5           # hands older than this are not seen now
 NEW_PERSON_S = 3.0      # no poses for this long: the headset came off
-EVENT_BACKLOG = 8       # frames a page on /events may fall behind before it loses the oldest
+EVENT_BACKLOG = 3       # frames a page may fall behind before it loses the oldest: old pictures of a robot are worth nothing
 
 
 def demo_recorder_certs():
@@ -92,19 +96,45 @@ class EventClient:
         self.queue.put_nowait(txt)
 
 
+class SocketClient(EventClient):
+    """A page on the socket. It sends from its own task: waiting for a slow connection stopped the whole simulation (a hotel's uplink, 6 s)."""
+
+    def __init__(self, sock: WebSocket):
+        super().__init__()
+        self.task = asyncio.create_task(self._pump(sock))
+
+    async def _pump(self, sock: WebSocket):
+        try:
+            while True:
+                await sock.send_text(await self.queue.get())
+        except Exception:  # noqa: BLE001 - a closed page: the handler sees it too
+            pass
+
+
 class Session:
-    def __init__(self, record: str | None, rx=None, from_app: bool = False):
+    def __init__(self, record: str | None, rx=None, from_app: bool = False, in_house: bool = False):
         self.rx = rx             # receiver.AvpReceiver: AVPCapture's stream instead of the page's
         self.picture = None
-        self.mirror = g1_live.G1Mirror(RT.Geometry(), anchor="head")
-        self.mirror.settle()
+        geometry = RT.Geometry()
+        if in_house:     # one to one: at the robot's own scale a person's hand at their waist leaves its hand 25 cm above a bed
+            geometry = RT.Geometry(human_arm_m=geometry.robot_arm_m)
+        self.mirror = g1_live.G1Mirror(geometry, anchor="head", in_house=in_house)
+        self.mirror.settle(3.0 if in_house else 1.0)     # the sheet takes its time to drape
+        self.stations = {}
+        self.station = self.wanted = None
+        if in_house:
+            import house
+            self.stations, self.station = house.STATIONS, house.FIRST
         self.head: np.ndarray | None = None
         self.hands: dict = {"left": (None, False), "right": (None, False)}
         self.last_input = 0.0
-        self.clients: set[WebSocket | EventClient] = set()
+        self.clients: set[EventClient] = set()
         self.scene = stream.scene(self.mirror.m, self.mirror.d, title="G1")
         self.moving = self.scene.pop("_moving")
+        self.scene["origin"] = self.origin()
         self.resets = 0
+        self.poses = deque(maxlen=200)      # when they arrived: the rate reaching us
+        self.headset: dict = {}             # what the page in the headset says it's getting
         self.people = 0
         self.away = False
         self.seq = 0
@@ -114,11 +144,32 @@ class Session:
             Path(record).mkdir(parents=True, exist_ok=True)
             self.file = (Path(record) / "avp.tracks.avp").open("wb")
 
+    def pose_hz(self) -> float:
+        now = time.monotonic()
+        recent = [t for t in self.poses if now - t < 2.0]
+        return round(len(recent) / 2.0, 1)
+
+    def page_frame(self) -> dict:
+        """One frame for every page, with where the person's head and hands are: everyone watching sees what they see."""
+        f = stream.frame(self.mirror.m, self.mirror.d, self.moving, self.mirror.t)
+        if self.head is not None and time.monotonic() - self.last_input < STALE_S:
+            f["h"] = np.round(self.head, 3).tolist()
+            f["d"] = [np.round(j[:25, :3], 3).ravel().tolist() for j, ok in self.hands.values() if ok and j is not None]
+        return f
+
+    def origin(self) -> dict:
+        """Where the page should put the viewer: the robot's feet 1.1 m ahead of them, facing the way they face."""
+        x, y, yaw = self.mirror.home
+        s = self.stations.get(self.station)
+        return {"x": x, "y": y, "yaw": yaw, "camera": s.camera if s else 1, "station": self.station, "what": s.what if s else "",
+                "stations": list(self.stations)}
+
     def status(self) -> dict:
         r = self.mirror.report() if self.mirror.err else {}
         return {"type": "status", "fell": bool(self.mirror.fell()), "resets": self.resets, "tilt": r.get("max_tilt_deg"),
                 "wrist": r.get("wrist_error_m"), "seen": bool(self.head is not None and time.monotonic() - self.last_input < STALE_S),
-                "people": self.people, "pages": len(self.clients), "crouch_m": round(g1_live.STAND_HEIGHT - self.mirror.height, 3),
+                "people": self.people, "pages": len(self.clients), "origin": self.origin(), "pose_hz": self.pose_hz(), "headset": self.headset,
+                "holding": self.mirror.hands.holding if self.mirror.hands else None, "crouch_m": round(g1_live.STAND_HEIGHT - self.mirror.height, 3),
                 "scale": round(self.mirror.map.g.scale, 3)}
 
     def receive(self, m: dict):
@@ -132,7 +183,10 @@ class Session:
             return
         self.head = head
         self.last_input = time.monotonic()
+        self.poses.append(self.last_input)
         self.hands = hands
+        if isinstance(m.get("stats"), dict):
+            self.headset = m["stats"]
         self._record()
 
     def _record(self):
@@ -167,6 +221,10 @@ class Session:
                 if self.picture is None:
                     self.picture = g1_live.RobotPicture(m)
                     self.picture.place(live)
+        if self.wanted:
+            s, self.wanted = self.stations[self.wanted], None
+            m.go_to((s.x, s.y, s.yaw))
+            return
         fresh = self.head is not None and time.monotonic() - self.last_input < STALE_S
         if self.head is not None and time.monotonic() - self.last_input > NEW_PERSON_S:
             self.away = True
@@ -191,7 +249,11 @@ class Session:
         next_tick = time.perf_counter()
         next_frame = next_status = next_picture = 0.0
         while True:
-            await asyncio.to_thread(self.tick)
+            try:
+                await asyncio.to_thread(self.tick)
+            except Exception:  # noqa: BLE001 - one bad tick must not end a demo: stand the robot up and carry on
+                traceback.print_exc()
+                self.mirror.reset()
             next_tick += 0.02
             now = time.perf_counter()
             if now > next_tick + 0.2:      # behind by more than a blink: don't sprint to catch up
@@ -200,8 +262,8 @@ class Session:
                 next_picture = now + 1.0 / FRAME_HZ
                 self.rx.send_robot(self.picture.parents, self.picture.points(), active=any(h[1] for h in self.hands.values()))
             if now >= next_frame and self.clients:
-                next_frame = now + 1.0 / FRAME_HZ
-                await self.broadcast(stream.frame(self.mirror.m, self.mirror.d, self.moving, self.mirror.t))
+                next_frame = now + 1.0 / (HOUSE_FRAME_HZ if self.stations else FRAME_HZ)
+                await self.broadcast(self.page_frame())
             if now >= next_status and self.clients:
                 next_status = now + 1.0
                 await self.broadcast(self.status())
@@ -230,6 +292,13 @@ def make_app(session: Session) -> FastAPI:
 
     if THREE.exists():
         app.mount("/three", StaticFiles(directory=THREE), name="three")
+
+    @app.post("/station/{name}")
+    def station(name: str):
+        if name not in session.stations:
+            return Response(status_code=404)
+        session.station = session.wanted = name
+        return Response(status_code=204)
 
     @app.get("/status")
     def status():
@@ -267,7 +336,8 @@ def make_app(session: Session) -> FastAPI:
     async def ws(sock: WebSocket):
         await sock.accept()
         await sock.send_text(json.dumps(session.scene))
-        session.clients.add(sock)
+        client = SocketClient(sock)
+        session.clients.add(client)
         try:
             while True:
                 try:
@@ -279,7 +349,8 @@ def make_app(session: Session) -> FastAPI:
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
-            session.clients.discard(sock)
+            session.clients.discard(client)
+            client.task.cancel()
 
     return app
 
@@ -290,13 +361,18 @@ def main():
     ap.add_argument("--record", help="save the hands and head from the page in this folder")
     ap.add_argument("--app", action="store_true", help="take the hands from AVPCapture, not the page")
     ap.add_argument("--app-port", type=int, default=5444)
+    ap.add_argument("--house", action="store_true", help="in the apartment, with things to clean: the bed, the kitchen, the stairs (avp/mac/house.py)")
     args = ap.parse_args()
     lan_ips, certificate = demo_recorder_certs()
     ips = lan_ips()
-    cert, key = certificate(ips)
-    print("Vision Pro: " + ("  ".join(f"https://{ip}:{args.port}/" for ip in headset_addresses(ips)) or "no network: join the same Wi-Fi as the headset"), flush=True)
+    # The same certificate on every network, so a headset accepts it once and a bookmark on the .local name keeps working.
+    cert, key = certificate([])
+    host = subprocess.run(["scutil", "--get", "LocalHostName"], capture_output=True, text=True).stdout.strip()
+    addresses = [f"https://{host}.local:{args.port}/"] if host else []
+    addresses += [f"https://{ip}:{args.port}/" for ip in headset_addresses(ips)]
+    print("Vision Pro: " + ("   or   ".join(addresses) if len(addresses) > 1 else "no network: join the same Wi-Fi as the headset"), flush=True)
     print(f"This Mac:   http://localhost:{args.port + 1}/", flush=True)
-    session = Session(args.record, from_app=args.app)
+    session = Session(args.record, from_app=args.app, in_house=args.house)
     app = make_app(session)
     common = {"log_level": "warning", "ws_max_size": 2 * 1024 * 1024, "timeout_graceful_shutdown": 1}     # /events never ends by itself
     tls = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=args.port, ssl_certfile=str(cert), ssl_keyfile=str(key), **common))

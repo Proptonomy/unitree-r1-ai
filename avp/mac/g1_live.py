@@ -41,6 +41,11 @@ CROUCH_RATE = 0.15      # m/s on the height command
 SIDES = ("left", "right")
 
 
+def build_house() -> mujoco.MjModel:
+    import house
+    return house.build_spec(G1M.g1_spec()).compile()
+
+
 def build_scene() -> mujoco.MjModel:
     spec = G1M.g1_spec()
     spec.visual.global_.offwidth, spec.visual.global_.offheight = 1920, 1440
@@ -96,6 +101,10 @@ class ArmIK:
     wanders into a folded arm at the joint limit while the hand hardly moves: a relaxed elbow takes its place."""
     ROT_W, ELBOW_W, LAM = 0.3, 0.4, 0.05
     HINT_W = 0.1
+    POSTURE_W = 0.03    # with no forearm, a weak pull towards a natural arm: at a wrist limit the shoulder otherwise spins round into the torso and stays
+    # shoulder pitch, roll, yaw, elbow, wrist roll, pitch, yaw, for the left arm; the right mirrors roll and both yaws
+    REST = np.array([-0.4, 0.25, 0.0, 0.3, 0.0, 0.0, 0.0])
+    MIRROR = np.array([1, -1, -1, 1, -1, 1, -1])
 
     def __init__(self, m: mujoco.MjModel):
         self.m = m
@@ -112,6 +121,9 @@ class ArmIK:
         self.upper = float(np.linalg.norm(self.kin.xpos[self.elbow["left"]] - self.kin.xpos[self.shoulder["left"]]))
         self.fore = float(np.linalg.norm(self.kin.xpos[self.wrist["left"]] - self.kin.xpos[self.elbow["left"]]))
         self.err = {s: 0.0 for s in SIDES}
+
+    def rest(self, side: str) -> np.ndarray:
+        return self.REST if side == "left" else self.REST * self.MIRROR
 
     def solve(self, qpos: np.ndarray, start: dict, wrists: dict, elbows: dict, iters: int = 8) -> dict:
         m, d = self.m, self.kin
@@ -142,6 +154,9 @@ class ArmIK:
                     mujoco.mj_jacBody(m, d, je, None, self.elbow[s])
                     J = np.vstack([J, weight * je[:, va]])
                     e = np.concatenate([e, weight * (elbow - d.xpos[self.elbow[s]])])
+                if elbows.get(s) is None and self.POSTURE_W > 0:
+                    J = np.vstack([J, self.POSTURE_W * np.eye(len(va))])
+                    e = np.concatenate([e, self.POSTURE_W * (self.rest(s) - d.qpos[self.qa[s]])])
                 dq = J.T @ np.linalg.solve(J @ J.T + self.LAM ** 2 * np.eye(len(e)), e)
                 d.qpos[self.qa[s]] = np.clip(d.qpos[self.qa[s]] + dq, self.lo[s], self.hi[s])
                 self.err[s] = float(np.linalg.norm(e_pos))
@@ -150,13 +165,20 @@ class ArmIK:
 
 class G1Mirror:
     def __init__(self, geometry: RT.Geometry | None = None, anchor: str = "head", crouch: bool = True, size=(960, 720), video: str | None = None,
-                 fps: int = 30):
-        self.m = build_scene()
+                 fps: int = 30, in_house: bool = False):
+        self.m = build_house() if in_house else build_scene()
+        self.home = (0.0, 0.0, 0.0)
+        self.hands = self.settled = None
+        if in_house:
+            import house
+            self.hands = house.Hands(self.m)
+            s = house.STATIONS[house.FIRST]
+            self.home = (s.x, s.y, s.yaw)
         self.d = mujoco.MjData(self.m)
         self.r = G1M.G1(self.m)
         self.ik = ArmIK(self.m)
         self.map = RT.Mapper(geometry, anchor=anchor)
-        self.r.place(self.d, 0.0, 0.0, 0.0)
+        self.r.place(self.d, *self.home)
         self.d.qpos[self.r.qadr] = self.r.default
         mujoco.mj_forward(self.m, self.d)
         self.dec = int(round(self.r.step_dt / self.m.opt.timestep))
@@ -185,6 +207,8 @@ class G1Mirror:
             for _ in range(self.dec):
                 self.r.apply_pd(self.d)
                 mujoco.mj_step(self.m, self.d)
+        if self.hands is not None and self.settled is None:     # the house as it lies, cloth draped: every start begins from here
+            self.settled = self.d.qpos.copy()
         self.base0 = self.d.qpos[self.r.root_q:self.r.root_q + 3].copy()
 
     def idle_step(self):
@@ -199,7 +223,10 @@ class G1Mirror:
         """Up again after a fall. The arm targets go with it."""
         mujoco.mj_resetData(self.m, self.d)
         self.r.arm_override.clear()
-        self.r.place(self.d, 0.0, 0.0, 0.0)
+        if self.hands is not None:
+            self.hands.forget()
+            self.d.qpos[:] = self.settled
+        self.r.place(self.d, *self.home)
         self.d.qpos[self.r.qadr] = self.r.default
         mujoco.mj_forward(self.m, self.d)
         self.arm_q = {s: np.array(self.d.qpos[self.r.qadr[self.r.arms[s]]]) for s in SIDES}
@@ -207,6 +234,11 @@ class G1Mirror:
         self.r.g_height = STAND_HEIGHT
         self.map.top_z = None
         self.settle()
+
+    def go_to(self, home: tuple):
+        """Another place in the house, and the house as it was."""
+        self.home = home
+        self.new_person()
 
     def new_person(self):
         """Back where it started, standing straight, with nothing kept from whoever had the headset before."""
@@ -243,6 +275,10 @@ class G1Mirror:
             for i, q in zip(self.r.arms[s], self.arm_q[s]):
                 self.r.arm_override[i] = float(q)
             self.r.hand_target[s] = G1M.hand_pose(s, tg.closed[s])
+        if self.hands is not None:
+            import house
+            self.hands.update(self.d, tg.closed)
+            house.hold_at(self.d, self.r.pelvis, base, self.r.yaw(self.d), self.home)
         self.r.policy_step(self.d)
         for _ in range(self.dec):
             self.r.apply_pd(self.d)

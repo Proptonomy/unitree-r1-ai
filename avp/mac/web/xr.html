@@ -13,6 +13,9 @@
   h1 { margin: 0 0 6px; font-size: 18px; }
   button { margin: 8px 0; padding: 12px 20px; min-height: 44px; font: inherit; font-weight: 600; color: #fff; background: var(--accent); border: 0; border-radius: 10px; cursor: pointer; }
   button:disabled { background: #555; cursor: default; }
+  #rooms button { margin: 8px 8px 0 0; padding: 8px 14px; min-height: 40px; background: #555; }
+  #rooms button.here { background: var(--accent); }
+  #what { margin-top: 6px; }
   #status, #note { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
 </style>
 <script type="importmap">{"imports": {"three": "__THREE__", "three/addons/": "__ADDONS__"}}</script>
@@ -23,6 +26,8 @@
   <button id="enter" disabled>Enter VR</button>
   <div id="note">Checking for WebXR…</div>
   <div id="status">Connecting…</div>
+  <div id="rooms"></div>
+  <div id="what"></div>
 </div>
 <script type="module">
 import * as THREE from "three";
@@ -51,6 +56,9 @@ const camera = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.03, 6
 camera.position.set(1.4, 1.45, 0.5);
 const controls = new OrbitControls(camera, renderer.domElement);
 controls.target.set(0, 1.0, -1.1);
+// Every browser shows what the person in the headset sees, following their head. ?view=side: the free camera, a view from the side.
+const guestView = new URLSearchParams(location.search).get("view") !== "side";
+if (guestView) { camera.position.set(0, 1.65, 0.02); camera.fov = 75; camera.updateProjectionMatrix(); }
 controls.update();
 addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
 
@@ -58,15 +66,45 @@ addEventListener("resize", () => { camera.aspect = innerWidth / innerHeight; cam
 // place you started, facing the way you face, so its left is your left.
 const world = new THREE.Group();
 world.matrixAutoUpdate = false;
-world.matrix.makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0));
-world.matrix.setPosition(0, 0, -1.1);
 scene3.add(world);
-let bodies = [];
+let bodies = [], cloths = {}, here = "";
+// A house: its robot stands somewhere in it, and the page carries the viewer there. Plain: at the origin.
+function placeWorld(o) {
+  const basis = new THREE.Matrix4().makeBasis(new THREE.Vector3(0, 0, -1), new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 1, 0));
+  basis.setPosition(0, 0, -1.1);
+  const turn = new THREE.Matrix4().makeRotationZ(-(o?.yaw ?? 0));
+  const move = new THREE.Matrix4().makeTranslation(-(o?.x ?? 0), -(o?.y ?? 0), 0);
+  world.matrix.copy(basis).multiply(turn).multiply(move);
+  world.matrixWorldNeedsUpdate = true;
+  if (!o?.stations?.length) return;
+  scene3.background.set(0xdfe4e6);
+  if (renderer.xr.isPresenting) return;
+  if (!guestView) camera.position.set(1.4 * (o.camera ?? 1), 1.45, 0.5);
+  controls.update();
+}
+function showRooms(o) {
+  if (!o?.stations?.length || here === o.station) return;
+  here = o.station;
+  placeWorld(o);
+  $("what").textContent = o.what;
+  $("rooms").replaceChildren(...o.stations.map((name) => {
+    const b = document.createElement("button");
+    b.textContent = name;
+    b.className = name === o.station ? "here" : "";
+    b.onclick = () => fetch(`station/${name}`, { method: "POST" });
+    return b;
+  }));
+}
+placeWorld(null);
 
 const b64 = (s, T) => { const b = atob(s); const u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return new T(u.buffer); };
 
 function buildScene(sc) {
   world.clear();
+  placeWorld(sc.origin);
+  here = "";
+  showRooms(sc.origin);
+  cloths = {};
   bodies = sc.bodies.map(() => { const g = new THREE.Group(); world.add(g); return g; });
   const meshes = {};
   for (const [id, m] of Object.entries(sc.meshes)) {
@@ -94,14 +132,36 @@ function buildScene(sc) {
     if (axisZ) mesh.geometry.rotateX(Math.PI / 2);     // three's capsule and cylinder run along y, MuJoCo's along z
     (e.body >= 0 ? bodies[e.body] : world).add(mesh);
   }
+  for (const f of sc.flex || []) {
+    const tri = b64(f.tri, Uint32Array);
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(3 * (Math.max(...tri) + 1)), 3));
+    g.setIndex(new THREE.BufferAttribute(tri, 1));
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: new THREE.Color(...f.rgba.slice(0, 3)), side: THREE.DoubleSide, roughness: 0.9 }));
+    m.frustumCulled = false;
+    world.add(m);
+    cloths[f.name] = m;
+  }
 }
 
+const seen = { frames: 0, last: 0, rate: 0, count: 0, from: 0 };
 function applyFrame(fr) {
+  const now = performance.now();
+  seen.frames++; seen.count++; seen.last = now;
+  if (now - seen.from > 1000) { seen.rate = Math.round(seen.count * 1000 / (now - seen.from)); seen.count = 0; seen.from = now; }
+  if (!renderer.xr.isPresenting) watchPerson(fr);
   const b = fr.b;
   for (let i = 0; i < bodies.length; i++) {
     const k = 7 * i;
     bodies[i].position.set(b[k], b[k + 1], b[k + 2]);
     bodies[i].quaternion.set(b[k + 4], b[k + 5], b[k + 6], b[k + 3]);
+  }
+  for (const [name, pts] of Object.entries(fr.f || {})) {
+    const m = cloths[name];
+    if (!m) continue;
+    m.geometry.attributes.position.array.set(pts);
+    m.geometry.attributes.position.needsUpdate = true;
+    m.geometry.computeVertexNormals();
   }
 }
 
@@ -119,6 +179,7 @@ function onMessage(m) {
   if (m.type === "scene") { buildScene(m); sceneReady = true; canEnter(); }
   else if (m.type === "frame") applyFrame(m);
   else if (m.type === "status") {
+    showRooms(m.origin);
     const w = m.wrist && m.wrist.left ? `wrist error ${(m.wrist.left.median * 100).toFixed(1)} cm` : "";
     $("status").textContent = `${m.seen ? "Following your hands" : "Ready"}${w ? " · " + w : ""} · resets ${m.resets} · ${window.__transport}`;
   }
@@ -175,7 +236,22 @@ async function connectRequests() {
 if (new URLSearchParams(location.search).get("transport") === "requests") connectRequests();
 else connectSocket();
 
-let session = null, ref = null, lastSend = 0;
+// In a browser, not the headset: the person's head and hands as the Mac has them.
+function watchPerson(fr) {
+  if (guestView && fr.h) {
+    controls.enabled = false;
+    camera.position.set(fr.h[0], fr.h[1], fr.h[2]);
+    camera.quaternion.set(fr.h[3], fr.h[4], fr.h[5], fr.h[6]);
+  }
+  let n = 0;
+  for (const pts of fr.d || []) {
+    for (let j = 0; j + 2 < pts.length && n < 50; j += 3) handDots.setMatrixAt(n++, mat.makeTranslation(pts[j], pts[j + 1], pts[j + 2]));
+  }
+  handDots.count = n;
+  handDots.instanceMatrix.needsUpdate = true;
+}
+
+let session = null, ref = null, lastSend = 0, sent = 0, xrCount = 0, xrFrom = 0, xrRate = 0;
 const poses = new Float32Array(16 * 25);
 const mat = new THREE.Matrix4(), v = new THREE.Vector3(), q = new THREE.Quaternion(), s1 = new THREE.Vector3(1, 1, 1);
 
@@ -208,11 +284,14 @@ function xrFrame(time, frame) {
   }
   handDots.count = dots;
   handDots.instanceMatrix.needsUpdate = true;
+  xrCount++;
+  if (time - xrFrom > 1000) { xrRate = Math.round(xrCount * 1000 / (time - xrFrom)); xrCount = 0; xrFrom = time; }
   window.__xrStats = { frames: (window.__xrStats?.frames || 0) + 1, hands: Object.keys(hands).length };
   if (time - lastSend >= 1000 / SEND_HZ) {
     lastSend = time;
     const p = pose.transform.position, o = pose.transform.orientation;
-    send(JSON.stringify({ type: "pose", head: [p.x, p.y, p.z, o.x, o.y, o.z, o.w], left: hands.left ?? null, right: hands.right ?? null }));
+    send(JSON.stringify({ type: "pose", head: [p.x, p.y, p.z, o.x, o.y, o.z, o.w], left: hands.left ?? null, right: hands.right ?? null,
+      stats: { pictures_per_s: seen.rate, pictures: seen.frames, last_picture_ms: Math.round(performance.now() - seen.last), xr_fps: xrRate, hands: Object.keys(hands).length, sent: ++sent, transport: window.__transport } }));
   }
 }
 

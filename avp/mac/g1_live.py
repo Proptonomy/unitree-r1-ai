@@ -66,7 +66,7 @@ class Replay:
             i = int(np.searchsorted(ts, now, side="right")) - 1
             # a hand older than 0.2 s is not seen now, even if its last packet said tracked
             if i >= 0 and now - ts[i] < 0.2:
-                hands[side] = (self.tr.pose[side][i], bool(self.tr.tracked[side][i]))
+                hands[side] = (wire.without_guessed_forearm(self.tr.pose[side][i], self.tr.mask[side][i]), bool(self.tr.tracked[side][i]))
             else:
                 hands[side] = (None, False)
         ts = self.tr.t["head"]
@@ -247,6 +247,35 @@ class G1Mirror:
             self.writer.close()
 
 
+class RobotPicture:
+    """The G1 as sticks for AVPCapture's capture space: a picture of the simulator in the person's room, where WebXR can't show one.
+    Its feet stand `ahead` metres in front of where the person was at the start, facing the way they faced, so its left is their left."""
+
+    def __init__(self, mirror: G1Mirror, ahead: float = 1.1):
+        self.mirror, self.ahead = mirror, ahead
+        m = mirror.m
+        names = [m.body(i).name for i in range(m.nbody)]
+        keep = [i for i in range(1, m.nbody) if len(names) <= wire.MAX_ROBOT_POINTS + 1 or "hand" not in names[i] or names[i].endswith("palm_link")]
+        if len(keep) > wire.MAX_ROBOT_POINTS:
+            raise ValueError(f"{len(keep)} bodies: a robot packet holds {wire.MAX_ROBOT_POINTS}")
+        index = {b: i for i, b in enumerate(keep)}
+        self.bodies = np.array(keep)
+        self.parents = [index.get(int(m.body_parentid[b]), -1) for b in keep]
+        self.origin = None
+
+    def place(self, head: np.ndarray):
+        _, yaw = self.mirror.map.shoulder_center(head)
+        self.R = RT.rotz(yaw)
+        feet = RT.AR2R @ head[:3] + self.R @ np.array([self.ahead, 0, 0])
+        feet[2] = 0.0                                  # ARKit's and the model's floor are both 0
+        base = self.mirror.base0 if self.mirror.base0 is not None else self.mirror.d.qpos[self.mirror.r.root_q:self.mirror.r.root_q + 3]
+        self.origin = feet - self.R @ np.array([base[0], base[1], 0.0])
+
+    def points(self) -> np.ndarray:
+        """(N, 3) in ARKit's frame."""
+        return (RT.AR2R.T @ (self.origin + (self.R @ self.mirror.d.xpos[self.bodies].T).T).T).T
+
+
 def run_replay(args):
     tr = wire.load(Path(args.tracks))
     rp = Replay(tr)
@@ -255,8 +284,11 @@ def run_replay(args):
         g.human_arm_m = args.arm
     elif len(tr.t["left"]) and len(tr.t["right"]):
         n = min(len(tr.t["left"]), len(tr.t["right"]), len(tr.t["head"]))
-        idx = np.linspace(0, n - 1, min(n, 500)).astype(int)
-        g.human_arm_m = RT.fit_arm_length(tr.pose["left"][idx], tr.pose["right"][idx], tr.pose["head"][idx], g)
+        # only rows with both hands seen: an untracked hand is at the origin, 1.4 m from any shoulder
+        good = np.flatnonzero(tr.tracked["left"][:n] & tr.tracked["right"][:n])
+        if len(good) >= 10:
+            idx = good[np.linspace(0, len(good) - 1, min(len(good), 500)).astype(int)]
+            g.human_arm_m = RT.fit_arm_length(tr.pose["left"][idx], tr.pose["right"][idx], tr.pose["head"][idx], g)
     mirror = G1Mirror(g, anchor=args.anchor, crouch=not args.no_crouch, video=args.out)
     mirror.settle()
     dur = min(rp.duration, args.seconds or rp.duration)
@@ -283,15 +315,19 @@ async def run_live(args):
         g.human_arm_m = args.arm
     mirror = G1Mirror(g, anchor=args.anchor, crouch=not args.no_crouch, video=args.out)
     mirror.settle()
+    picture = RobotPicture(mirror)
+    picture.place(rx.latest["head"][1])
     start = time.perf_counter()
+    next_picture = 0.0
     try:
         while (not args.seconds or mirror.t < args.seconds) and not mirror.fell():
-            head = rx.latest["head"][1]
-            hands = {}
-            for s in SIDES:
-                got = rx.latest.get(s)
-                hands[s] = (got[1], got[2]) if got else (None, False)
-            mirror.step(head, hands)
+            head = rx.head_now()
+            # a stream that stopped is a hand not seen: Mapper holds the last target, and the report doesn't count it
+            hands = rx.hands_now()
+            mirror.step(head if head is not None else rx.latest["head"][1], hands)
+            if mirror.t >= next_picture:
+                next_picture = mirror.t + 1.0 / 30
+                rx.send_robot(picture.parents, picture.points(), active=any(h[1] for h in hands.values()))
             # real time: the physics may be faster than the person
             await asyncio.sleep(max(0.0, mirror.t - (time.perf_counter() - start)))
     finally:

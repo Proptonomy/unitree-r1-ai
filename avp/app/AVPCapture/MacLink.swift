@@ -16,20 +16,31 @@ final class MacLink: @unchecked Sendable {
     private var endpointName = ""
     private var connectedAt = Date.distantPast
     private var nextResult = 0
+    private var ready = false
+    private var inFlight = 0
+    private static let maxInFlight = 256
+    /// The receiver listens on IPv4. Bonjour can also resolve to a link-local IPv6 address, and UDP has no handshake to reject it.
+    private static var parameters: NWParameters {
+        let p = NWParameters.udp
+        (p.defaultProtocolStack.internetProtocol as? NWProtocolIP.Options)?.version = .v4
+        return p
+    }
+    private var droppedPackets = 0
+    private var lastNote = ""
 
     var onCommand: (@Sendable ([String: Any]) -> Void)?
+    var onRobot: (@Sendable (RobotPicture) -> Void)?
+    var onNote: (@Sendable (String) -> Void)?
     var onState: (@Sendable (_ connected: Bool, _ name: String) -> Void)?
     var helloInfo: (@Sendable () -> [String: Any])?
 
     func start(manualHost: String?) {
         queue.async { [self] in
             self.manualHost = manualHost?.trimmingCharacters(in: .whitespaces).nilIfEmpty
-            connection?.cancel(); connection = nil
+            connection?.cancel(); connection = nil; ready = false
             browser?.cancel(); browser = nil
             if let host = self.manualHost {
-                let parts = host.split(separator: ":")
-                let port = parts.count > 1 ? UInt16(parts[1]) ?? 5444 : 5444
-                connect(to: .hostPort(host: NWEndpoint.Host(String(parts[0])), port: NWEndpoint.Port(rawValue: port)!), name: host)
+                if let typed = typedEndpoint { connect(to: typed, name: host) }
             } else {
                 browse()
             }
@@ -42,8 +53,24 @@ final class MacLink: @unchecked Sendable {
         }
     }
 
+    private var typedEndpoint: NWEndpoint? {
+        guard let host = manualHost else { return nil }
+        let parts = host.split(separator: ":")
+        guard let name = parts.first else { return nil }
+        let typed = parts.count > 1 ? UInt16(parts[1]) ?? 5444 : 5444
+        let port = NWEndpoint.Port(rawValue: typed) ?? NWEndpoint.Port(rawValue: 5444)!     // ":0" is not a port
+        return .hostPort(host: NWEndpoint.Host(String(name)), port: port)
+    }
+
     private func browse() {
-        let b = NWBrowser(for: .bonjour(type: Self.serviceType, domain: nil), using: .udp)
+        let b = NWBrowser(for: .bonjour(type: Self.serviceType, domain: nil), using: Self.parameters)
+        b.stateUpdateHandler = { [weak self] state in
+            switch state {
+            case .waiting(let error), .failed(let error):
+                self?.say("Can't look for the Mac (\(error)). Check Settings → Privacy & Security → Local Network, or type its address.")
+            default: break
+            }
+        }
         b.browseResultsChangedHandler = { [weak self] results, _ in
             guard let self, self.connection == nil, let first = results.first else { return }
             var name = "mac"
@@ -57,26 +84,51 @@ final class MacLink: @unchecked Sendable {
     private func connect(to endpoint: NWEndpoint, name: String) {
         endpointName = name
         connectedAt = Date()
-        let c = NWConnection(to: endpoint, using: .udp)
-        c.stateUpdateHandler = { [weak self] state in
-            guard let self else { return }
+        ready = false
+        let c = NWConnection(to: endpoint, using: Self.parameters)
+        c.stateUpdateHandler = { [weak self] state in      // on `queue`: c.start(queue:) below
+            guard let self, self.connection === c else { return }
             switch state {
-            case .failed, .cancelled:
-                self.queue.async { if self.connection === c { self.connection = nil } }
+            case .ready:
+                self.ready = true
+                self.sendHello()
+            case .waiting(let error):
+                // Local Network refused, or no network. Nothing may queue meanwhile: hands come 180 times a second.
+                self.ready = false
+                self.say("Can't reach the Mac (\(error)). Check Settings → Privacy & Security → Local Network.")
+            case .failed:
+                self.ready = false
+                self.connection = nil
+            case .cancelled:
+                self.ready = false
             default: break
             }
         }
-        c.start(queue: queue)
         connection = c
+        c.start(queue: queue)
         receive(on: c)
-        sendHello()
+    }
+
+    private func say(_ message: String) {
+        guard message != lastNote else { return }
+        lastNote = message
+        onNote?(message)
     }
 
     private func receive(on c: NWConnection) {
         c.receiveMessage { [weak self] data, _, _, error in
             guard let self else { return }
             if let data { self.handle(data, on: c) }
-            if error == nil { self.receive(on: c) }
+            self.queue.async {
+                guard self.connection === c else { return }
+                if error == nil {
+                    self.receive(on: c)
+                } else {            // the next tick connects again
+                    self.ready = false
+                    self.connection = nil
+                    c.cancel()
+                }
+            }
         }
     }
 
@@ -92,6 +144,8 @@ final class MacLink: @unchecked Sendable {
         case .command:
             let body = data.subdata(in: (data.startIndex + headerSize)..<data.endIndex)
             if let obj = try? JSONSerialization.jsonObject(with: body) as? [String: Any] { onCommand?(obj) }
+        case .robot:
+            if let picture = decodeRobot(data) { onRobot?(picture) }
         default: break
         }
     }
@@ -105,6 +159,11 @@ final class MacLink: @unchecked Sendable {
         if connection != nil, manualHost == nil, !alive, Date().timeIntervalSince(connectedAt) > 5 {
             connection?.cancel()
             connection = nil
+            ready = false
+        }
+        if connection == nil, let typed = typedEndpoint {
+            connect(to: typed, name: manualHost ?? "")
+            return
         }
         if connection == nil, manualHost == nil, let results = browser?.browseResults, !results.isEmpty {
             let sorted = results.map(\.endpoint).sorted { "\($0)" < "\($1)" }
@@ -117,16 +176,23 @@ final class MacLink: @unchecked Sendable {
     }
 
     private func sendHello() {
-        guard let c = connection else { return }
+        guard ready, let c = connection else { return }
         let body = (try? JSONSerialization.data(withJSONObject: helloInfo?() ?? [:])) ?? Data()
         c.send(content: encode(Header(kind: .hello, t: CACurrentMediaTimeSeconds()), payload: body),
                completion: .contentProcessed { _ in })
     }
 
-    /// Fire and forget from any thread.
+    /// Fire and forget from any thread. Dropped unless the link is up: the lossless copy has it, and a queue would only grow.
     func send(_ data: Data) {
-        queue.async { [self] in connection?.send(content: data, completion: .contentProcessed { _ in }) }
+        queue.async { [self] in
+            guard ready, inFlight < Self.maxInFlight, let c = connection else { droppedPackets += 1; return }
+            inFlight += 1
+            c.send(content: data, completion: .contentProcessed { [weak self] _ in self?.inFlight -= 1 })     // on `queue`
+        }
     }
+
+    /// Packets that found no link. Not lost from a take: TakeRecorder writes them first.
+    var dropped: Int { queue.sync { droppedPackets } }
 }
 
 private extension String { var nilIfEmpty: String? { isEmpty ? nil : self } }

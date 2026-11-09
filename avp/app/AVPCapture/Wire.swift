@@ -9,7 +9,9 @@ import simd
 ///   marker (28 bytes): the same, for a printed marker; side is its number
 ///   json:              UTF-8 status, hello or command
 ///   ping, pong:        the Mac sends ping with its clock in t; pong echoes it as f64 and carries the headset's in t
-enum Kind: UInt8 { case hand = 1, head = 2, status = 3, hello = 4, ping = 5, pong = 6, command = 7, marker = 8 }
+///   robot:             Mac to headset, a simulated robot to draw: count u16, then per point parent i16 (-1 none) and x y z (f32);
+///                      tracked = 1 while someone is driving it. Each packet stands alone.
+enum Kind: UInt8 { case hand = 1, head = 2, status = 3, hello = 4, ping = 5, pong = 6, command = 7, marker = 8, robot = 9 }
 
 /// Every packet says where it came from, so a test stream can never be mistaken for a person.
 enum Source: UInt8 { case arkit = 0, synthetic = 1 }
@@ -39,10 +41,37 @@ func encode(_ h: Header, payload: Data = Data()) -> Data {
     return out
 }
 
-func decodeHeader(_ d: Data) -> (kind: UInt8, t: Double)? {
+func decodeHeader(_ d: Data) -> (kind: UInt8, t: Double, tracked: UInt8)? {
     guard d.count >= headerSize, d.prefix(4).elementsEqual(Array("AVP1".utf8)) else { return nil }
     let bits = d.subdata(in: (d.startIndex + 12)..<(d.startIndex + 20)).withUnsafeBytes { $0.loadUnaligned(as: UInt64.self) }
-    return (d[d.startIndex + 4], Double(bitPattern: UInt64(littleEndian: bits)))
+    return (d[d.startIndex + 4], Double(bitPattern: UInt64(littleEndian: bits)), d[d.startIndex + 7])
+}
+
+struct RobotPicture: Equatable {
+    var parents: [Int] = []
+    var points: [SIMD3<Float>] = []
+    var active = false
+}
+
+/// A whole robot packet or nothing: the network is not trusted, and these indices go on to pick entities.
+func decodeRobot(_ d: Data) -> RobotPicture? {
+    guard let h = decodeHeader(d), h.kind == Kind.robot.rawValue, d.count >= headerSize + 2 else { return nil }
+    let bytes = [UInt8](d.dropFirst(headerSize))
+    let n = Int(bytes[0]) | Int(bytes[1]) << 8
+    guard bytes.count == 2 + n * 14 else { return nil }
+    func f32(_ at: Int) -> Float {
+        Float(bitPattern: UInt32(bytes[at]) | UInt32(bytes[at + 1]) << 8 | UInt32(bytes[at + 2]) << 16 | UInt32(bytes[at + 3]) << 24)
+    }
+    var out = RobotPicture(active: h.tracked != 0)
+    for i in 0..<n {
+        let at = 2 + i * 14
+        let parent = Int(Int16(bitPattern: UInt16(bytes[at]) | UInt16(bytes[at + 1]) << 8))
+        let p = SIMD3<Float>(f32(at + 2), f32(at + 6), f32(at + 10))
+        guard p.x.isFinite, p.y.isFinite, p.z.isFinite, parent >= -1, parent < n else { return nil }
+        out.parents.append(parent)
+        out.points.append(p)
+    }
+    return out
 }
 
 /// position + quaternion (x y z w) from a rigid transform

@@ -40,6 +40,7 @@ from fastapi.staticfiles import StaticFiles
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
 sys.path.insert(0, str(REPO / "avp" / "mac"))
+import take_report  # noqa: E402
 from receiver import DEFAULT_PORT as AVP_PORT, AvpReceiver  # noqa: E402
 CERTS = Path.home() / ".cache" / "r1ai" / "demo_recorder"
 TASKS = {
@@ -105,7 +106,9 @@ class Hub:
         return {"type": "avp", "connected": True, "source": a.source or a.hello.get("source"), "hand_hz": st.get("hand_hz", 0),
                 "head_hz": st.get("head_hz", 0), "space_open": st.get("space_open", False),
                 "recording": st.get("recording", False), "packets": a.take_packets,
-                "rtt_ms": None if a.best_rtt == float("inf") else round(a.best_rtt, 1)}
+                "rtt_ms": None if a.best_rtt == float("inf") else round(a.best_rtt, 1),
+                "left_seen": st.get("left_seen"), "right_seen": st.get("right_seen"),
+                "out_of_step": not a.headset_agrees()}     # asked to record or stop, and hasn't said it did
 
     def take_dir(self, take: str) -> Path:
         take = SAFE.sub("_", take)
@@ -157,6 +160,10 @@ class Hub:
         # not `connected()`: a headset lost mid-take still has a file to close and keep
         if self.avp and (avp := self.avp.stop_take()):
             meta["avp"] = {k: avp[k] for k in ("source", "seconds", "rates_hz", "lost_packets")}
+            meta["avp"]["headset_recording_confirmed"] = avp.get("headset_recording_confirmed")
+            if (d / "avp.tracks.avp").exists():
+                rep = take_report.report(d / "avp.tracks.avp")
+                meta["avp"]["report"] = {k: rep[k] for k in ("verdict", "fails", "warnings")}
             (d / "meta.json").write_text(json.dumps(meta, indent=1))
         return msg
 

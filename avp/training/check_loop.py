@@ -165,11 +165,7 @@ def test_world_package_reader():
         meta = json.loads((f / "meta.json").read_text())
         meta["model_hash"] = "0" * 16
         (f / "meta.json").write_text(json.dumps(meta))
-        try:
-            R.validate(f)
-            raise AssertionError("another model's recording passed")
-        except ValueError:
-            pass
+        assert R.validate(f), "another model's recording passed"
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
 

@@ -14,6 +14,9 @@ final class SplatHost: @unchecked Sendable {
     private var lastDrawn = 0.0
     private var splat: URL?
     private var robot: SplatSpace.Robot?
+    private var lastStats = SplatSpace.Stats()
+    private var lastReportAt = 0.0, lastFrames = 0
+    private var framesPerSecond = 0.0
 
     func prepare(splat: URL, robot: SplatSpace.Robot) {
         lock.lock(); defer { lock.unlock() }
@@ -21,6 +24,10 @@ final class SplatHost: @unchecked Sendable {
         self.robot = robot
         lastDrawn = 0
         currentPoses = []
+        lastStats = SplatSpace.Stats()
+        lastReportAt = 0
+        lastFrames = 0
+        framesPerSecond = 0
         fresh.set(0)
     }
 
@@ -28,6 +35,25 @@ final class SplatHost: @unchecked Sendable {
         lock.lock(); defer { lock.unlock() }
         currentPoses = poses
         currentPlacement = placement
+    }
+
+    /// What the renderer last said, and the frames a second it's really presenting: FrameRate in this mode only counts the main thread's timer.
+    var stats: (stats: SplatSpace.Stats, fps: Double) {
+        lock.lock(); defer { lock.unlock() }
+        return (lastStats, framesPerSecond)
+    }
+
+    private func took(_ s: SplatSpace.Stats) {
+        let now = ProcessInfo.processInfo.systemUptime
+        let frames = s.framesDrawn + s.framesRoomOnly
+        lock.lock()
+        let first = lastStats.failure == nil && s.failure != nil
+        if lastReportAt > 0, now > lastReportAt { framesPerSecond = Double(frames - lastFrames) / (now - lastReportAt) }
+        lastReportAt = now
+        lastFrames = frames
+        lastStats = s
+        lock.unlock()
+        if first { DiagLog.shared.say("splat failed: \(s.failure ?? "")") }
     }
 
     /// Seconds since the render thread last asked, nil if it hasn't yet: how the app knows the system closed the space, which a CompositorLayer doesn't report.
@@ -39,6 +65,7 @@ final class SplatHost: @unchecked Sendable {
     var space: SplatSpace {
         lock.lock(); defer { lock.unlock() }
         let fresh = self.fresh
+        DiagLog.shared.say("splat space built for \(splat?.lastPathComponent ?? "nothing"), robot \(robot == nil ? "none" : "yes")")
         return SplatSpace(splat: splat ?? URL(fileURLWithPath: "/nonexistent"), robot: robot,
                           placement: { [self] in lock.lock(); defer { lock.unlock() }; return currentPlacement },
                           poses: { [self] in
@@ -47,6 +74,7 @@ final class SplatHost: @unchecked Sendable {
                               lastDrawn = now
                               return currentPoses
                           },
-                          opacity: { fresh.current() })
+                          opacity: { fresh.current() },
+                          report: { [self] stats in took(stats) })
     }
 }

@@ -22,7 +22,7 @@ struct RobotWorldApp: App {
 
         // A world drawn as a splat: RealityKit can't draw one, so this space is a CompositorLayer and the panel stays in the window. Mixed too, for the same reason.
         ImmersiveSpace(id: "splat", for: String.self) { _ in
-            SplatHost.shared.space.content
+            SplatSpace.content(making: { SplatHost.shared.space })
         }
         .immersionStyle(selection: .constant(.mixed), in: .mixed)
     }
@@ -66,8 +66,8 @@ final class AppModel {
     var touch = true { didSet { send { [touch] in $0.touch = touch } } }
     var assist = true { didSet { send { [assist] in $0.assist = assist } } }
     var roomHidesIt = true
-    /// A world with a splat.spz draws it instead of its meshes, unless this is off.
-    var useSplat = true
+    /// A world with a splat.spz can draw it instead of its meshes.
+    var useSplat = false        // off until a splat world has been seen to work on a headset: the first run drew nothing
     private(set) var splatSession: RoomSession?
     /// G1 House's rule: on at every launch, because guests will wear it. It can be switched off, and then the panel says so all the time. Tracking loss and the rest stay on either way.
     var fadeNearRealObjects = true
@@ -81,12 +81,14 @@ final class AppModel {
     var note: String?
     var trackingNote = ""
     var safetyReason = RoomReason.none
+    var safetyDetail = ""       // how far the look around has got, while that's what's holding the world back
     var opacity: Float = 1
     var stats = SimStats()
 
     let tracking = Tracking()
     private(set) var loop: SimLoop?
     private var timingLog: FileHandle?
+    private let logLock = NSLock()
 
     init() {
         let root = Bundle.main.url(forResource: "G1Assets", withExtension: nil)
@@ -105,6 +107,15 @@ final class AppModel {
         return url
     }
     var drawsSplat: Bool { useSplat && splatFile != nil }
+    /// What a splat world is doing, large, in the window: the only place that space can say anything.
+    var splatLine: String {
+        let (s, fps) = SplatHost.shared.stats
+        if let failure = s.failure { return "The photographs failed: \(failure)" }
+        if safetyReason != .none, opacity < 0.99 { return headline }
+        if !s.loaded { return "Loading the photographs…" }
+        if s.framesDrawn == 0 { return "Loaded, but nothing has been drawn yet" }
+        return String(format: "Showing the photographs, %.0f frames a second", fps)
+    }
     func built(_ robot: String, in world: String) -> Bool { library?.model(robot: robot, world: world) != nil }
 
     func send(_ change: (inout ControlState) -> Void) {
@@ -159,13 +170,16 @@ final class AppModel {
         _ = try? log?.seekToEnd()
         timingLog = log
         let robot = robotID
+        let lock = logLock
+        let realFloor = !inWorld      // inside a world Tracking doesn't run: its floor is in the safety rows
         loop.onReport = { s in
             let row: [String: Any] = ["at": Date().timeIntervalSince1970, "world": world, "robot": robot, "sim_s": s.simTime, "realtime": s.realtime, "tick_ms": s.tickComputeMs, "tick_max_ms": s.tickComputeMaxMs,
                                       "prepare_ms": s.prepareMs, "substep_ms": s.substepMs, "late_ticks": s.lateTicks, "dropped_s": s.droppedSeconds, "stalls": s.stalls, "stalled_s": s.stalledSeconds, "arms_stopped": s.armsStopped,
                                       "falls": s.falls, "tilt_deg": s.tiltDeg, "seen": s.seen, "wrist_err_cm": s.wristErrorCm, "thermal": ProcessInfo.processInfo.thermalState.rawValue, "frame_hz": FrameRate.shared.hz,
                                       "walking": s.walking, "walk_speed": s.walkSpeed, "to_person_m": s.distanceToPerson, "push_n": s.pushN, "assist_nm": s.assistNm, "assist_s": s.assistSeconds, "pacing": s.pacing, "tier": s.tier,
-                                      "task": s.taskID ?? "", "score": s.taskScore, "floor_y": tracking.floorY.map { Double($0) } ?? NSNull()]
+                                      "task": s.taskID ?? "", "score": s.taskScore, "floor_y": realFloor ? (tracking.floorY.map { Double($0) } ?? NSNull()) as Any : NSNull()]
             if let data = try? JSONSerialization.data(withJSONObject: row) {
+                lock.lock(); defer { lock.unlock() }
                 log?.write(data)
                 log?.write(Data("\n".utf8))
             }
@@ -188,6 +202,14 @@ final class AppModel {
         splatSession = nil
         spaceOpen = false
         endLoop()
+    }
+
+    /// One row in timing.jsonl, from the main thread, beside the simulation's.
+    func logRow(_ row: [String: Any]) {
+        guard let log = timingLog, let data = try? JSONSerialization.data(withJSONObject: row) else { return }
+        logLock.lock(); defer { logLock.unlock() }
+        log.write(data)
+        log.write(Data("\n".utf8))
     }
 
     func endLoop() {
@@ -342,6 +364,7 @@ final class RoomSession {
     private var pendingTask: String?
     private var splatting = false
     private var shownTask: String?
+    private var lastSafetyRow = 0.0
     private var fadeNow: (multiplier: Float, moveNow: Bool) = (1, false)
     private var fadedPastMove = false
     private var sim: WorldSim?
@@ -453,6 +476,22 @@ final class RoomSession {
         markerUntil = CACurrentMediaTime() + 5
     }
 
+    /// Once a second: why the world is or isn't showing. Goes in timing.jsonl, and onto the panel while the look around is what it's waiting for.
+    private func logSafety(sample: RoomSensors.Sample, out: SafetyOutput, multiplier: Float, model: AppModel) {
+        let area = sample.grid.seenArea, directions = roomGuard.safety.directionsSeen, config = roomGuard.safety.config
+        model.safetyDetail = out.reason == .scanning
+            ? String(format: "Seen %.1f of %.0f m², looked %d of %d ways (or %.0f m² on its own)", area, config.scanArea, directions, config.scanDirections, config.scanEnoughArea) : ""
+        var row: [String: Any] = ["kind": "safety", "at": Date().timeIntervalSince1970, "opacity": out.opacity * multiplier, "guard_opacity": out.opacity, "fade": multiplier, "reason": "\(out.reason)",
+                                  "scanned": roomGuard.scanned, "seen_m2": area, "directions": directions, "floor_y": roomGuard.floorY, "head": sample.head != nil, "tracked": sample.tracked, "running": sample.running,
+                                  "denied": sample.denied, "failed": sample.failed, "failure": sample.failure ?? "", "providers": sensors.providerStates, "frame": loop?.currentFrame.frame != nil, "splat": splatting]
+        if splatting {
+            let (s, fps) = SplatHost.shared.stats
+            row.merge(["splat_loaded": s.loaded, "splat_failure": s.failure ?? "", "splat_drawn": s.framesDrawn, "splat_room_only": s.framesRoomOnly, "splat_no_head": s.framesNoHead, "splat_count": s.splats,
+                       "splat_sort_s": s.lastSortSeconds, "splat_opacity": s.lastOpacity, "splat_fps": fps, "splat_since_drawn": SplatHost.shared.sinceDrawn(now: ProcessInfo.processInfo.systemUptime) ?? -1]) { _, new in new }
+        }
+        model.logRow(row)
+    }
+
     func frame(model: AppModel) {
         FrameRate.shared.frame()
         let now = CACurrentMediaTime()
@@ -484,6 +523,10 @@ final class RoomSession {
             floorY = roomGuard.floorY
             model.safetyReason = out.reason
             let fade = teleport.step(now: now)
+            if now - lastSafetyRow >= 1 {
+                lastSafetyRow = now
+                logSafety(sample: sample, out: out, multiplier: fade.multiplier, model: model)
+            }
             fadeNow = fade
             if fade.moveNow { fadedPastMove = true }
             if !teleport.active { fadedPastMove = false }
@@ -576,6 +619,10 @@ struct SpacePanel: View {
                 }
                 .buttonBorderShape(.circle)
                 .accessibilityLabel(model.panelOpen ? "Fold the panel" : "Open the panel")
+            }
+            if model.inWorld, model.safetyReason != .none, model.opacity < 0.99 {
+                Text(model.headline).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                if !model.safetyDetail.isEmpty { Text(model.safetyDetail).font(.body.monospacedDigit()) }
             }
             if let problem = model.problem { Text(problem).font(.caption).foregroundStyle(.red) }
             if let note = model.note { Text(note).font(.caption).foregroundStyle(.secondary) }
@@ -722,6 +769,10 @@ struct MenuView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
                 Text("Robot World").font(.extraLargeTitle2.bold())
+                if model.splatSession != nil {
+                    Text(model.splatLine).font(.largeTitle.bold()).fixedSize(horizontal: false, vertical: true)
+                    if !model.safetyDetail.isEmpty { Text(model.safetyDetail).font(.title3.monospacedDigit()) }
+                }
                 Text("Simulated robots in places you can walk through. Everything runs on this headset. No real robot is involved.").foregroundStyle(.secondary)
 
                 section("World") {
@@ -814,10 +865,24 @@ struct MenuView: View {
         .task(id: model.splatSession != nil) {
             guard let session = model.splatSession else { return }
             var ticks = 0
+            var slowFor = 0.0
             while !Task.isCancelled, model.splatSession === session {
                 session.frame(model: model)
                 ticks += 1
                 if ticks % 15 == 0 { model.refreshStatus() }
+                let (stats, fps) = SplatHost.shared.stats
+                slowFor = stats.loaded && fps > 0 && fps < 40 ? slowFor + 0.011 : 0
+                if stats.failure != nil || slowFor > 10 {
+                    // Back to its meshes, and say why: nothing in this space could.
+                    let why = stats.failure.map { "The photographs couldn't be drawn: \($0)" } ?? String(format: "The photographs ran at %.0f frames a second, so this is the mesh version.", fps)
+                    DiagLog.shared.say(why)
+                    await dismissSpace()
+                    model.endSplat()
+                    model.useSplat = false
+                    model.problem = why
+                    _ = await openSpace(id: "room")
+                    return
+                }
                 if let gone = SplatHost.shared.sinceDrawn(now: ProcessInfo.processInfo.systemUptime), gone > 2 {
                     // The system closed it, with the Crown or by taking it off: the simulation goes with it.
                     await dismissSpace()

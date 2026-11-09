@@ -23,6 +23,13 @@ public struct SplatSpace {
         public var lastSortSeconds: TimeInterval = 0
         public var splats = 0
         public var failure: String?
+        /// The splat and robot are loaded and the renderer is ready. False with no failure: still loading.
+        public var loaded = false
+        /// Frames with no head pose: a world can't be drawn without one.
+        public var framesNoHead = 0
+        public var lastOpacity: Float = 0
+
+        public init() {}
     }
 
     public struct Robot: Sendable {
@@ -59,6 +66,13 @@ public struct SplatSpace {
             SplatLoop.start(layer: layer, space: self)
         }
     }
+
+    /// Builds the space when its layer starts. SwiftUI may evaluate a scene's content before the app has decided what to show, and a space built then keeps what it held.
+    public static func content(making make: @escaping @Sendable () -> SplatSpace) -> some ImmersiveSpaceContent {
+        CompositorLayer(configuration: SplatLayerConfiguration()) { layer in
+            SplatLoop.start(layer: layer, space: make())
+        }
+    }
 }
 
 struct SplatLayerConfiguration: CompositorLayerConfiguration {
@@ -82,6 +96,7 @@ final class SplatLoop: @unchecked Sendable {
     private let inFlight = DispatchSemaphore(value: SplatLoop.framesInFlight)
     private let world = LoadedWorld()
     private var stats = SplatSpace.Stats()
+    private var frameCount = 0
 
     private final class LoadedWorld: @unchecked Sendable {
         private let lock = NSLock()
@@ -191,10 +206,15 @@ final class SplatLoop: @unchecked Sendable {
             buffer.commit()
         }
         frame.endSubmission()
-        if (stats.framesDrawn + stats.framesRoomOnly) % 450 == 0 {
+        frameCount += 1
+        if anchor == nil { stats.framesNoHead += 1 }
+        // Often, and at once on a failure: nothing on the screen says why a world isn't there, so this is the only way to know.
+        if frameCount % 90 == 0 || (failure != nil && stats.failure == nil) {
             stats.lastSortSeconds = renderer?.lastSortSeconds ?? 0
             stats.splats = renderer?.splatCount ?? 0
             stats.failure = failure
+            stats.loaded = renderer != nil
+            stats.lastOpacity = opacity
             space.report(stats)
         }
     }

@@ -53,6 +53,26 @@ def add_grasp_sites(spec: mujoco.MjSpec):
         spec.body(f"{side}_wrist_yaw_link").add_site(name=f"{side}_grasp", pos=dex5.GRASP[side].tolist(), size=[0.01, 0.01, 0.01], group=5)
 
 
+SELF_CONTACT = os.environ.get("ROBOT_SELF_CONTACT", "") == "all"
+
+
+def exclude_arm_binding(s: mujoco.MjSpec):
+    """No contact inside an arm, or between a shoulder and the torso. These are the convex hulls of concave CAD parts, not surfaces that really meet: a scripted person's reach had right_shoulder_roll_link + torso_link
+    pressing at the IK's 80 N m / rad, and that pushed a standing robot over (tilt 2 to 16 deg in 0.4 s with a zero command). A hand or elbow on the body still collides."""
+    if SELF_CONTACT:
+        return
+    names = {b.name for b in s.bodies}
+    for side in ("left", "right"):
+        chain = [f"{side}_{n}_link" for n in ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist_roll", "wrist_pitch", "wrist_yaw")]
+        chain = [n for n in chain if n in names]
+        for i, a in enumerate(chain):
+            for b in chain[i + 1:]:
+                s.add_exclude(bodyname1=a, bodyname2=b)
+        for a in chain[:3]:
+            if "torso_link" in names:
+                s.add_exclude(bodyname1=a, bodyname2="torso_link")
+
+
 def spec(robot: str) -> mujoco.MjSpec:
     """The robot, torque motors, five-finger hands, grasp sites, no floor."""
     if robot == "g1":
@@ -64,6 +84,7 @@ def spec(robot: str) -> mujoco.MjSpec:
     else:
         raise SystemExit(f"no robot {robot!r} here")
     add_grasp_sites(s)
+    exclude_arm_binding(s)
     return s
 
 

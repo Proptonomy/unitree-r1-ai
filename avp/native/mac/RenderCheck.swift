@@ -55,6 +55,7 @@ func renderCheck(assets: URL, out: String, world: String, robot: String, task ta
     // In MuJoCo's own frame here: the root stays put, the cameras go where a person would stand.
     stage.root.isEnabled = true
     stage.root.orientation = simd_quatf(angle: -.pi / 2, axis: SIMD3(1, 0, 0))       // z up to y up: x, y, z in MuJoCo become x, z, -y for RealityKit
+    stage.root.position = .zero
     print(String(format: "loaded in %.1f s, robot %d triangles, world %d triangles, %d draw calls", Date().timeIntervalSince(t0), stage.view.triangles, stage.header?.triangles ?? 0, stage.built?.drawCalls ?? 0))
 
     let renderer = try RealityRenderer()
@@ -84,9 +85,11 @@ func renderCheck(assets: URL, out: String, world: String, robot: String, task ta
         views.append(("room_\(room.id)", SIMD3(Float(room.x), 1.6, Float(-room.y)), SIMD3(Float(room.x) + f.x * 2, 1.3, Float(-room.y) - f.y * 2)))
     }
     let device = MTLCreateSystemDefaultDevice()!
-    for (name, eye, look) in views {
+    func shoot(_ name: String, _ eye: SIMD3<Float>, _ look: SIMD3<Float>) async throws {
         let cam = PerspectiveCamera()
-        cam.camera.fieldOfViewInDegrees = 62
+        cam.camera.fieldOfViewInDegrees = 72
+        cam.camera.near = 0.05
+        cam.camera.far = 80
         cam.look(at: look, from: eye, relativeTo: nil)
         renderer.entities.append(cam)
         renderer.activeCamera = cam
@@ -106,6 +109,31 @@ func renderCheck(assets: URL, out: String, world: String, robot: String, task ta
         }
         try write(texture: tex, to: "\(out)/\(name).png")
         renderer.entities.removeAll { $0 === cam }
+    }
+    for (name, eye, look) in views { try await shoot(name, eye, look) }
+
+    // The app's own chain, as the session does it: the person at a real pose in a real room, the room's frame from WorldSim, RobotView.apply, the camera at their eye.
+    // If the frame or the axes were wrong, here's where it would show: a world on its side, or a robot somewhere other than in front of them.
+    for (name, view, pose) in [("app_behind", PersonView.behind, [0.4, 1.62, -0.3, 0, sin(0.35), 0, cos(0.35)]), ("app_inside", PersonView.inside, [0.4, 1.62, -0.3, 0, sin(0.35), 0, cos(0.35)])] as [(String, PersonView, [Double])] {
+        var ctl = ControlState(copyArms: false, mode: .stay, view: view)
+        ctl.mode = .stay
+        sim.prepareTick(head: pose, hands: [none, none], controls: ctl)
+        for _ in 0..<sim.substeps { sim.substep() }
+        sim.finishTick()
+        sim.place(head: pose)
+        var now = [Float](repeating: 0, count: 7 * Int(sim.m.pointee.nbody))
+        for b in 0..<Int(sim.m.pointee.nbody) {
+            for k in 0..<3 { now[7 * b + k] = Float(sim.d.pointee.xpos[3 * b + k]) }
+            for k in 0..<4 { now[7 * b + 3 + k] = Float(sim.d.pointee.xquat[4 * b + k]) }
+        }
+        stage.view.show(poses: now)
+        stage.view.apply(frame: sim.frame!)
+        let q = simd_quatf(ix: Float(pose[3]), iy: Float(pose[4]), iz: Float(pose[5]), r: Float(pose[6]))
+        let eye = SIMD3(Float(pose[0]), Float(pose[1]), Float(pose[2]))
+        let pelvis = sim.basePosition()
+        let inRoom = sim.frame!.toARKit.rotation * pelvis + sim.frame!.toARKit.position
+        print(String(format: "%@: pelvis in the room at (%.2f, %.2f, %.2f), the person at (%.2f, %.2f, %.2f), looking along (%.2f, %.2f, %.2f)", name, inRoom.x, inRoom.y, inRoom.z, eye.x, eye.y, eye.z, q.act(SIMD3<Float>(0, 0, -1)).x, q.act(SIMD3<Float>(0, 0, -1)).y, q.act(SIMD3<Float>(0, 0, -1)).z))
+        try await shoot(name, eye, eye + q.act(SIMD3<Float>(0, -0.25, -1)))
     }
 }
 

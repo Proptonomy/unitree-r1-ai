@@ -2,7 +2,7 @@ import Foundation
 import simd
 
 /// Why does it fall? A person's hands held in poses and swung, at the app's own settings, from a fresh start and after a reset.
-private func hand(side: Int, wrist: V3, along: V3) -> HandInput {
+func hand(side: Int, wrist: V3, along: V3) -> HandInput {
     // joint positions only: Mapper never reads the axes. A flat open hand, thumb toward the body's midline side.
     var j = [Double](repeating: 0, count: 27 * 7)
     let across = simd_normalize(simd_cross(along, V3(0, 1, 0))) * (side == 0 ? 1.0 : -1.0)
@@ -167,4 +167,50 @@ func fuzzCheck(assets: URL, trials: Int, seed: UInt64, facing: Bool, wild: Bool 
         }
     }
     print(String(format: "fuzz: %d of %d fell, peak tilt median %.0f p95 %.0f max %.0f", falls, trials, percentile(tall, 50), percentile(tall, 95), tall.max() ?? 0))
+}
+
+/// What anyone does first with a robot that copies them: swing their arms about, big and fast, to see. Falls per kind of swing, on the empty floor.
+func swingCheck(assets: URL, robot: String, assist: Bool, jointSpeed: Double?, accel: Double?, inside: Bool = false, spring: Bool = true) throws {
+    var total = 0, falls = 0, worst = 0.0
+    defer { print(String(format: "TOTAL: %d of %d fell, worst tilt of those standing %.1f", falls, total, worst)) }
+    let forms: [(String, (Double, Int) -> V3)] = [
+        ("both up and down together", { t, _ in V3(0.25, 0, -0.45 + 0.55 * (1 + sin(t * 2 * .pi)) * 0.95) }),
+        ("up and down, opposite", { t, s in V3(0.25, 0, -0.45 + 0.55 * (1 + sin(t * 2 * .pi + Double(s) * .pi)) * 0.95) }),
+        ("punching forward together", { t, _ in V3(0.1 + 0.28 * (1 + sin(t * 2 * .pi)), 0, -0.05) }),
+        ("sweeping side to side together", { t, s in V3(0.3, (s == 0 ? 1.0 : -1.0) * 0.45 * sin(t * 2 * .pi) + 0.05, -0.1) }),
+        ("flapping", { t, _ in V3(0.05, 0.35, -0.35 + 0.6 * (1 + sin(t * 2 * .pi)) * 0.5) }),
+        ("right arm alone, windmill", { t, s in s == 1 ? V3(0.5 * cos(t * 2 * .pi), 0.1, 0.5 * sin(t * 2 * .pi)) : V3(0.2, 0, -0.3) }),
+    ]
+    let head: [Double] = [0, 1.6, 0, 0, 0, 0, 1]
+    for (name, shape) in forms {
+        for hz in [0.5, 1.0, 1.5, 2.0] {
+            let sim = try makeSim(assets, robot: robot)
+            sim.setFootFriction(1.2)
+            if let jointSpeed { sim.armSpeedLimit = jointSpeed }
+            if let accel { sim.armAccelLimit = accel }
+            sim.settle()
+            sim.holdSpring = spring
+            var c = ControlState(copyArms: true, mode: inside ? .follow : .stay, view: inside ? .inside : .behind)
+            c.assist = assist
+            var t = 0.0, fell: Double?
+            while t < 12 {
+                var hands = [HandInput]()
+                for s in 0..<2 {
+                    let p = shape(t * hz, s)
+                    let side = s == 0 ? -1.0 : 1.0
+                    let w = V3(side * (0.19 + p.y), 1.4 + p.z, 0.19 - p.x)
+                    hands.append(hand(side: s, wrist: w, along: simd_normalize(V3(0, 0.1, -1))))
+                }
+                sim.prepareTick(head: head, hands: hands, controls: c)
+                for _ in 0..<sim.substeps { sim.substep() }
+                sim.finishTick()
+                t += Humanoid.stepDt
+                if sim.fell { fell = t; break }
+            }
+            total += 1
+            if fell != nil { falls += 1 } else { worst = max(worst, sim.maxTilt) }
+            let verdict = fell.map { String(format: "FELL at %4.1f s", $0) } ?? "stood"
+            print(String(format: "%-34@ %.1f Hz: %-16@ peak tilt %5.1f", name as NSString, hz, verdict as NSString, sim.maxTilt))
+        }
+    }
 }

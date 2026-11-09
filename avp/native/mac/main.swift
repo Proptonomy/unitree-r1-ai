@@ -24,6 +24,7 @@ func makeSim(_ assets: URL, robot: String = "g1", arm: Double? = nil) throws -> 
     guard let model = library.model(robot: robot, world: AssetLibrary.yourRoomID) else { die("no \(robot) in \(assets.path)/robots: run tools/robots.py") }
     let sim = try WorldSim(model: model, robotFolder: library.robotFolder(robot))
     if let arm { sim.map.g.humanArmM = arm }
+    if let a = ProcessInfo.processInfo.environment["ARM_ACCEL"].flatMap({ Double($0) }) { sim.armAccelLimit = a }
     return sim
 }
 
@@ -200,7 +201,7 @@ case "recorder":
 case "world":
     let rest = Array(args.dropFirst(5))
     func flag(_ n: String) -> String? { rest.firstIndex(of: n).map { rest[$0 + 1] } }
-    try worldCheck(assets: URL(fileURLWithPath: args[2]), world: args[3], robot: args[4], taskID: flag("--task"), recordings: flag("--recordings").map { URL(fileURLWithPath: $0) }, seconds: Double(flag("--seconds") ?? "") ?? 0)
+    try worldCheck(assets: URL(fileURLWithPath: args[2]), world: args[3], robot: args[4], taskID: flag("--task"), recordings: flag("--recordings").map { URL(fileURLWithPath: $0) }, seconds: Double(flag("--seconds") ?? "") ?? 0, traceFrom: flag("--trace").flatMap { Double($0) }, assist: !rest.contains("--no-assist"))
 case "robot":
     try robotCheck(assets: URL(fileURLWithPath: args[2]), id: args[3])
 case "tasks":
@@ -212,8 +213,12 @@ case "stress":
     try stressCheck(assets: URL(fileURLWithPath: args[2]))
 case "fuzz":
     try fuzzCheck(assets: URL(fileURLWithPath: args[2]), trials: args.count > 3 ? Int(args[3]) ?? 200 : 200, seed: args.count > 4 ? UInt64(args[4]) ?? 1 : 1, facing: args.contains("facing"), wild: args.contains("wild"), mode: args.contains("follow") ? .follow : .stay)
+case "swing":
+    let rest = Array(args.dropFirst(3))
+    func opt(_ n: String) -> Double? { rest.firstIndex(of: n).flatMap { Double(rest[$0 + 1]) } }
+    try swingCheck(assets: URL(fileURLWithPath: args[2]), robot: rest.firstIndex(of: "--robot").map { rest[$0 + 1] } ?? "g1", assist: rest.contains("--assist"), jointSpeed: opt("--speed"), accel: opt("--accel"), inside: rest.contains("--inside"), spring: !rest.contains("--no-spring"))
 case "shove":
-    try shoveCheck(assets: URL(fileURLWithPath: args[2]), newtons: args.count > 3 ? args[3].split(separator: ",").compactMap { Double($0) } : [60, 90, 120, 150, 200])
+    try shoveCheck(assets: URL(fileURLWithPath: args[2]), newtons: args.count > 3 ? args[3].split(separator: ",").compactMap { Double($0) } : [120, 200, 300, 400], robot: args.contains("r1") ? "r1" : "g1", assist: args.contains("assist"))
 case "render":
     let a = URL(fileURLWithPath: args[2]), o = args[3], w = args[4], r = args[5]
     let rest = Array(args.dropFirst(6))

@@ -8,6 +8,8 @@ func openWorld(_ library: AssetLibrary, world id: String, robot: String) throws 
     let clearance = try? Clearance(data: Data(contentsOf: library.worldFolder(id).appendingPathComponent("physics/clearance.bin")))
     let sim = try WorldSim(model: model, robotFolder: library.robotFolder(robot), world: info, clearance: clearance)
     sim.setFootFriction(1.2)
+    if ProcessInfo.processInfo.environment["NO_SPRING"] != nil { sim.holdSpring = false }
+    sim.armAccelLimit = ProcessInfo.processInfo.environment["ARM_ACCEL"].flatMap({ Double($0) }) ?? WorldSim.gentleArmAccel      // as the app
     return (sim, info)
 }
 
@@ -32,7 +34,7 @@ private func scriptedHand(side: Int, wrist: V3, along: V3, pinch: Bool) -> HandI
 
 /// The vertical slice, no headset: a world, a robot, a task from its world.json, a scripted person, a live score, a recording on disk.
 ///     g1sim-check world <assets> <world> <robot> [--task id] [--recordings dir] [--seconds s]
-func worldCheck(assets: URL, world: String, robot: String, taskID: String?, recordings: URL?, seconds: Double) throws {
+func worldCheck(assets: URL, world: String, robot: String, taskID: String?, recordings: URL?, seconds: Double, traceFrom: Double? = nil, assist: Bool = true) throws {
     let library = AssetLibrary(root: assets)
     let (sim, info) = try openWorld(library, world: world, robot: robot)
     let task = taskID.flatMap { id in info.tasks.first { $0.id == id } } ?? info.tasks.first
@@ -83,6 +85,8 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
     }
     let none = HandInput(pose: nil, tracked: false)
     var controls = ControlState(copyArms: true, mode: .send, view: .inside)
+    controls.assist = assist
+    print(assist ? "assist on, as in the app" : "assist off")
     sim.prepareTick(head: headPose(), hands: [none, none], controls: controls)
     let target = task.needs.first ?? ""
     let goal = taskGoal(task)
@@ -196,6 +200,12 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
         attempt.step(state: state, fell: sim.fell, dt: Humanoid.stepDt)
         if sim.fell, !fellOnce { fellOnce = true; attempt.noteFall(); print(String(format: "%5.1f s FELL, tilt %.0f, %@", t, sim.tilt(), sim.contactPairs().joined(separator: ", "))) }
         t += Humanoid.stepDt
+        if let from = traceFrom, t >= from, Int(t * 50) % 5 == 0 {
+            let b = sim.basePosition()
+            let contacts = sim.contactPairs().filter { !$0.hasPrefix("crumb") && !$0.hasPrefix("dirt") && !$0.contains("sponge") }
+            let x = sim.d.pointee.xfrc_applied! + 6 * sim.robot.pelvis
+            print(String(format: "  %5.2f tilt %5.1f base (%.2f %.2f %.2f) yaw %5.2f cmd (%.2f %.2f %.2f) %@ err %.0f/%.0f xfrc (%.0f %.0f %.0f) arm0 %.2f  ", t, sim.tilt(), b.x, b.y, b.z, sim.robot.yaw(sim.d), sim.robot.cmd.x, sim.robot.cmd.y, sim.robot.cmd.z, sim.robot.walkingPolicy ? "walk" : "bal ", sim.wristError(0) * 100, sim.wristError(1) * 100, x[0], x[1], x[5], sim.armQ[1][0]) + contacts.joined(separator: ", "))
+        }
         if Int(t * 50) % 500 == 0 {
             print(String(format: "%5.1f s %@: score %d, %d of %d, tilt %.0f, %@ at (%.2f, %.2f, %.2f)", t, phaseNote, attempt.score, attempt.count.counted, attempt.count.needed, sim.tilt(), target, bodyAt.x, bodyAt.y, bodyAt.z))
         }

@@ -42,6 +42,15 @@ final class WorldSim {
     static let assistFromDeg = 14.0, assistNmPerRad = 450.0, assistNmsPerRad = 35.0, assistMaxNm = 90.0
     let armEaseSeconds = 2.0
 
+    /// rad/s on the arms' targets, and rad/s^2 (infinity: none, as g1_live's). A person can outrun the arm, and the robot should lag and not jerk.
+    var armSpeedLimit = maxJointSpeed
+    var armAccelLimit = Double.infinity
+    /// For the app. 40 costs at most 0.6 cm of wrist p95 on a real take; 10 costs 4.5.
+    static let gentleArmAccel = 40.0
+    private var armV: [[Double]] = []
+    var holdSpring = true
+    static let holdMaxTiltDeg = 6.0
+
     private var view = PersonView.behind
     private var pendingAnchor = true
     private var mode = WalkMode.off
@@ -141,6 +150,7 @@ final class WorldSim {
         robot.place(d, x: x, y: y, yaw: yaw, floor: floor)
         mj_forward(m, d)
         armQ = (0..<2).map { s in robot.def.armMotors[s].map { d.pointee.qpos[robot.qadr[$0]] } }
+        armV = armQ.map { $0.map { _ in 0 } }
         height = robot.def.standHeight
         robot.height = height
         map.topZ = nil
@@ -361,9 +371,22 @@ final class WorldSim {
             let want = ik.solve(qpos: d.pointee.qpos, start: armQ, wrists: wrists, elbows: elbows)
             // after standing up again: gently at first, rather than whipping both arms up at full speed on a robot that's only just found its feet
             armEase = min(1, armEase + Humanoid.stepDt / armEaseSeconds)
-            let lim = maxJointSpeed * Humanoid.stepDt * armEase
+            let lim = armSpeedLimit * Humanoid.stepDt * armEase
+            let dv = armAccelLimit * Humanoid.stepDt
             for s in 0..<2 {
-                for i in 0..<armQ[s].count { armQ[s][i] += min(max(want[s][i] - armQ[s][i], -lim), lim) }
+                for i in 0..<armQ[s].count {
+                    var step = min(max(want[s][i] - armQ[s][i], -lim), lim)
+                    if dv < .infinity {
+                        // how fast it may be going, and how fast it may be going and still stop at what it's asked for
+                        let v = step / Humanoid.stepDt
+                        let remaining = abs(want[s][i] - armQ[s][i])
+                        let stoppable = (2 * armAccelLimit * remaining).squareRoot()
+                        let limited = min(max(min(max(v, -stoppable), stoppable), armV[s][i] - dv), armV[s][i] + dv)
+                        step = limited * Humanoid.stepDt
+                        armV[s][i] = limited
+                    }
+                    armQ[s][i] += step
+                }
                 robot.armTarget[s] = armQ[s]
                 robot.handTarget[s] = robot.handPose(side: s, closed: tg.closed[s], curls: tg.curls[s])
                 wristGoal[s] = wrists[s].0
@@ -448,7 +471,8 @@ final class WorldSim {
         clearForces()
         let x = d.pointee.xfrc_applied!
         // what a person is doing to it: walker.anchor's soft spring (house.hold_at) keeps a robot with its hands in the furniture from being shoved out of reach
-        if view == .inside, !walker.walking, !goingAlone, let hold = walker.anchor {
+        // Let go if it's stumbling: 60 N at the pelvis against a robot trying to catch itself is what tips it over (t32_101's laundry: the same reach falls with it, stands without).
+        if holdSpring, view == .inside, !walker.walking, !goingAlone, tilt() < Self.holdMaxTiltDeg, let hold = walker.anchor {
             let at = basePosition()
             let p = robot.pelvis
             x[6 * p] = min(max((hold.x - at.x) * 300, -60), 60)

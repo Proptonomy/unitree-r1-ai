@@ -1,0 +1,182 @@
+"""A world's physics: scene.xml (colliders and free bodies, no robot) and physics/g1.mjb (that, with the G1, compiled here because the app has no compiler).
+
+Colliders are boxes: a tick has to stay under 8 ms with the robot in it. The robot is g1_live's with Dex5 hands, visual geoms discarded and each collision mesh cut to its hull:
+avp/native/tools/export_assets.py's recipe, which is what made it 14.5 MB. Grips are house.py's: inactive welds from each hand to each tool, turned on where the tool is at the time of a pinch.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import time
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import deps
+
+deps.ready()
+os.environ.setdefault("R1AI_G1_POLICY", "groot")
+for p in ("avp/mac", "sim/teleop", "sim/household", "avp/native/tools"):
+    if str(deps.ROOT / p) not in sys.path:
+        sys.path.insert(0, str(deps.ROOT / p))
+
+import mujoco  # noqa: E402
+import numpy as np  # noqa: E402
+
+import pieces as P  # noqa: E402
+
+TIMESTEP = 0.004
+GROUP_STATIC = 1        # what isn't a person's to see: the visual comes from visual.g1h
+ROBOT_NAMES = "pelvis"
+TOOLS = {"pillow": (0.35, 0.22, 0.06), "sponge": (0.06, 0.04, 0.02), "laundry": (0.13, 0.11, 0.045)}     # house.TOOLS: the same grips, half sizes in m
+CRUMB = (0.012, 0.005)
+DIRT = (0.015, 0.003)
+
+
+@dataclass
+class Movable:
+    name: str
+    shape: str          # box, cylinder
+    size: tuple
+    pos: tuple
+    mass: float
+    rgba: tuple
+    friction: tuple = (1.0, 0.01, 0.001)
+    hold: bool = False  # a site marking where it's held: sponge_hold, as manip.grip_tool reads it
+
+
+def scene_xml(boxes: list[P.Box], movables: list[Movable]) -> str:
+    def f(v) -> str:
+        return " ".join(f"{float(x):.5g}" for x in v)
+
+    lines = [f'<mujoco model="world"><option timestep="{TIMESTEP}" integrator="implicitfast" solver="CG" jacobian="sparse" iterations="30" cone="elliptic"/>',
+             '<visual><global offwidth="1920" offheight="1080"/></visual>', "<worldbody>",
+             '<geom name="floor" type="plane" size="0 0 0.05" rgba="0.6 0.5 0.4 1" condim="3" friction="1 0.005 0.0001"/>']
+    seen: dict[str, int] = {}
+    for b in boxes:
+        seen[b.name] = seen.get(b.name, 0) + 1
+        name = f"{b.name}_{seen[b.name]}"
+        hx, hy, hz = (max(float(v), 1e-3) for v in b.h)
+        c, s = np.cos(b.yaw / 2), np.sin(b.yaw / 2)
+        lines.append(f'<geom name="{name}" type="box" pos="{f(b.c)}" size="{f((hx, hy, hz))}" quat="{c:.6f} 0 0 {s:.6f}" rgba="0.8 0.8 0.78 1" group="{GROUP_STATIC}"/>')
+    for m in movables:
+        lines.append(f'<body name="{m.name}" pos="{f(m.pos)}"><freejoint/>')
+        lines.append(f'<geom name="{m.name}" type="{m.shape}" size="{f(m.size)}" mass="{m.mass}" rgba="{f(m.rgba)}" friction="{f(m.friction)}"/>')
+        if m.hold:
+            lines.append(f'<site name="{m.name}_hold" pos="0 0 {m.size[-1]:.4f}" size="0.005"/>')
+        lines.append("</body>")
+    lines += ["</worldbody>", "</mujoco>"]
+    return "\n".join(lines)
+
+
+def _attach_robot(xml: str, movables: list[Movable]) -> mujoco.MjSpec:
+    import dex5
+    import g1_live
+    import manip
+
+    world = mujoco.MjSpec.from_string(xml)
+    g1 = g1_live.g1_with_hands(True)
+    manip.add_grasp_sites(g1)
+    for side in ("left", "right"):
+        g1.site(f"{side}_grasp").pos = dex5.GRASP[side]
+    world.worldbody.add_frame().attach_body(g1.body("pelvis"), "", "")
+    for tool in TOOLS:
+        if any(m.name == tool for m in movables):
+            for side in ("left", "right"):
+                manip.add_tool_weld(world, tool, side)
+    return world
+
+
+def compile_robot(xml: str, movables: list[Movable], out: Path) -> mujoco.MjModel:
+    """No visual geoms, each collision mesh its hull: export_house.robot_physics's recipe, on this world."""
+    from export_assets import hull_vertices
+
+    first = _attach_robot(xml, movables)
+    first.compiler.discardvisual = True
+    m0 = first.compile()
+    spec = _attach_robot(xml, movables)
+    spec.compiler.discardvisual = True
+    for mesh in spec.meshes:
+        i = mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_MESH, mesh.name)
+        if i < 0 or m0.mesh_graphadr[i] < 0:
+            continue
+        mesh.uservert = hull_vertices(m0, i).flatten().tolist()
+        mesh.file = ""
+        mesh.scale = [1, 1, 1]
+        mesh.maxhullvert = -1
+    m = spec.compile()
+    out.parent.mkdir(parents=True, exist_ok=True)
+    mujoco.mj_saveModel(m, str(out))
+    return m
+
+
+def robot_geoms(m: mujoco.MjModel, pelvis: int) -> set[int]:
+    return {g for g in range(m.ngeom) if m.body_rootid[m.geom_bodyid[g]] == pelvis}
+
+
+def touching_at_spawn(m: mujoco.MjModel, d: mujoco.MjData, pelvis: int) -> list[str]:
+    """What the robot touches other than the floor at a spawn, standing still in its default pose."""
+    rob = robot_geoms(m, pelvis)
+    floor = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_GEOM, "floor")
+    hits = []
+    for i in range(d.ncon):
+        a, b = int(d.contact.geom1[i]), int(d.contact.geom2[i])
+        if floor in (a, b):
+            continue
+        if (a in rob) != (b in rob):
+            other = b if a in rob else a
+            hits.append(mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, other) or f"geom{other}")
+    return sorted(set(hits))
+
+
+def settle_stations(m: mujoco.MjModel, spawns: list[dict], tasks: list[dict], step: float = 0.04, limit: float = 0.3):
+    """A chore's station stands close to its surface, and the robot's forearms stick out when it balances. Walk each one back along its line of sight until the arms are clear."""
+    import dex5
+    import g1 as G1M
+
+    d = mujoco.MjData(m)
+    r = G1M.G1(m, hand_joints=dex5.JOINTS)
+    used = {t["spawn"] for t in tasks}
+    for s in spawns:
+        if s["id"] not in used:
+            continue
+        backed = 0.0
+        while backed <= limit:
+            mujoco.mj_resetData(m, d)
+            r.place(d, s["x"], s["y"], s["yaw"])
+            d.qpos[r.qadr] = r.default
+            mujoco.mj_forward(m, d)
+            if not touching_at_spawn(m, d, r.pelvis):
+                break
+            s["x"] = round(s["x"] - step * np.cos(s["yaw"]), 3)
+            s["y"] = round(s["y"] - step * np.sin(s["yaw"]), 3)
+            backed += step
+
+
+def stand_test(m: mujoco.MjModel, spawn: dict, seconds: float = 10.0) -> dict:
+    """The robot at a spawn under its balance policy. Returns whether it stayed up and where, what it touched at the start, and the time per 50 Hz tick."""
+    import dex5
+    import g1 as G1M
+
+    d = mujoco.MjData(m)
+    r = G1M.G1(m, hand_joints=dex5.JOINTS)
+    r.place(d, spawn["x"], spawn["y"], spawn["yaw"])
+    d.qpos[r.qadr] = r.default
+    mujoco.mj_forward(m, d)
+    touching = touching_at_spawn(m, d, r.pelvis)
+    dec = int(round(r.step_dt / m.opt.timestep))
+    ticks = int(seconds / r.step_dt)
+    spent = []
+    low = 9.0
+    for _ in range(ticks):
+        t = time.perf_counter()
+        r.policy_step(d)
+        for _ in range(dec):
+            r.apply_pd(d)
+            mujoco.mj_step(m, d)
+        spent.append(time.perf_counter() - t)
+        low = min(low, float(d.qpos[r.root_q + 2]))
+    base = d.qpos[r.root_q:r.root_q + 3]
+    moved = float(np.hypot(base[0] - spawn["x"], base[1] - spawn["y"]))
+    return {"stood": bool(low > 0.55), "lowest_pelvis_m": round(low, 3), "moved_m": round(moved, 3), "touching_at_start": touching,
+            "tick_ms_mean": round(1000 * float(np.mean(spent[50:])), 2), "tick_ms_p99": round(1000 * float(np.percentile(spent[50:], 99)), 2), "contacts_end": int(d.ncon)}

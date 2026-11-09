@@ -1,0 +1,181 @@
+"""Movable cleaning things placed by room, and the chores defined on them from physics state only (FORMAT.md). The agent's training side owns what the chores mean; this file places them.
+"""
+
+from __future__ import annotations
+
+import math
+
+import deps
+
+deps.ready()
+
+import numpy as np  # noqa: E402
+
+import furnish as F  # noqa: E402
+import mesh as M  # noqa: E402
+import physics as Y  # noqa: E402
+import pieces as P  # noqa: E402
+import shell as S  # noqa: E402
+
+CRUMBS = 10
+DIRT = 8
+ROBOT_REACH_EDGE = 0.32     # m in from a counter's front edge: the G1's arm, 0.39 m from a shoulder that can't lean over much
+
+
+def _nearest_spawn(spawns: list[dict], x: float, y: float) -> dict | None:
+    return min(spawns, key=lambda s: (s["x"] - x) ** 2 + (s["y"] - y) ** 2) if spawns else None
+
+
+def _station(grid, spawns: list[dict], at: np.ndarray, normal: np.ndarray, stand_off: float, room_id: str, sid: str) -> dict | None:
+    """A spawn where the robot stands facing something: the nearest free cell to a point in front of it. Needed because a chore's first frame shouldn't be a walk."""
+    want = at + normal * stand_off
+    dist = np.hypot(grid.X - want[0], grid.Y - want[1])
+    dist[grid.clear <= 0.27] = 99
+    i, j = np.unravel_index(int(np.argmin(dist)), dist.shape)
+    if dist[i, j] > 0.5:
+        return None
+    x, y = float(grid.X[i, j]), float(grid.Y[i, j])
+    return {"id": sid, "label": sid.replace("_", " ").capitalize(), "x": round(x, 3), "y": round(y, 3), "yaw": round(math.atan2(at[1] - y, at[0] - x), 3)}
+
+
+def plan_tasks(shell: S.Shell, furn: F.Furnisher, grid, spawns: list[dict]) -> tuple[list[Y.Movable], list[dict], list[str]]:
+    movables: list[Y.Movable] = []
+    tasks: list[dict] = []
+    notes: list[str] = []
+    rng = np.random.default_rng(3)
+    counters = sorted([s for s in furn.surfaces if s.kind == "counter" and s.width >= 0.5], key=lambda s: -s.width)
+    if counters:
+        s = counters[0]
+        front_edge = s.depth / 2
+        # the crumbs: on the worktop's far end from the sink side, within reach of the front edge
+        lo, hi = s.free_span()
+        mid = (lo + hi) / 2
+        half = max(min((hi - lo) / 2 - 0.06, 0.45), 0.08)
+        xs = rng.uniform(mid - half, mid + half, CRUMBS)
+        ys = rng.uniform(front_edge - ROBOT_REACH_EDGE, front_edge - 0.06, CRUMBS)
+        crumbs = []
+        for i in range(CRUMBS):
+            p = s.frame.point((xs[i], ys[i], s.z + Y.CRUMB[1] + 0.001))
+            name = f"crumb{i}"
+            crumbs.append(name)
+            movables.append(Y.Movable(name, "cylinder", Y.CRUMB, tuple(p), 0.002, (0.25, 0.2, 0.12, 1)))
+        sponge_at = s.frame.point((mid + half + 0.04, front_edge - 0.16, s.z + 0.022))
+        movables.append(Y.Movable("sponge", "box", Y.TOOLS["sponge"], tuple(sponge_at), 0.04, (0.95, 0.8, 0.2, 1), (1.2, 0.01, 0.001), hold=True))
+        centre = s.frame.point((mid, front_edge - ROBOT_REACH_EDGE / 2, s.z + 0.05))
+        normal = s.frame.R[:2, 1]
+        spawn = _station(grid, spawns, np.array(s.frame.point((mid, 0, 0))[:2]), normal, s.depth / 2 + 0.36, s.room.id, "counter")
+        if spawn:
+            spawns.append(spawn)
+        tasks.append({"id": "wipe_counter", "title": "Wipe the kitchen counter", "room": s.room.id, "spawn": spawn["id"] if spawn else s.room.id, "needs": ["sponge"], "seconds": 120,
+                      "success": {"type": "cleared", "bodies": crumbs, "region": {"center": [round(float(v), 3) for v in centre], "half": [round(float(half) + 0.04, 3), round(ROBOT_REACH_EDGE, 3), 0.06]}, "fraction": 0.8}})
+    # floor dirt in the hall or the living room: a broom-free chore, nudged out of a patch of floor
+    floor_rooms = [r for r in shell.rooms if r.label and r.kind in ("hall", "living", "dining", "kitchen", "other")]
+    if floor_rooms:
+        r = max(floor_rooms, key=lambda q: q.interior.area)
+        free = np.argwhere((grid.clear > 0.35) & _in_room(grid, r))
+        if len(free) > DIRT:
+            picks = free[rng.choice(len(free), 1)[0]]
+            cx, cy = grid.X[tuple(picks)], grid.Y[tuple(picks)]
+            names = []
+            for i in range(DIRT):
+                x, y = cx + rng.uniform(-0.25, 0.25), cy + rng.uniform(-0.25, 0.25)
+                if grid.at(x, y) > 0.05:
+                    names.append(f"dirt{i}")
+                    movables.append(Y.Movable(f"dirt{i}", "cylinder", Y.DIRT, (x, y, Y.DIRT[1] + 0.001), 0.002, (0.25, 0.2, 0.12, 1)))
+            if names:
+                sp = _nearest_spawn([s for s in spawns if s["id"] == r.id] or spawns, cx, cy)
+                tasks.append({"id": "sweep_floor", "title": "Sweep the crumbs off the floor", "room": r.id, "spawn": sp["id"] if sp else r.id, "needs": [], "seconds": 90,
+                              "success": {"type": "cleared", "bodies": names, "region": {"center": [round(float(cx), 3), round(float(cy), 3), 0.02], "half": [0.32, 0.32, 0.03]}, "fraction": 0.8}})
+    beds = sorted(furn.beds, key=lambda p: -p.width)
+    basket_room = None
+    if beds:
+        b = beds[0]
+        hx = b.width / 2
+        pillow_at = b.frame.point((0.0, b.depth / 2 - 0.4, 0.52 + 0.09))
+        movables.append(Y.Movable("pillow", "box", Y.TOOLS["pillow"], tuple(pillow_at), 0.6, (0.95, 0.95, 0.98, 1)))
+        head = b.frame.point((0, -b.depth / 2 + 0.34, 0.65))
+        normal = b.frame.R[:2, 1]
+        spawn = _station(grid, spawns, np.array(pillow_at[:2]), normal, 0.75, b.room.id, "bed")
+        if spawn is None:
+            spawn = _station(grid, spawns, np.array(pillow_at[:2]), b.frame.R[:2, 0], hx + 0.42, b.room.id, "bed")
+        if spawn:
+            spawns.append(spawn)
+        tasks.append({"id": "pillow_on_bed", "title": "Put the pillow back at the head of the bed", "room": b.room.id, "spawn": spawn["id"] if spawn else b.room.id, "needs": ["pillow"], "seconds": 90,
+                      "success": {"type": "moved_to", "bodies": ["pillow"], "region": {"center": [round(float(v), 3) for v in head], "half": [round(hx, 3), 0.36, 0.2]}, "fraction": 1.0}})
+        basket_room = b.room
+    laundry_room = next((r for r in shell.rooms if r.kind == "laundry" and r.label), None) or basket_room
+    if laundry_room is not None:
+        at = _basket_place(grid, laundry_room)
+        if at is not None:
+            furn.basket = at, laundry_room
+            frame = P.Frame(at[0], at[1], 0.0)
+            furn.boxes += _basket_boxes(frame)
+            laundry_from = _laundry_place(grid, furn, laundry_room, at)
+            movables.append(Y.Movable("laundry", "box", Y.TOOLS["laundry"], (laundry_from[0], laundry_from[1], laundry_from[2] + 0.05), 0.5, (0.93, 0.93, 0.97, 1)))
+            sp = _nearest_spawn([s for s in spawns if s["id"] == laundry_room.id] or spawns, at[0], at[1])
+            tasks.append({"id": "laundry_to_basket", "title": "Put the laundry in the basket", "room": laundry_room.id, "spawn": sp["id"] if sp else laundry_room.id, "needs": ["laundry"], "seconds": 90,
+                          "success": {"type": "placed_in", "bodies": ["laundry"], "region": {"center": [round(at[0], 3), round(at[1], 3), 0.2], "half": [0.25, 0.18, 0.2]}, "fraction": 1.0}})
+    if not tasks:
+        notes.append("no chores: nothing in the plan to do them on")
+    return movables, tasks, notes
+
+
+def _in_room(grid, room: S.Room) -> np.ndarray:
+    import shapely
+    return shapely.contains_xy(room.poly, grid.X.ravel(), grid.Y.ravel()).reshape(grid.shape)
+
+
+def _basket_place(grid, room: S.Room) -> tuple[float, float] | None:
+    """A free spot beside a wall: little clearance on one side, enough for the basket and a person's feet."""
+    inside = _in_room(grid, room)
+    ok = inside & (grid.clear > 0.28) & (grid.clear < 0.5)
+    if not ok.any():
+        ok = inside & (grid.clear > 0.28)
+    if not ok.any():
+        return None
+    cells = np.argwhere(ok)
+    c = np.array(room.interior.centroid.coords[0])
+    d = np.hypot(grid.X[ok] - c[0], grid.Y[ok] - c[1])
+    i, j = cells[int(np.argmin(d))]
+    return float(grid.X[i, j]), float(grid.Y[i, j])
+
+
+def _laundry_place(grid, furn: F.Furnisher, room: S.Room, basket) -> tuple[float, float, float]:
+    """On something in the room at a height the robot reaches, otherwise on the floor beside the basket."""
+    around = [s for s in furn.surfaces if s.room is room and s.kind in ("table", "sideboard", "bed") and s.z > 0.4]
+    if around:
+        s = min(around, key=lambda q: np.hypot(q.frame.t[0] - basket[0], q.frame.t[1] - basket[1]))
+        p = s.frame.point((0, s.depth / 2 - 0.2, s.z))
+        return float(p[0]), float(p[1]), float(s.z)
+    return basket[0] + 0.45, basket[1], 0.0
+
+
+def _basket_boxes(f: P.Frame) -> list[P.Box]:
+    out = []
+    for nm, c, h in [("bk_floor", (0, 0, 0.01), (0.25, 0.18, 0.01)), ("bk_w", (-0.24, 0, 0.17), (0.01, 0.18, 0.17)), ("bk_e", (0.24, 0, 0.17), (0.01, 0.18, 0.17)),
+                     ("bk_s", (0, -0.17, 0.17), (0.25, 0.01, 0.17)), ("bk_n", (0, 0.17, 0.17), (0.25, 0.01, 0.17))]:
+        out.append(P.Box(nm, tuple(f.point(c)), h, f.yaw, "basket"))
+    return out
+
+
+def draw_props(vis: M.Visual, shell: S.Shell, furn: F.Furnisher, movables: list[Y.Movable]):
+    """Movables in their starting place, kind "prop": the static viewer shows them there, the live app draws them from the simulation by name."""
+    for m in movables:
+        group = "crumbs" if m.name.startswith(("crumb", "dirt")) else m.name
+        b = vis.material(group, "prop", list(m.rgba), 0.8)
+        if m.shape == "cylinder":
+            b.add(M.moved(M.cylinder(m.size[0], -m.size[1], m.size[1], 10), t=m.pos))
+        elif m.name == "pillow":
+            b.add(M.moved(M.pillow(tuple(m.size[:2]) + (m.size[2] + 0.02,)), t=m.pos))
+        else:
+            b.add(M.box(m.size, m.pos))
+    at = getattr(furn, "basket", None)
+    if at:
+        (x, y), _ = at
+        f = P.Frame(x, y, 0.0)
+        bk = P.mat(vis, "basket")
+        bk.add(f.m(M.z_box(0.25, 0.18, 0.0, 0.02)))
+        for sx in (-1, 1):
+            bk.add(f.m(M.z_box(0.01, 0.18, 0.0, 0.34, sx * 0.24, 0)))
+        for sy in (-1, 1):
+            bk.add(f.m(M.z_box(0.25, 0.01, 0.0, 0.34, 0, sy * 0.17)))

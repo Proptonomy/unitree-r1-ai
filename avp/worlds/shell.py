@@ -1,0 +1,292 @@
+"""A plan's building: walls with real openings, floors, ceilings, skirting, frames, glass, door leaves, and the colliders that go with them.
+
+Real from the plan: every wall footprint, opening position and width, room polygon, and (from the CSV's volume over area) room height.
+Assumed, and said so in world.json's notes: the heights of doors and windows unless sources.json gives them, the wall thickness Polycam draws, which way a door swings.
+"""
+
+from __future__ import annotations
+
+import math
+from dataclasses import dataclass, field
+
+import deps
+
+deps.ready()
+
+import numpy as np  # noqa: E402
+from shapely.geometry import LineString, Point, Polygon, box as sbox  # noqa: E402
+from shapely.ops import unary_union  # noqa: E402
+
+import mesh as M  # noqa: E402
+import pieces as P  # noqa: E402
+import plan_dxf  # noqa: E402
+
+GAP_FILL_MIN = 0.12             # m: a stretch of the plan's outline with no wall under it, longer than this, gets a wall. Shorter is a mitre's corner
+WALL_T_FILL = 0.1
+SKIRT_H, SKIRT_T = 0.07, 0.012
+HEIGHT_SNAP = 0.12              # rooms within this of the common height share it: scan noise, and a step in a ceiling you can walk under looks like a mistake
+LEAF_T = 0.04
+DOOR_HEAD_CLEAR = 0.05          # a door head stays this far under a low ceiling
+
+
+@dataclass
+class Opening:
+    kind: str                   # door, window, opening
+    rect: dict
+    z0: float
+    z1: float
+    exterior: bool = False
+    u: np.ndarray = None        # along the wall
+    v: np.ndarray = None        # across it
+    centre: np.ndarray = None
+    width: float = 0.0
+    cut: Polygon = None
+    ok_clear: bool = True
+    leaf: dict | None = None
+
+
+@dataclass
+class Room:
+    index: int
+    label: str | None
+    poly: Polygon
+    height: float
+    source_height: float | None
+    area_plan: float | None
+    kind: str = "other"
+    id: str = ""
+    objects: list = field(default_factory=list)
+    interior: Polygon = None
+    tiled: bool = False
+
+
+class Shell:
+    def __init__(self, plan: dict, opts: dict):
+        self.plan, self.opts = plan, opts
+        self.notes: list[str] = []
+        self.door_h = float(opts.get("door_h", 2.0))
+        self.sill = float(opts.get("window_sill", 0.9))
+        self.head = float(opts.get("window_head", 2.1))
+        self.walls_raw = [Polygon(w) for w in plan["walls"]]
+        self.walls_raw = [w if w.is_valid else w.buffer(0) for w in self.walls_raw]
+        self._rooms()
+        self._openings()
+        self._close_gaps()
+        self.footprint = unary_union([r.poly for r in self.rooms] + [self.solid]).buffer(0)
+        self.cuts = unary_union([o.cut for o in self.openings])
+        self.solid_cut = self.solid.difference(self.cuts).buffer(0)
+        self.height = max(r.height for r in self.rooms)
+        for r in self.rooms:
+            r.interior = r.poly.difference(self.solid).buffer(0)
+        self.colliders: list[P.Box] = []
+
+    def _rooms(self):
+        labelled = [r for r in self.plan["rooms"] if r.get("label")]
+        heights = [r["height"] for r in labelled if r.get("height")]
+        common = float(np.median(heights)) if heights else float(self.opts.get("ceiling", 2.4))
+        if not heights:
+            self.notes.append(f"ceiling height assumed {common} m: the source has none")
+        self.common_height = common
+        self.rooms: list[Room] = []
+        for i, r in enumerate(self.plan["rooms"]):
+            p = Polygon(r["polygon"])
+            p = p if p.is_valid else p.buffer(0)
+            h = r.get("height") or common
+            snapped = common if abs(h - common) < HEIGHT_SNAP else h
+            self.rooms.append(Room(i, r.get("label"), p, round(snapped, 3), r.get("height"), r.get("area")))
+        low = [r for r in self.rooms if r.label and r.height < common - HEIGHT_SNAP]
+        if low:
+            self.notes.append("flat ceilings at each room's mean height (volume over floor area) where the source's rooms are lower, so a sloping ceiling is drawn flat: " + ", ".join(f"{r.label} {r.height:.2f} m" for r in low))
+
+    def _openings(self):
+        self.openings: list[Opening] = []
+        rooms = unary_union([r.poly for r in self.rooms])
+        walls = unary_union(self.walls_raw)
+        for o in self.plan["openings"]:
+            rect = o["rect"]
+            a = rect["yaw"]
+            u, v = np.array([math.cos(a), math.sin(a)]), np.array([-math.sin(a), math.cos(a)])
+            c = np.array(rect["c"])
+            cut = plan_dxf.rect_polygon({"c": rect["c"], "w": rect["w"], "d": max(rect["d"], WALL_T_FILL) + 0.1, "yaw": a})
+            if o["kind"] == "window":
+                z0, z1 = self.sill, self.head
+            else:
+                z0, z1 = 0.0, self.door_h
+            sides = [c + s * 0.35 * v for s in (-1, 1)]
+            outside = [not rooms.contains(Point(p)) for p in sides]
+            self.openings.append(Opening(o["kind"], rect, z0, z1, exterior=any(outside), u=u, v=v, centre=c, width=rect["w"], cut=cut))
+        self.solid = unary_union(self.walls_raw + [plan_dxf.rect_polygon({"c": o.rect["c"], "w": o.rect["w"], "d": max(o.rect["d"], 0.06), "yaw": o.rect["yaw"]}) for o in self.openings]).buffer(0)
+
+    def _close_gaps(self):
+        """Where the plan's outline has no wall, the scan didn't see one. Nothing lives outside, so a wall goes there: a wall the source doesn't show, and the notes say where."""
+        union = unary_union([r.poly for r in self.rooms]).buffer(0)
+        added = []
+        for g in M.polygons(union):
+            line = LineString(g.exterior.coords)
+            rest = line.difference(self.solid.buffer(0.02))
+            parts = list(rest.geoms) if hasattr(rest, "geoms") else ([rest] if not rest.is_empty else [])
+            for part in parts:
+                if part.length > GAP_FILL_MIN:
+                    added.append(part.buffer(WALL_T_FILL / 2, cap_style=2))
+                    self.notes.append(f"added a wall the plan doesn't have, {part.length:.2f} m, closing the outline at {tuple(round(v, 1) for v in part.centroid.coords[0])}")
+        if added:
+            self.solid = unary_union([self.solid] + added).buffer(0)
+            self.walls_raw += added
+
+    def room_at(self, x: float, y: float) -> Room | None:
+        p = Point(x, y)
+        for r in self.rooms:
+            if r.poly.contains(p):
+                return r
+        best = min(self.rooms, key=lambda r: r.poly.distance(p))
+        return best if best.poly.distance(p) < 0.4 else None
+
+    # ---- colliders
+    def wall_colliders(self) -> list[P.Box]:
+        out, H = [], self.height
+        for i, w in enumerate(self.walls_raw):
+            for piece in M.polygons(w.difference(self.cuts)):
+                if piece.area < 0.002:
+                    continue
+                rect = plan_dxf.rect_of(np.array(piece.exterior.coords))
+                out.append(P.Box(f"wall{i}", (rect["c"][0], rect["c"][1], H / 2), (rect["w"] / 2, max(rect["d"], 0.02) / 2, H / 2), rect["yaw"], "wall"))
+        for k, o in enumerate(self.openings):
+            thick = max(o.rect["d"], 0.06)
+            base = {"c": o.rect["c"], "w": o.rect["w"], "d": thick, "yaw": o.rect["yaw"]}
+            cx, cy = o.rect["c"]
+            if o.z1 < H:
+                out.append(P.Box(f"lintel{k}", (cx, cy, (o.z1 + H) / 2), (base["w"] / 2, thick / 2, (H - o.z1) / 2), o.rect["yaw"], "wall"))
+            if o.z0 > 0:
+                out.append(P.Box(f"sill{k}", (cx, cy, o.z0 / 2), (base["w"] / 2, thick / 2, o.z0 / 2), o.rect["yaw"], "wall"))
+                out.append(P.Box(f"window{k}", (cx, cy, (o.z0 + o.z1) / 2), (base["w"] / 2, 0.02, (o.z1 - o.z0) / 2), o.rect["yaw"], "window"))
+            elif o.exterior:
+                out.append(P.Box(f"closed_door{k}", (cx, cy, o.z1 / 2), (base["w"] / 2, 0.02, o.z1 / 2), o.rect["yaw"], "door"))
+        return out
+
+    # ---- what's drawn
+    def draw(self, vis: M.Visual, floor_materials: dict):
+        H = self.height
+        wall = P.mat(vis, "wall")
+        wall.add(M.extrude(self.solid_cut, 0, H, top=True))
+        for o in self.openings:
+            piece = plan_dxf.rect_polygon({"c": o.rect["c"], "w": o.rect["w"], "d": max(o.rect["d"], 0.06), "yaw": o.rect["yaw"]})
+            piece = piece.intersection(self.solid).buffer(0)
+            top = min(o.z1, self._ceiling_over(o) - DOOR_HEAD_CLEAR) if o.kind != "window" else o.z1
+            o.z1 = top if o.kind != "window" else o.z1
+            if o.z1 < H:
+                wall.add(M.extrude(piece, o.z1, H, top=True, bottom=True))
+            if o.z0 > 0:
+                wall.add(M.extrude(piece, 0, o.z0, top=True))
+            if o.kind == "window":
+                self._window(vis, o)
+            elif o.kind == "door":
+                self._door_frame(vis, o)
+        # floors, each room's own material, up under the walls
+        for r in self.rooms:
+            mat = floor_materials[r.kind if r.kind in floor_materials else "default"]
+            mat.add(M.flat(r.poly.buffer(0.052, join_style=2), 0.0, True))
+        # ceilings
+        ceil = vis.material("ceiling", "ceiling", P.Palette.MATERIALS["ceiling"][1], 0.92)
+        for r in self.rooms:
+            for p in M.polygons(r.poly.buffer(0.052, join_style=2)):
+                ceil.add(M.flat(p, r.height, False))
+        self._soffits(vis)
+        self._skirting(vis)
+
+    def _ceiling_over(self, o: Opening) -> float:
+        hs = [r.height for r in self.rooms if r.poly.buffer(0.1).contains(Point(*o.centre)) or r.poly.distance(Point(*o.centre)) < 0.12]
+        return min(hs) if hs else self.height
+
+    def _soffits(self, vis: M.Visual):
+        """Between two rooms open to each other with ceilings at different heights: the step down."""
+        ceil = vis.material("ceiling", "ceiling", P.Palette.MATERIALS["ceiling"][1], 0.92)
+        for i, a in enumerate(self.rooms):
+            for b in self.rooms[i + 1:]:
+                if abs(a.height - b.height) < 0.01:
+                    continue
+                shared = a.poly.boundary.intersection(b.poly.boundary)
+                shared = shared.difference(self.solid.buffer(0.01)) if not shared.is_empty else shared
+                segs = list(shared.geoms) if hasattr(shared, "geoms") else ([shared] if not shared.is_empty else [])
+                z0, z1 = sorted((a.height, b.height))
+                for s in segs:
+                    if s.geom_type != "LineString" or s.length < 0.05:
+                        continue
+                    ceil.add(M.extrude(s.buffer(0.015, cap_style=2), z0, z1, top=False))
+
+    def _skirting(self, vis: M.Visual):
+        """A strip along every wall at floor level, stopping at doors: the room's edge minus itself shrunk by the strip's thickness."""
+        full = unary_union([self.solid.difference(unary_union([o.cut for o in self.openings if o.kind != "window"] or [Polygon()]))]).buffer(0)
+        free = self.footprint.difference(full).buffer(0)
+        strip = free.difference(free.buffer(-SKIRT_T, join_style=2)).buffer(0)
+        P.mat(vis, "trim").add(M.extrude(strip, 0, SKIRT_H, top=True))
+
+    def _window(self, vis: M.Visual, o: Opening):
+        f = P.Frame(o.centre[0], o.centre[1], math.atan2(o.u[1], o.u[0]))
+        w, z0, z1 = o.width, o.z0, o.z1
+        depth = max(o.rect["d"], 0.06) / 2 + 0.008
+        trim = P.mat(vis, "trim")
+        rail = 0.05
+        trim.add(f.m(M.z_box(w / 2, 0.03, z0, z0 + rail)))
+        trim.add(f.m(M.z_box(w / 2, 0.03, z1 - rail, z1)))
+        trim.add(f.m(M.z_box(rail / 2, 0.03, z0, z1, -w / 2 + rail / 2)))
+        trim.add(f.m(M.z_box(rail / 2, 0.03, z0, z1, w / 2 - rail / 2)))
+        if w > 1.1:        # a real window this wide has a mullion
+            trim.add(f.m(M.z_box(0.022, 0.028, z0 + rail, z1 - rail)))
+        # the reveal: architrave on the inside, and a sill you could set a mug on. Which side is inside: towards the room
+        P.glass(vis).add(f.m(M.z_box(w / 2 - rail, 0.004, z0 + rail, z1 - rail)))
+        inside = self._inside_sign(o)
+        trim.add(f.m(M.z_box(w / 2 + 0.05, 0.045 + depth / 2, z0 - 0.025, z0, 0, inside * (depth / 2 + 0.01))))
+
+    def _inside_sign(self, o: Opening) -> float:
+        rooms = unary_union([r.poly for r in self.rooms])
+        a = rooms.contains(Point(*(o.centre + 0.3 * o.v)))
+        b = rooms.contains(Point(*(o.centre - 0.3 * o.v)))
+        return 1.0 if a and not b else (-1.0 if b and not a else 1.0)
+
+    def _door_frame(self, vis: M.Visual, o: Opening):
+        f = P.Frame(o.centre[0], o.centre[1], math.atan2(o.u[1], o.u[0]))
+        w, z = o.width, o.z1
+        t = max(o.rect["d"], 0.06) / 2 + 0.015
+        trim = P.mat(vis, "trim")
+        band = 0.055
+        for s in (-1, 1):
+            trim.add(f.m(M.z_box(band / 2, t, 0, z + band, s * (w / 2 + band / 2 - 0.012))))
+        trim.add(f.m(M.z_box(w / 2 + band - 0.012, t, z - 0.004, z + band)))
+
+    def draw_leaf(self, vis: M.Visual, o: Opening, hinge_side: float, swing: float, angle: float):
+        """A leaf hinged at one jamb. Open at `angle` from the wall's line: 0 closed. The hinge is on the swing side's wall face."""
+        hx = o.u * (hinge_side * (o.width / 2 - 0.012))
+        fy = o.v * (swing * (max(o.rect["d"], 0.06) / 2 + 0.002))
+        base = math.atan2(o.u[1], o.u[0]) + (0 if hinge_side < 0 else math.pi)
+        turn = base + swing * (-hinge_side) * angle * (-1 if hinge_side > 0 else 1) * (1 if hinge_side < 0 else -1)
+        turn = base + (swing * angle if hinge_side < 0 else -swing * angle)
+        f = P.Frame(o.centre[0] + hx[0] + fy[0], o.centre[1] + hx[1] + fy[1], turn)
+        w = o.width - 0.03
+        P.mat(vis, "door").add(f.m(M.z_box(w / 2, LEAF_T / 2, 0.008, o.z1 - 0.006, w / 2, 0)))
+        h = P.mat(vis, "chrome")
+        for s in (-1, 1):
+            h.add(f.m(M.z_box(0.055, 0.008, 1.0, 1.016, w - 0.08, s * (LEAF_T / 2 + 0.028))))
+            h.add(f.m(M.z_box(0.008, 0.015, 1.0, 1.016, w - 0.035, s * (LEAF_T / 2 + 0.012))))
+        return P.Box("door_leaf", tuple(f.point((w / 2, 0, o.z1 / 2))), (w / 2, LEAF_T / 2, o.z1 / 2), f.yaw, "door")
+
+    def wall_rects(self) -> list[list[float]]:
+        """The app's Plan is axis-aligned rectangles: straight walls are one each, a diagonal becomes small squares along it."""
+        out = []
+        for piece in M.polygons(self.solid_cut):
+            x0, y0, x1, y1 = piece.bounds
+            step = 0.12
+            for ax in np.arange(x0, x1, step):
+                for ay in np.arange(y0, y1, step):
+                    cell = piece.intersection(sbox(ax, ay, min(ax + step, x1), min(ay + step, y1)))
+                    if cell.area > 0.25 * step * step:
+                        a, b, c, d = cell.bounds
+                        out.append([a, c, b, d])
+        # merge neighbours in a row, or a straight wall is hundreds of boxes
+        out = sorted(out, key=lambda r: (round(r[2], 2), r[0]))
+        merged: list[list[float]] = []
+        for r in out:
+            if merged and abs(merged[-1][2] - r[2]) < 0.01 and abs(merged[-1][3] - r[3]) < 0.01 and abs(merged[-1][1] - r[0]) < 0.01:
+                merged[-1][1] = r[1]
+            else:
+                merged.append(list(r))
+        return [[round(v, 3) for v in r] for r in merged]

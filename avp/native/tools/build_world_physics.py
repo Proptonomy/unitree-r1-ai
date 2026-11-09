@@ -97,6 +97,8 @@ def build(world_id: str, make_world, robots: list[str], grippable: list[str], na
         t0 = time.time()
         full, physics = compile_for(make_world, robot, grippable)
         path = folder / f"{robot}{name}.mjb"
+        if path.exists():       # never through a hard link into the generator's own copy
+            path.unlink()
         mujoco.mj_saveModel(physics, str(path))
         if first:
             write_clearance(physics, folder / "clearance.bin")

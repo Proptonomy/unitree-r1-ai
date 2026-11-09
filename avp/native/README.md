@@ -1,30 +1,56 @@
-# G1 Sim: the simulated G1 on the Vision Pro itself
+# Robot World: simulated robots on the Vision Pro itself
 
-An installed app with no Mac and no network at runtime, in a mixed immersive space: the person sees their real room, and a simulated Unitree G1 stands in it, copies their arms and walks with them.
-You can also have it stay, tap the floor to send it somewhere, face you like a mirror, wave, and push it over with your hand. Simulation only: nothing here talks to a robot. Physics is MuJoCo's C engine, the balance is GR00T's policy, and the Mapper and IK are a port of `avp/mac/retarget.py` and `avp/mac/g1_live.py`.
+An installed app (bundle id `ai.proptonomy.g1sim`, display name Robot World) with no Mac and no network at runtime: pick a world, a robot and a task, then walk around and work. Simulation only: nothing here talks to a robot. MuJoCo's engine runs in the app from models compiled on the Mac; the app has no compiler.
 
     avp/native/build_mujoco.sh     # MuJoCo 3.17.0's engine and libccd for xros, xrsimulator and macOS, in ~/.cache/r1ai/avp_native
-    R1AI_G1_POLICY=groot sim/household/.venv/bin/python avp/native/tools/export_assets.py     # G1Assets/: gitignored, nothing from Unitree or NVIDIA goes in git
-    avp/native/build.sh            # build, sign, install on the headset. Never launches it: that would take the immersive space from whoever wears it
-    avp/native/build.sh report     # fetch bench.json, timing.jsonl and mujoco.log from the headset
+    avp/native/build.sh            # assets if they're missing, build, sign, install on the headset. Never launches. Refuses if the app is running: INSTALL_ANYWAY=1
+    avp/native/build.sh check      # compile for visionOS, no signing. `sim`, `signed` too
+    avp/native/build.sh report     # fetch Documents from the headset: bench.json, timing.jsonl, mujoco.log, falls/, recordings/, into ~/.cache/r1ai/avp_native/device
 
-Before anyone relies on the app's assets outside our own devices: the GR00T weights' Hugging Face repo states no licence. Menagerie's G1 and Unitree's Dex5 are BSD-3 (their notice is in `G1Assets/LICENSES-assets.txt`).
+G1Assets/ is gitignored: nothing from Unitree, NVIDIA or Booster, no meshes or weights, and no generated world goes in git. `LICENSES-assets.txt` in the bundle says what each is.
 
-## Checking the port without a headset
+## Worlds
 
-`mac/build.sh` builds `g1sim-check` from the app's own Swift against the macOS engine. `tools/reference.py` runs the Python on a take and writes what it has to match:
+Everything in `~/.cache/r1ai/avp_worlds/<id>/` with a world.json (`avp/worlds/FORMAT.md`) is compiled by `tools/bundle_assets.py` for every robot into `G1Assets/worlds/<id>/physics/`, along with a clearance map and `reach.json`. Floor-plan worlds stay on this Mac and the headset: never in git, a Drive or the GPU PC.
 
-    R1AI_G1_POLICY=groot sim/household/.venv/bin/python avp/native/tools/reference.py --tracks <tracks.avp> --name first
-    g1sim-check policy G1Assets ~/.cache/r1ai/avp_native/parity/first              # each network against onnxruntime on recorded inputs
-    g1sim-check replay G1Assets ~/.cache/r1ai/avp_native/parity/first <tracks.avp>  # the take through the whole stack, against Python's numbers
-    g1sim-check loop G1Assets 10 [tracks.avp]                                      # the real-time thread, paced by the clock
-    g1sim-check render G1Assets <dir> [tracks.avp seconds]                          # the app's RobotView by RealityKit's offscreen renderer: PNGs from the person's eye, the front and the side
+A world hides the real room by being opaque in a mixed space, never by a full immersion style, so the safety in `house_app/G1House/Logic` (`RoomGuard`) can bring the room back whenever it says so, every launch with its fade near real objects on. A world with a `splat.spz` opens in a second immersive space instead, a CompositorLayer from `avp/splats`, driven by the same safety through `FreshOpacity`: if that frame stops, the room shows. No movables are drawn in a splat, so no tasks that way; a toggle in the menu goes back to its meshes.
 
-    g1sim-check walk G1Assets        # a scripted person through every walking mode: how far ahead it stays, falls, whether the soles slide
-    g1sim-check shove G1Assets       # how often it stays up
-    g1sim-check stress G1Assets      # hands on its own body, squats, fast turns; g1sim-check fuzz G1Assets 300 1 [wild] [follow] for random ones, with a Reset and a moving head if wild
-    g1sim-check fall G1Assets <file.avp> [follow]   # a fall from the headset's Documents/falls (build.sh report fetches them), second by second, with the contacts
-    sim/household/.venv/bin/python avp/native/tools/synth_walk.py synth.avp     # then reference.py --tracks synth.avp --name w --walk and g1sim-check replay ... --walk: the walking law against walk.py
+`tools/task_reach.py` estimates which tasks a robot can reach from where a route can take it. The menu says "probably not with this robot" and still lets you try.
 
-Judge replays on the metrics, not tick by tick. The stack is chaotic: a 1e-12 nudge to the base in Python moves the trajectory by millimetres and light finger joints by tenths of a radian, with the same wrist metrics.
-The Mac says nothing about the headset's speed, or how RealityKit looks with a room's light on it.
+## Robots
+
+A robot is `G1Assets/robots/<id>/`: `robot.json` (`RobotDefinition`: joints, gains, arms, walking limits, which locomotion), its policy weights, `bare.mjb`, and `render.bin` with `render.json`. `tools/robots.py [id]` makes them and a numpy reference run, which `g1sim-check robot G1Assets <id>` holds the Swift to.
+
+| Robot | Walks by | Locomotion | Licences |
+|---|---|---|---|
+| Unitree G1 | NVIDIA GR00T balance and walk networks | `groot` | model BSD-3, **weights' repo states no licence** |
+| Unitree R1 | the 816 arm-SDK policy | `arm_sdk` | **community-sourced, from the GPU PC; never in git** |
+| Unitree H1 | Unitree's rl_gym LSTM, its model cut to rl_gym's joints with the arms added | `lstm_phase` | BSD-3 |
+| Unitree H1-2 | Unitree's rl_gym LSTM | `lstm_phase` | BSD-3 |
+| Booster T1 | Booster's booster_gym network | `mlp_gait` | Apache-2.0 |
+
+The H1s' policies have no true stand: their gait clock keeps stepping in place. A robot with no balance policy may only appear as a labelled mime (`MimeLocomotion`, `isMime`); none ships, and that path has never run.
+
+"Help it balance" (on by default) is an invisible hand on the pelvis past 14 degrees of lean, and a soft spring holds it while it's nearly upright. Neither exists on a real robot. Recordings carry how long the assist worked, so training can leave those out.
+
+## Tasks and recordings
+
+`TaskCheck` in Swift mirrors `avp/training/tasks.py`, checked against its fixtures (`g1sim-check tasks`). A finished attempt goes to `Documents/recordings/<world>/<task>/<stamp>/` in `avp/training/recording.py`'s form; `build.sh report` fetches them.
+
+## Checks without a headset
+
+`mac/build.sh` builds `~/.cache/r1ai/avp_native/bin/g1sim-check` from the app's own Swift against the macOS engine. `G1Assets` is `avp/native/G1Assets`:
+
+    g1sim-check policy|replay ...                 # the G1 against Python on a take, from tools/reference.py
+    g1sim-check robot G1Assets <id>               # one robot's network and a whole walk against numpy
+    g1sim-check tasks <checks.json>               # the task checks against avp/training's fixtures
+    g1sim-check world G1Assets <world> <robot> [--task id] [--recordings dir]  # a scripted person does the task, with a live score
+    g1sim-check worlds G1Assets [world...]        # every robot at every spawn: stands? tick cost? walks a route?
+    g1sim-check session G1Assets <world> <robot> <dir>   # the real-time thread's own controls, through a whole session
+    g1sim-check swing|shove|fuzz G1Assets ...     # arms thrown about, pushes, random people with a reset; --robot, --assist, --world
+    g1sim-check fall G1Assets <file.avp> [follow] # a fall from the headset's Documents/falls, second by second, with the contacts
+    g1sim-check render G1Assets <dir> <world> <robot> [--task id] [--scene wave|face]  # RealityKit's offscreen renderer, PNGs
+
+Judge replays on the metrics, not tick by tick. The stack is chaotic: a 1e-12 nudge moves the trajectory by millimetres. A single case that didn't fall proves little.
+
+The Mac says nothing about the headset's speed, its hand tracking, how RealityKit lights a room there, the safety with a real room, or the splat space, which has only been compiled.

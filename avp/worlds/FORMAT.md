@@ -27,7 +27,8 @@ Units are metres. Coordinates are MuJoCo's: z up, floor of the entry level at z 
      "rooms": [{"id": "kitchen", "label": "Kitchen", "kind": "kitchen | bedroom | bathroom | living | hall | laundry | dining | stairs | other",
                 "polygon": [[x, y], ...], "floor": 0}],
      "spawns": [{"id": "kitchen", "label": "Kitchen", "x": 0.0, "y": 0.0, "yaw": 0.0}],
-     "movables": ["pillow", "sponge"],
+     "movables": ["pillow", "sponge"],     # what a hand can grip: each has grip constraints in the model
+     "loose": ["crumb0", "dirt3"],         # optional: other free bodies, for chores to clear
      "tasks": [Task],
      "notes": ["..."],       # optional: what's assumed or invented, in words. A reader's first stop: a door swing, a guessed fridge, a sun put where it looks good
      "checks": {...},        # optional: what the build measured (walls closed, who stands where, tick time, which doors the robot fits through)

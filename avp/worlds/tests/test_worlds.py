@@ -99,6 +99,20 @@ def test_parse_and_shell():
     assert any(b.name.startswith("sill") for b in boxes), "a sill under the window"
 
 
+def test_roof_is_found_from_room_heights():
+    """Rooms under a known gable, each given its mean height: the fit finds the ridge and says the fit is good. A flat ceiling isn't fitted."""
+    truth = S.Roof(axis=1, ridge=2.5, half_flat=0.5, tan=math.tan(math.radians(40)), top=2.4, rms=0.0)
+    rooms = []
+    for x0, x1, y0, y1 in ((0, 3, 0, 1.5), (3, 6, 0, 1.5), (0, 6, 1.5, 3.5), (0, 3, 3.5, 5), (3, 6, 3.5, 5)):
+        X, Y = np.meshgrid(np.arange(x0 + 0.05, x1, 0.1), np.arange(y0 + 0.05, y1, 0.1))
+        rooms.append({"label": "r", "polygon": rect(x0, y0, x1, y1), "height": float(truth.at(X, Y).mean()), "area": (x1 - x0) * (y1 - y0)})
+    roof, plain = S.fit_roof(rooms)
+    assert roof.axis == 1 and abs(roof.ridge - 2.5) <= 0.3 and roof.rms < 0.05 < plain, (roof, plain)
+    assert abs(float(truth.at(1.0, 2.5)) - 2.4) < 1e-9
+    assert abs(float(truth.at(1.0, 2.5 + 0.5 + 1.0)) - (2.4 - truth.tan)) < 1e-9, "falls beyond the flat part"
+    assert float(truth.at(1.0, 50.0)) == S.KNEE, "and stops at the knee wall"
+
+
 def test_rounded_box_normals_and_winding():
     v, n, f = M.rounded_box((0.5, 0.3, 0.2), 0.05, 2)
     assert (np.abs(v) <= np.array([0.5, 0.3, 0.2]) + 1e-9).all()

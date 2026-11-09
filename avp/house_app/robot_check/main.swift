@@ -206,12 +206,16 @@ expect(simd_length(SIMD2(s.sim.basePosition().x, s.sim.basePosition().y) - SIMD2
 let walkHeading = s.person.heading
 _ = walkHeading
 let startY = s.sim.basePosition().y
+let framesAtStart = s.sim.frameVersion
 s.run(seconds: 3, moving: { dt in s.person.position.z -= 0.8 * dt })
 s.run(seconds: 1.5)
 s.say("walked 2.4 m through the bedroom door")
 let walked = s.sim.basePosition().y - startY
 expect(walked > 1.9, "follows a 2.4 m walk: \(String(format: "%.2f", walked)) m")
 expect(s.falls == 0, "doesn't fall walking")
+
+// Comfort: the person sees through their own head, and the world doesn't move for anything the robot does. Only a fade may move it.
+expect(s.sim.frameVersion == framesAtStart, "walking 2.4 m moved the world \(s.sim.frameVersion - framesAtStart) times: no bob or lag can reach the eye")
 
 // Keeps out of the wall: walk at the bedroom's east wall (x = 4) sideways
 let beforeWall = s.sim.basePosition()

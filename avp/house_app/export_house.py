@@ -435,6 +435,33 @@ def dressing(rug: "Bucket", rug2: "Bucket", art: "Bucket", frames: "Bucket", lin
     rail.add(rk(v), rk(n), f)
 
 
+def door_casing(frame: "Bucket", along: int, at: float, a: float, b: float, head: float):
+    """A painted frame round a door opening: both faces of a 10 cm wall, 7 cm wide, proud by a centimetre."""
+    w, proud, half = 0.07, 0.012, 0.05 + 0.012
+    across = 1 - along
+    for side in (-1, 1):
+        c0, c1 = sorted((at + side * (half - proud), at + side * half))
+        pieces = [((a - w, a), (0.0, head + w)), ((b, b + w), (0.0, head + w)), ((a, b), (head, head + w))]
+        for (u0, u1), (z0, z1) in pieces:
+            p0, p1 = np.zeros(3), np.zeros(3)
+            p0[along], p1[along], p0[across], p1[across], p0[2], p1[2] = u0, u1, c0, c1, z0, z1
+            v, n, f = box_between(p0, p1)
+            frame.add(rk(v), rk(n), f)
+
+
+def kitchen_cabinets(body: "Bucket", top: "Bucket"):
+    """Wall units over the worktop either side of the window, drawn only, above where the robot works."""
+    y1 = A.L.room[1]
+    for x0, x1 in ((6.62, 7.62),):
+        for k in range(2):
+            u0 = x0 + (x1 - x0) * k / 2 + 0.004
+            u1 = x0 + (x1 - x0) * (k + 1) / 2 - 0.004
+            v, n, f = box_between((u0, y1 - 0.33, 1.5), (u1, y1, 2.2))
+            body.add(rk(v), rk(n), f)
+    v, n, f = box_between((x0 - 0.01, y1 - 0.34, 2.2), (x1 + 0.01, y1, 2.23))
+    top.add(rk(v), rk(n), f)
+
+
 def outside(buckets: list):
     """What's beyond the windows that isn't the sky: a meadow, and hills. Nothing here is a real place. The bake draws the sky itself."""
     cx, cy = A.L.room[0] / 2, A.L.room[1] / 2
@@ -705,6 +732,12 @@ def export(out: Path, furniture_budget: int, robot_budget: int):
     linen = Bucket("curtains", "static", [0.80, 0.76, 0.68, 1], 0.95, 0.0, "fabric")
     curtain_rail = Bucket("curtain_rails", "static", [0.2, 0.2, 0.21, 1], 0.4, 1.0, "metal")
     dressing(rug, rug2, art, picture_frames, linen, curtain_rail)
+    casing = Bucket("door_frames", "static", [0.93, 0.92, 0.89, 1], 0.5, 0.0, "plastic")
+    door_casing(casing, 1, A.L.bath_x, *A.L.bath_door_y, 2.0)          # bathroom
+    door_casing(casing, 0, A.L.bed_wall_y, *A.L.bed_door_x, 2.0)       # bedroom
+    units = Bucket("wall_units", "static", [0.90, 0.90, 0.87, 1], 0.5, 0.0, "plastic")
+    unit_top = Bucket("wall_unit_top", "static", [0.46, 0.33, 0.22, 1], 0.5, 0.0, "wood")
+    kitchen_cabinets(units, unit_top)
     for g in sorted(shown, key=lambda g: -geom_tris(g)):
         name, kind = names[g], int(m.geom_type[g])
         if name == "pillow":     # a physics box at the foot of the bed for the robot to reach. Drawn below: a pillow, where a pillow goes
@@ -789,7 +822,7 @@ def export(out: Path, furniture_budget: int, robot_budget: int):
         at = np.array([cx + side, cy + A.L.bed_size[1] / 2 - 0.34, house.LAYOUT.mattress_top + 0.095])
         pillow.add(rk(v + at), rk(n), f)
 
-    buckets = [b for _, b in palette if b.count] + [b for b in robot_palette.values()] + [wall_bucket, floor, tile, ceiling, pillow, frame, ledge, panes, skirt, cushion, shelf, rug, rug2, art, picture_frames, linen, curtain_rail] + list(props.values()) + ([sheet] if sheet.count else [])
+    buckets = [b for _, b in palette if b.count] + [b for b in robot_palette.values()] + [wall_bucket, floor, tile, ceiling, pillow, frame, ledge, panes, skirt, cushion, shelf, rug, rug2, art, picture_frames, linen, curtain_rail, casing, units, unit_top] + list(props.values()) + ([sheet] if sheet.count else [])
     outside(buckets)
     groups, blobs = [], []
     total = 0

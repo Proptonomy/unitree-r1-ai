@@ -2,12 +2,19 @@
 
 A native visionOS app: walk, at full size, through the simulator's apartment (`sim/household/apartment.py`, `avp/mac/house.py`) with a G1 standing still beside the bed. No Mac, network, physics or robot at runtime.
 
+    avp/house_app/install.sh                          # when the headset's back: wait for it, build, install, open
     avp/house_app/build.sh test                       # the logic, and the parser on the real asset, on this Mac
     avp/house_app/build.sh preview /tmp/house hall    # pictures through the app's own RealityKit code, offscreen
     TEAM=T47M9TK97G avp/house_app/build.sh            # sign and install; it never launches: open it from the home view
     EXPORT=1 ... build.sh                             # rebuild the asset from the simulator
 
-The asset (`G1House/Generated/house.g1h`, gitignored) holds Unitree's and SimReady's geometry: `export_house.py` makes it, and it never goes in git.
+The asset (`G1House/Generated/house.g1h`, gitignored) holds Unitree's and SimReady's geometry: `export_house.py` makes it, `bake/` lights it, and it never goes in git.
+
+## The light is baked
+
+`bake/` is a path tracer on the Mac's GPU (Metal ray tracing, under a minute). It reads any `visual.g1h` (`avp/worlds/FORMAT.md`) and writes a version 2 with no live lights left to run: daylight through the windows, bounce, lamps and soft contact shadows. Big flat surfaces get lightmaps, multiplied into generated wood, tile, paint, weave and grain: 4 mm a texel on the floor. Everything else has its light per vertex, carried in its UV through a palette of 2 x 2 texels, so a chair needs no texture and no extra vertices. The reflection probe is the room seen from its middle.
+
+**Cost of the apartment:** 404k triangles (96k of them the statue), 74 draw calls chunked by space so what's behind you can be culled, 109 MB of textures. Nothing has measured it on a headset. What's been looked at is the Mac's offscreen RealityKit: `build.sh preview`, or `HOUSE_FILE=... VIEWS=views.json` for any world.
 
 ## Be the robot
 

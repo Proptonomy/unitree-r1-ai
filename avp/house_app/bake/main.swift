@@ -418,7 +418,9 @@ func lit(_ e: SIMD3<Float>) -> SIMD3<Float> {
     let t = tone(l * 1.6) / 1.6 * 1.45
     // a little contrast about the middle, which a room's shade needs and bounce light takes away: corners and contact shadows read
     let mid: Float = 0.42
-    let contrast = mid * pow(max(t, 1e-4) / mid, 1.22)
+    var contrast = mid * pow(max(t, 1e-4) / mid, 1.22)
+    // and a shoulder over the top, so a sunlit wall keeps some of its colour rather than going to paper
+    if contrast > 0.85 { contrast = 0.85 + (1.3 - 0.85) * (1 - exp(-(contrast - 0.85) / (1.3 - 0.85))) }
     return scene / l * contrast
 }
 

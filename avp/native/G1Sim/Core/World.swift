@@ -14,6 +14,7 @@ struct WorldInfo: Decodable, Identifiable {
     var rooms: [RoomInfo]
     var spawns: [Spawn]
     var movables: [String]
+    var loose: [String]?
     var tasks: [WorldTask]
 }
 

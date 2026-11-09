@@ -200,6 +200,14 @@ case "fall":
     try fallReplay(assets: URL(fileURLWithPath: args[2]), path: args[3], follow: args.contains("follow"))
 case "recorder":
     try recorderCheck(assets: URL(fileURLWithPath: args[2]), out: URL(fileURLWithPath: args[3]))
+case "spawns":
+    let rest = Array(args.dropFirst(3))
+    var worlds = [String](), robots = ["g1"]
+    var i = 0
+    while i < rest.count {
+        if rest[i] == "--robot" { robots = rest[i + 1].split(separator: ",").map(String.init); i += 2 } else { worlds.append(rest[i]); i += 1 }
+    }
+    try spawnsCheck(assets: URL(fileURLWithPath: args[2]), only: worlds, robots: robots)
 case "session":
     try sessionCheck(assets: URL(fileURLWithPath: args[2]), world: args[3], robot: args[4], recordings: URL(fileURLWithPath: args[5]))
 case "worlds":

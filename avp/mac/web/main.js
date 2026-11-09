@@ -338,6 +338,7 @@ function desktopFrame(time) {
     send(poseMessage(m));
   }
   $("handNow").textContent = desktop.describe();
+  handDots.visible = !shoulderView;     // where "you" are is behind this camera's robot: dots there would mean nothing
   if (shoulderView) overTheShoulder();
 }
 
@@ -411,6 +412,7 @@ function startDesktop() {
 }
 function stopDesktop() {
   desktop.stop();
+  handDots.visible = true;
   document.body.classList.remove("playing");
   $("play").textContent = "Play with keyboard and mouse";
   $("help").hidden = true;

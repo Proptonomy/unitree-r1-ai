@@ -44,8 +44,10 @@ export class Panel3D {
     const c = this.ctx, { menu, task } = this;
     this.buttons = [];
     c.clearRect(0, 0, W, H);
+    // During an attempt only the timer and the score, and the way out: the rest of the panel would stand between you and the robot.
+    const busy = task && !task.result && (task.phase === "running" || task.phase === "countdown");
     c.fillStyle = "rgba(20,20,20,0.86)";
-    c.beginPath(); c.roundRect(0, 0, W, H, 24); c.fill();
+    c.beginPath(); c.roundRect(0, 0, W, busy ? 190 : H, 24); c.fill();
     c.textBaseline = "alphabetic";
     let y = 44;
     if (task) {
@@ -71,7 +73,7 @@ export class Panel3D {
       this.button(240, y, 240, 54, "Stop the task", { task: null }, false);
       y += 74;
     }
-    if (menu) {
+    if (menu && !busy) {
       const robots = menu.robots.length > 1 ? 62 : 0;
       if (robots) menu.robots.forEach((r, i) => this.button(24 + i * 250, H - 68, 240, 46, r.id === "r1" ? "Robot: R1" : "Robot: G1", { robot: r.id }, r.id === menu.robot));
       const top = y, rows = Math.max(1, Math.floor((H - 24 - robots - (top + 34)) / 54));

@@ -3,14 +3,20 @@ import Metal
 import simd
 
 /// The robot's meshes in the same Metal pass as the splats, because a CompositorLayer and a RealityView can't share an immersive space.
-/// Reads the same `g1_render.bin` and `g1_render.json` as avp/native's RobotView, and the same poses (7 floats per body: x y z, qw qx qy qz, in MuJoCo's world).
+/// Reads a robot's `render.bin` and `render.json` (avp/native/G1Assets/robots/<id>/), as avp/native's RobotView does, and the same poses (7 floats per body: x y z, qw qx qy qz, in
+/// MuJoCo's world). `bodyIndex` maps the manifest's body names to this world's model, which has other bodies in it.
 /// Runs after the splat pass and loads its colour and depth, so the room can stand in front of the robot and the robot in front of the room.
+/// A splat's depth is soft: a thin veil of fog in front of the robot would hide all of it. So the robot's depth test is taken `depthBias` metres nearer the eye than the robot is: a real wall
+/// further in front still hides it; a veil within that distance doesn't.
 public final class RobotPass {
+    public static let depthBias: Float = 0.35
+
     private struct Manifest: Decodable {
         struct Mesh: Decodable { let offset: Int, vertices: Int, triangles: Int }
         struct Geom: Decodable { let body: Int, mesh: Int, pos: [Float], quat: [Float], rgba: [Float] }
         let meshes: [Mesh]
         let geoms: [Geom]
+        let bodies: [String]
     }
 
     private struct DrawMesh { let vertexOffset: Int, indexOffset: Int, indexCount: Int }
@@ -20,14 +26,19 @@ public final class RobotPass {
     #include <metal_stdlib>
     using namespace metal;
     struct V { packed_float3 p; packed_float3 n; };
-    struct Views { float4x4 viewProjection[2]; };
+    struct Views { float4x4 viewProjection[2]; float4 eye[2]; float bias; };
     struct Instance { float4x4 model; float4 rgba; };
     struct Out { float4 position [[position]]; float3 normal; float4 rgba; };
     vertex Out robotVertex(uint vid [[vertex_id]], ushort view [[amplification_id]],
                            const device V *verts [[buffer(0)]], constant Views &views [[buffer(1)]], constant Instance &inst [[buffer(2)]]) {
         Out o;
         float4 world = inst.model * float4(float3(verts[vid].p), 1);
-        o.position = views.viewProjection[view] * world;
+        float4 clip = views.viewProjection[view] * world;
+        float3 toEye = views.eye[view].xyz - world.xyz;
+        float d = length(toEye);
+        float3 nearer = world.xyz + toEye / max(d, 1e-4) * min(views.bias, 0.8 * d);
+        float4 biased = views.viewProjection[view] * float4(nearer, 1);
+        o.position = float4(clip.xy, biased.z / biased.w * clip.w, clip.w);
         o.normal = normalize((inst.model * float4(float3(verts[vid].n), 0)).xyz);
         o.rgba = inst.rgba;
         return o;
@@ -50,10 +61,13 @@ public final class RobotPass {
     private var meshes: [DrawMesh] = []
     private var items: [Item] = []
     public private(set) var triangles = 0
+    /// Names in the manifest that this world's model doesn't have: their meshes aren't drawn.
+    public private(set) var unmappedBodies: [String] = []
 
-    public init(device: MTLDevice, assets: URL, colorFormat: MTLPixelFormat, depthFormat: MTLPixelFormat, viewCount: Int) throws {
-        let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: assets.appendingPathComponent("g1_render.json")))
-        let blob = try Data(contentsOf: assets.appendingPathComponent("g1_render.bin"))
+    /// robot: the folder with render.bin and render.json. bodyIndex: a body's index in this world's poses, by name.
+    public init(device: MTLDevice, robot: URL, bodyIndex: (String) -> Int?, colorFormat: MTLPixelFormat, depthFormat: MTLPixelFormat, viewCount: Int) throws {
+        let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: robot.appendingPathComponent("render.json")))
+        let blob = try Data(contentsOf: robot.appendingPathComponent("render.bin"))
         var vertexData = Data(), indexData = Data()
         for mesh in manifest.meshes {
             meshes.append(DrawMesh(vertexOffset: vertexData.count, indexOffset: indexData.count, indexCount: 3 * mesh.triangles))
@@ -66,10 +80,14 @@ public final class RobotPass {
             indexData.append(blob.subdata(in: facesAt..<(facesAt + 12 * mesh.triangles)))
         }
         for g in manifest.geoms {
+            guard let b = bodyIndex(manifest.bodies[g.body]) else {
+                unmappedBodies.append(manifest.bodies[g.body])
+                continue
+            }
             let q = simd_quatf(ix: g.quat[1], iy: g.quat[2], iz: g.quat[3], r: g.quat[0])
             var local = simd_float4x4(q)
             local.columns.3 = SIMD4(g.pos[0], g.pos[1], g.pos[2], 1)
-            items.append(Item(body: g.body, mesh: g.mesh, local: local, rgba: SIMD4(g.rgba[0], g.rgba[1], g.rgba[2], g.rgba[3])))
+            items.append(Item(body: b, mesh: g.mesh, local: local, rgba: SIMD4(g.rgba[0], g.rgba[1], g.rgba[2], g.rgba[3])))
         }
         vertices = vertexData.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)! }
         indices = indexData.withUnsafeBytes { device.makeBuffer(bytes: $0.baseAddress!, length: $0.count, options: .storageModeShared)! }
@@ -89,8 +107,8 @@ public final class RobotPass {
         depthState = device.makeDepthStencilState(descriptor: ds)!
     }
 
-    /// poses: 7 floats per body in MuJoCo's world. worldViews: projection * view from MuJoCo's world, one per eye.
-    public func encode(poses: [Float], viewports: [MTLViewport], viewProjections: [simd_float4x4], color: MTLTexture, depth: MTLTexture,
+    /// poses: 7 floats per body in MuJoCo's world. viewProjections: projection * view from MuJoCo's world, one per eye. eyes: each eye in MuJoCo's world.
+    public func encode(poses: [Float], viewports: [MTLViewport], viewProjections: [simd_float4x4], eyes: [SIMD3<Float>], color: MTLTexture, depth: MTLTexture,
                        rateMap: MTLRasterizationRateMap?, arrayLength: Int, to commandBuffer: MTLCommandBuffer) {
         guard !poses.isEmpty else { return }
         let pass = MTLRenderPassDescriptor()
@@ -115,7 +133,8 @@ public final class RobotPass {
             }
             e.setVertexAmplificationCount(viewports.count, viewMappings: &mappings)
         }
-        var views = (viewProjections[0], viewProjections.count > 1 ? viewProjections[1] : viewProjections[0])
+        let second = viewProjections.count > 1 ? 1 : 0
+        var views = (viewProjections[0], viewProjections[second], SIMD4(eyes[0], 1), SIMD4(eyes[second], 1), Self.depthBias, SIMD3<Float>(repeating: 0))
         e.setVertexBytes(&views, length: MemoryLayout.size(ofValue: views), index: 1)
         e.setVertexBuffer(vertices, offset: 0, index: 0)
         for item in items {

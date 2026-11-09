@@ -25,6 +25,7 @@ public final class WorldRenderer: @unchecked Sendable {
     public let device: MTLDevice
     private let splats: SplatRenderer
     private var robot: RobotPass?
+    private var fade: FadePass
     /// Time of the last finished sort, seconds, and how many have finished.
     public private(set) var lastSortSeconds: TimeInterval = 0
     public private(set) var sortCount = 0
@@ -34,6 +35,7 @@ public final class WorldRenderer: @unchecked Sendable {
         self.device = device
         splats = try SplatRenderer(device: device, colorFormat: colorFormat, depthFormat: depthFormat, sampleCount: 1, maxViewCount: viewCount,
                                    maxSimultaneousRenders: framesInFlight, highQualityDepth: highQualityDepth)
+        fade = try FadePass(device: device, colorFormat: colorFormat, depthFormat: depthFormat, viewCount: viewCount)
         splats.onSortComplete = { [weak self] seconds in
             self?.lastSortSeconds = seconds
             self?.sortCount += 1
@@ -49,20 +51,40 @@ public final class WorldRenderer: @unchecked Sendable {
         await splats.addChunk(try SplatChunk(device: device, from: points))
     }
 
-    public func loadRobot(assets: URL, colorFormat: MTLPixelFormat, depthFormat: MTLPixelFormat, viewCount: Int) throws {
-        robot = try RobotPass(device: device, assets: assets, colorFormat: colorFormat, depthFormat: depthFormat, viewCount: viewCount)
+    /// robot: the folder with render.bin and render.json. bodyIndex: a body's index in this world's poses, by name.
+    public func loadRobot(folder: URL, bodyIndex: (String) -> Int?, colorFormat: MTLPixelFormat, depthFormat: MTLPixelFormat, viewCount: Int) throws {
+        robot = try RobotPass(device: device, robot: folder, bodyIndex: bodyIndex, colorFormat: colorFormat, depthFormat: depthFormat, viewCount: viewCount)
     }
 
-    /// False when nothing was drawn (no sort ready yet): drop the frame rather than show it.
+    /// How much of the world may show: the safety's say, from RoomGuard. Anything but a finite value above 0 draws nothing: the frame is cleared to exactly (0, 0, 0, 0), so the real room
+    /// shows in full. Nothing drawn for any other reason (no sort ready, an error) does the same: the failure is the room, not a stale picture and not a blank that hides it.
+    /// Returns whether the world was drawn.
     @discardableResult
-    public func render(eyes: [WorldEye], poses: [Float], color: MTLTexture, depth: MTLTexture, rateMap: MTLRasterizationRateMap?, arrayLength: Int,
-                       sortTimeout: TimeInterval = 0.1, to commandBuffer: MTLCommandBuffer) throws -> Bool {
+    public func render(eyes: [WorldEye], poses: [Float], opacity: Float = 1, color: MTLTexture, depth: MTLTexture, rateMap: MTLRasterizationRateMap?, arrayLength: Int,
+                       sortTimeout: TimeInterval = 0.1, to commandBuffer: MTLCommandBuffer) -> Bool {
+        var drawn = false
+        if opacity.isFinite, opacity > 0 {
+            drawn = (try? draw(eyes: eyes, poses: poses, color: color, depth: depth, rateMap: rateMap, arrayLength: arrayLength, sortTimeout: sortTimeout, to: commandBuffer)) ?? false
+        }
+        if drawn {
+            if opacity < 1 {
+                fade.encode(opacity: opacity, viewports: eyes.map(\.viewport), color: color, depth: depth, rateMap: rateMap, arrayLength: arrayLength, to: commandBuffer)
+            }
+        } else {
+            FadePass.clear(color: color, depth: depth, rateMap: rateMap, arrayLength: arrayLength, to: commandBuffer)
+        }
+        return drawn
+    }
+
+    private func draw(eyes: [WorldEye], poses: [Float], color: MTLTexture, depth: MTLTexture, rateMap: MTLRasterizationRateMap?, arrayLength: Int,
+                      sortTimeout: TimeInterval, to commandBuffer: MTLCommandBuffer) throws -> Bool {
         let ports = eyes.map {
             SplatRenderer.ViewportDescriptor(viewport: $0.viewport, projectionMatrix: $0.projection, viewMatrix: $0.viewFromWorld, screenSize: $0.screenSize)
         }
         guard try splats.render(viewports: ports, colorTexture: color, colorStoreAction: .store, depthTexture: depth, rasterizationRateMap: rateMap,
                                 renderTargetArrayLength: arrayLength, sortTimeout: sortTimeout, to: commandBuffer) else { return false }
-        robot?.encode(poses: poses, viewports: eyes.map(\.viewport), viewProjections: eyes.map { $0.projection * $0.viewFromWorld }, color: color, depth: depth,
+        robot?.encode(poses: poses, viewports: eyes.map(\.viewport), viewProjections: eyes.map { $0.projection * $0.viewFromWorld },
+                      eyes: eyes.map { let c = $0.viewFromWorld.inverse.columns.3; return SIMD3(c.x, c.y, c.z) }, color: color, depth: depth,
                       rateMap: rateMap, arrayLength: arrayLength, to: commandBuffer)
         return true
     }

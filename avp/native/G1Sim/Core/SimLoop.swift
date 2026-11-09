@@ -73,6 +73,10 @@ final class SimLoop: @unchecked Sendable {
     /// The task as world.json has it, for the recording.
     var taskJSON: (String) -> Any? = { _ in nil }
     let recorder = FlightRecorder()
+    /// Called once per tick on the simulation thread, after the task's step, with the attempt if there is one. Must not block. The game's tally reads here.
+    var tap: ((WorldSim, TaskAttempt?) -> Void)?
+    /// What a game adds to a recording's meta.json as "game", asked on the simulation thread when an attempt starts (false) and ends (true). nil: nothing.
+    var recordingExtra: ((TaskAttempt, Bool) -> [String: Any]?)?
     /// Called every 5 s on the simulation thread, for the timing log.
     var onReport: ((SimStats) -> Void)?
     /// Try each pacing for this long at the start, then keep the best. 0: stay on the first.
@@ -241,7 +245,8 @@ final class SimLoop: @unchecked Sendable {
         var lastFolder: String?
         func finishAttempt() {
             guard let a = attempt else { return }
-            playRecorder?.finish(success: a.phase == .succeeded, seconds: a.elapsed, score: a.score, falls: a.falls, assistSeconds: mirror.assistSeconds, outcome: "\(a.phase)", count: a.count)
+            playRecorder?.finish(success: a.phase == .succeeded, seconds: a.elapsed, score: a.score, falls: a.falls, assistSeconds: mirror.assistSeconds, outcome: "\(a.phase)", count: a.count,
+                                 extra: recordingExtra?(a, true))
             lastFolder = playRecorder?.folder.path
             playRecorder = nil
         }
@@ -329,10 +334,12 @@ final class SimLoop: @unchecked Sendable {
                 quickFalls = 0
                 next = Self.now()
                 publish()
-                attempt = TaskAttempt(task: task)
+                let a = TaskAttempt(task: task)
+                attempt = a
                 taskState = SimTaskState(mirror)
                 if let recordingsTo {
-                    playRecorder = try? PlayRecorder(in: recordingsTo, world: worldID, task: task, taskJSON: taskJSON(task.id), robot: robotID, modelHash: modelHash, person: person, source: 0, sim: mirror)
+                    playRecorder = try? PlayRecorder(in: recordingsTo, world: worldID, task: task, taskJSON: taskJSON(task.id), robot: robotID, modelHash: modelHash, person: person, source: 0, sim: mirror,
+                                                     extra: recordingExtra?(a, false))
                 }
             }
             if c.stopTask {
@@ -389,6 +396,7 @@ final class SimLoop: @unchecked Sendable {
                 attempt = a
                 if was == .running, a.phase != .running { finishAttempt() }
             }
+            tap?(mirror, attempt)
             if mirror.divergences > 0 {
                 logMuJoCo("the simulation diverged at \(mirror.time) s: reset")
                 falls += 1

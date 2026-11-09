@@ -11,7 +11,7 @@ final class PlayRecorder {
     private var pendingInput = Data()
     private var rows = 0
     private var seq: UInt32 = 0
-    private let meta: [String: Any]
+    private var meta: [String: Any]
     private let started = Date()
     private(set) var columns: [String]
     private let heldNames: [String]
@@ -19,7 +19,8 @@ final class PlayRecorder {
     private let rowFloats: Int
 
     /// The columns are avp/training/recording.py's column_names, so its reader and validator work on what a person records here.
-    init(in recordings: URL, world: String, task: WorldTask, taskJSON: Any?, robot: String, modelHash: String, person: String, source: UInt8, sim: WorldSim) throws {
+    /// extra: what a game says this attempt was part of, kept as meta["game"] (GameTally.recordingExtra). nil: nothing, as before.
+    init(in recordings: URL, world: String, task: WorldTask, taskJSON: Any?, robot: String, modelHash: String, person: String, source: UInt8, sim: WorldSim, extra: [String: Any]? = nil) throws {
         let f = ISO8601DateFormatter()
         f.formatOptions = [.withFullDate, .withTime, .withTimeZone]
         let stamp = f.string(from: started).replacingOccurrences(of: ":", with: "").replacingOccurrences(of: "-", with: "")
@@ -47,6 +48,7 @@ final class PlayRecorder {
         meta = ["format": 1, "world": world, "task": task.id, "robot": robot, "model_hash": modelHash, "person": person, "seed": 0, "rate_hz": 50, "nq": nq, "nv": nv,
                 "app_version": "avp/native " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "check"), "columns": columns, "held_names": heldNames,
                 "task_spec": taskJSON ?? ["id": task.id], "started": f.string(from: started), "note": "Robot World"]
+        if let extra { meta["game"] = extra }
         writeMeta(extra: ["finished": false, "success": false, "seconds": 0, "result": ["finished": false]])
     }
 
@@ -106,7 +108,9 @@ final class PlayRecorder {
     }
 
     /// Everything on disk when this returns.
-    func finish(success: Bool, seconds: Double, score: Int, falls: Int, assistSeconds: Double, outcome: String, count: TaskCount) {
+    /// extra: the game's view of the attempt at its end, replacing what it gave at the start under meta["game"].
+    func finish(success: Bool, seconds: Double, score: Int, falls: Int, assistSeconds: Double, outcome: String, count: TaskCount, extra: [String: Any]? = nil) {
+        if let extra { meta["game"] = extra }
         flush()
         queue.sync {
             try? framesFile?.close()

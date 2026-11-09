@@ -1,0 +1,368 @@
+import CoreGraphics
+import CoreText
+import Foundation
+import ImageIO
+import Metal
+import RealityKit
+import simd
+
+/// The game, played on the Mac by worldCheck's scripted person: a shift in a real world, every chore started the way SimLoop starts a task, scored by GameDirector from
+/// TaskAttempt alone, recorded by PlayRecorder with the game's meta, and drawn offscreen by RealityKit with the game's marks in the room.
+/// It can't show the headset: not its displays, its passthrough, its sound, the panel (SwiftUI), or the room safety (opacity is held at 1 here).
+///     g1sim-check game <assets> <out dir> <world> <robot> [--chores a,b,c] [--level 0|1|2] [--recordings dir] [--fps n] [--no-video]
+@MainActor
+func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [String]?, level: ShiftLevel, recordings: URL?, fps: Double, video: Bool) async throws {
+    let library = AssetLibrary(root: assets)
+    let (sim, info) = try openWorld(library, world: world, robot: robot)
+    let reach = library.reach(world: world)
+    guard let shift = ShiftPlanner.shift(world: info, robot: robot, level: level, reach: reach, chores: chores) else { die("no shift: \(world) has too few chores \(robot) can reach, or --chores names one it hasn't") }
+    print("shift \(shift.id): \(shift.chores.map { "\($0.task) \(Int($0.seconds)) s" }.joined(separator: ", "))")
+    print("briefing: \(shift.briefing)")
+    let store = GameStore(folder: URL(fileURLWithPath: out).appendingPathComponent("progress"))
+    let director = GameDirector(store: store)
+    director.speechOn = false
+    director.marks.soundOn = false
+    for s in GameSound.allCases {
+        let samples = s.samples
+        guard !samples.isEmpty, samples.allSatisfy({ $0.isFinite && abs($0) <= 1 }) else { die("FAIL sound \(s.rawValue)") }
+        try s.writeWAV(to: URL(fileURLWithPath: "\(out)/sound_\(s.rawValue).wav"))
+    }
+    print("sounds: \(GameSound.allCases.count) synthesised, WAVs in \(out)")
+
+    let stage = WorldStage()
+    try await stage.load(library: library, world: world, robot: robot, sim: sim)
+    stage.root.isEnabled = true
+    stage.root.orientation = simd_quatf(angle: -.pi / 2, axis: SIMD3(1, 0, 0))
+    stage.root.position = .zero
+    director.attach(world: stage.root, info: info) { name in
+        let i = Int(mj_name2id(sim.m, Int32(mjOBJ_BODY.rawValue), name))
+        return i >= 0 ? i : nil
+    }
+    let renderer = try RealityRenderer()
+    renderer.entities.append(stage.root)
+    if let image = HouseBuilder.environmentImage() {
+        renderer.lighting.resource = try await EnvironmentResource(equirectangular: image, withName: "warm-room")
+        renderer.lighting.intensityExponent = 0.5
+    }
+    let (width, height) = (1280, 720)
+    let device = MTLCreateSystemDefaultDevice()!
+    let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: width, height: height, mipmapped: false)
+    desc.usage = [.renderTarget, .shaderRead]
+    desc.storageMode = .shared
+    let tex = device.makeTexture(descriptor: desc)!
+    let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: tex))
+    let cam = PerspectiveCamera()
+    cam.camera.fieldOfViewInDegrees = 70
+    cam.camera.near = 0.05
+    cam.camera.far = 80
+    renderer.entities.append(cam)
+    renderer.activeCamera = cam
+    var rendered = 0
+    func render(_ dt: Float) async throws {
+        try await withCheckedThrowingContinuation { (c: CheckedContinuation<Void, Error>) in
+            do { try renderer.updateAndRender(deltaTime: TimeInterval(dt), cameraOutput: output, onComplete: { _ in c.resume() }) } catch { c.resume(throwing: error) }
+        }
+        rendered += 1
+    }
+    var poses = [Float](repeating: 0, count: 7 * Int(sim.m.pointee.nbody))
+    func readPoses() {
+        for b in 0..<Int(sim.m.pointee.nbody) {
+            for k in 0..<3 { poses[7 * b + k] = Float(sim.d.pointee.xpos[3 * b + k]) }
+            for k in 0..<4 { poses[7 * b + 3 + k] = Float(sim.d.pointee.xquat[4 * b + k]) }
+        }
+    }
+    // A camera that follows the play from behind and above the robot's shoulder, looking at what the chore's about; eased, so it doesn't jump. MuJoCo's x, y, z; RealityKit's is x, z, -y.
+    var eye: SIMD3<Float>?, look: SIMD3<Float>?
+    func camera(focus: SIMD3<Float>) -> SIMD3<Float> {
+        let b = sim.basePosition()
+        let f = SIMD2(Float(Double(focus.x) - b.x), Float(Double(focus.y) - b.y))
+        let dir = simd_length(f) > 0.2 ? simd_normalize(f) : SIMD2(Float(cos(sim.robot.yaw(sim.d))), Float(sin(sim.robot.yaw(sim.d))))
+        // back from the robot, away from the focus, as far as the room allows
+        var back: Float = 1.5
+        while back > 0.6, sim.walker.clear.at(V2(b.x - Double(dir.x * back), b.y - Double(dir.y * back))) < 0.25 { back -= 0.1 }
+        let side = SIMD2(-dir.y, dir.x) * 0.3
+        let e = SIMD3(Float(b.x) - dir.x * back + side.x, Float(b.y) - dir.y * back + side.y, 1.75)
+        let l = SIMD3(focus.x, focus.y, max(0.5, focus.z))
+        eye = eye.map { $0 + (e - $0) * 0.15 } ?? e
+        look = look.map { $0 + (l - $0) * 0.2 } ?? l
+        cam.look(at: SIMD3(look!.x, look!.z, -look!.y), from: SIMD3(eye!.x, eye!.z, -eye!.y), relativeTo: nil)
+        return eye!
+    }
+
+    // SimLoop's task path, by hand: startTask resets the world and stands the robot at the chore's spawn, an attempt runs, PlayRecorder writes it with the game's meta.
+    var attempt: TaskAttempt?
+    var recorder: PlayRecorder?
+    var person: ScriptedPerson?
+    var lastFolder: String?
+    var fellAt: Double?
+    let state = SimTaskState(sim)
+    func finishAttempt() {
+        guard let a = attempt else { return }
+        recorder?.finish(success: a.phase == .succeeded, seconds: a.elapsed, score: a.score, falls: a.falls, assistSeconds: sim.assistSeconds, outcome: "\(a.phase)", count: a.count,
+                         extra: director.tally.recordingExtra(attempt: a, finishing: true))
+        lastFolder = recorder?.folder.path
+        recorder = nil
+    }
+    func startTask(_ id: String) {
+        guard let task = info.tasks.first(where: { $0.id == id }) else { return }
+        attempt?.abandon()
+        finishAttempt()
+        sim.reset()
+        if let s = task.spawn.flatMap({ n in info.spawns.first { $0.id == n } }) ?? info.spawns.first {
+            sim.stand(x: s.x, y: s.y, yaw: s.yaw, floor: s.floor.map { info.floors[$0].z } ?? 0)
+        }
+        sim.settle(seconds: 0.5)
+        sim.easeArmsIn()
+        let a = TaskAttempt(task: task)
+        attempt = a
+        if let recordings {
+            recorder = try? PlayRecorder(in: recordings, world: info.id, task: task, taskJSON: library.rawTask(world: info.id, id: task.id), robot: robot,
+                                         modelHash: library.modelHash(robot: robot, world: info.id), person: "scripted", source: 1, sim: sim, extra: director.tally.recordingExtra(attempt: a, finishing: false))
+        }
+        let p = ScriptedPerson(sim: sim, task: task)
+        p.log = { print("    " + $0) }
+        p.begin()
+        person = p
+        eye = nil
+        print("  chore \(task.id) started from \(task.spawn ?? "?"), recording \(recorder?.folder.lastPathComponent ?? "off")")
+    }
+
+    let dt = Humanoid.stepDt
+    var now = 0.0
+    director.start(shift, now: now)
+    let limit = shift.totalSeconds + Double(shift.chores.count) * (ShiftRun.betweenSeconds + 5) + ShiftRun.briefingSeconds + 10
+    let frameEvery = max(1, Int((1 / fps / dt).rounded()))
+    var tick = 0, frameNo = 0
+    var stills: [String: Int] = [:]          // which moments got a still
+    let framesDir = "\(out)/frames"
+    try? FileManager.default.removeItem(atPath: framesDir)
+    try FileManager.default.createDirectory(atPath: framesDir, withIntermediateDirectories: true)
+    var lastPhase = ""
+    var heldWas = false
+    var wantStill: [(String, Int)] = []      // name, ticks from now
+    while now < limit {
+        // the person's half, then the physics: SimLoop's order
+        if let a = attempt, a.phase == .running, let p = person, fellAt == nil {
+            let (head, hands, controls) = p.tick()
+            recorder?.add(t: a.elapsed, sim: sim, head: head, hands: hands)
+            sim.prepareTick(head: head, hands: hands, controls: controls)
+        } else {
+            sim.prepareIdleTick()
+        }
+        for _ in 0..<sim.substeps { sim.substep() }
+        sim.finishTick()
+        if var a = attempt {
+            let was = a.phase
+            a.step(state: state, fell: sim.fell, dt: dt)
+            attempt = a
+            if was == .running, a.phase != .running { finishAttempt() }
+        }
+        if sim.fell, fellAt == nil { fellAt = now; attempt?.noteFall(); print(String(format: "    %.1f s FELL", now)) }
+        if let f = fellAt, now - f > 3 { sim.standAgain(); sim.settle(); sim.easeArmsIn(); fellAt = nil }       // SimLoop: up again 3 s after a fall, the task going on
+        director.tally.observe(sim: sim, attempt: attempt)
+        tick += 1
+        now += dt
+        // the main thread's half, about four times a second as SimStats is published
+        if tick % 12 == 0 || attempt.map({ $0.phase != .running }) == true && tick % 3 == 0 {
+            var stats = SimStats()
+            if let a = attempt {
+                stats.taskID = a.task.id; stats.taskPhase = a.phase; stats.taskElapsed = a.elapsed; stats.taskScore = a.score
+                stats.taskCounted = a.count.counted; stats.taskNeeded = a.count.needed; stats.taskFalls = a.falls; stats.taskSeconds = a.task.seconds
+            }
+            stats.recordingFolder = lastFolder
+            stats.fell = sim.fell
+            readPoses()
+            stage.view.show(poses: poses)
+            let focus = director.run?.chore.flatMap { c in info.tasks.first { $0.id == c.task } }.map { t -> SIMD3<Float> in
+                let held = director.tally.snapshot.holding.contains(t.needs.first)
+                if held || t.needs.isEmpty, let r = t.regions.first { return SIMD3(Float(r.center[0]), Float(r.center[1]), Float(r.center[2])) }
+                let p = state.position(t.needs.first ?? "")
+                return SIMD3(Float(p.x), Float(p.y), Float(p.z))
+            } ?? SIMD3(Float(sim.basePosition().x), Float(sim.basePosition().y), 0.8)
+            let viewer = camera(focus: focus)
+            let cmds = director.frame(GameSignals(stats: stats, tally: director.tally.snapshot.tally, opacity: 1), poses: poses, viewer: viewer, wantsRoom: false, now: now, dt: Float(dt * 12))
+            for c in cmds {
+                switch c {
+                case .startTask(let id): startTask(id)
+                case .stopTask:
+                    attempt?.abandon()
+                    finishAttempt()
+                }
+            }
+            let phase = director.run.map { "\($0.phase)" } ?? "none"
+            if phase != lastPhase {
+                print(String(format: "%6.1f s  %@  | %@", now, phase, director.caption))
+                lastPhase = phase
+                if phase.hasPrefix("briefing") { wantStill.append(("1_briefing", 60)) }
+                if phase.hasPrefix("between"), let r = director.run?.results.last {
+                    wantStill.append((r.done ? "4_done_\(r.task)" : "4_failed_\(r.task)", 15))
+                    print("    -> \(r.task): \(r.outcome.rawValue), \(String(format: "%.1f", r.seconds)) of \(Int(r.limit)) s, \(r.counted)/\(r.needed), falls \(r.falls), drops \(r.tally.drops), grip over \(String(format: "%.1f", r.tally.gripOverSeconds)) s, peak grip \(String(format: "%.0f", r.tally.peakGripN)) N, assist \(String(format: "%.1f", r.tally.assistSeconds)) s: \(r.points) points")
+                }
+                if phase.hasPrefix("playing") { wantStill.append(("2_reach_\(director.run?.chore?.task ?? "")", 150)) }
+                if phase == "over" { wantStill.append(("5_over", 10)) }
+            }
+            let held = director.tally.snapshot.holding.contains { $0 != nil }
+            if held, !heldWas, let c = director.run?.chore { wantStill.append(("3_carry_\(c.task)", 50)) }
+            heldWas = held
+        }
+        // pictures: a video frame at the asked rate, and stills at the moments that matter
+        wantStill = wantStill.map { ($0.0, $0.1 - 1) }
+        let due = wantStill.filter { $0.1 <= 0 }.map(\.0).filter { stills[$0] == nil }
+        wantStill.removeAll { $0.1 <= 0 }
+        if (video && tick % frameEvery == 0) || !due.isEmpty {
+            readPoses()
+            stage.view.show(poses: poses)
+            let steps = video ? frameEvery : 1
+            director.marks.advance(seconds: Float(dt) * Float(steps), step: Float(dt) * Float(steps) / 2)
+            try await render(Float(dt) * Float(steps))
+            if rendered < 3 { try await render(0.02); try await render(0.02) }     // the first frames have no lighting probes yet
+            let caption = gameCaption(director, info: info, robot: robot, now: now)
+            if video, tick % frameEvery == 0 {
+                try writeGameFrame(texture: tex, caption: caption, to: String(format: "%@/f%05d.png", framesDir, frameNo))
+                frameNo += 1
+            }
+            for name in due {
+                try writeGameFrame(texture: tex, caption: caption, to: "\(out)/\(name).png")
+                stills[name] = tick
+            }
+        }
+        if director.run?.phase == .over, wantStill.isEmpty { break }
+    }
+    guard let record = director.run?.record ?? director.lastRecord else { die("FAIL: the shift didn't finish in \(Int(limit)) s") }
+    print("\nRESULT \(world) / \(robot) / \(shift.level.title): \(record.results.filter(\.done).count) of \(record.results.count) chores done, \(record.total) points, \(record.stars) stars, \(String(format: "%.1f", record.seconds)) s")
+    for r in record.results {
+        let lines = GameScore.points(r).lines.map { "\($0.label) \($0.points)" }.joined(separator: ", ")
+        print("  \(r.task): \(r.outcome.rawValue) [\(lines)] recording \(r.recording ?? "none")")
+    }
+    // the score never says done where the physics didn't: each done chore's recording says success, each other one says it didn't
+    for r in record.results {
+        guard let folder = r.recording, let data = FileManager.default.contents(atPath: folder + "/meta.json"),
+              let meta = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else { if recordings != nil { die("FAIL: \(r.task) has no recording") }; continue }
+        let success = meta["success"] as? Bool ?? false
+        let game = meta["game"] as? [String: Any]
+        if success != r.done { die("FAIL: \(r.task) scored \(r.outcome.rawValue) but its recording says success \(success)") }
+        if game?["run_id"] as? String != record.runID || game?["points"] as? Int != r.points { die("FAIL: \(r.task)'s meta.game doesn't match the run: \(String(describing: game))") }
+    }
+    let progress = store.load()
+    print("progress: \(progress.shiftsPlayed) shift, best \(progress.bests[shift.id].map { "\($0.points) points, \($0.stars) stars" } ?? "none"); next apartment unlocked: \(nextUnlocked(progress, library: library, after: world))")
+    if video { print("\(frameNo) video frames in \(framesDir)") }
+    print("stills: \(stills.keys.sorted().joined(separator: ", "))")
+}
+
+private func nextUnlocked(_ p: GameProgress, library: AssetLibrary, after world: String) -> String {
+    let order = ShiftPlanner.apartments(library.worlds).map(\.id)
+    guard let i = order.firstIndex(of: world), i + 1 < order.count else { return "none after \(world)" }
+    return "\(order[i + 1]) \(p.unlocked(world: order[i + 1], level: .standard, order: order) ? "yes" : "no")"
+}
+
+@MainActor
+private func gameCaption(_ d: GameDirector, info: WorldInfo, robot: String, now: Double) -> String {
+    let run = d.run
+    let chores = run.map { r in "\(r.results.filter(\.done).count)/\(r.shift.chores.count) done, \(r.total) pts" } ?? ""
+    return "Robot World game · \(info.id) · \(robot) · \(chores) · \(d.caption) · scripted player, Mac offscreen, not the headset"
+}
+
+private func writeGameFrame(texture: MTLTexture, caption: String, to path: String) throws {
+    let w = texture.width, h = texture.height
+    var px = [UInt8](repeating: 0, count: 4 * w * h)
+    texture.getBytes(&px, bytesPerRow: 4 * w, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)
+    let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 4 * w, space: CGColorSpace(name: CGColorSpace.sRGB)!,
+                        bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
+    ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 0.62))
+    ctx.fill(CGRect(x: 0, y: 0, width: w, height: 32))
+    let font = CTFontCreateWithName("Helvetica" as CFString, 15, nil)
+    let text = NSAttributedString(string: caption, attributes: [kCTFontAttributeName as NSAttributedString.Key: font, kCTForegroundColorAttributeName as NSAttributedString.Key: CGColor(red: 1, green: 1, blue: 1, alpha: 1)])
+    ctx.textPosition = CGPoint(x: 10, y: 10)
+    CTLineDraw(CTLineCreateWithAttributedString(text), ctx)
+    let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil)!
+    CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
+    CGImageDestinationFinalize(dest)
+}
+
+/// The game's rules without a world: scoring never passes what the check didn't, the game's own time limit stops a chore, progression, the tutorial's steps.
+///     g1sim-check game-logic
+func gameLogicCheck() {
+    var failures: [String] = []
+    func expect(_ ok: Bool, _ what: String) { print((ok ? "ok    " : "FAIL  ") + what); if !ok { failures.append(what) } }
+    let chores = [ShiftChore(task: "a", title: "A", seconds: 60), ShiftChore(task: "b", title: "B", seconds: 40), ShiftChore(task: "c", title: "C", seconds: 30)]
+    let shift = GameShift(world: "w1", worldName: "Flat", robot: "g1", level: .standard, chores: chores)
+    func sig(_ id: String?, _ p: TaskAttempt.Phase, _ e: Double, progress: Int = 0, falls: Int = 0, tally: ChoreTally = ChoreTally(), opacity: Float = 1) -> GameSignals {
+        GameSignals(taskID: id, phase: p, elapsed: e, progress: progress, counted: progress == 100 ? 1 : 0, needed: 1, falls: falls, recordingFolder: "/r/\(id ?? "-")", tally: tally, fell: false, opacity: opacity)
+    }
+    // a failed chore's points are below any passed one's, and carry no bonus
+    let failed = ChoreResult(task: "a", title: "A", outcome: .timeUp, seconds: 60, limit: 60, progress: 99, counted: 0, needed: 1, falls: 0, tally: ChoreTally(), recording: nil)
+    let passed = ChoreResult(task: "a", title: "A", outcome: .done, seconds: 59.9, limit: 60, progress: 100, counted: 1, needed: 1, falls: 2, tally: ChoreTally(drops: 3, gripOverSeconds: 5, peakGripN: 80, assistSeconds: 9, pickups: 1), recording: nil)
+    expect(failed.points < passed.points && GameScore.points(failed).lines.count == 1, "99% but not passed: \(failed.points) points, no bonus; a sloppy pass: \(passed.points)")
+    expect(GameScore.stars([failed, failed, failed], of: 3) == 0, "nothing done: no stars")
+
+    // a run: briefing, waits for the world to be back before starting, a pass, a game time limit, a chore that never starts
+    var run = ShiftRun(shift: shift, now: 0, runID: "test")
+    var (cmds, events) = run.step(sig(nil, .running, 0, opacity: 0.4), now: 7)
+    expect(cmds.isEmpty, "the first chore waits while the safety has the world faded")
+    (cmds, events) = run.step(sig(nil, .running, 0), now: 7.1)
+    expect(cmds == [.startTask("a")], "then asks for chore a")
+    (cmds, events) = run.step(sig("a", .running, 0.1), now: 7.5)
+    expect(events == [.choreStarted(index: 0)], "a starts")
+    (cmds, events) = run.step(sig("a", .running, 20, progress: 100), now: 27)
+    expect(events.isEmpty && run.results.isEmpty, "a check that's true but not yet held a second isn't done")
+    (cmds, events) = run.step(sig("a", .succeeded, 21, progress: 100), now: 28)
+    expect(events == [.choreDone(index: 0)] && run.results[0].done, "a's attempt succeeded: done")
+    (cmds, events) = run.step(sig("a", .succeeded, 21, progress: 100), now: 32.1)
+    expect(cmds == [.startTask("b")], "b next")
+    (cmds, events) = run.step(sig("b", .running, 0), now: 32.5)
+    (cmds, events) = run.step(sig("b", .running, 31), now: 63)
+    expect(events == [.lastSeconds], "ten seconds left on b")
+    (cmds, events) = run.step(sig("b", .running, 40.02), now: 72)
+    expect(cmds == [.stopTask], "the game's 40 s limit stops b (its task allows longer)")
+    (cmds, events) = run.step(sig("b", .abandoned, 40.02, progress: 60), now: 72.3)
+    expect(run.results.count == 2 && run.results[1].outcome == .timeUp && !run.results[1].done, "b: out of time, not done, \(run.results[1].points) points")
+    (cmds, events) = run.step(sig("b", .abandoned, 40), now: 76.4)
+    expect(cmds == [.startTask("c")], "c next")
+    (cmds, events) = run.step(sig("b", .abandoned, 40), now: 97)
+    expect(run.results.count == 3 && run.results[2].outcome == .stopped && run.results[2].points == 0, "c never started: stopped, 0 points")
+    (cmds, events) = run.step(sig("b", .abandoned, 40), now: 101.1)
+    guard case .shiftOver(let rec)? = events.last else { failures.append("no shift over"); return }
+    expect(rec.stars == 0 && rec.total == run.total, "1 of 3: no stars, total \(rec.total)")
+
+    // progression: tutorial opens the first apartment; a star opens the next; two stars open the next level
+    var p = GameProgress()
+    let order = ["w1", "w2"]
+    expect(!p.unlocked(world: "w1", level: .standard, order: order), "nothing before the tutorial")
+    p.tutorialDone = true
+    expect(p.unlocked(world: "w1", level: .standard, order: order) && !p.unlocked(world: "w2", level: .standard, order: order), "the tutorial opens the first apartment only")
+    var one = rec
+    one.stars = 1
+    p.add(one)
+    expect(p.unlocked(world: "w2", level: .standard, order: order) && !p.unlocked(world: "w1", level: .tight, order: order), "a star opens the next apartment, not the next level")
+    one.stars = 2; one.total += 1
+    p.add(one)
+    expect(p.unlocked(world: "w1", level: .tight, order: order), "two stars open Against the clock")
+    var custom = rec
+    custom.shift.custom = true
+    custom.stars = 3
+    var q = GameProgress(); q.tutorialDone = true
+    q.add(custom)
+    expect(!q.unlocked(world: "w2", level: .standard, order: order), "a hand-picked shift unlocks nothing")
+
+    // the tutorial: each step on what was seen; Show My Room waits for the player and needs the room really shown and then the world back
+    var t = Tutorial(now: 0)
+    func ts(_ hand: Bool = false, _ pinch: Bool = false, _ m: Double = 0, _ op: Float = 1, _ room: Bool = false) -> Tutorial.Signals {
+        Tutorial.Signals(handSeen: hand, pinched: pinch, travelled: m, opacity: op, wantsRoom: room)
+    }
+    var passedSteps: [Tutorial.Step] = []
+    var now = 0.0
+    func feed(_ s: Tutorial.Signals, _ secs: Double) { for _ in 0..<Int(secs / 0.1) { now += 0.1; if let x = t.update(s, now: now, dt: 0.1) { passedSteps.append(x) } } }
+    feed(ts(true), 1)
+    feed(ts(true, true), 1)
+    feed(ts(false, false, 0.5), 1)
+    feed(ts(false, false, 1.6), 0.5)
+    expect(passedSteps == [.reach, .pinch, .walk], "reach, pinch, walk passed on what was seen: \(passedSteps)")
+    feed(ts(), 30)
+    expect(t.step == .showRoom, "Show My Room isn't skipped by the clock")
+    feed(ts(false, false, 0, 1, true), 0.5)
+    expect(t.step == .showRoom, "pressing it isn't enough while the world's still showing")
+    feed(ts(false, false, 0, 0.1, true), 1)
+    feed(ts(false, false, 0, 1, false), 0.5)
+    expect(t.done, "room shown, then the world back: done")
+    if failures.isEmpty { print("game logic: all ok") } else { die("game logic: \(failures.count) failed") }
+}

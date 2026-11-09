@@ -122,7 +122,7 @@ The tasks have to be in the app first: `worldbuilder`'s packages carry them, the
 
 ## Realism
 
-The numbers above rest on a spring at the pelvis, a grip with no limits, one set of exact dynamics, and rigid boxes for a pillow and a pile of laundry. `R1AI_REALISM` takes those away one at a time. Every attempt records which switches it ran with, in `realism` and `dyn`.
+The numbers above rest on a spring at the pelvis, a grip with no limits, one set of exact dynamics, and rigid boxes for a pillow and a pile of laundry. `R1AI_REALISM` takes those away one at a time. Every attempt records which switches it ran with, in `realism` and `dyn`, and its grip in `grip_reach`, `grip_soft` and `tool_hold`. The app writes the same keys. In the app as of 2026-11-09, `spring_off` is "Help it balance" switched off and `grip_limits` is ported. `dyn_rand` and `soft` aren't ported. The grip reaches 0.11 m and every hold is a rigid weld. Missing keys mean training's defaults.
 
 | Switch | What changes |
 |---|---|

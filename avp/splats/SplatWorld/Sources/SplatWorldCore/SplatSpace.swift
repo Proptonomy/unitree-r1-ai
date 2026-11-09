@@ -124,8 +124,15 @@ final class SplatLoop: @unchecked Sendable {
     }
 
     private func load() async {
+        // Not waited for: if this session never gets going beside the app's own, the world should still load, and framesNoHead says what's wrong.
+        Task.detached { [session, tracking, world] in
+            do {
+                try await session.run([tracking])
+            } catch {
+                world.fail("the splat space's world tracking didn't start: \(error)")
+            }
+        }
         do {
-            try await session.run([tracking])
             let configuration = layer.configuration
             let renderer = try WorldRenderer(device: layer.device, colorFormat: configuration.colorFormat, depthFormat: configuration.depthFormat,
                                              viewCount: layer.properties.viewCount, framesInFlight: Self.framesInFlight)

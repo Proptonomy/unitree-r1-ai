@@ -11,12 +11,12 @@ Mac (`app/fake_headset`) over a real socket. Everything that needs ARKit or Real
 | What | Where | State (2026-11-08) |
 |---|---|---|
 | Record hands + head on the headset, room visible | `app/` (AVPCapture, visionOS app) | builds and signs for the device; network and file code run on the fake headset; **not yet on a headset** |
-| See the tracked joints, red when ARKit lost them, and a panel that stays in view | `app/AVPCaptureApp.swift` | compiled only |
+| See the tracked joints, red when ARKit lost them, and a panel that stays in view | `app/AVPCaptureApp.swift` | **ran on a real headset 2026-11-09** |
 | Receive and record on the Mac | `mac/receiver.py`, `tools/demo_recorder` | run with the fake headset, commands lost on purpose |
 | One Record button with the cameras | `tools/demo_recorder` | run with the same |
 | Is this take any good? | `mac/take_report.py` | run on EgoDex and made-up takes; thresholds are starting points, **unset by real takes** |
 | Retargeting and the dynamic G1 | `mac/retarget.py`, `mac/g1_live.py` | measured on EgoDex: 1.1 cm typical wrist error |
-| G1 in your room, in the capture space | `mac/g1_live.py --live`, `mac/xr_server.py --app` | packets reach the fake headset and land in the right place; **drawing compiled only** |
+| G1 in your room, in the capture space | removed from the app 2026-11-09, after it worked on a real headset as a stick figure | `g1_live.py --live` and `xr_server.py --app` still send it, nothing draws it |
 | G1 sim in the headset, nothing to install | `mac/xr_server.py`, [DEMO.md](DEMO.md) | run in Chrome with an emulated headset, with the socket refused too, and guests one after another; on EgoDex without its forearm, 2.6 cm worst take; **not yet in Safari on a headset** |
 | R1's arms through the bridge | `mac/r1_teleop.py` | run on the simulator bridge with the fake headset, including tracking lost mid-run |
 | Printed markers for the pillow's pose | `app/make_markers.py`, `app/markers_print.pdf` | in the app; **not yet on a headset** |
@@ -91,8 +91,7 @@ a metre ahead facing your way, your hands are orange dots. **Check if the room i
 only). If Safari won't open the WebSocket the page goes on over plain requests; the status line says which it's using. Headset off for
 3 s and the robot starts over for the next person.
 
-To see the G1 in your room, use AVP Capture instead: `sim/household/.venv/bin/python avp/mac/g1_live.py --live` (or `xr_server.py --app`
-to also watch it on the Mac). The robot appears as sticks in the capture space 1.1 m ahead, grey, and blue while it follows you.
+To see the G1 in your room: the stick figure in AVP Capture worked and was taken out on request; the native app in `avp/native/` is its replacement.
 
 ## The R1's arms, simulator
 
@@ -101,7 +100,7 @@ uv run r1ai bridge --backend sim --sim-profile ideal --port 8799 &
 uv run python avp/mac/r1_teleop.py --tracks <take>/avp.tracks.avp    # or --live
 ```
 
-`--live` sends nothing until you turn on **Drive the robot** in the app. Both hands or your head gone for a second, the app gone
+**`--live` can't arm at the moment:** the app's Drive the robot switch was taken out on 2026-11-09, so it sends nothing. To bring it back, restore the switch from git. As built, `--live` sends nothing until that switch is on. Both hands or your head gone for a second, the app gone
 silent, or another device saying hello turns it off, releases the arms, and it stays off until you turn it on again. Targets stop at
 once for a hand ARKit lost or whose forearm it is guessing, and the bridge's own timeout is the last resort. A hidden hand's arm holds
 still at full weight while the other arm goes on. With `--robot` a test stream can't drive it, and `--headset-ip` locks it to your headset.

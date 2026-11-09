@@ -10,7 +10,7 @@ and the release when targets stop coming, so a lost hand or a dead Wi-Fi stops t
 none for a hand it can't see, or whose packets stopped coming: the headset's hello and status go on after tracking stops, so the
 stream itself has to be fresh, not just the link.
 
---live does nothing until the person turns on "Drive the robot" in AVPCapture. Both hands lost for a second, or the app gone
+--live does nothing until the person turns on "Drive the robot" in AVPCapture: that switch was taken out of the app on 2026-11-09, so for now --live never arms. Both hands lost for a second, or the app gone
 silent, turns it off again and releases the arms: it stays off until the person turns it on again, so an arm never jumps to a
 hand that came back somewhere else. --no-arm-switch skips this, for the simulator only. It refuses a bridge that isn't the simulator unless told --robot, which a person next to the
 robot with the remote in hand should pass, and nobody else: docs/vision-pro.md lists what comes first.
@@ -188,7 +188,7 @@ async def run_live(args, client):
     if args.robot and not args.headset_ip:
         print("Anyone on this Wi-Fi can say hello: --headset-ip locks it to yours.")
     if not args.no_arm_switch:
-        print('Nothing moves until "Drive the robot" is on in AVPCapture.')
+        print('Nothing moves: this needs the "Drive the robot" switch, which AVPCapture no longer has (removed 2026-11-09).')
     f, switch = Follower(), ArmSwitch(required=not args.no_arm_switch)
     start, was_active, blocked, sent = time.monotonic(), False, None, 0
     dt = 1.0 / SEND_HZ

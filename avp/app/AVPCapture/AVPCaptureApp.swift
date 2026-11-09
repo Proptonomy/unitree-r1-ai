@@ -19,21 +19,15 @@ struct AVPCaptureApp: App {
     }
 }
 
-/// What's drawn in the room: the joints as ARKit reports them (see at a glance what it has lost), the simulated robot, and a small
-/// status panel that stays in view, because the window doesn't while your hands are busy. NOT YET RUN ON A HEADSET.
+/// What's drawn in the room: the joints as ARKit reports them (see at a glance what it has lost), and a small status panel that stays
+/// in view, because the window doesn't while your hands are busy.
 @MainActor
 final class SpaceDrawing {
     let root = Entity()
     private var joints: [[ModelEntity]] = []
-    private var robotDots: [ModelEntity] = []
-    private var robotSticks: [ModelEntity] = []
     private let trackedLook = UnlitMaterial(color: .green)
     private let lostLook = UnlitMaterial(color: .red)
-    private let robotLook = UnlitMaterial(color: UIColor(white: 0.85, alpha: 0.8))
-    private let drivenLook = UnlitMaterial(color: .systemBlue)
     private let dot = MeshResource.generateSphere(radius: 0.006)
-    private let robotDot = MeshResource.generateSphere(radius: 0.022)
-    private let stick = MeshResource.generateCylinder(height: 1, radius: 0.012)
 
     init() {
         for _ in 0..<2 {
@@ -76,39 +70,6 @@ final class SpaceDrawing {
                 e.model?.materials = [look]
             }
         }
-        let (picture, at) = model.live.robotSnapshot()
-        drawRobot(picture, visible: model.showRobot && now - at < 1.0)
-    }
-
-    private func drawRobot(_ picture: RobotPicture, visible: Bool) {
-        let n = visible ? picture.points.count : 0
-        while robotDots.count < n {
-            let d = ModelEntity(mesh: robotDot, materials: [robotLook])
-            let s = ModelEntity(mesh: stick, materials: [robotLook])
-            root.addChild(d)
-            root.addChild(s)
-            robotDots.append(d)
-            robotSticks.append(s)
-        }
-        let look = picture.active ? drivenLook : robotLook
-        for i in robotDots.indices {
-            let on = i < n
-            robotDots[i].isEnabled = on
-            robotSticks[i].isEnabled = false
-            guard on else { continue }
-            let p = picture.points[i]
-            robotDots[i].position = p
-            robotDots[i].model?.materials = [look]
-            let parent = picture.parents[i]
-            guard parent >= 0 else { continue }
-            let (mid, rotation, length) = stickPose(from: picture.points[parent], to: p)
-            guard length > 0.001 else { continue }
-            robotSticks[i].isEnabled = true
-            robotSticks[i].position = mid
-            robotSticks[i].orientation = rotation
-            robotSticks[i].scale = [1, length, 1]
-            robotSticks[i].model?.materials = [look]
-        }
     }
 }
 
@@ -144,7 +105,6 @@ struct SpacePanel: View {
                 .bold()
             }
             Text("L \(percent(model.leftSeen)) · R \(percent(model.rightSeen))").monospacedDigit()
-            if model.teleop { Text("DRIVING").foregroundStyle(.blue).bold() }
             if !model.macConnected { Text("No Mac").foregroundStyle(.orange) }
         }
         .font(.caption)
@@ -210,9 +170,6 @@ struct ContentView: View {
                 Text("\(model.takesOnHeadset) takes on the headset").font(.footnote).foregroundStyle(.secondary)
             }
             Toggle("Show tracked joints", isOn: $m.showHands)
-            Toggle("Show the robot from the Mac", isOn: $m.showRobot)
-            Toggle("Drive the robot", isOn: Binding(get: { model.teleop }, set: { model.setTeleop($0) }))
-                .disabled(!model.spaceOpen || !model.macConnected)
         }
         .padding(30)
     }

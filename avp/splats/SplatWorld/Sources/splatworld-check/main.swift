@@ -59,7 +59,8 @@ func main() async throws {
     let queue = device.makeCommandQueue()!
     let colorFormat = MTLPixelFormat.bgra8Unorm_srgb, depthFormat = MTLPixelFormat.depth32Float
     let viewCount = mode == "render" ? 1 : 2
-    let renderer = try WorldRenderer(device: device, colorFormat: colorFormat, depthFormat: depthFormat, viewCount: viewCount, framesInFlight: 3)
+    let renderer = try WorldRenderer(device: device, colorFormat: colorFormat, depthFormat: depthFormat, viewCount: viewCount, framesInFlight: 3,
+                                     highQualityDepth: !CommandLine.arguments.contains("--fast-depth"))
     let t0 = Date()
     try await renderer.loadSplat(splat)
     print(String(format: "%d splats loaded in %.1f s", renderer.splatCount, Date().timeIntervalSince(t0)))
@@ -174,7 +175,8 @@ func main() async throws {
     let port = MTLViewport(originX: 0, originY: 0, width: Double(w), height: Double(h), znear: 0, zfar: 1)
     var gpu = [Double](), wall = [Double]()
     let lock = NSLock()
-    let inFlight = DispatchSemaphore(value: 2)
+    let inFlightLimit = Int(option("--in-flight") ?? "1")!
+    let inFlight = DispatchSemaphore(value: inFlightLimit)
     let start = Date()
     var last = start
     var dropped = 0
@@ -203,8 +205,8 @@ func main() async throws {
         wall.append(now.timeIntervalSince(last))
         last = now
     }
-    for _ in 0..<2 { inFlight.wait() }
-    for _ in 0..<2 { inFlight.signal() }  // a semaphore freed below its starting value traps
+    for _ in 0..<inFlightLimit { inFlight.wait() }
+    for _ in 0..<inFlightLimit { inFlight.signal() }  // a semaphore freed below its starting value traps
     let sorted = gpu.sorted()
     func pct(_ list: [Double], _ p: Double) -> Double { list[min(list.count - 1, Int(Double(list.count) * p))] * 1000 }
     let wallSorted = wall.sorted()

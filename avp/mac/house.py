@@ -15,6 +15,7 @@ import mujoco
 import numpy as np
 
 import apartment as A
+import dex5
 import manip
 import sim as S
 
@@ -91,6 +92,9 @@ def build_spec(g1: mujoco.MjSpec, furnish: bool = True) -> mujoco.MjSpec:
     _stairs(spec)
     S._freeze_props(spec, keep=("pillow", "sponge", "laundry", "crumb", "dirt"))
     manip.add_grasp_sites(g1)
+    if any(b.name == "left_hand_index_0_link" for b in g1.bodies) and any(j.name == "left_hand_little_0_joint" for j in g1.joints):
+        for side in ("left", "right"):
+            g1.site(f"{side}_grasp").pos = dex5.GRASP[side]
     spec.worldbody.add_frame().attach_body(g1.body("pelvis"), "", "")
     n = sum(1 for b in spec.bodies if b.name.startswith("sheet_") and b.name[6:].isdigit())
     manip.add_pinch_constraints(spec, "sheet", n)

@@ -64,7 +64,7 @@ def plan_tasks(shell: S.Shell, furn: F.Furnisher, grid, spawns: list[dict]) -> t
             name = f"crumb{i}"
             crumbs.append(name)
             movables.append(Y.Movable(name, "cylinder", Y.CRUMB, tuple(p), 0.002, (0.25, 0.2, 0.12, 1)))
-        sponge_at = s.frame.point((mid + half + 0.04, front_edge - 0.16, s.z + 0.022))
+        sponge_at = s.frame.point((float(np.clip(mid + half + 0.04, lo + 0.08, hi - 0.08)), front_edge - 0.16, s.z + 0.022))      # still on the free stretch: beyond it may be the sink
         movables.append(Y.Movable("sponge", "box", Y.TOOLS["sponge"], tuple(sponge_at), 0.04, (0.95, 0.8, 0.2, 1), (1.2, 0.01, 0.001), hold=True))
         centre = s.frame.point((mid, front_edge - ROBOT_REACH_EDGE / 2, s.z + 0.05))
         normal = s.frame.R[:2, 1]

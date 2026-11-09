@@ -6,6 +6,8 @@ struct HouseHeader: Decodable {
     struct Group: Decodable {
         var name: String
         var kind: String
+        /// Which body of the physics model it hangs on, for what moves.
+        var body: Int?
         var rgba: [Float]
         var roughness: Float
         var metallic: Float

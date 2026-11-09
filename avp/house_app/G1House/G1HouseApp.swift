@@ -7,7 +7,7 @@ struct G1HouseApp: App {
 
     var body: some SwiftUI.Scene {
         WindowGroup {
-            WindowView().environment(model)
+            WindowView().environment(model).environment(model.robot)
         }
         .defaultSize(width: 620, height: 820)
 
@@ -17,6 +17,12 @@ struct G1HouseApp: App {
         // is ours (Logic/Safety.swift) and has only been tested off the headset. See README.md.
         ImmersiveSpace(id: HouseModel.spaceID) {
             HouseSpace().environment(model)
+        }
+        .immersionStyle(selection: .constant(.mixed), in: .mixed)
+
+        // Be the robot: the same reasons, the same protection.
+        ImmersiveSpace(id: RobotModel.spaceID) {
+            RobotSpace().environment(model).environment(model.robot)
         }
         .immersionStyle(selection: .constant(.mixed), in: .mixed)
     }
@@ -47,6 +53,7 @@ final class HouseModel {
     var standingHeight: Float = 0
     var note: String?
     var drawCalls = 0
+    let robot = RobotModel()
     /// The numbers behind the status, for when the house doesn't come.
     var readout = ""
     /// The nearest real thing, in the person's terms.
@@ -200,6 +207,7 @@ struct DockPanel: View {
 
 struct WindowView: View {
     @Environment(HouseModel.self) private var model
+    @Environment(RobotModel.self) private var robot
     @Environment(\.openImmersiveSpace) private var openSpace
     @Environment(\.dismissImmersiveSpace) private var dismissSpace
     @State private var openFailed = false
@@ -225,13 +233,31 @@ struct WindowView: View {
                 if let error = model.loadError {
                     Text(error).foregroundStyle(.red)
                 }
+                if robot.spaceOpen {
+                    RobotWindowPart()
+                } else if !model.spaceOpen {
+                    Button {
+                        Task {
+                            DiagLog.shared.say("Be the robot pressed")
+                            let result = await openSpace(id: RobotModel.spaceID)
+                            DiagLog.shared.say("openImmersiveSpace robot: \(result)")
+                            if case .opened = result {} else { openFailed = true }
+                        }
+                    } label: {
+                        Label(model.asset == nil ? "Loading…" : "Be the robot: walk and do the chores", systemImage: "figure.walk.motion").font(.title2.bold()).frame(maxWidth: .infinity, minHeight: 60)
+                    }
+                    .disabled(model.asset == nil)
+                    Text("Your hands are its hands, and it walks where you walk: the simulator's physics, running on this headset. Below: look round the house without it.").font(.footnote).foregroundStyle(.secondary)
+                }
                 if openFailed {
                     Text("The system wouldn't open the house. Close any other immersive app, then try again.").foregroundStyle(.red)
                 }
                 @Bindable var bound = model
                 Toggle("Fade near real objects", isOn: $bound.watchRoom)
                 Text(model.watchRoom ? "On: you look round your room first, then the house fades when you come within 0.7 m of something real." : "Off: the house stays up however close you are to something real.").font(.footnote).foregroundStyle(.secondary)
-                if model.spaceOpen {
+                if robot.spaceOpen {
+                    EmptyView()
+                } else if model.spaceOpen {
                     Button {
                         model.wantsRoom.toggle()
                     } label: {
@@ -266,7 +292,7 @@ struct WindowView: View {
                             }
                         }
                     } label: {
-                        Label(model.asset == nil ? "Loading…" : "Enter", systemImage: "figure.walk").font(.title2.bold()).frame(maxWidth: .infinity, minHeight: 60)
+                        Label(model.asset == nil ? "Loading…" : "Just look around", systemImage: "eye").font(.title3).frame(maxWidth: .infinity, minHeight: 44)
                     }
                     .disabled(model.asset == nil || model.spaceOpening)
                     Text("The house appears with you standing in its hall.").font(.footnote).foregroundStyle(.secondary)
@@ -276,6 +302,7 @@ struct WindowView: View {
                         Text("This is the room of a robot simulator (MuJoCo), drawn with no physics running.")
                         Text("Furniture and appliances: NVIDIA SimReady assets, licensed CC-BY-4.0, reduced and recoloured from their textures' average colours.")
                         Text("Robot: Unitree G1, from Google DeepMind's MuJoCo Menagerie, and Unitree's Dex5-1 hands (both BSD-3-Clause). Decimated.")
+                        Text("Physics: MuJoCo (Apache-2.0). Balance and walking: NVIDIA's GR00T policies, on this device for our own use.")
                         Text("Your room's scan stays on this headset and is forgotten when you leave. Nothing is sent anywhere.")
                     }
                     .font(.footnote)

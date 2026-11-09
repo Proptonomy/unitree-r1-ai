@@ -12,6 +12,11 @@ function meshGeometry(m) {
     g.setAttribute("position", new THREE.BufferAttribute(p, 3));
     g.setAttribute("normal", new THREE.BufferAttribute(b64(m.n, Int8Array), 3, true));
     g.setIndex(new THREE.BufferAttribute(b64(m.f, m.fw === 4 ? Uint32Array : Uint16Array), 1));
+    if (m.t) {     // into a world's lightmap. The file's v runs down the picture, and a loaded picture's runs up
+      const t = b64(m.t, Uint16Array), uv = new Float32Array(t.length), [u0, v0, su, sv] = m.tq;
+      for (let i = 0; i < t.length; i += 2) { uv[i] = u0 + (t[i] / 65535) * su; uv[i + 1] = 1 - (v0 + (t[i + 1] / 65535) * sv); }
+      g.setAttribute("uv", new THREE.BufferAttribute(uv, 2));
+    }
   } else {
     g.setAttribute("position", new THREE.BufferAttribute(b64(m.v, Float32Array), 3));
     g.setIndex(new THREE.BufferAttribute(b64(m.f, Uint32Array), 1));
@@ -20,7 +25,25 @@ function meshGeometry(m) {
   return g;
 }
 
+// A baked world's material (FORMAT.md): all its diffuse light is in the texture, so nothing here depends on the lights, and those can be for the robot alone.
+// Until its texture has arrived it shows its plain colour: on a slow line you can already walk around.
+function bakedMaterial(e) {
+  const [r, g, b, a] = e.rgba;
+  const color = new THREE.Color().setRGB(r, g, b, THREE.SRGBColorSpace);
+  const side = e.culling === "back" ? THREE.FrontSide : THREE.DoubleSide;
+  if (e.unlit || e.kind === "sky") return new THREE.MeshBasicMaterial({ color, side, toneMapped: false, fog: false });
+  if (e.metal > 0.5) return new THREE.MeshStandardMaterial({ color, side, roughness: e.rough, metalness: 1, toneMapped: false });
+  return new THREE.MeshStandardMaterial({ color: 0x000000, emissive: color, emissiveIntensity: 1, side, roughness: e.rough, metalness: 0, toneMapped: false, envMapIntensity: e.specular ?? 0.5 });
+}
+
+function giveTexture(mat, tex, e) {
+  if (e.unlit || e.kind === "sky" || e.metal > 0.5) { mat.map = tex; mat.color.set(0xffffff); }
+  else { mat.emissiveMap = tex; mat.emissive.set(0xffffff); }
+  mat.needsUpdate = true;
+}
+
 function material(e) {
+  if (e.texture !== undefined) return bakedMaterial(e);
   const [r, g, b, a] = e.rgba;
   // MuJoCo draws rgba as it stands, and the world's files mean sRGB: read as linear light, 0.2 "black" comes out mid-grey and 0.7 nearly white.
   const color = new THREE.Color().setRGB(r, g, b, e.srgb === false ? THREE.LinearSRGBColorSpace : THREE.SRGBColorSpace);
@@ -37,6 +60,8 @@ function primitive(e) {
   if (e.type === "cylinder") return [new THREE.CylinderGeometry(a, a, 2 * b, 20), true];
   return [null, false];
 }
+
+const PROBE_GAIN = 0.5, PROBE_MAX = 0.6;     // the room's probe on the robot, judged by eye against the walls round it. One probe for a whole home: a windowless room gets a brighter robot than it should
 
 export class Stage {
   constructor(scene3, renderer) {
@@ -64,11 +89,12 @@ export class Stage {
     // A soft room all round: the shading that makes furniture look solid, for what a single texture lookup costs. If the headset can't, the lights below still show everything.
     try {
       const pm = new THREE.PMREMGenerator(renderer);
-      scene3.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
+      this.roomEnvironment = scene3.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture;
       scene3.environmentIntensity = 0.42;
       pm.dispose();
     } catch (e) { console.warn("no environment light", e); }
-    scene3.add(new THREE.HemisphereLight(0xfff4e6, 0x6b5f52, 0.55));
+    this.fill = new THREE.HemisphereLight(0xfff4e6, 0x6b5f52, 0.55);
+    scene3.add(this.fill);
     this.sun = new THREE.DirectionalLight(0xfff1dc, 0.9);
     this.sun.position.set(1.5, 3, 1);
     scene3.add(this.sun);
@@ -100,19 +126,62 @@ export class Stage {
   async fetchLayer(l, onProgress) {
     if (this.layers.has(l.key)) return this.layers.get(l.key);
     onProgress?.(l);
+    const t0 = performance.now();
     const r = await fetch(`layer/${l.key}`);
     if (!r.ok) throw new Error(`${l.key}: ${r.status}`);
     const doc = await r.json();
     const entry = { doc, kind: l.kind, geometry: {} };
     for (const [id, m] of Object.entries(doc.meshes || {})) entry.geometry[id] = meshGeometry(m);
     doc.meshes = null;     // the numbers are in the geometry now
-    for (const [k, v] of this.layers) if (v.kind === l.kind && l.kind === "world") { for (const g of Object.values(v.geometry)) g.dispose(); this.layers.delete(k); }     // one world in memory: a headset's isn't large
+    entry.textures = new Array((doc.textures || []).length).fill(null);
+    entry.key = l.key;
+    entry.fetchSeconds = (performance.now() - t0) / 1000;
+    entry.fetchBytes = l.bytes;
+    for (const [k, v] of this.layers) if (v.kind === l.kind && l.kind === "world") { for (const g of Object.values(v.geometry)) g.dispose(); for (const t of v.textures || []) t?.dispose(); this.layers.delete(k); }     // one world in memory: a headset's isn't large
     this.layers.set(l.key, entry);
     return entry;
   }
 
+  // A world's textures, biggest first (the walls and floors are in those), once its shapes are up. Half size if the shapes came slowly: they were this connection's speed test.
+  async fetchTextures(entry, onProgress) {
+    const list = (entry.doc.textures || []).map((t, i) => ({ ...t, i })).sort((a, b) => b.bytes - a.bytes);
+    if (!list.length) return;
+    const speed = entry.fetchBytes / Math.max(0.05, entry.fetchSeconds);       // bytes a second
+    const half = speed < 400e3 ? 3 : speed < 1500e3 ? 2 : 1;      // 3: a quarter of each side
+    entry.textureHalf = half;
+    const loader = new THREE.TextureLoader();
+    let done = 0;
+    for (const t of list) {
+      if (entry.textures[t.i] || this.world.userData.layerKey !== entry.key) { if (entry.textures[t.i]) done++; continue; }
+      const tex = await loader.loadAsync(`layer/${entry.key}/texture/${t.i}?half=${half}`).catch(() => null);
+      if (!tex || this.world.userData.layerKey !== entry.key) continue;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
+      entry.textures[t.i] = tex;
+      this.applyTexture(t.i, tex);
+      if (t.i === entry.doc.probe) this.useProbe(tex, entry.doc.probeExponent);
+      onProgress?.(++done, list.length);
+    }
+    this.texturesDone = true;
+  }
+
+  applyTexture(i, tex) {
+    for (const o of this.objects) if (o.userData.texture === i) giveTexture(o.material, tex, o.userData.geom);
+  }
+
+  // The room's own light for what isn't baked into it: the robot looks as if it's standing here.
+  useProbe(tex, exponent) {
+    try {
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+      const pm = new THREE.PMREMGenerator(this.renderer);
+      this.scene3.environment = pm.fromEquirectangular(tex).texture;
+      this.scene3.environmentIntensity = Math.min(PROBE_MAX, Math.pow(2, exponent || 0) * PROBE_GAIN);
+      pm.dispose();
+    } catch (e) { console.warn("no probe", e); }
+  }
+
   // Everything in a manifest: fetch what isn't here, then swap the scene in one go. A slow connection shows the old one meanwhile.
-  async load(m, onProgress) {
+  async load(m, onProgress, onTextures) {
     this.loadingEpoch = m.epoch;
     const entries = [];
     for (const l of m.layers) entries.push(await this.fetchLayer(l, onProgress));
@@ -121,12 +190,14 @@ export class Stage {
     this.objects = [];
     this.world.clear();
     this.world.add(this.blob);
+    this.scene3.environment = this.roomEnvironment;
+    this.scene3.environmentIntensity = 0.42;
     this.byName = {};
     this.bodies = m.bodies.map((name) => { const g = new THREE.Group(); g.name = name; this.world.add(g); this.byName[name] = g; return g; });
     this.pelvis = this.byName.pelvis || null;
     this.prev = this.next = null;
     this.epoch = m.epoch;
-    let tris = 0;
+    let tris = 0, hasSky = false;
     for (const entry of entries) {
       for (const e of entry.doc.geoms) {
         let geo, axisZ = false, own = false;
@@ -137,11 +208,29 @@ export class Stage {
         mesh.position.set(...e.pos);
         mesh.quaternion.set(e.quat[1], e.quat[2], e.quat[3], e.quat[0]);
         mesh.userData.own = own;
+        if (e.texture !== undefined) {
+          mesh.userData.texture = e.texture;
+          mesh.userData.geom = e;
+          const have = entry.textures?.[e.texture];
+          if (have) giveTexture(mesh.material, have, e);
+        }
+        if (e.kind === "sky") hasSky = true;
         (e.body === -1 ? this.world : this.byName[e.body] || this.world).add(mesh);
         this.objects.push(mesh);
       }
     }
     this.triangles = tris;
+    this.sky.visible = !hasSky;
+    const worldEntry = entries.find((x) => x.kind === "world");
+    this.baked = !!worldEntry?.doc.baked;
+    // A baked room has no lights of its own to fight, and only the robot and the task's things answer to these. The little that's left keeps a black robot's shape in a dark corner.
+    this.fill.intensity = this.baked ? 0.12 : 0.55;
+    this.sun.intensity = this.baked ? 0.25 : 0.9;
+    this.world.userData.layerKey = worldEntry?.key;
+    this.texturesDone = !(worldEntry?.doc.textures || []).length;
+    if (!this.texturesDone) this.fetchTextures(worldEntry, onTextures);
+    const probe = worldEntry?.textures?.[worldEntry.doc.probe];
+    if (probe) this.useProbe(probe, worldEntry.doc.probeExponent);
     this.lampPlaces = entries.find((x) => x.kind === "world")?.doc.lamps || [];
     this.height = entries.find((x) => x.kind === "world")?.doc.height || 2.4;
     this.cloths = {};
@@ -219,7 +308,7 @@ export class Stage {
 
   // The two lamps nearest the robot: every extra light is paid for on every pixel of both eyes.
   updateLamps() {
-    if (!this.pelvis || !this.lampPlaces?.length) { this.lamps.forEach((l) => { l.intensity = 0; }); return; }
+    if (!this.pelvis || !this.lampPlaces?.length || this.baked) { this.lamps.forEach((l) => { l.intensity = 0; }); return; }     // baked: the lamps' light is in the textures, and the room's probe lights the robot
     const px = this.pelvis.position.x, py = this.pelvis.position.y;
     const near = [...this.lampPlaces].sort((a, b) => Math.hypot(a.x - px, a.y - py) - Math.hypot(b.x - px, b.y - py)).slice(0, 2);
     this.world.updateMatrixWorld();

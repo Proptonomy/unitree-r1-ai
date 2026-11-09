@@ -39,6 +39,8 @@
   #cross { position: fixed; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff8; pointer-events: none; display: none; }
   body.playing #cross { display: block; }
   [hidden] { display: none !important; }
+  #ui.small > *:not(#taskNow):not(h1) { display: none; }
+  #ui.small { width: min(300px, calc(100vw - 32px)); }
 </style>
 <script type="importmap">{"imports": {"three": "__THREE__", "three/addons/": "__ADDONS__"}}</script>
 </head>
@@ -70,7 +72,8 @@
     <p><b>Click the picture</b> to capture the mouse, Esc to let it go.<br>
     <b>WASD</b> walk, <b>mouse</b> look (or J L I K), <b>C</b> crouch.<br>
     <b>Right button + mouse</b> or <b>arrows</b> move a hand, <b>wheel</b> or <b>Z X</b> reach.<br>
-    <b>Click</b> or <b>Space</b> pinch, <b>G</b> keep it closed, <b>Tab</b> other hand, <b>H</b> hand back to rest, <b>R F</b> tilt.</p>
+    <b>Click</b> or <b>Space</b> pinch, <b>G</b> keep it closed, <b>Tab</b> other hand, <b>H</b> hand back to rest, <b>R F</b> tilt.<br>
+    <b>V</b> your own eyes or over its shoulder, <b>M</b> shrink this panel.</p>
     <p>Now: <span id="handNow"></span></p>
   </div>
 </div>

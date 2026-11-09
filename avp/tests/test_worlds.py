@@ -91,6 +91,57 @@ def test_gate_at_the_door():
     print("gate ok")
 
 
+def test_packed_hands():
+    """What a page sends, 16-bit, comes out as the numbers it started as. Junk comes out as no hand."""
+    import base64
+    import test_xr_server as T
+    j = T.relaxed_hand("left", np.array([-0.3, 1.2, -0.3]))[0]
+    a = np.array(j[:25])
+    a[:, :3] = np.round(a[:, :3] * 1000)
+    a[:, 3:] = np.round(a[:, 3:] * 32767)
+    got, ok = X.to_arkit(base64.b64encode(a.astype("<i2").tobytes()).decode())
+    assert ok and np.abs(got[:25, :3] - j[:25, :3]).max() < 0.001 and np.abs(got[:25, 3:] - j[:25, 3:]).max() < 1e-4
+    for junk in ("", "not base64!!", base64.b64encode(b"short").decode(), 7, [1, 2]):
+        try:
+            assert X.to_arkit(junk)[1] is False, junk
+        except TypeError:
+            pass
+    print("packed ok")
+
+
+def test_baked_visual():
+    """A version 2 visual.g1h, written here: its uvs, its materials, its textures, and what moves left out."""
+    import struct
+    with tempfile.TemporaryDirectory() as tmp:
+        folder = Path(tmp) / "w"
+        folder.mkdir()
+        (folder / "world.json").write_text(json.dumps({"format": 1, "id": "w", "name": "W", "kind": "floorplan"}))
+        v = np.array([[0, 0, -1], [1, 0, -1], [1, 2, -1]], "<f4")
+        n = np.array([[0, 1, 0]] * 3, "<f4")
+        uv = np.array([[0, 0], [1, 0], [1, 0.5]], "<f4")
+        f = np.array([[0, 1, 2]], "<u4")
+        png = b"\x89PNG fake"
+        groups = [{"name": "wall", "kind": "wall", "rgba": [1, 1, 1, 1], "roughness": 0.9, "metallic": 0, "vertices": 3, "triangles": 1, "uv": True, "texture": 0, "unlit": True, "culling": "back"},
+                  {"name": "pillow", "kind": "prop", "rgba": [1, 1, 1, 1], "roughness": 0.9, "metallic": 0, "vertices": 3, "triangles": 1, "uv": True, "texture": 0}]
+        head = json.dumps({"version": 2, "groups": groups, "triangles": 2, "baked": True, "probe": 0, "probeExponent": 1, "textures": [{"name": "a", "width": 1, "height": 1, "mips": True, "bytes": len(png)}], "wallHeight": 2.4}).encode()
+        head += b" " * (-len(head) % 4)
+        with open(folder / "visual.g1h", "wb") as fh:
+            fh.write(b"G1HS" + struct.pack("<II", 2, len(head)) + head)
+            for _ in groups:
+                fh.write(v.tobytes() + n.tobytes() + uv.tobytes() + f.tobytes())
+            fh.write(png)
+        world = XW.catalog(tmp)["w"]
+        assert world.private
+        layer = XW.visual_layer(world)
+        assert layer.private and [g["mesh"] for g in layer.doc["geoms"]] == ["wall"], "a prop moves, and is drawn from the simulation"
+        g = layer.doc["geoms"][0]
+        assert g["texture"] == 0 and g["unlit"] and g["culling"] == "back" and layer.doc["baked"] and layer.texture(0) == png and layer.texture(1) is None
+        header, read, _ = XW.read_visual(world.visual)
+        assert np.allclose(read[0][1][0], [0, 1, 0]), "RealityKit's -z is MuJoCo's y"
+        assert np.allclose(read[0][1][2], [1, 1, 2]), "and its y is z"
+    print("baked ok")
+
+
 def session(tmp) -> X.Session:
     return X.Session(None, in_house=True, recordings=tmp)
 
@@ -141,6 +192,8 @@ def test_menu_and_switching():
 
 def test_attempt_through_the_session():
     """A real attempt, through receive() and tick() as the page has it: the scripted player sends poses, the task is scored and timed, and the recording reads back valid."""
+    import xr_tasks as XT
+    XT.training_scene()
     import recording as R
     import scripted as B
     with tempfile.TemporaryDirectory() as tmp:
@@ -209,6 +262,8 @@ def test_package_task():
 if __name__ == "__main__":
     test_private_means_private()
     test_gate_at_the_door()
+    test_packed_hands()
+    test_baked_visual()
     test_menu_and_switching()
     test_package_task()
     test_attempt_through_the_session()

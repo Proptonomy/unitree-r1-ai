@@ -1,7 +1,7 @@
 """A task attempt on the Safari route: the checks, mirror and recorder of avp/training, stepped by the server's tick rather than by their own loop. Simulation only.
 
 tasks.py and recording.py are tasks-train's and are called, not copied. TaskRun is play.Attempt's rule (the check holding for SUCCESS_HOLD_S, or the time up, or a fall) in a form that
-takes one tick at a time, because here the ticks belong to the server. PackageMirror is scene.TaskMirror on a package's physics/<robot>.mjb instead of its synthetic apartment.
+takes one tick at a time, because here the ticks belong to the server. package_mirror is scene.TaskMirror on a package's physics/<robot>.mjb instead of its synthetic apartment.
 """
 
 from __future__ import annotations
@@ -52,21 +52,19 @@ def tasks_of(world) -> dict[str, dict]:
     return out
 
 
-def _prop_of(m, name: str) -> dict | None:
-    """A package's movable as tasks.prop describes one: what TaskMirror needs to place it and what a hand needs to grip it."""
-    import mujoco
-    b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, name)
-    if b < 0 or m.body_geomnum[b] == 0:
-        return None
-    g = m.body_geomadr[b]
-    size = m.geom_size[g]
-    cylinder = m.geom_type[g] == mujoco.mjtGeom.mjGEOM_CYLINDER
-    half = [float(size[0]), float(size[1])] if cylinder else [float(v) for v in size]
-    pos = [0.0, 0.0, 0.0]
-    if m.body_jntnum[b]:
-        adr = m.jnt_qposadr[m.body_jntadr[b]]
-        pos = [float(v) for v in m.qpos0[adr:adr + 3]]
-    return {"name": name, "kind": "cylinder" if cylinder else "box", "half": half, "pos": pos, "fixed": False, "jitter": [0.0, 0.0], "yaw_jitter": 0.0, "tool": True}
+def training_scene():
+    """avp/training/scene.py, by its path: sim/teleop has a scene.py too, and which `import scene` finds depends on who imported what first. Recording and the player import it by name,
+    so it's put where they'll find it."""
+    import importlib.util
+    mod = sys.modules.get("scene")
+    want = ROOT / "avp/training/scene.py"
+    if mod is not None and Path(getattr(mod, "__file__", "")).resolve() == want:
+        return mod
+    spec = importlib.util.spec_from_file_location("scene", want)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules["scene"] = mod
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def stand_at(world, spawn_id: str | None) -> dict:
@@ -91,23 +89,16 @@ def physics_hash(path: Path) -> str:
 def package_mirror(world, robot: str, task: dict | None, seed: int, spawn: str | None = None, walk: bool = True):
     """A TaskMirror on this package's physics. With no task, a person free to do what they like in the world: every movable can be gripped, nothing is scored."""
     import mujoco
-    import scene as Sc
+    Sc = training_scene()
     path = world.physics(robot)
     if path is None:
         raise FileNotFoundError(f"{world.id} has no physics/{robot}.mjb")
     model = mujoco.MjModel.from_binary_path(str(path))      # a fresh copy each time: grips write the model's eq_data
-    digest = physics_hash(path)
-    names = [n for n in (world.doc.get("movables") or []) if _prop_of(model, n)]
-    props = [_prop_of(model, n) for n in names]
     stand = stand_at(world, (task or {}).get("spawn") or spawn)
     spec = dict(task) if task else {"id": "free", "title": "Free play", "room": "", "needs": [], "seconds": 1e9, "success": {"type": "all", "of": []}}
-    spec.update({"props": props, "stand": stand})
-    keep = Sc.model_for
-    Sc.model_for = lambda _task: (model, digest)     # TaskMirror asks for its model here; tasks-train has been asked for a parameter instead
-    try:
-        return Sc.TaskMirror(spec, seed, walk=walk, start_noise=0.0)
-    finally:
-        Sc.model_for = keep
+    spec.pop("props", None)
+    spec["props"] = []
+    return Sc.TaskMirror(spec, seed, walk=walk, start_noise=0.0, model=(model, physics_hash(path)), home=(stand["x"], stand["y"], stand["yaw"]))
 
 
 class TaskRun:
@@ -141,6 +132,7 @@ class TaskRun:
                 self._begin(who)
 
     def _begin(self, who: str):
+        training_scene()
         import recording as R
         import wire
         self.who = who
@@ -221,4 +213,4 @@ def fresh_seed() -> int:
     return random.randrange(1 << 30)
 
 
-__all__ = ["TaskRun", "package_mirror", "tasks_of", "goals_of", "fresh_seed", "RECORDINGS", "stand_at", "np"]
+__all__ = ["TaskRun", "package_mirror", "tasks_of", "goals_of", "fresh_seed", "training_scene", "RECORDINGS", "stand_at", "np"]

@@ -263,6 +263,22 @@ case "video":
         sem.signal()
     }
     while sem.wait(timeout: .now() + 0.01) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+case "game":
+    let a = URL(fileURLWithPath: args[2]), o = args[3], w = args[4], r = args[5]
+    let rest = Array(args.dropFirst(6))
+    func opt(_ n: String) -> String? { rest.firstIndex(of: n).map { rest[$0 + 1] } }
+    try FileManager.default.createDirectory(atPath: o, withIntermediateDirectories: true)
+    let sem = DispatchSemaphore(value: 0)
+    Task { @MainActor in
+        do {
+            try await gameCheck(assets: a, out: o, world: w, robot: r, chores: opt("--chores").map { $0.split(separator: ",").map(String.init) }, level: ShiftLevel(rawValue: Int(opt("--level") ?? "") ?? 0) ?? .standard,
+                                recordings: opt("--recordings").map { URL(fileURLWithPath: $0) }, fps: Double(opt("--fps") ?? "") ?? 5, video: !rest.contains("--no-video"))
+        } catch { print("game failed: \(error)"); exit(1) }
+        sem.signal()
+    }
+    while sem.wait(timeout: .now() + 0.01) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+case "game-logic":
+    gameLogicCheck()
 default:
     die("unknown \(args[1])")
 }

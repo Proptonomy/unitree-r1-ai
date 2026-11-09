@@ -81,7 +81,8 @@ def floor_map(h: dict):
         if g["kind"] == "floor":
             p = np.frombuffer(data, "<f4", nv * 3, at).reshape(-1, 3)
             uv = np.frombuffer(data, "<f4", nv * 2, at + nv * 24).reshape(-1, 2)
-            top = np.abs(p[:, 1]) < 1e-3
+            normals = np.frombuffer(data, "<f4", nv * 3, at + nv * 12).reshape(-1, 3)
+            top = (np.abs(p[:, 1]) < 1e-3) & (normals[:, 1] > 0.9)     # the top face only: its sides' upper corners are at the same height, elsewhere in the atlas
             A = np.column_stack([p[top, 0], p[top, 2], np.ones(top.sum())])
             coef, *_ = np.linalg.lstsq(A, uv[top], rcond=None)
             image = h["_images"]["atlas-wood-floor"][:, :, :3].astype(float).mean(axis=2)

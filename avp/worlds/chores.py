@@ -121,6 +121,53 @@ def plan_tasks(shell: S.Shell, furn: F.Furnisher, grid, spawns: list[dict]) -> t
     return movables, tasks, notes
 
 
+def anchors(shell: S.Shell, furn: F.Furnisher, spawns: list[dict]) -> dict:
+    """Per room, avp/training/tasks.py for_room's vocabulary: what's where, so a task library can place its own chores. `facing_yaw` is the direction from `stand` to the working edge: plans' counters face any way, not only +y."""
+    def top(s: F.Surface) -> dict:
+        a, b = np.abs(s.frame.R[:2, 0]) * s.width / 2 + np.abs(s.frame.R[:2, 1]) * s.depth / 2
+        return {"center": [round(float(s.frame.t[0]), 3), round(float(s.frame.t[1]), 3), round(float(s.z), 3)], "half": [round(float(a), 3), round(float(b), 3)]}
+
+    def stand_at(s: F.Surface, gap: float = 0.2) -> dict:
+        n = s.frame.R[:2, 1]
+        p = s.frame.t[:2] + n * (s.depth / 2 + gap)
+        return {"x": round(float(p[0]), 3), "y": round(float(p[1]), 3), "yaw": round(float(math.atan2(-n[1], -n[0])), 3)}
+
+    out: dict[str, dict] = {}
+    for r in shell.rooms:
+        if not r.label:
+            continue
+        here = [s for s in furn.surfaces if s.room is r]
+        counters = sorted([s for s in here if s.kind == "counter"], key=lambda s: -s.width)
+        tables = sorted([s for s in here if s.kind == "table"], key=lambda s: -s.width * s.depth)
+        sides = [s for s in here if s.kind in ("sideboard", "table")]
+        beds = [s for s in here if s.kind == "bed"]
+        a: dict = {"kind": r.kind}
+        main = (counters or tables or beds or sides or [None])[0]
+        if main is not None:
+            a["stand"] = stand_at(main)
+            a["facing_yaw"] = a["stand"]["yaw"]
+        if counters or tables:
+            a["surface"] = top((counters or tables)[0])
+        if counters and counters[0].busy:
+            x0, x1 = counters[0].busy[0]
+            a["sink_xy"] = [round(float(v), 3) for v in counters[0].frame.point(((x0 + x1) / 2, 0, 0))[:2]]
+        if beds:
+            a["bed"] = top(beds[0])
+        if sides:
+            a["side"] = top(sides[0])
+        if len(tables) > 1:
+            a["shelf"] = top(tables[1])
+        at = getattr(furn, "basket", None)
+        if at and at[1] is r:
+            (x, y), _ = at
+            a["basket"] = {"center": [round(x, 3), round(y, 3)], "half": [0.25, 0.18], "rim": 0.34}
+        s = next((q for q in spawns if q["id"] == r.id), None)
+        if s:
+            a["walk_to"] = {"x": s["x"], "y": s["y"], "yaw": s["yaw"]}
+        out[r.id] = a
+    return out
+
+
 def _in_room(grid, room: S.Room) -> np.ndarray:
     import shapely
     return shapely.contains_xy(room.poly, grid.X.ravel(), grid.Y.ravel()).reshape(grid.shape)

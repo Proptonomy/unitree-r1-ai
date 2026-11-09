@@ -61,11 +61,20 @@ class Palette:
         "radiator": ("static", [0.92, 0.92, 0.90, 1], 0.5), "tread": ("static", [0.66, 0.50, 0.35, 1], 0.55), "shower_tray": ("static", [0.95, 0.95, 0.96, 1], 0.2),
     }
     GLASS = ("glass", [0.72, 0.84, 0.90, 0.16], 0.1)
+    # what a colour is made of, for the light bake's finishes (avp/house_app/bake/Surface.swift): grain, weave, tile joints
+    MADE_OF = {"wall": "paint", "ceiling": "paint", "wet_wall": "paint", "trim": "paint", "door": "paint", "seam": "plastic", "oak": "wood", "walnut": "wood", "birch": "wood", "tread": "wood", "basket": "wood",
+               "white_gloss": "ceramic", "cabinet": "plastic", "worktop": "ceramic", "wood_worktop": "wood", "steel": "metal", "chrome": "metal", "black": "plastic", "black_glass": "plastic", "sheet": "fabric",
+               "duvet": "fabric", "duvet_warm": "fabric", "throw": "fabric", "pillow": "fabric", "cushion_rust": "fabric", "cushion_teal": "fabric", "rug": "rug", "rug_dark": "rug", "curtain": "fabric",
+               "plant": "plastic", "pot": "ceramic", "lamp": "fabric", "tile_wall": "tile", "towel": "fabric", "art_a": "art", "art_b": "art", "book_a": "fabric", "book_b": "fabric", "book_c": "fabric",
+               "radiator": "plastic", "shower_tray": "ceramic"}
+    METAL = {"steel", "chrome"}
 
 
 def mat(vis: M.Visual, name: str) -> M.Bucket:
     kind, rgba, rough = Palette.MATERIALS[name]
-    return vis.material(name, kind, rgba, rough)
+    b = vis.material(name, kind, rgba, rough, 1.0 if name in Palette.METAL else 0.0)
+    b.made_of = Palette.MADE_OF.get(name)
+    return b
 
 
 def glass(vis: M.Visual) -> M.Bucket:
@@ -116,14 +125,14 @@ def bed(vis: M.Visual, f: Frame, w: float, d: float, seed: int, top: float = 0.5
         for sy in (-1, 1):
             frame_mat.add(f.m(M.moved(M.cylinder(0.022, 0, 0.13, 10, 0.03), t=(sx * (w / 2 - 0.07), sy * (d / 2 - 0.1) + 0.03, 0))))
     frame_mat.add(f.m(M.rounded_box((w / 2 + 0.02, 0.03, 0.47), 0.012, 1, (0, head + 0.02, 0.47))))
-    mat(vis, "sheet").add(f.m(M.rounded_box((w / 2 - 0.01, d / 2 - 0.07, 0.1), 0.05, 3, (0, 0.03, base_top + 0.1))))
+    mat(vis, "sheet").add(f.m(M.rounded_box((w / 2 - 0.01, d / 2 - 0.07, 0.1), 0.05, 4, (0, 0.03, base_top + 0.1))))
     cover.add(f.m(M.moved(M.soft_slab(w, d - 0.54, top - 0.015, 0.06, 0.2, seed), t=(0, 0.26, 0))))
     pillows = max(1, int(w // 0.68))
     for i in range(pillows):
         x = (i - (pillows - 1) / 2) * (w / pillows)
         hw = min(w / pillows / 2 - 0.025, 0.36)
-        mat(vis, "pillow").add(f.m(M.moved(M.pillow((hw, 0.23, 0.085)), M.rz(0.03 * (i - 0.5)), (x, head + 0.3, top + 0.1))))
-    mat(vis, "throw").add(f.m(M.moved(M.soft_slab(w, 0.42, top + 0.05, 0.015, 0.22, seed + 5, (20, 8), 0.05), t=(0, d / 2 - 0.34, 0))))
+        mat(vis, "pillow").add(f.m(M.moved(M.pillow((hw, 0.23, 0.085), 40, 20), M.rz(0.03 * (i - 0.5)), (x, head + 0.3, top + 0.1))))
+    mat(vis, "throw").add(f.m(M.moved(M.soft_slab(w, 0.42, top + 0.05, 0.015, 0.22, seed + 5, (48, 16), 0.05), t=(0, d / 2 - 0.34, 0))))
     return [Box("bed", tuple(f.point((0, 0.03, top / 2))), (w / 2, d / 2 - 0.03, top / 2), f.yaw, "bed"), Box("headboard", tuple(f.point((0, head + 0.02, 0.47))), (w / 2 + 0.02, 0.03, 0.47), f.yaw)]
 
 
@@ -257,7 +266,7 @@ def rug(vis: M.Visual, f: Frame, w: float, d: float, name: str = "rug"):
 
 
 def cushion(vis: M.Visual, f: Frame, at, size=0.2, name: str = "cushion_rust", tilt: float = 0.5):
-    p = M.pillow((size, size, 0.07), 18, 10)
+    p = M.pillow((size, size, 0.07), 30, 16)
     c, s = math.cos(tilt), math.sin(tilt)
     R = np.array([[1, 0, 0], [0, c, -s], [0, s, c]])
     mat(vis, name).add(f.m(M.moved(p, R, at)))
@@ -296,7 +305,7 @@ def plant(vis: M.Visual, f: Frame, seed: int = 3, height: float = 1.15) -> list[
         droop = rng.uniform(0.25, 0.8)
         co, si = math.cos(droop), math.sin(droop)
         R = M.rz(a) @ np.array([[co, 0, si], [0, 1, 0], [-si, 0, co]])
-        leaf = M.ellipsoid((length, rng.uniform(0.03, 0.045), 0.008), 10, 6)
+        leaf = M.ellipsoid((length, rng.uniform(0.03, 0.045), 0.008), 14, 8)
         leaves.add(f.m(M.moved(leaf, R, (reach * math.cos(a), reach * math.sin(a), z))))
     leaves.add(f.m(M.cylinder(0.012, 0.26, height * 0.95, 6, 0.005)))
     return [Box("plant", tuple(f.point((0, 0, 0.13))), (0.16, 0.16, 0.13), f.yaw)]

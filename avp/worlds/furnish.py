@@ -24,7 +24,7 @@ import shell as S  # noqa: E402
 
 COUNTER_TOP = 0.9
 KITCHEN_REACH = 0.35        # m: storage this close to an appliance is part of its kitchen run
-BUDGET = {"couch": 5000, "dining_chair": 1500, "toilet": 4000, "vanity_sink_faucet": 5000, "tv": 800, "kettle": 1500, "toaster": 1500}
+BUDGET = {"couch": 20000, "dining_chair": 5000, "toilet": 8000, "vanity_sink_faucet": 8000, "tv": 3000, "kettle": 3000, "toaster": 3000}
 LABELS = {"Kitchen": "kitchen", "Dining Room": "dining", "Living Room": "living", "Bathroom": "bathroom", "Laundry": "laundry", "Bedroom": "bedroom"}
 
 
@@ -143,6 +143,7 @@ def frame_of(o: dict, yaw: float) -> P.Frame:
     return P.Frame(o["rect"]["c"][0], o["rect"]["c"][1], yaw)
 
 
+TV_ON_WALL = 0.18        # m
 CHAIR_PULL = 0.22       # m a chair can be pushed in towards its table, when that's all that stops the robot reaching a room
 
 
@@ -563,8 +564,14 @@ class Furnisher:
             for s in self.surfaces:
                 if s.kind == "sideboard" and Point(*s.frame.t[:2]).distance(Point(*rect["c"])) < s.width / 2 + 0.3:
                     base = s
-            z = base.z + 0.02 if base else 0.75
             f = frame_of(o, yaw)
+            from_wall = self.shell.solid.distance(Point(*rect["c"]))
+            if base is None and from_wall > TV_ON_WALL:      # not on anything and not on a wall: it stood on something the scan didn't call furniture
+                self.boxes += P.sideboard(self.vis, f, w * 0.92, 0.36, 0.44, "walnut")
+                z = 0.46
+                self.notes.append("a TV away from any wall gets a low bench the plan doesn't show")
+            else:
+                z = base.z + 0.02 if base else 0.75
             size = P.model(self.vis, f, "tv", BUDGET["tv"], w, None, None, z, uniform=True)
             self.boxes.append(P.Box("tv", (*rect["c"], z + size[2] / 2), (rect["w"] / 2, 0.04, size[2] / 2), rect["yaw"]))
 
@@ -618,7 +625,7 @@ class Furnisher:
             f = P.Frame(at[0], at[1], math.atan2(o.u[1], o.u[0]))
             top = min(o.z1 + 0.14, r.height - 0.04)
             low = 0.02 if r.kind in ("living", "bedroom") else o.z0 - 0.05
-            P.mat(self.vis, "curtain").add(f.m(M.moved(M.curtain(0.34, top - low, 4, 0.03, 26), t=(0, 0, low))))
+            P.mat(self.vis, "curtain").add(f.m(M.moved(M.curtain(0.34, top - low, 4, 0.03, 48), t=(0, 0, low))))
         rail = P.Frame(*(o.centre + o.v * s * (max(o.rect["d"], 0.06) / 2 + 0.05)), math.atan2(o.u[1], o.u[0]))
         P.mat(self.vis, "black").add(rail.m(M.z_box(o.width / 2 + 0.22, 0.008, top - 0.012, top + 0.002)))
 

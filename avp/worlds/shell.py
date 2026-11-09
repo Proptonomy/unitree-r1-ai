@@ -28,6 +28,7 @@ HEIGHT_SNAP = 0.12              # rooms within this of the common height share i
 LEAF_T = 0.04
 NOTCH_REACH = 1.2               # m
 SLIT = 0.08                     # m
+TILE_SKIN = 0.006               # m
 DOOR_HEAD_CLEAR = 0.05          # a door head stays this far under a low ceiling
 
 
@@ -151,7 +152,9 @@ class Shell:
             parts = list(rest.geoms) if hasattr(rest, "geoms") else ([rest] if not rest.is_empty else [])
             for part in parts:
                 if part.length > GAP_FILL_MIN:
-                    added.append(part.buffer(WALL_T_FILL / 2, cap_style=2))
+                    # straight pieces each: one collider's box round a line that turns a corner fills the room inside the corner
+                    coords = list(part.coords)
+                    added += [LineString([a, b]).buffer(WALL_T_FILL / 2, cap_style=2) for a, b in zip(coords[:-1], coords[1:]) if math.dist(a, b) > 0.01]
                     self.notes.append(f"added a wall the plan doesn't have, {part.length:.2f} m, closing the outline at {tuple(round(v, 1) for v in part.centroid.coords[0])}")
         if added:
             self.solid = unary_union([self.solid] + added).buffer(0)
@@ -216,6 +219,7 @@ class Shell:
                 ceil.add(M.flat(p, r.height, False))
         self._soffits(vis)
         self._skirting(vis)
+        self._wet_walls(vis)
 
     def _ceiling_over(self, o: Opening) -> float:
         hs = [r.height for r in self.rooms if r.poly.buffer(0.1).contains(Point(*o.centre)) or r.poly.distance(Point(*o.centre)) < 0.12]
@@ -243,6 +247,21 @@ class Shell:
         free = self.footprint.difference(full).buffer(0)
         strip = free.difference(free.buffer(-SKIRT_T, join_style=2)).buffer(0)
         P.mat(vis, "trim").add(M.extrude(strip, 0, SKIRT_H, top=True))
+
+    def _wet_walls(self, vis: M.Visual):
+        """Wet-room panels to door height: a thin skin on the wall's face, stopping at openings. The plan doesn't say what the walls are: noted."""
+        skin = P.mat(vis, "tile_wall")
+        any_wet = False
+        for r in self.rooms:
+            if r.kind not in ("bathroom", "laundry") or not r.label:
+                continue
+            free = r.interior
+            ring = free.difference(free.buffer(-TILE_SKIN, join_style=2)).buffer(0)
+            ring = ring.difference(self.cuts.buffer(0.01)).buffer(0)
+            skin.add(M.extrude(ring, SKIRT_H, min(2.1, r.height - 0.02), top=True))
+            any_wet = True
+        if any_wet:
+            self.notes.append("panelled walls in wet rooms are assumed: the plan doesn't say what they are")
 
     def _window(self, vis: M.Visual, o: Opening):
         f = P.Frame(o.centre[0], o.centre[1], math.atan2(o.u[1], o.u[0]))

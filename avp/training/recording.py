@@ -185,7 +185,10 @@ def validate(folder: Path, rescore: bool = True) -> list[str]:
             if meta["person"] == "scripted" and tr.source not in ("synthetic", "unknown"):
                 problems.append(f"a scripted attempt whose input says {tr.source}")
     if rescore:
-        got = rescore_last(rec)
+        try:
+            got = rescore_last(rec)
+        except ValueError as e:     # another model's hash: it can't be scored against this one, which says nothing about how it was played
+            return problems + [str(e)]
         if got["pass"] != bool(meta["result"].get("check_at_end", got["pass"])):
             problems.append(f"check on the last row says {got}, the attempt said {meta['result'].get('check_at_end')}")
     return problems

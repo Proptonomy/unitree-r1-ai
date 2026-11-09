@@ -388,7 +388,14 @@ class PolicyInput:
         self.mirror.walker.cmd = np.asarray(cmd, float)
 
     def _update(self, head, hands, dt=0.02):
-        w, R = {}, {}
+        w, R, elbow = {}, {}, {}
+        forearm = self.mirror.task.get("plan", {}).get("forearm")
         for s in SIDES:
             w[s], R[s] = self.wrists.get(s, self.home[s])
-        return RT.Targets(wrist=w, wrist_R=R, elbow={s: None for s in SIDES}, closed=dict(self.closed), tracked={s: True for s in SIDES}, crouch=max(0.0, self.crouch), curls={s: {} for s in SIDES})
+            elbow[s] = None
+            if forearm:     # the demonstrations of this task had a forearm (scripted.py), and an arm without one is a different arm: same relaxed elbow, from the wrist it's told
+                sign = 1.0 if s == "left" else -1.0
+                ik = self.mirror.ik
+                e = L.natural_elbow(np.array([-0.05, sign * 0.13, 1.07]), w[s], np.array([0.0, sign, 0.0]), ik.upper, ik.fore)
+                elbow[s] = w[s] + RT.unit(e - w[s]) * self.mirror.map.g.robot_forearm_m
+        return RT.Targets(wrist=w, wrist_R=R, elbow=elbow, closed=dict(self.closed), tracked={s: True for s in SIDES}, crouch=max(0.0, self.crouch), curls={s: {} for s in SIDES})

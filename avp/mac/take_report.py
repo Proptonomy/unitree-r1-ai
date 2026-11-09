@@ -151,7 +151,12 @@ def report(path: Path) -> dict:
     # hands come stamped by ARKit, the head by CACurrentMediaTime: if those aren't one clock, hands and head don't line up
     hand_ts = [tr.t[s] for s in SIDES if len(tr.t[s])]
     if hand_ts and len(tr.t["head"]):
-        apart = abs(float(np.median(np.concatenate(hand_ts))) - float(np.median(tr.t["head"])))
+        # each hand sample against the head sample nearest in time: comparing two medians failed a good first take, whose streams began and paused apart
+        head = np.sort(tr.t["head"])
+        stamps = np.concatenate(hand_ts)
+        i = np.clip(np.searchsorted(head, stamps), 1, len(head) - 1) if len(head) > 1 else np.zeros(len(stamps), int)
+        nearest = np.minimum(np.abs(stamps - head[i]), np.abs(stamps - head[i - 1])) if len(head) > 1 else np.abs(stamps - head[0])
+        apart = float(np.median(nearest))
         out["hand_head_clock_apart_s"] = round(apart, 3)
         if apart > CLOCK_FAIL_S:
             fails.append(f"hand and head times are {apart:.1f} s apart: not one clock")

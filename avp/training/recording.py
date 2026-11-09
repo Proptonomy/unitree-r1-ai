@@ -189,20 +189,57 @@ def validate(folder: Path, rescore: bool = True) -> list[str]:
     return problems
 
 
+WORLDS = Path.home() / ".cache/r1ai/avp_worlds"
+
+
+def model_of(meta: dict):
+    """The model a recording was made in: a world package's compiled physics (what the app runs, FORMAT.md), or this tool's own for the synthetic tasks."""
+    import mujoco
+    import scene
+    task = meta["task_spec"]
+    if meta["world"] == WORLD_SYNTHETIC or task.get("world_dir"):
+        m, h = scene.model_for(task)
+    else:
+        physics = WORLDS / meta["world"] / "physics"
+        h = json.loads((physics / f"{meta['robot']}.json").read_text())["hash"]
+        m = mujoco.MjModel.from_binary_path(str(physics / f"{meta['robot']}.mjb"))
+    if h != meta["model_hash"]:
+        raise ValueError(f"model hash {h}, the recording says {meta['model_hash']}")
+    return m
+
+
 def rescore_last(rec: Recording) -> dict:
     """The task's check, from the file and the model only: what a person's attempt will be scored by afterwards."""
     import mujoco
-    import scene
     import tasks as T
     task = rec.meta["task_spec"]
-    m, h = scene.model_for(task)
-    if h != rec.meta["model_hash"]:
-        raise ValueError(f"model hash {h}, the recording says {rec.meta['model_hash']}")
+    m = model_of(rec.meta)
     d = mujoco.MjData(m)
     d.qpos[:], d.qvel[:] = rec.qpos(), rec.qvel()
     mujoco.mj_kinematics(m, d)
     held = set(rec.holding().values())
     return T.check(task["success"], T.MjState(m, d, lambda n: n in held))
+
+
+def fake_app_recording(folder: Path, world: str, task: dict, m, h: str, rows: int = 5, success: bool = False) -> Path:
+    """What the app would write, at rest, for testing the reader on a world package with no headset. Not data."""
+    folder = Path(folder)
+    folder.mkdir(parents=True, exist_ok=True)
+    names = column_names(m.nq, m.nv)
+    frames = np.zeros((rows, len(names)), "<f4")
+    frames[:, 0] = np.arange(rows) * TICK
+    frames[:, 1:1 + m.nq] = m.qpos0
+    frames[:, names.index("holding.left"):names.index("holding.right") + 1] = -1
+    frames.tofile(folder / "frames.bin")
+    import wire
+    with open(folder / "input.avp", "wb") as f:
+        for i in range(rows):
+            p = wire.encode(wire.HEAD, i * TICK, np.array([0, 1.5, 0, 0, 0, 0, 1], "<f4").tobytes(), source=wire.ARKIT, tracked=1, seq=i)
+            f.write(len(p).to_bytes(2, "little") + p)
+    meta = {"format": 1, "world": world, "task": task["id"], "robot": "g1", "model_hash": h, "person": "test", "success": success, "seconds": rows * TICK, "app_version": "test", "seed": 0, "rate_hz": 50, "nq": m.nq, "nv": m.nv,
+            "columns": names, "held_names": ["nothing"], "home": [0, 0, 0], "starts": {}, "result": {"success": success, "check_at_end": False}, "task_spec": task}
+    (folder / "meta.json").write_text(json.dumps(meta))
+    return folder
 
 
 def find(root: Path) -> list[Path]:

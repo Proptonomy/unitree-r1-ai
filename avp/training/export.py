@@ -45,7 +45,7 @@ def export_task(folders: list[Path], task: dict, out: Path, val_frac: float) -> 
         if meta["seed"] in HELDOUT:
             skipped.append({"folder": f.name, "why": "held-out seed"})
             continue
-        if meta.get("model_hash") != model_hash:
+        if meta["world"] == R.WORLD_SYNTHETIC and meta.get("model_hash") != model_hash:      # a world package's recording is checked against its own physics when it's read
             skipped.append({"folder": f.name, "why": "another model"})
             continue
         good.append((meta["seed"], f))
@@ -111,7 +111,8 @@ def main():
     ids = sorted(by_id) if a.tasks == "all" else a.tasks.split(",")
     roots = [Path(r).expanduser() for r in a.recordings]
     for tid in ids:
-        folders = [f for root in roots for f in R.find(root / R.WORLD_SYNTHETIC / tid)]
+        # the synthetic tasks, played here or in the app's package of them (apartment_train): the same bodies, the same state
+        folders = [f for root in roots for world in (R.WORLD_SYNTHETIC, "apartment_train") for f in R.find(root / world / tid)]
         print(json.dumps(export_task(folders, by_id[tid], Path(a.out).expanduser() / tid, a.val_frac)), flush=True)
 
 

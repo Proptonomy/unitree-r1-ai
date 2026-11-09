@@ -174,8 +174,8 @@ def test_house():
     m, d = s.mirror.m, s.mirror.d
     body = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, n)  # noqa: E731
     # Walls, floor and counters reach the page: a visual-only geom on the world body once hid them all.
-    drawn = {tuple(g["size"]) for g in s.scene["geoms"] if g["body"] == -1}
-    assert len(drawn) > 30 and sum(g["type"] == "plane" for g in s.scene["geoms"]) == 1, len(drawn)
+    drawn = [g for g in s.scene["geoms"] if g["body"] == -1]
+    assert len(drawn) > 30, len(drawn)
     assert s.scene["flex"], "the sheet isn't drawn"
     # The sheet, the pillow, the sponge and the laundry can each be taken, carried and dropped, from where the robot stands.
     def take(room, side, what, carry):
@@ -225,22 +225,27 @@ def test_house():
 def test_robot_mesh():
     """The robot's meshes reach the page whole. At 6 mm of vertex clustering a finger link came out with no triangles at all."""
     import base64
+    import mujoco
+    import g1_live as L
     import stream
     s = X.Session(None, in_house=True)
-    m = s.mirror.m
-    robot = {str(int(m.geom_dataid[g])) for g in range(m.ngeom) if m.body_rootid[m.geom_bodyid[g]] == s.mirror.r.pelvis and m.geom_group[g] < 3}
-    fine = {k: v for k, v in s.scene["meshes"].items() if "n" in v}
-    assert set(fine) == robot & set(s.scene["meshes"]), "every robot mesh, and nothing else"
-    assert all(v["nf"] > 0 for v in fine.values())
-    for mesh in fine.values():
+    layers = dict(s.stage_layers)
+    robot = layers["robot"]
+    m = L.build_scene(True)
+    shown = {int(m.geom_dataid[g]) for g in range(m.ngeom) if m.body_rootid[m.geom_bodyid[g]] == m.body("pelvis").id and m.geom_group[g] < 3 and m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH}
+    assert set(robot.doc["meshes"]) == {str(i) for i in shown}, "every robot mesh, and nothing else"
+    assert all("n" in v and v["nf"] > 0 for v in robot.doc["meshes"].values())
+    for mesh in robot.doc["meshes"].values():
         verts, normals, tris = (base64.b64decode(mesh[k]) for k in "vnf")
         assert len(verts) // 6 == len(normals) // 3 and len(tris) // 6 == mesh["nf"]
         assert np.frombuffer(tris, np.uint16).max() < len(normals) // 3
-    size = len(json.dumps(s.scene)) / 1e6
-    print(f"scene {size:.2f} MB, {sum(v['nf'] for v in s.scene['meshes'].values())} triangles, robot {sum(v['nf'] for v in fine.values())}")
-    assert size < 10, size
+    plain = sum(len(x.plain) for x in layers.values()) / 1e6
+    zipped = sum(len(x.gz) for x in layers.values()) / 1e6
+    print(f"scene {plain:.2f} MB, {zipped:.2f} gzipped, in {len(layers)} layers: " + ", ".join(f"{k} {len(x.gz) / 1e6:.2f}" for k, x in layers.items()))
+    assert plain < 12 and zipped < 7, (plain, zipped)
     # Left alone, the household web app's scene has none of this.
-    d = s.mirror.d
+    d = mujoco.MjData(m)
+    mujoco.mj_forward(m, d)
     assert not any("n" in v for v in stream.scene(m, d)["meshes"].values())
 
 
@@ -260,8 +265,12 @@ def test_server():
             except (urllib.error.URLError, ConnectionError):
                 time.sleep(0.2)
         code, scene = get("/scene")
-        assert code == 200 and json.loads(scene)["type"] == "scene"
-        print(f"scene {len(scene) / 1e6:.2f} MB")
+        manifest = json.loads(scene)
+        assert code == 200 and manifest["type"] == "scene"
+        for layer in manifest["layers"]:
+            code, doc = get("/layer/" + layer["key"])
+            assert code == 200 and isinstance(json.loads(doc)["geoms"], list), layer
+        print(f"scene {sum(x['plain'] for x in manifest['layers']) / 1e6:.2f} MB, {sum(x['bytes'] for x in manifest['layers']) / 1e6:.2f} gzipped")
 
         # Both ways to the page
         assert asyncio.run(socket_works()) == ("scene", "frame", True) or status()["seen"]

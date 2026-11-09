@@ -150,6 +150,27 @@ func walkCheck(assets: URL) throws {
               events: [(1.0, { $0.sendTo = V3(2, 0, -2.5) }), (9.0, { $0.comeHere = true })])
 }
 
+/// Wave with nobody's arms to copy: up, and down again afterwards.
+func waveCheck(assets: URL) throws {
+    let none = HandInput(pose: nil, tracked: false)
+    let h = head(x: 0, z: 0, heading: 0)
+    let mirror = try Mirror(assets: assets)
+    mirror.settle()
+    let wrist = mirror.wristBody[1]
+    var c = ControlState(copyArms: false, mode: .stay)
+    var top = 0.0
+    for k in 0..<400 {
+        c.wave = k == 25
+        mirror.prepareTick(head: h, hands: [none, none], controls: c)
+        for _ in 0..<mirror.substeps { mirror.substep() }
+        mirror.finishTick()
+        top = max(top, mirror.d.pointee.xpos[3 * wrist + 2])
+    }
+    let end = mirror.d.pointee.xpos[3 * wrist + 2]
+    print(String(format: "wave: right wrist rose to %.2f m and ended at %.2f m, fell %@", top, end, mirror.fell ? "yes" : "no"))
+    if end > 1.0 || top < 1.05 { die("FAIL: the arm should go up and come down") }
+}
+
 func shoveCheck(assets: URL, newtons: [Double]) throws {
     let none = HandInput(pose: nil, tracked: false)
     let h = head(x: 0, z: 0, heading: 0)

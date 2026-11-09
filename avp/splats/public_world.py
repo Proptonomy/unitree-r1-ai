@@ -22,7 +22,7 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
-sys.path.insert(0, str(ROOT / "avp/worlds"))
+sys.path[:0] = [str(ROOT / "avp/worlds"), str(HERE), str(ROOT / "tools/scan_scene")]
 
 import deps  # noqa: E402
 
@@ -33,15 +33,87 @@ EYEFUL = {"licence": "MIT", "holder": "Meta Platforms, Inc. and affiliates", "co
           "url": "https://github.com/facebookresearch/EyefulTower", "relicensed": "2026-03-11, all content under MIT (the repo's changelog)"}
 PUBLIC_SCENES = {
     "eyeful_playroom": {"name": "Eyeful playroom (public)", "label": "Playroom", "kind": "living", "scene": "playroom_small", **EYEFUL, "windows": False},
-    "eyeful_lounge": {"name": "Eyeful lounge (public)", "label": "Lounge", "kind": "living", "scene": "lounge_room", **EYEFUL, "windows": True},
+    # room: x0, x1, y0, y1 in the world's frame, read off a top view of the mesh. Outside it the mesh is photogrammetry's guess at what the rig never saw (behind the sofa), and
+    # build_scene.py would read those blobs as walls and close the room through the middle of it
+    "eyeful_lounge": {"name": "Eyeful lounge (public)", "label": "Lounge", "kind": "living", "scene": "lounge_room", **EYEFUL, "windows": False, "room": [2.0, 6.25, 3.25, 6.8]},
 }
 
 
-def reduce(set_dir: Path, name: str, windows: bool) -> Path:
+def crop(set_dir: Path, room: list[float]) -> Path:
+    """robot/ with only the points inside the room (a margin of 5 cm keeps its walls), and the room's rectangle as a wall of points: where the capture saw no wall
+    (behind the sofa), office.py would otherwise close the outline through the room."""
+    from prep_eyeful import write_points
+    from prep_scan import read_ply_points
+
+    P, C = read_ply_points(set_dir / "robot/points.ply")
+    x0, x1, y0, y1 = room
+    keep = (P[:, 0] > x0 - 0.05) & (P[:, 0] < x1 + 0.05) & (P[:, 1] > y0 - 0.05) & (P[:, 1] < y1 + 0.05)
+    import numpy as np
+
+    zs = np.arange(0.0, float(np.percentile(P[keep, 2], 99.5)), 0.02)
+    ring = []
+    for (ax, ay), (bx, by) in (((x0, y0), (x1, y0)), ((x1, y0), (x1, y1)), ((x1, y1), (x0, y1)), ((x0, y1), (x0, y0))):
+        t = np.linspace(0, 1, int(np.hypot(bx - ax, by - ay) / 0.02))
+        xy = np.stack([ax + t * (bx - ax), ay + t * (by - ay)], 1)
+        ring.append(np.concatenate([np.repeat(xy, len(zs), 0), np.tile(zs, len(xy))[:, None]], 1))
+    ring = np.concatenate(ring).astype(np.float32)
+    out = set_dir / "robot_room"
+    out.mkdir(exist_ok=True)
+    write_points(out / "points.ply", np.concatenate([P[keep], ring]), np.concatenate([C[keep], np.full((len(ring), 3), 0.8, np.float32)]))
+    for f in ("trajectory.json", "summary.json"):
+        shutil.copy2(set_dir / "robot" / f, out / f)
+    print(f"room crop {room}: {int(keep.sum())} of {len(P)} points")
+    return out
+
+
+CELL = 0.1          # m, furniture cells
+TOP_MIN = 0.12      # m: lower than this is the floor (a rug, a cable)
+TOP_MAX = 1.8       # m: what's higher is a wall fixture or the ceiling
+WALL_BAND = 0.14    # m from a wall: the wall's own collider covers it
+MIN_POINTS = 12     # per 10 x 10 x 5 cm voxel, for it to count as solid
+
+
+def mesh_furniture(points_dir: Path, walls: list[dict]) -> list[tuple[float, float, float, float, float]]:
+    """What stands on the floor, as boxes from the floor to its top: per 10 cm cell, the highest solid voxel under TOP_MAX; cells of the same top (to 10 cm) merged into
+    rectangles. build_scene.py keeps furniture only against walls or when tall (an office's desks and chairs it replaces by type), so a sofa or a coffee table in
+    the open would be walked through: here every solid thing is a box of its footprint and height. A table is solid down to the floor, which is right for walking."""
+    import numpy as np
+    from build_scene import max_rects
+    from prep_scan import read_ply_points
+
+    P, _ = read_ply_points(points_dir / "points.ply")
+    P = P[(P[:, 2] > 0.04) & (P[:, 2] < TOP_MAX)]
+    lo = np.floor(P[:, :2].min(0) / CELL) * CELL
+    ij = ((P[:, :2] - lo) / CELL).astype(int)
+    k = ((P[:, 2]) / 0.05).astype(int)
+    nx, ny, nz = ij[:, 0].max() + 1, ij[:, 1].max() + 1, k.max() + 1
+    cnt = np.zeros((ny, nx, nz), np.int32)
+    np.add.at(cnt, (ij[:, 1], ij[:, 0], k), 1)
+    solid = cnt >= MIN_POINTS
+    top = np.where(solid.any(2), (nz - np.argmax(solid[:, :, ::-1], 2)) * 0.05, 0.0)
+    cx, cy = np.meshgrid(lo[0] + (np.arange(nx) + 0.5) * CELL, lo[1] + (np.arange(ny) + 0.5) * CELL)
+    near = np.zeros_like(top, bool)
+    for w in walls:
+        if w["z"][0] > 1.3:
+            continue
+        a, b = np.array(w["from"], float), np.array(w["to"], float)
+        d = b - a
+        t = np.clip(((cx - a[0]) * d[0] + (cy - a[1]) * d[1]) / max(float(d @ d), 1e-9), 0, 1)
+        near |= np.hypot(cx - a[0] - t * d[0], cy - a[1] - t * d[1]) < WALL_BAND
+    q = np.where((top >= TOP_MIN) & ~near, np.ceil(top / CELL) * CELL, 0.0)
+    out = []
+    for h in sorted(set(np.unique(q)) - {0.0}, reverse=True):
+        for x, y, w, hh in max_rects(q == h, 1):
+            out.append((float(lo[0] + x * CELL), float(lo[0] + (x + w) * CELL), float(lo[1] + y * CELL), float(lo[1] + (y + hh) * CELL), float(h)))
+    return out
+
+
+def reduce(set_dir: Path, name: str, windows: bool, room: list[float] | None = None) -> Path:
     """build_scene.py on the mesh's points. A mesh has no drift and no people, so no walkers; white walls the mesh left lumpy read as windows, so a room
     known to have none gets painted walls instead."""
     out = set_dir / "scene.json"
-    subprocess.run(["uv", "run", "--with", "scipy", "python", str(ROOT / "tools/scan_scene/build_scene.py"), str(set_dir / "robot"), str(out), "--name", name,
+    points = crop(set_dir, room) if room else set_dir / "robot"
+    subprocess.run(["uv", "run", "--with", "scipy", "python", str(ROOT / "tools/scan_scene/build_scene.py"), str(points), str(out), "--name", name,
                     "--people", "0", "--debug", str(set_dir / "debug")], check=True, cwd=ROOT)
     scene = json.loads(out.read_text())
     if not windows:
@@ -51,8 +123,32 @@ def reduce(set_dir: Path, name: str, windows: bool) -> Path:
                 w["mat"] = "painted"
         scene["comment"] += f" {n} wall stretches the reduction read as windows are painted: the room has none, its white walls came out lumpy in the mesh."
     scene["buttons"] = []
+    scene["objects"] = []
+    scene["mesh_furniture"] = mesh_furniture(points, scene["walls"])
+    scene["comment"] += f" Furniture: {len(scene['mesh_furniture'])} boxes from the mesh's height map (public_world.mesh_furniture), not the reduction's objects."
     out.write_text(json.dumps(scene, indent=1))
     return out
+
+
+def furnish_from_mesh(office, scene: dict):
+    """office.py's furnisher, with the mesh's boxes as the furniture: colliders, and plain blocks in the fallback drawing."""
+    import mesh as M
+    import pieces as P
+
+    def run(self):
+        from shapely.geometry import box
+
+        inside = self.shell.outline.buffer(-0.02)
+        kept = [b for b in scene["mesh_furniture"] if inside.intersects(box(b[0], b[2], b[1], b[3]))]       # what the mesh guessed beyond the walls stays out
+        for i, (x0, x1, y0, y1, h) in enumerate(kept):
+            f = P.Frame((x0 + x1) / 2, (y0 + y1) / 2, 0.0)
+            hx, hy = (x1 - x0) / 2, (y1 - y0) / 2
+            P.mat(self.vis, "oak" if h < 1.0 else "cabinet").add(f.m(M.z_box(hx, hy, 0.0, h)))
+            self.boxes.append(P.Box(f"mesh{i}", (f.t[0], f.t[1], h / 2), (hx, hy, h / 2), 0.0))
+        self.notes.append(f"furniture: {len(kept)} boxes ({len(scene['mesh_furniture']) - len(kept)} outside the walls dropped), floor to top, from the mesh's 10 cm height map: a sofa is its seat and back as blocks, "
+                          "a table solid to the floor; nothing in the scene is a typed piece, so no counters or beds for the chores")
+
+    office.OfficeFurnisher.run = run
 
 
 def main() -> None:
@@ -65,12 +161,13 @@ def main() -> None:
     ap.add_argument("--no-render", action="store_true")
     a = ap.parse_args()
     info = PUBLIC_SCENES[a.world_id]
-    scene = reduce(a.set, info["name"], info["windows"])
+    scene = reduce(a.set, info["name"], info["windows"], info.get("room"))
 
     sys.modules.setdefault("build_world", __import__("build_world"))
     import office
 
     source = {"name": info["name"], "kind": "scan", "scene": str(scene)}
+    furnish_from_mesh(office, json.loads(scene.read_text()))
     world = office.build(a.world_id, source, physics=not a.no_physics, render=not a.no_render)
     out = deps.CACHE / a.world_id
     world["kind"] = "splat"

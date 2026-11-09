@@ -14,6 +14,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+import mujoco  # noqa: E402
 import numpy as np  # noqa: E402
 
 import recording as R  # noqa: E402
@@ -77,6 +78,9 @@ class Attempt:
             if m.fell():
                 reason = "fell"
                 break
+            if m.d.warning[mujoco.mjtWarning.mjWARN_BADQACC].number:      # MuJoCo reset the state after it blew up: nothing after this is physics
+                reason = "diverged"
+                break
             if held_for >= T.SUCCESS_HOLD_S:
                 ok, reason = True, "passed"
                 break
@@ -91,7 +95,7 @@ class Attempt:
             if len(m.err) > 100:
                 del m.err[:50]
         counted = last
-        result = {"success": bool(ok and not m.fell()), "reason": reason, "seconds": round(m.t - t0, 2), "counted": counted["counted"], "needed": counted["needed"], "total": counted["total"], "best_counted": best,
+        result = {"success": bool(ok and not m.fell() and reason != "diverged"), "reason": reason, "seconds": round(m.t - t0, 2), "counted": counted["counted"], "needed": counted["needed"], "total": counted["total"], "best_counted": best,
                   "check_at_end": bool(counted["pass"]), "max_tilt_deg": round(m.max_tilt, 1), "fell": bool(m.fell()), "seed": self.seed, "task": task["id"], "who": self.who,
                   "wall_s": round(time.perf_counter() - wall, 1), "ticks": ticks,
                   "grip_gap_m": round(m.hands.grip_gap, 3), "peak_grip_n": round(m.hands.peak_n, 1), "peak_grip_nm": round(m.hands.peak_nm, 2), "start_noise": self.start_noise,

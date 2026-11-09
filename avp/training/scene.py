@@ -380,12 +380,24 @@ class TaskMirror(L.G1Mirror):
         """dyn_rand: per attempt, from the seed but its own stream, so the starts are the same with and without it. The model is shared in this process: put back first, every time."""
         key = id(m)
         if key not in _ORIG:
-            _ORIG[key] = {k: getattr(m, k).copy() for k in ("geom_friction", "body_mass", "body_inertia", "geom_size", "geom_rbound", "geom_aabb", "actuator_ctrlrange", "body_pos")}
+            _ORIG[key] = {k: getattr(m, k).copy() for k in ("geom_friction", "body_mass", "body_inertia", "geom_size", "geom_rbound", "geom_aabb", "actuator_ctrlrange")}
+            # body_pos only for the bodies hanging off a thing (a hinged pillow's ends): the bin and the basket are moved per seed (_move_target), before this, and must stay moved
+            hangers = np.flatnonzero((m.body_rootid != np.arange(m.nbody)) & (m.body_weldid != 0) & (m.body_rootid != m.body("pelvis").id))
+            _ORIG[key]["hangers"] = (hangers, m.body_pos[hangers].copy())
         for k, v in _ORIG[key].items():
-            getattr(m, k)[:] = v
+            if k == "changed":
+                continue
+            if k == "hangers":
+                m.body_pos[v[0]] = v[1]
+            else:
+                getattr(m, k)[:] = v
         self.size_scale = {}
         if "dyn_rand" not in self.realism:
+            if _ORIG[key].get("changed"):
+                mujoco.mj_setConst(m, mujoco.MjData(m))
+                _ORIG[key]["changed"] = False
             return {}
+        _ORIG[key]["changed"] = True
         rng = np.random.default_rng(self.seed + 7777)
         u = lambda k: float(rng.uniform(*DYN[k]))  # noqa: E731
         out = {"friction_world": u("friction_world"), "motor_arms": u("motor_arms"), "motor_legs": u("motor_legs"), "latency_ticks": int(rng.integers(DYN["latency_ticks"][0], DYN["latency_ticks"][1] + 1))}
@@ -417,6 +429,9 @@ class TaskMirror(L.G1Mirror):
                 m.actuator_ctrlrange[i] *= out["motor_arms"]
             elif any(w in n for w in ("hip", "knee", "ankle", "waist")):
                 m.actuator_ctrlrange[i] *= out["motor_legs"]
+        # masses changed: the constants derived from them (inverse weights the soft constraints scale by, subtree masses) must follow, or a grip's weld goes unstable and MuJoCo resets
+        # the whole state, the robot to the origin (seen: rubbish_to_bin 11/142)
+        mujoco.mj_setConst(m, mujoco.MjData(m))
         return {k: (round(v, 3) if isinstance(v, float) else v) for k, v in out.items()}
 
     def _arms_at_rest(self):

@@ -4,7 +4,8 @@ TaskMirror is G1Mirror with a task's props in the house and the pinch knowing th
 the same G1Mirror.step: a policy's numbers enter where Mapper's and Walker's come out (PolicyInput), so nothing downstream can differ.
 
 The pinch is house.py's: a closed hand near a thing welds it to the hand. That's an assumed grip, not a grasp a hand has been shown to make; contact and
-the thing's weight are physics, and house.hold_at's spring keeps a standing robot where it stands, which a real one wouldn't have.
+the thing's weight are physics, and house.hold_at's spring keeps a standing robot where it stands, which a real one wouldn't have. R1AI_REALISM takes the spring away, limits the grip,
+randomizes the dynamics and softens the pillow and the laundry: see REALISM_ALL below.
 """
 
 from __future__ import annotations
@@ -38,6 +39,41 @@ LOOSE_PREFIXES = ("crumb", "tcrumb", "rubbish", "item")
 GRIP_REACH = float(os.environ.get("R1AI_GRIP_REACH", "0.06"))
 # the grip's time constant, s. 0.02 stiff: a weld with no give turns tracking errors into forces no hand makes (docs/g1-whole-body-control.md, batch 129: 0.2 s cut them 3-5 times and the placements still worked)
 GRIP_SOFT = float(os.environ.get("R1AI_GRIP_SOFT", "0.2"))
+# ---- realism: what each switch takes away or adds, R1AI_REALISM=spring_off,grip_limits,dyn_rand,soft (or all). Off by default: the numbers before 2026-11-09 08:30 are with none of them.
+REALISM_ALL = ("spring_off", "grip_limits", "dyn_rand", "soft")
+GRIP_N = 35.0           # N a hand holds in tension or sideways: the Dex5's palm-down rating (docs/g1-whole-body-control.md, batch 120)
+GRIP_NM = 5.0           # N m about the hand: the wrist motor's rating in this model
+PALM_MU = 0.8           # pressing a thing down, the palm holds it sideways too: allowed sideways force is GRIP_N + PALM_MU x the push
+SLIP_TICKS = 3          # over the limit this many 20 ms ticks in a row: the thing slips in the hand
+SLIP_LOST_M, SLIP_LOST_RAD = 0.05, 0.6      # slipped this far from where it was taken: the hand has lost it
+HINGE = {"pillow": (1.5, 0.05), "laundry": (1.0, 0.03)}    # N m/rad, N m s: three sections, guessed stiffness; linen.py's pillow_k idea, batch 122 used 1-4
+DYN = {"friction_props": (0.7, 1.3), "friction_world": (0.8, 1.2), "mass_props": (0.7, 1.3), "size_props": (0.92, 1.08), "motor_arms": (0.8, 1.05), "motor_legs": (0.9, 1.05),
+       "latency_ticks": (0, 3)}      # uniform per attempt; latency in 20 ms ticks, on the arm and hand commands
+
+
+def realism() -> set:
+    v = {x.strip() for x in os.environ.get("R1AI_REALISM", "").split(",") if x.strip()}
+    if "all" in v:
+        v = set(REALISM_ALL)
+    bad = v - set(REALISM_ALL)
+    if bad:
+        raise ValueError(f"R1AI_REALISM: {sorted(bad)}; known {REALISM_ALL}")
+    return v
+
+
+_HOLD_AT = house.hold_at
+
+
+def _hold_at(d, body, base, yaw, home):
+    """house.hold_at's spring at the pelvis, unless spring_off: then the robot stands on its own feet and its balance policy, as a real one does."""
+    if "spring_off" in realism():
+        d.xfrc_applied[body] = 0
+        return
+    _HOLD_AT(d, body, base, yaw, home)
+
+
+house.hold_at = _hold_at
+
 ONE_TO_ONE = dict(human_arm_m=RT.Geometry.robot_arm_m)       # as xr_server's --house: at the robot's own scale a person's hand at their waist leaves its hand 25 cm above a bed
 
 
@@ -55,6 +91,20 @@ def _add_prop(spec: mujoco.MjSpec, p: dict):
     kind = {"box": mujoco.mjtGeom.mjGEOM_BOX, "cylinder": mujoco.mjtGeom.mjGEOM_CYLINDER}[p["kind"]]
     half = (*p["half"], 0)[:3]
     kw = {} if p["fixed"] else {"mass": p["mass"]}
+    if p.get("hinged"):
+        # three sections along x, the named one in the middle, an end hinged to each side (droop and turn) on a spring: it sags from a hand and folds over an edge, as a pillow or a pile of
+        # laundry does and a box doesn't. Still not cloth: no section bends within itself
+        k, damp = p["hinged"]
+        hx, hy, hz = half
+        part = [hx / 3, hy, hz]
+        b.add_geom(name=p["name"], type=kind, size=part, rgba=p["rgba"], friction=p["friction"], mass=p["mass"] / 3)
+        for sign, tag in ((1.0, "a"), (-1.0, "b")):
+            c = b.add_body(name=f'{p["name"]}_{tag}', pos=[sign * 2 * hx / 3, 0, 0])
+            for jn, axis in (("droop", [0, 1.0, 0]), ("turn", [0, 0, 1.0])):
+                c.add_joint(name=f'{p["name"]}_{tag}_{jn}', type=mujoco.mjtJoint.mjJNT_HINGE, axis=axis, pos=[-sign * hx / 3, 0, 0], stiffness=[k], damping=[damp],
+                            range=[-1.3, 1.3], limited=mujoco.mjtLimited.mjLIMITED_TRUE)
+            c.add_geom(name=f'{p["name"]}_{tag}', type=kind, size=part, rgba=p["rgba"], friction=p["friction"], mass=p["mass"] / 3)
+        return
     b.add_geom(name=p["name"], type=kind, size=list(half), rgba=p["rgba"], friction=p["friction"], **kw)
     if p.get("hold") is not None:        # held at one point, free to swivel, like the sponge: what it's pressed on lays it flat
         b.add_site(name=f'{p["name"]}_hold', pos=[0, 0, p["hold"]], size=[0.005, 0, 0])
@@ -62,12 +112,15 @@ def _add_prop(spec: mujoco.MjSpec, p: dict):
 
 
 def tools_of(task: dict) -> dict:
-    """Things a hand can grip: name -> half sizes. A cylinder's box around it."""
+    """Things a hand can grip: name -> half sizes. A cylinder's box around it. A hinged thing is gripped by its middle section."""
     out = {}
+    soft = "soft" in realism()
     for p in task["props"]:
         if p.get("tool"):
             h = p["half"]
             out[p["name"]] = (h[0], h[0], h[1]) if p["kind"] == "cylinder" else tuple(h)
+            if soft and p["name"] in HINGE:
+                out[p["name"]] = (h[0] / 3, h[1], h[2])
     return out
 
 
@@ -110,9 +163,13 @@ def build_model(task: dict) -> mujoco.MjModel:
     spec = A.build(house.LAYOUT, sheet=sheet, dirt=False, rooms=house.ROOMS, furnish=False)
     house._stairs(spec)
     task_props = {p["name"] for p in task["props"]}
+    soft = "soft" in realism()
     for p in task["props"]:
         if p["name"] not in BUILTIN:
             _add_prop(spec, p)
+        elif soft and p["name"] in HINGE:       # the apartment's own box, replaced by a softer one
+            spec.delete(spec.body(p["name"]))
+            _add_prop(spec, {**p, "hinged": HINGE[p["name"]]})
     if "pillow" not in task_props:      # out of the way on the floor: an unused pillow on the sheet would be dragged with it
         spec.body("pillow").pos = [0.45, 2.75, 0.07]
     S._freeze_props(spec, keep=tuple(task_props) + LOOSE_PREFIXES)
@@ -123,6 +180,7 @@ def build_model(task: dict) -> mujoco.MjModel:
 
 
 _cache: dict = {}
+_ORIG: dict = {}            # model id -> its arrays as built, before dyn_rand
 _BODY_HOME: dict = {}       # where a moved body started, before any task moved it in this process
 
 
@@ -144,7 +202,7 @@ def build_world_model(task: dict) -> mujoco.MjModel:
 
 def model_for(task: dict) -> tuple[mujoco.MjModel, str]:
     """(model, hash), once per process and task. The hash is taken before anything sets a grip: grips write the model's eq_data."""
-    key = (task.get("world_dir"), task["id"])
+    key = (task.get("world_dir"), task["id"], "soft" in realism())
     if key not in _cache:
         m = build_world_model(task) if task.get("world_dir") else build_model(task)
         size = mujoco.mj_sizeModel(m)
@@ -172,7 +230,7 @@ class TaskHands(house.Hands):
         self.holding = {"left": None, "right": None}
         # A thing a hand can grip doesn't collide with the arms and hands. Held, the fingers pushed against the weld and letting go fired it across the room (measured: 0.8 m). Reached for, the hand's hull,
         # bigger than a real hand's fingers round a cup, knocked it 1-3 m. So the hand goes round it, which is what fingers do and a hull can't; it still collides with the world and the robot's body.
-        self.geoms = {t: np.flatnonzero(m.geom_bodyid == b) for t, b in self.tool.items()}
+        self.geoms = {t: np.flatnonzero(m.body_rootid[m.geom_bodyid] == b) for t, b in self.tool.items()}
         for g in self.geoms.values():
             m.geom_contype[g] = 2      # out of the arms' mask (contype 8, conaffinity 9), in the world's (conaffinity 1)
         self.wrist = {s: m.body(f"{s}_wrist_yaw_link").id for s in ("left", "right")}
@@ -181,6 +239,45 @@ class TaskHands(house.Hands):
         self.peak_n = 0.0
         self.peak_nm = 0.0
         self.eq = {(s, t): mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_EQUALITY, f"grip_{s}_{t}") for s in ("left", "right") for t in self.tool}
+        self.limits = "grip_limits" in realism()
+        self.over = {"left": 0, "right": 0}
+        self.taken = {"left": None, "right": None}      # the thing's pose in the hand when it was taken: how far it has slipped since
+        self.slips = 0
+        self.lost = 0
+
+    def forget(self):
+        super().forget()
+        self.over = {"left": 0, "right": 0}
+        self.taken = {"left": None, "right": None}
+
+    def _in_hand(self, d, side: str, tool: str) -> tuple[np.ndarray, np.ndarray]:
+        w, b = self.wrist[side], self.tool[tool]
+        Rw = d.xmat[w].reshape(3, 3)
+        return Rw.T @ (d.xpos[b] - d.xpos[w]), Rw.T @ d.xmat[b].reshape(3, 3)
+
+    def _limit(self, d, side: str, held: str, rows: np.ndarray):
+        """A hold over what a hand can do slips: the weld is re-made where the thing now is, so it gives way. Slipped far enough, it's lost.
+        efc_force is the force on the hand: its +z is the hand pressing the thing down, which the palm carries and isn't limited."""
+        f = d.efc_force[rows[:3]]
+        push = max(0.0, float(f[2]))
+        pull = float(np.linalg.norm([f[0], f[1], min(0.0, float(f[2]))]))
+        torque = float(np.linalg.norm(d.efc_force[rows[3:6]])) if len(rows) >= 6 else 0.0
+        if pull > GRIP_N + PALM_MU * push or torque > GRIP_NM:
+            self.over[side] += 1
+        else:
+            self.over[side] = 0
+        if self.over[side] < SLIP_TICKS:
+            return
+        self.over[side] = 0
+        self.slips += 1
+        manip.grip_tool(self.m, d, held, side, soft=GRIP_SOFT)
+        p0, R0 = self.taken[side]
+        p1, R1 = self._in_hand(d, side, held)
+        angle = float(np.arccos(np.clip((np.trace(R0.T @ R1) - 1) / 2, -1, 1)))
+        if np.linalg.norm(p1 - p0) > SLIP_LOST_M or angle > SLIP_LOST_RAD:
+            manip.grip_tool(self.m, d, held, side, on=False)
+            self.holding[side] = "nothing"
+            self.lost += 1
 
     def update(self, d, closed: dict):
         for side, held in self.holding.items():
@@ -190,6 +287,10 @@ class TaskHands(house.Hands):
                     self.peak_n = max(self.peak_n, float(np.linalg.norm(d.efc_force[rows[:3]])))
                 if len(rows) >= 6:
                     self.peak_nm = max(self.peak_nm, float(np.linalg.norm(d.efc_force[rows[3:6]])))
+                if self.limits and len(rows) >= 3:
+                    self._limit(d, side, held, rows)
+        if self.limits and self.has_cloth:
+            self.slips += len(self.pinch.slip(d))       # manip's own: 20 N a pinched point, 40 N a fist
         super().update(d, closed)
 
     def _grip(self, d, side: str) -> str | None:
@@ -205,6 +306,8 @@ class TaskHands(house.Hands):
             if gap < GRIP_REACH:
                 self.grip_gap = max(self.grip_gap, gap)
                 manip.grip_tool(self.m, d, tool, side, soft=GRIP_SOFT)
+                self.taken[side] = self._in_hand(d, side, tool)
+                self.over[side] = 0
                 return tool
         if self.has_cloth and self.pinch.close(d, side, cloths=["sheet"], radius=house.CLOTH_R):
             return "sheet"
@@ -223,9 +326,13 @@ class TaskMirror(L.G1Mirror):
         self.seed = seed
         self.rng = np.random.default_rng(seed)
         self.task = task = self._move_target(task, model, start_noise)
+        self.realism = realism()
+        tools = tools_of(task) if task.get("props") else package_tools(model)
+        self.dyn = self._randomize(model, task, tools)
+        self.latency = int(self.dyn.get("latency_ticks", 0))
+        self._queue: list = []
         keep_build, keep_hands = L.build_house, house.Hands
         L.build_house = lambda five=False: model
-        tools = tools_of(task) if task.get("props") else package_tools(model)
         house.Hands = lambda m: TaskHands(m, tools)
         try:
             super().__init__(RT.Geometry(**ONE_TO_ONE), anchor="head", crouch=True, size=size, video=video, in_house=True, five_fingers=True, walk=walk)
@@ -269,6 +376,49 @@ class TaskMirror(L.G1Mirror):
             w["y"] += dy
         return out
 
+    def _randomize(self, m: mujoco.MjModel, task: dict, tools: dict) -> dict:
+        """dyn_rand: per attempt, from the seed but its own stream, so the starts are the same with and without it. The model is shared in this process: put back first, every time."""
+        key = id(m)
+        if key not in _ORIG:
+            _ORIG[key] = {k: getattr(m, k).copy() for k in ("geom_friction", "body_mass", "body_inertia", "geom_size", "geom_rbound", "geom_aabb", "actuator_ctrlrange", "body_pos")}
+        for k, v in _ORIG[key].items():
+            getattr(m, k)[:] = v
+        self.size_scale = {}
+        if "dyn_rand" not in self.realism:
+            return {}
+        rng = np.random.default_rng(self.seed + 7777)
+        u = lambda k: float(rng.uniform(*DYN[k]))  # noqa: E731
+        out = {"friction_world": u("friction_world"), "motor_arms": u("motor_arms"), "motor_legs": u("motor_legs"), "latency_ticks": int(rng.integers(DYN["latency_ticks"][0], DYN["latency_ticks"][1] + 1))}
+        world_geoms = m.body_weldid[m.geom_bodyid] == 0
+        m.geom_friction[world_geoms, 0] *= out["friction_world"]
+        for p in task.get("props", ()):
+            if p["fixed"]:
+                continue
+            b = m.body(p["name"]).id
+            bodies = np.flatnonzero(m.body_rootid == b)
+            geoms = np.flatnonzero(np.isin(m.geom_bodyid, bodies))
+            f, mass, size = u("friction_props"), u("mass_props"), u("size_props")
+            m.geom_friction[geoms, 0] *= f
+            m.body_mass[bodies] *= mass * size ** 3
+            m.body_inertia[bodies] *= mass * size ** 5
+            m.geom_size[geoms] *= size
+            m.geom_rbound[geoms] *= size
+            m.geom_aabb[geoms, 3:] *= size
+            m.geom_aabb[geoms, :3] *= size
+            child = bodies[bodies != b]
+            m.body_pos[child] *= size
+            self.size_scale[p["name"]] = size
+            if p["name"] in tools:
+                tools[p["name"]] = tuple(float(v) * size for v in tools[p["name"]])
+            out[p["name"]] = {"friction": round(f, 3), "mass": round(mass, 3), "size": round(size, 3)}
+        names = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_ACTUATOR, i) or "" for i in range(m.nu)]
+        for i, n in enumerate(names):
+            if any(w in n for w in ("shoulder", "elbow", "wrist")):
+                m.actuator_ctrlrange[i] *= out["motor_arms"]
+            elif any(w in n for w in ("hip", "knee", "ankle", "waist")):
+                m.actuator_ctrlrange[i] *= out["motor_legs"]
+        return {k: (round(v, 3) if isinstance(v, float) else v) for k, v in out.items()}
+
     def _arms_at_rest(self):
         """Arms down at the sides from the first tick. The model's zero pose has the forearms out ahead, over a counter 18 cm away, and a hand that starts there has nowhere to go but through it."""
         base, yaw = self.base()
@@ -286,9 +436,14 @@ class TaskMirror(L.G1Mirror):
         mujoco.mj_forward(self.m, self.d)
 
     def _capture(self, update):
+        """last_targets is what was asked for, what a recording keeps; the robot gets it `latency` ticks later."""
         def run(head, hands, dt=0.02):
             self.last_targets = update(head, hands, dt)
-            return self.last_targets
+            if not self.latency:
+                return self.last_targets
+            self._queue.append(self.last_targets)
+            del self._queue[:-(self.latency + 1)]
+            return self._queue[0]
         return run
 
     def _place_props(self, noise: float) -> dict:
@@ -311,6 +466,8 @@ class TaskMirror(L.G1Mirror):
                 x += self.rng.uniform(-1, 1) * p["jitter"][0] * noise
                 y += self.rng.uniform(-1, 1) * p["jitter"][1] * noise
             yaw = float(p.get("yaw", 0.0)) + self.rng.uniform(-1, 1) * p["yaw_jitter"] * noise
+            hz = p["half"][1] if p["kind"] == "cylinder" else p["half"][2]
+            z += (self.size_scale.get(p["name"], 1.0) - 1.0) * hz       # a bigger thing still stands on what it stood on
             d.qpos[adr:adr + 3] = x, y, z
             d.qpos[adr + 3:adr + 7] = np.cos(yaw / 2), 0, 0, np.sin(yaw / 2)
             out[p["name"]] = [float(x), float(y), float(z), float(yaw)]

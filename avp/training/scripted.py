@@ -13,6 +13,7 @@ import g1_live as L
 import person as P
 import retarget as RT
 import scene as Sc
+import tasks as T
 
 SIDES = ("left", "right")
 DT = 0.02
@@ -51,7 +52,14 @@ class Player:
         self.script = self._run()
         wrist = {s: mirror.m.body(f"{s}_wrist_yaw_link").id for s in SIDES}
         self.wrist_id = wrist
+        self.frame = T.Frame.from_dict(self.task["plan"].get("frame"))
         self.work_tilt = 0.1     # nearly flat: the grasp point is 8 cm under the palm and 16 ahead of the wrist; tilted more, the wrist has to be higher and nearer, which costs reach
+
+    def w(self, x: float, y: float, z: float) -> np.ndarray:
+        """A plan's point, in the task's own coordinates, in the world."""
+        if self.frame:
+            x, y = self.frame.xy(x, y)
+        return np.array([x, y, z])
 
     def note(self, *what):
         self.events.append((round(self.m.t, 2), *what))
@@ -296,12 +304,12 @@ class Player:
             for y in rows:
                 y = y + self.rng.uniform(-0.008, 0.008)
                 self.press[side] = False
-                yield from self.to({side: np.array([x0, y, z_lift])}, speed=0.35, tol=0.04, timeout=1.0)
-                yield from self.to({side: np.array([x0, y, z_press])}, speed=0.2, tol=0.03, timeout=0.6)
+                yield from self.to({side: self.w(x0, y, z_lift)}, speed=0.35, tol=0.04, timeout=1.0)
+                yield from self.to({side: self.w(x0, y, z_press)}, speed=0.2, tol=0.03, timeout=0.6)
                 self.press[side] = True
-                yield from self.to({side: np.array([x1, y, z_press])}, speed=0.22, tol=0.04, timeout=0.6)
+                yield from self.to({side: self.w(x1, y, z_press)}, speed=0.22, tol=0.04, timeout=0.6)
                 self.press[side] = False
-                yield from self.to({side: np.array([x1, y, z_lift])}, speed=0.25, tol=0.05, timeout=0.5)
+                yield from self.to({side: self.w(x1, y, z_lift)}, speed=0.25, tol=0.05, timeout=0.5)
         yield from self.pinch([side], False)
 
     def _sweep(self, plan):
@@ -320,28 +328,30 @@ class Player:
             for x in lanes:
                 x = x + self.rng.uniform(-0.008, 0.008)
                 self.press[side] = False
-                yield from self.to({side: np.array([x, y_far, z_lift])}, speed=0.35, tol=0.04, timeout=1.0)
-                yield from self.to({side: np.array([x, y_far, z_press])}, speed=0.2, tol=0.03, timeout=0.5)
+                yield from self.to({side: self.w(x, y_far, z_lift)}, speed=0.35, tol=0.04, timeout=1.0)
+                yield from self.to({side: self.w(x, y_far, z_press)}, speed=0.2, tol=0.03, timeout=0.5)
                 self.press[side] = True
-                yield from self.to({side: np.array([x, y_off, z_press])}, speed=0.2, tol=0.03, timeout=0.6)
+                yield from self.to({side: self.w(x, y_off, z_press)}, speed=0.2, tol=0.03, timeout=0.6)
                 self.press[side] = False
-                yield from self.to({side: np.array([x, y_off, z_lift])}, speed=0.25, tol=0.05, timeout=0.4)
+                yield from self.to({side: self.w(x, y_off, z_lift)}, speed=0.25, tol=0.05, timeout=0.4)
         yield from self.pinch([side], False)
 
     def _strip(self, plan):
         cx, foot, top = plan["center_x"], plan["foot_y"], plan["top"]
         yield from self.crouch(0.08)
         self.R = {s: P.tilt_down(P.PALM_DOWN[s], self.work_tilt) for s in SIDES}
-        goals = {"left": np.array([cx - 0.22, foot + 0.04, top + 0.04]), "right": np.array([cx + 0.22, foot + 0.04, top + 0.04])}
+        goals = {"left": self.w(cx - 0.22, foot + 0.04, top + 0.04), "right": self.w(cx + 0.22, foot + 0.04, top + 0.04)}
+        first = {"left": self.w(cx - 0.22, foot - 0.06, top + 0.16), "right": self.w(cx + 0.22, foot - 0.06, top + 0.16)}
         for s in SIDES:
-            yield from self.to({s: goals[s] + [0, -0.1, 0.12]}, speed=0.3, tol=0.06, timeout=1.0)
+            yield from self.to({s: first[s]}, speed=0.3, tol=0.06, timeout=1.0)
         yield from self.to(goals, speed=0.2, tol=0.05, timeout=2.0)
         yield from self.pinch(SIDES, True)
         yield from self.wait(0.2)
         self.carry()
         yield from self.crouch(0.0)
-        base, yaw = self.m.base()
-        yield from self.go_room(base[0], plan["back_to_y"], yaw, speed=0.25, tol=0.15, timeout=30.0)
+        _, yaw = self.m.base()
+        back = self.w(cx, plan["back_to_y"], 0.0)
+        yield from self.go_room(back[0], back[1], yaw, speed=0.25, tol=0.15, timeout=30.0)
         yield from self.wait(1.0)
         yield from self.pinch(SIDES, False)
 

@@ -24,6 +24,7 @@ import numpy as np
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(Path(__file__).resolve().parent), str(ROOT / "avp/mac"), str(ROOT / "sim/teleop"), str(ROOT / "sim/household")]
 WORLD_SYNTHETIC = "synthetic_apartment"
+RECORDINGS = Path.home() / ".cache/r1ai/avp_training/recordings"       # where play recordings go unless told otherwise
 SIDES = ("left", "right")
 TICK = 0.02
 
@@ -35,9 +36,10 @@ def git_sha() -> str:
         return "unknown"
 
 
-def column_names(nq: int, nv: int) -> list[str]:
+def column_names(nq: int, nv: int, arms: int = 14, hands: int = 40) -> list[str]:
+    """arms, hands: the G1 with Dex5 hands; the R1 in the app has 10 and 0 (5-joint arms, fixed fists)."""
     names = ["t"] + [f"qpos[{i}]" for i in range(nq)] + [f"qvel[{i}]" for i in range(nv)]
-    names += [f"arm_target[{i}]" for i in range(14)] + [f"hand_target[{i}]" for i in range(40)] + [f"base_cmd[{a}]" for a in ("vx", "vy", "wz")] + ["height"]
+    names += [f"arm_target[{i}]" for i in range(arms)] + [f"hand_target[{i}]" for i in range(hands)] + [f"base_cmd[{a}]" for a in ("vx", "vy", "wz")] + ["height"]
     for s in SIDES:
         names += [f"wrist_target.{s}.{a}" for a in ("x", "y", "z", "qw", "qx", "qy", "qz")]
     names += ["closed.left", "closed.right", "crouch", "tracked.left", "tracked.right", "holding.left", "holding.right"]
@@ -98,7 +100,7 @@ class Recorder:
         self.frames.close()
         self.input.close()
         m = self.mirror
-        meta = {"format": 1, "world": self.world, "task": self.task["id"], "robot": "g1", "model_hash": m.model_hash, "person": self.person, "success": bool(result["success"]),
+        meta = {"format": 1, "world": self.world, "task": self.task["id"], "robot": getattr(m, "robot_id", "g1"), "model_hash": m.model_hash, "person": self.person, "success": bool(result["success"]),
                 "seconds": round(self.n * TICK, 2), "app_version": f"avp/training {git_sha()}", "seed": m.seed, "rate_hz": 50, "nq": m.m.nq, "nv": m.m.nv, "columns": self.names,
                 "held_names": self.held_names, "home": list(m.home), "starts": m.starts, "result": result, "task_spec": self.task, "note": self.note}
         (self.dir / "meta.json").write_text(json.dumps(meta, indent=1))
@@ -156,7 +158,7 @@ def validate(folder: Path, rescore: bool = True) -> list[str]:
         return problems
     if meta["format"] != 1:
         problems.append(f"format {meta['format']}")
-    if meta["columns"] != column_names(meta["nq"], meta["nv"]):
+    if meta["columns"] != column_names(meta["nq"], meta["nv"], *((10, 0) if meta["robot"] == "r1" else (14, 40))):
         problems.append("columns aren't what this reader knows")
     size = (folder / "frames.bin").stat().st_size if (folder / "frames.bin").exists() else -1
     width = len(meta["columns"]) * 4
@@ -200,7 +202,9 @@ def model_of(meta: dict):
     if meta["world"] == WORLD_SYNTHETIC or task.get("world_dir"):
         m, h = scene.model_for(task)
     else:
-        physics = WORLDS / meta["world"] / "physics"
+        # the app compiles its own physics when it's bundled (avp/native/tools/bundle_assets.py), and its recordings carry that hash
+        bundled = ROOT / "avp/native/G1Assets/worlds" / meta["world"] / "physics"
+        physics = bundled if str(meta.get("app_version", "")).startswith("avp/native") and bundled.exists() else WORLDS / meta["world"] / "physics"
         h = json.loads((physics / f"{meta['robot']}.json").read_text())["hash"]
         m = mujoco.MjModel.from_binary_path(str(physics / f"{meta['robot']}.mjb"))
     if h != meta["model_hash"]:

@@ -71,6 +71,7 @@ final class Humanoid {
         case "mlp_816": loco = try ArmSdkLocomotion(definition, folder)
         case "lstm_phase": loco = try PhaseLSTMLocomotion(definition, folder)
         case "mlp_gait": loco = try GaitMLPLocomotion(definition, folder)
+        case "r1_gait": loco = try R1GaitLocomotion(definition, folder)
         case "mime": loco = MimeLocomotion(definition)
         default: throw NSError(domain: "Humanoid", code: 3, userInfo: [NSLocalizedDescriptionKey: "\(definition.id): no locomotion \(definition.locomotion.type)"])
         }
@@ -341,6 +342,104 @@ final class PhaseLSTMLocomotion: Locomotion {
         let gain = s.actionScale ?? 0.25
         for i in 0..<legs { r.target[i] = r.def.defaultQ[i] + Double(action[i]) * gain }
         tick += 1
+    }
+}
+
+/// The R1 firmware's gait scheme, as sim/mujoco-web's R1GaitDriver runs it: the AIR's 831 LocomotionArmsdk (legs only, arms free) and 830 Locomotion20Dofs.
+/// Frame = gyro, gravity, command, q - default and dq over the policy's joints in obs order, last action; ten frames. Command: dead band, the vel_range,
+/// turning cut while it walks (angular coupling), a slew per axis.
+final class R1GaitLocomotion: Locomotion {
+    private let net: MLP
+    private let memory: Int, nd: Int, na: Int, frameSize: Int
+    private let perm: [Int], actIdx: [Int], motorOf: [Int], def: [Double], scale: Double, vr: [Double], vxLimit: Double, coupling: Double, deadband: Double, acc: [Double]
+    private var history: [Float]
+    private var last: [Float]
+    private var output: [Float]
+    private var cmd = SIMD3<Double>(0, 0, 0)
+    private var fresh = true
+    private(set) var walking = false
+
+    init(_ d: RobotDefinition, _ folder: URL) throws {
+        let s = d.locomotion
+        net = try MLP(contentsOf: folder.appendingPathComponent(s.policy ?? ""), shapes: s.layers ?? [])
+        memory = s.memory ?? 10
+        perm = s.obsIdx ?? []
+        actIdx = s.gaitActIdx ?? []
+        motorOf = s.policyMotor ?? []
+        def = s.defaultPolicy ?? []
+        scale = s.actionScale ?? 0.25
+        vr = s.velRange ?? [-1, 1, -1, 1, -1, 1]
+        vxLimit = s.vxLimit ?? 1
+        coupling = s.coupling ?? 0
+        deadband = s.deadband ?? 0
+        acc = s.acc ?? [1e9, 1e9, 1e9, 1e9, 1e9, 1e9]
+        nd = perm.count
+        na = actIdx.count
+        frameSize = 9 + 2 * nd + na
+        history = [Float](repeating: 0, count: memory * frameSize)
+        last = [Float](repeating: 0, count: na)
+        output = [Float](repeating: 0, count: net.outputs)
+    }
+
+    func reset() {
+        fresh = true
+        last = [Float](repeating: 0, count: na)
+        cmd = .zero
+    }
+
+    /// m/s and rad/s in, through the firmware's stick path.
+    private func command(_ want: SIMD3<Double>) {
+        let m = [vxLimit, max(abs(vr[2]), abs(vr[3])), max(abs(vr[4]), abs(vr[5]))]
+        func db(_ v: Double) -> Double { abs(v) >= deadband ? v : 0 }
+        let sx = db(min(max(want.x / m[0], -1), 1)), sy = db(min(max(want.y / m[1], -1), 1)), sw = db(min(max(want.z / m[2], -1), 1))
+        let vx = sx >= 0 ? vxLimit * sx : abs(sx) * vr[0]
+        let vy = sy >= 0 ? vr[3] * sy : abs(sy) * vr[2]
+        let k = 1 - coupling * min((vx * vx + vy * vy).squareRoot() / (vxLimit * vxLimit + vr[3] * vr[3]).squareRoot(), 1)
+        let wz = sw >= 0 ? sw * vr[5] * k : abs(sw) * vr[4] * k
+        func ramp(_ n: Double, _ o: Double, _ up: Double, _ dn: Double) -> Double {
+            let lim = abs(n) > abs(o) ? up : dn, d = n - o
+            return o + (d <= 0 ? max(d, -lim) : min(d, lim))
+        }
+        cmd = SIMD3(ramp(vx, cmd.x, acc[0], acc[1]), ramp(vy, cmd.y, acc[2], acc[3]), ramp(wz, cmd.z, acc[4], acc[5]))
+    }
+
+    private func frame(_ r: Humanoid, _ d: UnsafeMutablePointer<mjData>) -> [Float] {
+        let qpos = d.pointee.qpos!, qvel = d.pointee.qvel!
+        var rot = [mjtNum](repeating: 0, count: 9)
+        mju_quat2Mat(&rot, qpos + r.rootQ + 3)
+        var f = [Float](repeating: 0, count: frameSize)
+        for i in 0..<3 { f[i] = Float(qvel[r.rootV + 3 + i]) }
+        f[3] = Float(-rot[6]); f[4] = Float(-rot[7]); f[5] = Float(-rot[8])
+        f[6] = Float(cmd.x); f[7] = Float(cmd.y); f[8] = Float(cmd.z)
+        for k in 0..<nd {
+            let p = perm[k], m = motorOf[p]
+            f[9 + k] = Float(qpos[r.qadr[m]] - def[p])
+            f[9 + nd + k] = Float(qvel[r.vadr[m]])
+        }
+        for k in 0..<na { f[9 + 2 * nd + k] = last[k] }
+        return f
+    }
+
+    func step(_ r: Humanoid, _ d: UnsafeMutablePointer<mjData>) {
+        if fresh {
+            let f0 = frame(r, d)
+            for k in 0..<memory { history.replaceSubrange((k * frameSize)..<((k + 1) * frameSize), with: f0) }
+            fresh = false
+        }
+        command(r.cmd)
+        walking = simd_length(cmd) >= 0.05
+        let f = frame(r, d)
+        history.withUnsafeMutableBufferPointer { h in
+            _ = memmove(h.baseAddress!, h.baseAddress! + frameSize, (memory - 1) * frameSize * MemoryLayout<Float>.size)
+        }
+        history.replaceSubrange(((memory - 1) * frameSize)..<(memory * frameSize), with: f)
+        history.withUnsafeBufferPointer { h in
+            output.withUnsafeMutableBufferPointer { o in net.run(h.baseAddress!, o.baseAddress!) }
+        }
+        for k in 0..<na { last[k] = output[k] }
+        r.target = r.def.defaultQ
+        for p in 0..<nd { r.target[motorOf[p]] = def[p] }
+        for k in 0..<na { let p = actIdx[k]; r.target[motorOf[p]] = def[p] + Double(last[k]) * scale }
     }
 }
 

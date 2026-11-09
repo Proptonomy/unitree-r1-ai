@@ -180,7 +180,7 @@ def ellipsoid(half, segments: int = 10, rings: int = 6):
     return np.array(v), np.array(n), np.array(f)
 
 
-def soft_slab(width: float, length: float, z: float, thick: float, drop: float, seed: int = 1, grid=(24, 28), over: float = 0.04):
+def soft_slab(width: float, length: float, z: float, thick: float, drop: float, seed: int = 1, grid=(48, 56), over: float = 0.04):
     """A duvet: a loose cloth surface draped over a bed `width` x `length` (centred, x and y), its top at z with soft lumps, and hanging `drop` over the sides and the foot (-y is the head, where it stops)."""
     rng = np.random.default_rng(seed)
     nx, ny = grid
@@ -315,6 +315,7 @@ class Bucket:
         self.name, self.kind, self.rgba, self.roughness, self.metallic = name, kind, list(rgba), roughness, metallic
         self.parts: list = []
         self.triangles = 0
+        self.made_of: str | None = None
 
     def add(self, mesh):
         if len(mesh[0]):
@@ -363,6 +364,8 @@ class Visual:
             total += len(f)
             groups.append({"name": b.name, "kind": b.kind, "rgba": [round(float(c), 4) for c in b.rgba], "roughness": round(float(b.roughness), 3), "metallic": round(float(b.metallic), 3),
                            "vertices": int(len(v)), "triangles": int(len(f)), "lo": np.round(v.min(axis=0), 4).tolist(), "hi": np.round(v.max(axis=0), 4).tolist()})
+            if b.made_of:
+                groups[-1]["material"] = b.made_of
             blobs.append((v, n, f))
         header = {"version": 1, "groups": groups, "triangles": total, "robotTriangles": 0, **header}
         text = json.dumps(header, separators=(",", ":")).encode()

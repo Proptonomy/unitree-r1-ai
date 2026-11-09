@@ -92,14 +92,17 @@ def parse(src: Path) -> dict:
     openings = [{"kind": "window", "rect": rect(p)} for p in hand.get("windows", [])] + [{"kind": "door", "rect": rect(p)} for p in hand.get("doors", [])] + [{"kind": "opening", "rect": rect(p)} for p in hand.get("gaps", [])]
     # rooms: seeds grown through free floor, with openings shut. A cell belongs to the seed it reaches first
     barrier = mask.copy()
-    for group in ("windows", "doors", "gaps", "dividers"):
+    for group in ("windows", "doors", "gaps"):
         for p in hand.get(group, []):
             barrier[p[1]:p[3], p[0]:p[2]] = True
     barrier = ndimage.binary_dilation(barrier, iterations=LEAK_PX)       # the picture's corners don't quite meet
+    for p in hand.get("dividers", []):
+        barrier[p[1]:p[3], p[0]:p[2]] = True
     small = barrier[::GROW_STEP, ::GROW_STEP]
     seeds = np.zeros(small.shape, np.int32)
     for i, r in enumerate(hand["rooms"]):
-        seeds[r["seed"][1] // GROW_STEP, r["seed"][0] // GROW_STEP] = i + 1
+        for x, y in (r["seed"] if np.ndim(r["seed"]) == 2 else [r["seed"]]):      # a room cut in two by an inner door has a seed each side
+            seeds[y // GROW_STEP, x // GROW_STEP] = i + 1
     grown = seeds.copy()
     frontier = np.argwhere(seeds > 0).tolist()
     while frontier:
@@ -111,7 +114,7 @@ def parse(src: Path) -> dict:
                     grown[a, b] = grown[y, x]
                     next_frontier.append((a, b))
         frontier = next_frontier
-    rooms = []
+    grown_polys = []
     for i, r in enumerate(hand["rooms"]):
         cells = grown == i + 1
         if not cells.any():
@@ -121,7 +124,14 @@ def parse(src: Path) -> dict:
             a, b = P(x0, y1)
             c, d = P(x1, y0)
             boxes.append(sbox(a, b, c, d))
-        poly = unary_union(boxes).buffer(LEAK_PX * k + 0.055, join_style=2).buffer(0)
+        grown_polys.append(unary_union(boxes).buffer(0))
+    rooms = []
+    for i, r in enumerate(hand["rooms"]):
+        # back out to the wall's middle, but not into the next room: where there's no wall between two rooms, the divider is the line
+        others = unary_union([g for j, g in enumerate(grown_polys) if j != i])
+        poly = grown_polys[i].buffer(LEAK_PX * k + 0.055, join_style=2).difference(others).buffer(0)
+        if poly.geom_type != "Polygon":      # across an inner door
+            poly = poly.buffer(0.12, join_style=2).buffer(-0.12, join_style=2)
         if poly.geom_type != "Polygon":
             poly = max(poly.geoms, key=lambda q: q.area)
         poly = poly.simplify(0.02)

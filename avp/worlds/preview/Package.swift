@@ -8,7 +8,7 @@ let package = Package(
     platforms: [.macOS(.v15)],
     targets: [
         .target(name: "G1HouseLogic", path: "Logic", swiftSettings: [.swiftLanguageMode(.v5)]),
-        .target(name: "G1HouseScene", dependencies: ["G1HouseLogic"], path: "Scene", swiftSettings: [.swiftLanguageMode(.v5)]),
+        .target(name: "G1HouseScene", dependencies: ["G1HouseLogic"], path: "Scene", exclude: ["RobotScene.swift"], swiftSettings: [.swiftLanguageMode(.v5)]),
         .executableTarget(name: "world-preview", dependencies: ["G1HouseLogic", "G1HouseScene"], path: "render", swiftSettings: [.swiftLanguageMode(.v5)]),
     ]
 )

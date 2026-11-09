@@ -10,6 +10,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import os
 import subprocess
 import sys
 import time
@@ -40,9 +41,15 @@ ROBOT_R = 0.27          # the G1 from above with its arms at its sides: 0.45 m a
 ROBOT_TALL = 1.32       # m
 EYE = 1.6
 SPAWN_EVERY_M2 = 30.0
+LAMP_MIN_M2 = 0.7
+VIEW_TRIES = 90
 LEAF_OPEN = math.radians(92)
 LEAF_MAY_COST = 0.97    # of the reachable floor: a leaf can't take more of it than this
 PREVIEW_BIN = Path.home() / ".cache/avpworlds-swiftpm/debug/world-preview"
+BAKE_BIN = Path.home() / ".cache/g1house-swiftpm/house-bake"       # avp/house_app/bake/build.sh
+BAKE_SPP = int(os.environ.get("BAKE_SPP", 4096))
+SUN_ELEVATION = 38.0
+SUN_OFF_AXIS = 28.0     # degrees off the window's normal: a patch of sun at an angle reads better than one straight in
 
 
 def fnv(s: str) -> int:
@@ -222,7 +229,7 @@ def header(shell: S.Shell, furn: F.Furnisher, spawns: list[dict], start: str, bo
             raised.append([round(a, 3), round(e, 3), round(c, 3), round(f, 3), round(b.c[2] + b.h[2], 3)])
         elif b.c[2] + b.h[2] > 0.2 and b.c[2] - b.h[2] < 1.9 and (e - a) * (f - c) > 0.03:
             blockers.append([round(a, 3), round(e, 3), round(c, 3), round(f, 3)])
-    lit = sorted([r for r in shell.rooms if r.label and r.interior.area > 2.5], key=lambda r: -r.interior.area)[:8]
+    lit = [r for r in shell.rooms if r.label and r.interior.area > LAMP_MIN_M2]     # baked: a lamp costs no frame time, and a windowless room without one is black
     lamps = []
     for r in lit:
         c = r.interior.centroid
@@ -236,26 +243,46 @@ def header(shell: S.Shell, furn: F.Furnisher, spawns: list[dict], start: str, bo
             "footprint": [round(x0, 3), round(x1, 3), round(y0, 3), round(y1, 3)], "start": start}
 
 
+def choose_sun(shell) -> dict:
+    """The plan has no north. So the sun is put where it comes in at the largest room's biggest window, and the notes say that's a choice."""
+    windows = [o for o in shell.openings if o.kind == "window" and o.z0 > 0]
+    if not windows:
+        return {"azimuth_deg": 215.0, "elevation_deg": SUN_ELEVATION}
+    best = max(windows, key=lambda o: o.width * (shell.room_at(*(o.centre + o.v * shell._inside_sign(o) * 0.3)).interior.area if shell.room_at(*(o.centre + o.v * shell._inside_sign(o) * 0.3)) else 0.0))
+    out = -best.v * shell._inside_sign(best)
+    return {"azimuth_deg": round(math.degrees(math.atan2(out[1], out[0])) + SUN_OFF_AXIS, 1), "elevation_deg": SUN_ELEVATION}
+
+
 def preview_views(shell: S.Shell, grid: Grid, spawns: list[dict]) -> list[dict]:
-    """From a person's eye: each room seen from its most open corner, towards its middle. And one from above."""
+    """From a person's eye: each room seen from wherever you see the most of it, towards its middle. And one from above."""
     import shapely
     views = []
     for r in shell.rooms:
         if not r.label or r.interior.area < 1.5:
             continue
         inside = shapely.contains_xy(r.poly, grid.X.ravel(), grid.Y.ravel()).reshape(grid.shape)
-        ok = inside & (grid.clear > 0.33)
-        if not ok.any():
-            ok = inside & (grid.clear > 0.2)
+        ok = inside & (grid.clear > 0.22)
         if not ok.any():
             continue
         c = np.array(r.interior.centroid.coords[0])
-        d = np.hypot(grid.X - c[0], grid.Y - c[1])
-        d[~ok] = -1
-        i, j = np.unravel_index(int(np.argmax(d)), d.shape)
-        x, y = float(grid.X[i, j]), float(grid.Y[i, j])
-        yaw = math.atan2(c[1] - y, c[0] - x)
-        views.append({"name": r.id, "x": x, "y": y, "eye": min(EYE, r.height - 0.15), "yaw": yaw, "pitch": -0.12, "fov": 80})
+        cells = np.argwhere(ok)
+        rng = np.random.default_rng(1)
+        best, chosen = -1.0, None
+        for i, j in cells[rng.choice(len(cells), min(VIEW_TRIES, len(cells)), replace=False)]:
+            x, y = float(grid.X[i, j]), float(grid.Y[i, j])
+            to = math.atan2(c[1] - y, c[0] - x)
+            sight = 0.0
+            for a in np.radians(np.linspace(-35, 35, 9)):
+                d = 0.0
+                while d < 7 and grid.at(x + d * math.cos(to + a), y + d * math.sin(to + a)) > 0.03:
+                    d += CELL * 2
+                sight += min(d, 7.0)
+            # a long look across the room, from a little way off a wall rather than pressed against it
+            score = sight + 1.5 * min(grid.at(x, y), 0.45)
+            if score > best:
+                best, chosen = score, (x, y, to)
+        x, y, yaw = chosen
+        views.append({"name": r.id, "x": x, "y": y, "eye": min(EYE, r.height - 0.15), "yaw": yaw, "pitch": -0.12, "fov": 75})
     x0, y0, x1, y1 = shell.footprint.bounds
     span = max(x1 - x0, y1 - y0)
     views.append({"name": "above", "x": (x0 + x1) / 2, "y": (y0 + y1) / 2, "eye": span * 0.5 / math.tan(math.radians(25)) + 0.5, "yaw": math.pi / 2, "pitch": -math.pi / 2 + 0.001, "fov": 55, "ceiling": False})
@@ -355,12 +382,12 @@ def closed_check(shell: S.Shell) -> dict:
 
 def build(world_id: str, source: dict, physics: bool = True, render: bool = True) -> dict:
     """Once as scanned; again with the chairs pushed in if chairs are what cuts a room off."""
-    world = _build(world_id, source, physics=False, render=False, pull_chairs=False)
+    world = _build(world_id, source, physics=False, render=False, pull_chairs=False, baked=False)
     pinched = any("cut off" in n and "chair" in n for n in world["notes"])     # the words pinches() writes
     return _build(world_id, source, physics, render, pull_chairs=pinched)
 
 
-def _build(world_id: str, source: dict, physics: bool, render: bool, pull_chairs: bool) -> dict:
+def _build(world_id: str, source: dict, physics: bool, render: bool, pull_chairs: bool, baked: bool = True) -> dict:
     t0 = time.time()
     src = deps.SRC / world_id
     if (src / "hand.json").exists():
@@ -380,7 +407,7 @@ def _build(world_id: str, source: dict, physics: bool, render: bool, pull_chairs
     F.classify_rooms(shell)
     furn = F.Furnisher(shell, vis, seed, pull_chairs)
     furn.run()
-    return package(world_id, source, shell, vis, furn, physics, render, t0)
+    return package(world_id, source, shell, vis, furn, physics, render, t0, baked)
 
 
 def _nudge(plan: dict, shell, options: dict):
@@ -392,7 +419,16 @@ def _nudge(plan: dict, shell, options: dict):
         shell.notes.append(f"the {n['type']} is moved {math.hypot(*n['by']):.2f} m from where the scan had it, so the robot fits past it")
 
 
-def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bool, render: bool, t0: float) -> dict:
+def bake(raw: Path, out: Path):
+    """house_app's path tracer: daylight, bounce and lamps in the textures. Nothing needs a live light after it."""
+    if not BAKE_BIN.exists():
+        subprocess.run([str(deps.ROOT / "avp/house_app/bake/build.sh")], check=True, capture_output=True)
+    r = subprocess.run([str(BAKE_BIN), str(raw), str(out), "--spp", str(BAKE_SPP)], capture_output=True, text=True)
+    if r.returncode:
+        raise SystemExit(f"bake failed: {r.stdout[-600:]} {r.stderr[-600:]}")
+
+
+def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bool, render: bool, t0: float, baked: bool = True) -> dict:
     """What every kind of world shares from here on: door leaves, colliders, floors, spawns, chores, the files, and the checks."""
     out = deps.CACHE / world_id
     out.mkdir(parents=True, exist_ok=True)
@@ -411,17 +447,22 @@ def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bo
     reach = reachability(shell, grid, spawns)
     views = preview_views(shell, grid, spawns)
     start = next((s["id"] for s in spawns if s["id"] in [r.id for r in shell.rooms if r.kind == "hall"]), spawns[0]["id"] if spawns else "")
-    hdr = vis.write(out / "visual.g1h", header(shell, furn, spawns, start, boxes))
+    raw = deps.CACHE / "_work" / f"{world_id}.raw.g1h"
+    sun = choose_sun(shell) if hasattr(shell, "openings") and shell.openings else {"azimuth_deg": 215.0, "elevation_deg": SUN_ELEVATION}
+    hdr = vis.write(raw, {**header(shell, furn, spawns, start, boxes), "sun": sun})
+    if baked:
+        bake(raw, out / "visual.g1h")
     xml = Y.scene_xml(boxes, movables)
     (out / "scene.xml").write_text(xml)
     scale, scale_notes = scale_check(shell)
     notes = list(dict.fromkeys(shell.notes + furn.notes + leaf_notes + task_notes + scale_notes + pinches(shell, grid, spawns, boxes)))
+    notes.append(f"the sun's direction is chosen, not measured: azimuth {sun['azimuth_deg']} degrees from +x, so it comes in at the biggest window; hills, sky and ground are invented")
     if not source.get("kind", "floorplan") == "scan":
         notes.insert(0, f"door head {shell.door_h} m, window {shell.sill}-{shell.head} m ({source.get('options', {}).get('openings_from', 'assumed defaults')}); walls 0.1 m thick as Polycam draws them; furniture heights assumed")
     world = {"format": 1, "id": world_id, "name": source["name"], "kind": source.get("kind", "floorplan"), "scale_check": scale,
              "floors": [{"z": 0.0, "height": round(shell.height, 3)}],
              "rooms": [{"id": r.id, "label": r.label, "kind": r.kind, "polygon": [[round(x, 3), round(y, 3)] for x, y in list(r.poly.exterior.coords)[:-1]], "floor": 0} for r in shell.rooms if r.label],
-             "spawns": spawns, "movables": [m.name for m in movables], "tasks": tasks, "notes": notes,
+             "spawns": spawns, "movables": [m.name for m in movables], "tasks": tasks, "anchors": T.anchors(shell, furn, spawns), "notes": notes,
              "checks": {"walls": closed_check(shell), "reach": reach}, "triangles": hdr["triangles"], "draw_calls": len(hdr["groups"])}
     if physics:
         m = Y.compile_robot(xml, movables, out / "physics" / "g1.mjb")
@@ -439,7 +480,8 @@ def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bo
         r = subprocess.run([str(PREVIEW_BIN), str(out / "visual.g1h"), str(out / "views.json"), str(out / "previews")], capture_output=True, text=True)
         if r.returncode:
             print(r.stdout, r.stderr)
-    print(f"{world_id}: {hdr['triangles']} triangles, {len(hdr['groups'])} groups, {len(boxes)} colliders, {len(spawns)} spawns, {len(movables)} movables, {len(tasks)} tasks, scale worst {world['scale_check']['worst_pct']}%, {time.time() - t0:.0f} s")
+    if baked:
+        print(f"{world_id}: {hdr['triangles']} triangles, {len(hdr['groups'])} groups, {len(boxes)} colliders, {len(spawns)} spawns, {len(movables)} movables, {len(tasks)} tasks, scale worst {world['scale_check']['worst_pct']}%, {time.time() - t0:.0f} s")
     return world
 
 

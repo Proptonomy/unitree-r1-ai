@@ -178,7 +178,8 @@ class Walker:
 
     def update(self, neck: np.ndarray, low: bool, person_yaw: float, heading: float, home: tuple, base: np.ndarray, velocity: np.ndarray, yaw: float,
                dt: float) -> np.ndarray:
-        """neck: the person's, in the robot's axes as they were at the start. person_yaw: how far they've turned since then, slowly followed
+        """neck: the person's, in the XR space's own axes (retarget.AR2R), which is how the page draws the world whatever way the person faces at
+        the start: don't turn it by their first heading. A picture placed by that heading (RobotPicture) would need it, so --app doesn't walk. person_yaw: how far they've turned since then, slowly followed
         so a glance doesn't count: that starts a turn. heading: the same now: that's where it ends, or it stops short of a slow number
         still on its way. velocity: the base's, world. Returns (vx, vy, wz)."""
         at = np.array(base[:2], float)

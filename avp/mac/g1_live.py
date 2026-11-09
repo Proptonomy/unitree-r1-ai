@@ -38,6 +38,7 @@ import wire  # noqa: E402
 ELBOW_OUT = 0.35        # how far out a relaxed elbow hangs, per unit down
 MAX_JOINT_SPEED = 3.0   # rad/s on arm targets: a person can outrun the arm, the robot should lag and not jerk
 STAND_HEIGHT = 0.74     # GR00T's base height command when standing
+TIPPED_DEG, TIPPED_S = 45.0, 1.0        # walking: leaning this far for this long is a fall, even if furniture holds its pelvis up
 MAX_CROUCH = 0.16       # m. Lower tipped the robot with arms out in the pillow runs (docs/g1-whole-body-control.md)
 CROUCH_RATE = 0.15      # m/s on the height command
 SIDES = ("left", "right")
@@ -209,6 +210,7 @@ class G1Mirror:
         self.height = STAND_HEIGHT
         self.err: list = []
         self.max_tilt = 0.0
+        self.tipped = 0.0
         self.base0 = None
         self.renderer = mujoco.Renderer(self.m, size[1], size[0]) if video else None
         self.writer = None
@@ -248,6 +250,7 @@ class G1Mirror:
             self.hands.forget()
             self.d.qpos[:] = self.settled
         self.r.cmd[:] = 0
+        self.tipped = 0.0
         self.r.place(self.d, *(self.walker.stood_up(self.home, self.t) if self.walker else self.home))
         self.d.qpos[self.r.qadr] = self.r.default
         mujoco.mj_forward(self.m, self.d)
@@ -324,14 +327,16 @@ class G1Mirror:
             row[f"{s}_seen"] = tg.tracked[s]
         self.err.append(row)
         R = self.d.xmat[self.r.pelvis].reshape(3, 3)
-        self.max_tilt = max(self.max_tilt, float(np.degrees(np.arccos(np.clip(R[2, 2], -1, 1)))))
+        tilt = float(np.degrees(np.arccos(np.clip(R[2, 2], -1, 1))))
+        self.max_tilt = max(self.max_tilt, tilt)
+        self.tipped = self.tipped + self.r.step_dt if tilt > TIPPED_DEG else 0.0
         if self.writer and self.t >= self.next_frame:
             self.next_frame += 1.0 / self.fps
             self.renderer.update_scene(self.d, self.cam)
             self.writer.append_data(self.renderer.render())
 
     def fell(self) -> bool:
-        return self.d.qpos[self.r.root_q + 2] < 0.45
+        return self.d.qpos[self.r.root_q + 2] < 0.45 or (self.walker is not None and self.tipped > TIPPED_S)
 
     def report(self) -> dict:
         e = {s: np.array([r[s] for r in self.err if r[f"{s}_seen"]]) for s in SIDES}

@@ -285,6 +285,127 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
     if let f = recorder?.folder { print("recorded in \(f.path)") }
 }
 
+/// RoomSession's frame on the Mac: WorldGate, with the real simulation thread, a walking person and a room made up to order. Does the world come up, and does it ever move in view?
+///     g1sim-check gate <assets> <world> <robot>
+func gateCheck(assets: URL, world: String, robot: String) throws {
+    let library = AssetLibrary(root: assets)
+    var failures = [String]()
+    func expect(_ ok: Bool, _ what: String) { print((ok ? "ok    " : "FAIL  ") + what); if !ok { failures.append(what) } }
+    func floorHits(_ half: Float) -> [CellHit] {
+        var hits = [CellHit]()
+        var x = -half
+        while x < half {
+            var z = -half
+            while z < half {
+                if let i = ObstacleGrid.index(x: x, z: z), let b = ObstacleGrid.bit(y: 0.02) { hits.append(CellHit(index: Int32(i), mask: b)) }
+                z += ObstacleGrid.cell
+            }
+            x += ObstacleGrid.cell
+        }
+        return hits
+    }
+    func wall(atX wx: Float) -> [CellHit] {
+        var hits = [CellHit]()
+        var z: Float = -3
+        while z < 3 {
+            for y in stride(from: Float(0.3), to: 2, by: 0.2) { if let i = ObstacleGrid.index(x: wx, z: z), let b = ObstacleGrid.bit(y: y) { hits.append(CellHit(index: Int32(i), mask: b)) } }
+            z += ObstacleGrid.cell
+        }
+        return hits
+    }
+    var clear = ObstacleGrid()
+    clear.add(floorHits(3))
+    let floors = [FloorEstimate.Plane(y: 0, area: 20)]
+
+    final class Person: @unchecked Sendable {
+        let lock = NSLock()
+        var head: [Double] = [0, 1.6, 0, 0, 0, 0, 1]
+        func set(x: Double, z: Double, yaw: Double) {
+            lock.lock(); head = [x, 1.6, z, 0, sin(yaw / 2), 0, cos(yaw / 2)]; lock.unlock()
+        }
+        var now: [Double] { lock.lock(); defer { lock.unlock() }; return head }
+    }
+    /// Frames at 90 Hz, real time, as RoomSession does them. Returns what was seen.
+    func run(_ loop: SimLoop, _ person: Person, _ gate: inout WorldGate, grid: ObstacleGrid, watch: Bool, wants: Bool = false, seconds: Double, moved: inout Int, tooBright: inout Int, walk: ((Double) -> Void)? = nil) -> (opacity: Float, reason: RoomReason, peak: Float) {
+        let start = Date()
+        var last: (out: SafetyOutput, multiplier: Float, opacity: Float, moveNow: Bool)?
+        var peak: Float = 0
+        var shownOpacity: Float = 0
+        while Date().timeIntervalSince(start) < seconds {
+            let t = Date().timeIntervalSince(start), now = ProcessInfo.processInfo.systemUptime
+            walk?(t)
+            let h = person.now
+            let forward = simd_quatd(ix: h[3], iy: h[4], iz: h[5], r: h[6]).act(V3(0, 0, -1))
+            let r = RoomReading(head: SIMD3(Float(h[0]), Float(h[1]), Float(h[2])), forward: SIMD3(Float(forward.x), Float(forward.y), Float(forward.z)), tracked: true, running: true, denied: false, failed: false, grid: grid, floors: floors)
+            let f = gate.step(r, wantsRoom: wants, watchRoom: watch, now: now)
+            last = f
+            let (frame, version) = loop.currentFrame
+            if gate.mayApply(version: version, now: now), frame != nil, version != gate.appliedVersion {
+                if gate.appliedVersion >= 0 {
+                    moved += 1
+                    if shownOpacity > 0.35 { tooBright += 1 }
+                }
+                gate.applied(version: version)
+            }
+            shownOpacity = f.opacity
+            peak = max(peak, f.opacity)
+            Thread.sleep(forTimeInterval: 1.0 / 90)
+        }
+        return (last?.opacity ?? -1, last?.out.reason ?? .none, peak)
+    }
+
+    let (sim, info) = try openWorld(library, world: world, robot: robot)
+    let loop = SimLoop(mirror: sim)
+    loop.worldID = world; loop.robotID = robot
+    loop.taskJSON = { library.rawTask(world: world, id: $0) }
+    let person = Person()
+    let none = HandInput(pose: nil, tracked: false)
+    loop.input = { TickInput(head: person.now, hands: [none, none]) }
+    loop.controls.change { $0.copyArms = true; $0.mode = .follow; $0.view = .inside; $0.assist = true }
+    loop.start()
+    var gate = WorldGate()
+    var moved = 0, bright = 0
+    let walkAbout: (Double) -> Void = { t in person.set(x: 0.5 * sin(t * 0.8), z: 0.5 * cos(t * 0.8) - 0.5, yaw: t * 0.8) }
+
+    // The look around first: three directions, in a room the headset has seen.
+    var a = run(loop, person, &gate, grid: clear, watch: true, seconds: 3, moved: &moved, tooBright: &bright, walk: { t in person.set(x: 0, z: 0, yaw: t * 2.2) })
+    print(String(format: "      after the look around: opacity %.2f, %@", a.opacity, "\(a.reason)"))
+    a = run(loop, person, &gate, grid: clear, watch: true, seconds: 3, moved: &moved, tooBright: &bright, walk: walkAbout)
+    expect(a.opacity > 0.99, String(format: "a clear room, walking: the world shows, opacity %.2f, reason %@", a.opacity, "\(a.reason)"))
+    expect(gate.appliedVersion >= 0, "and the room's frame is applied")
+
+    for (name, act): (String, () -> Void) in [
+        ("a Reset", { loop.requestReset() }),
+        ("a task", { if let t = info.tasks.first { loop.controls.change { $0.startTask = t.id } } }),
+        ("a view change", { loop.controls.change { $0.view = .behind } }),
+        ("back to inside", { loop.controls.change { $0.view = .inside } }),
+    ] {
+        let before = moved
+        act()
+        let r = run(loop, person, &gate, grid: clear, watch: true, seconds: 2.5, moved: &moved, tooBright: &bright, walk: walkAbout)
+        expect(moved > before && r.opacity > 0.99, String(format: "%@: the world moved under a fade (%d), and came back, opacity %.2f", name, moved - before, r.opacity))
+    }
+    expect(bright == 0, "the world never moved while it was showing: \(bright) in \(moved) moves")
+
+    // What a real room can do to it.
+    var near = clear
+    near.add(wall(atX: 0.3))
+    person.set(x: 0, z: 0, yaw: 0)
+    let hold = run(loop, person, &gate, grid: near, watch: true, seconds: 1.5, moved: &moved, tooBright: &bright)
+    expect(hold.opacity < 0.01 && hold.reason == .nearSomething, String(format: "something real 30 cm away: nothing shows, and it says why: opacity %.2f, %@", hold.opacity, "\(hold.reason)"))
+    let off = run(loop, person, &gate, grid: near, watch: false, seconds: 2, moved: &moved, tooBright: &bright)
+    expect(off.opacity > 0.99, String(format: "Fade near real objects off: it shows anyway, opacity %.2f", off.opacity))
+
+    var fresh = WorldGate()
+    var unseen = ObstacleGrid()
+    unseen.add(floorHits(0.3))
+    let scan = run(loop, person, &fresh, grid: unseen, watch: true, seconds: 2, moved: &moved, tooBright: &bright)
+    expect(scan.peak < 0.01 && scan.reason == .scanning, String(format: "a headset that hasn't seen the room: nothing, and it asks for a look around: %@", "\(scan.reason)"))
+    loop.stop()
+    if !failures.isEmpty { die("FAILED: \(failures.joined(separator: "; "))") }
+    print("gate: PASS")
+}
+
 /// Nobody's touched anything: does a robot stood at a task's spawn leave the task's things where they were? The robot, its arms and its settling are all it takes to knock them off.
 ///     g1sim-check spawns <assets> [world...] [--robot id]     a person there, hands out of sight, as the app starts
 func spawnsCheck(assets: URL, only: [String], robots: [String]) throws {

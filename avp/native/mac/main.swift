@@ -9,6 +9,7 @@ import simd
 ///     g1sim-check timing <assets> [ticks]
 ///     g1sim-check render <assets> <out dir> <world> <robot> [--task id] [--scene wave|face] [--at s]    what the app draws, offscreen
 ///     g1sim-check world <assets> <world> <robot> [--task id] [--recordings dir] [--seconds s]     the vertical slice: a task from the world's json, a scripted person, the live score, a recording
+///     g1sim-check session <assets> <world> <robot> <dir>  the real-time thread through a whole session by its controls: task, teleport, shove, pause, reset
 ///     g1sim-check worlds <assets> [world ...]             every world with every robot: stands at every spawn? tick cost, a walk by itself, tasks that don't solve themselves
 ///     g1sim-check robot <assets> <id>                     a robot's network against onnxruntime, and a run against Python's, tick by tick
 ///     g1sim-check tasks <checks.json>                     the task checks against avp/training's fixtures
@@ -199,6 +200,8 @@ case "fall":
     try fallReplay(assets: URL(fileURLWithPath: args[2]), path: args[3], follow: args.contains("follow"))
 case "recorder":
     try recorderCheck(assets: URL(fileURLWithPath: args[2]), out: URL(fileURLWithPath: args[3]))
+case "session":
+    try sessionCheck(assets: URL(fileURLWithPath: args[2]), world: args[3], robot: args[4], recordings: URL(fileURLWithPath: args[5]))
 case "worlds":
     try worldsCheck(assets: URL(fileURLWithPath: args[2]), only: Array(args.dropFirst(3)))
 case "world":

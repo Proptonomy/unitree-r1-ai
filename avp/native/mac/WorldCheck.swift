@@ -354,3 +354,93 @@ private func taskGoal(_ t: WorldTask) -> V3 {
     }
     return center(t.success) ?? .zero
 }
+
+/// The app's real-time thread with a whole session driven through its controls, as the panel would: a world, a task started from the menu, a pinch, a teleport, a reset, the recording. Everything SimLoop does that the scripted checks above do by hand.
+func sessionCheck(assets: URL, world: String, robot: String, recordings: URL) throws {
+    let library = AssetLibrary(root: assets)
+    let (sim, info) = try openWorld(library, world: world, robot: robot)
+    let loop = SimLoop(mirror: sim)
+    loop.worldID = world
+    loop.robotID = robot
+    loop.modelHash = library.modelHash(robot: robot, world: world)
+    loop.person = "scripted"
+    loop.recordTo = recordings
+    loop.recordingsTo = recordings
+    loop.taskJSON = { id in library.rawTask(world: world, id: id) }
+    loop.pacingTrialSeconds = 1.5
+    final class Person: @unchecked Sendable {
+        let lock = NSLock()
+        var head: [Double] = [0, 1.6, 0, 0, 0, 0, 1]
+        var wrist = V3(0.2, 1.2, -0.25)
+        var pinch = false
+        func input() -> TickInput {
+            lock.lock(); defer { lock.unlock() }
+            let along = simd_normalize(V3(0, 0.1, -1))
+            return TickInput(head: head, hands: [hand(side: 0, wrist: V3(-0.2, 1.2, -0.2), along: along), hand(side: 1, wrist: wrist, along: along, pinch: pinch)])
+        }
+    }
+    let person = Person()
+    loop.input = { person.input() }
+    loop.controls.change { $0.copyArms = true; $0.mode = .follow; $0.view = .inside; $0.assist = true; $0.touch = true }
+    loop.start()
+    var failures = [String]()
+    func wait(_ s: Double) { Thread.sleep(forTimeInterval: s) }
+    func expect(_ ok: Bool, _ what: String) { print((ok ? "ok    " : "FAIL  ") + what); if !ok { failures.append(what) } }
+
+    wait(2)
+    var s = loop.currentStats
+    expect(loop.currentFrame.frame != nil, "the person has a place in the world after 2 s")
+    expect(abs(s.realtime - 1) < 0.1, String(format: "real time %.2f", s.realtime))
+
+    guard let task = info.tasks.first(where: { $0.needs.count == 1 }) ?? info.tasks.first else { die("no task") }
+    loop.controls.change { $0.startTask = task.id }
+    wait(1.5)
+    s = loop.currentStats
+    expect(s.taskID == task.id && s.taskPhase == .running && s.taskElapsed > 0.2, "the task starts from the panel: \(task.title), \(String(format: "%.1f", s.taskElapsed)) s in")
+    let spawn = task.spawn.flatMap { n in info.spawns.first { $0.id == n } } ?? info.spawns[0]
+    let at = sim.basePosition()     // read across threads: a check's liberty, and only near enough to say where it stands
+    expect(simd_length(V2(at.x - spawn.x, at.y - spawn.y)) < 0.6, String(format: "and the robot's at its spawn: %.2f m off", simd_length(V2(at.x - spawn.x, at.y - spawn.y))))
+
+    if let other = info.spawns.last, other.id != spawn.id {
+        loop.controls.change { $0.jump = (other.x, other.y, .nan, 0) }
+        wait(1.2)
+        let b = sim.basePosition()
+        expect(simd_length(V2(b.x - other.x, b.y - other.y)) < 0.6, String(format: "a teleport to %@: %.2f m off", other.id, simd_length(V2(b.x - other.x, b.y - other.y))))
+    }
+    loop.controls.change { $0.shove = true }
+    wait(1.5)
+    s = loop.currentStats
+    expect(!s.fell, "a shove and it's standing, assist \(String(format: "%.1f", s.assistSeconds)) s so far")
+    loop.controls.change { $0.wave = true }
+    wait(1)
+    expect(loop.currentStats.waving, "waving")
+    loop.setPaused(true)
+    let t0 = loop.currentStats.simTime
+    wait(1)
+    let t1 = sim.time
+    wait(0.5)
+    expect(abs(sim.time - t1) < 0.001, String(format: "paused: the clock stops at %.1f s", t1))
+    loop.setPaused(false)
+    wait(0.7)
+    expect(sim.time > t1, "and starts again")
+    _ = t0
+    loop.controls.change { $0.stopTask = true }
+    wait(0.7)
+    s = loop.currentStats
+    expect(s.taskPhase == .abandoned, "stopped: \(s.taskPhase)")
+    let folder = s.recordingFolder
+    expect(folder != nil, "and its recording is on disk: \(folder ?? "none")")
+
+    loop.controls.change { $0.startTask = task.id }
+    wait(1)
+    loop.requestReset()
+    wait(2)
+    s = loop.currentStats
+    expect(s.realtime > 0.5 && s.realtime < 1.5, String(format: "a Reset, and real time reads %.2f, not something negative", s.realtime))
+    expect(s.taskID == nil, "the task ends with a Reset")
+    loop.stop()
+    wait(0.3)
+    print(String(format: "pacing %@, tier %d, tick %.2f ms, stalls %d, falls %d", s.pacing, s.tier, s.tickComputeMs, s.stalls, s.falls))
+    if !failures.isEmpty { die("FAILED: \(failures.joined(separator: "; "))") }
+    print("session: PASS")
+}

@@ -178,7 +178,7 @@ final class AppModel {
         }
         if !s.armsStopped { armsStopNoted = false }
         if inWorld, safetyReason != .none, opacity < 0.99 {
-            headline = safetyReason.text
+            headline = safetyReason.text.replacingOccurrences(of: "G1 House", with: "Robot World").replacingOccurrences(of: "the house", with: "the world").replacingOccurrences(of: "The house", with: "The world")
         } else if paused {
             headline = "Paused"
         } else if s.fell {
@@ -309,6 +309,7 @@ final class RoomSession {
     private var markerUntil = 0.0
     private var lastFrame = CACurrentMediaTime()
     private var inWorld = false
+    private var pendingTask: String?
 
     /// The real floor as something to look at and pinch, invisible, for Tap to send in Your Room. A world has its own (HouseBuilder's targets).
     let floorTarget: Entity = {
@@ -348,7 +349,8 @@ final class RoomSession {
         let loop = model.makeLoop(sim: sim, sensors: inWorld ? sensors : nil)
         self.loop = loop
         loop.start()
-        if let task = model.currentTask { loop.controls.change { $0.startTask = task.id } }
+        // Not yet: while the world's hidden, looking round the room, a clock would be running on something they can't see.
+        pendingTask = model.currentTask?.id
         model.loading = false
     }
 
@@ -430,6 +432,10 @@ final class RoomSession {
             }
             opacity = out.opacity * fade.multiplier
             model.opacity = opacity
+            if let task = pendingTask, opacity > 0.9 {
+                pendingTask = nil
+                loop.controls.change { $0.startTask = task }
+            }
         } else if let h = model.tracking.headNow() {
             head = SIMD3(Float(h[0]), Float(h[1]), Float(h[2]))
             let q = simd_quatf(ix: Float(h[3]), iy: Float(h[4]), iz: Float(h[5]), r: Float(h[6]))

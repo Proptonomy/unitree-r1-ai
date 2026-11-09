@@ -84,7 +84,7 @@ final class RobotView {
         var m = PhysicallyBasedMaterial()
         let tone = (rgba[0] + rgba[1] + rgba[2]) / 3
         // a model's near-black reads as a silhouette with nothing to see in it: graphite, with light to catch
-        let lift: Float = tone < 0.15 ? 0.2 - tone : 0
+        let lift: Float = tone < 0.15 ? 0.3 - tone : 0
         m.baseColor = .init(tint: PlatformColor(red: CGFloat(rgba[0] + lift), green: CGFloat(rgba[1] + lift), blue: CGFloat(rgba[2] + lift * 1.1), alpha: 1))
         if tone < 0.35 {
             m.roughness = .init(floatLiteral: 0.42)
@@ -150,6 +150,7 @@ final class RobotView {
         var m = UnlitMaterial()
         m.color = .init(tint: .black)
         m.blending = .transparent(opacity: .init(scale: opacity, texture: .init(shadowTexture)))
+        m.writesDepth = false       // or its see-through corners cut a square out of the shadow under it, depending on what's drawn first
         let e = ModelEntity(mesh: .generatePlane(width: 1, depth: 1), materials: [m])
         e.scale = SIMD3(size, 1, size)
         shadowLayer += 1

@@ -16,23 +16,23 @@ caffeinate -dims sim/household/.venv/bin/python avp/mac/xr_server.py
 ```
 
 Keep the Mac's lid open and on power. Put the Mac and the headset on the same network, and open the printed `https://…:5450/` address
-in Safari on the headset. To avoid typing it, AirDrop the link from the Mac.
+in Safari on the headset. Type it: it's short.
 
 | Do this | Should see | If not |
 |---|---|---|
-| Open the address | A certificate warning. Show Details → visit this website | |
+| Open the address | A certificate warning. Accept it however Safari presents it (not yet seen on this headset) | |
 | Wait 5 s | `Connected`, and Enter VR turns on | It never loads: the network keeps devices apart, go to part 3 |
 | Read the end of the status line | `socket` or `requests`. **Tell me which**: either is fine, and it settles an open question | |
 | Enter VR, allow hand tracking | The robot about 1.1 m ahead, its back to you, your hands as orange dots | Hands missing: Settings → Privacy & Security, or Safari's settings for the site |
 | Move your arms slowly, then bend your knees | It copies your arms, and it crouches with you | Note what it does. Send me the Mac's output |
-| Pinch | Its hand closes | |
+| Pinch | Its hand closes (shown with an emulated hand only) | Take "Pinch to close its hand" out of the script in part 2 |
 | Press the Digital Crown, take the headset off for 5 s, put it on, Enter VR | The Mac prints `the robot starts over` | |
 | **Do the Guest User steps in part 2 with someone else** | Safari, the permission prompt and hand tracking all work as a guest | Nobody has tested WebXR in Guest User. If it fails, guests use your own session: part 2's last line |
 
 ## 2. On the day
 
 **Before the first guest:** Mac on power, server running, the page open in Safari on the headset with the warning accepted and Enter VR
-lit. Clear about 2 m around the guest: VR hides the room. Have them stand clear of tables and stay beside them.
+lit. Clear about 2 m around the guest, away from tables: VR hides the room. Stay beside them.
 
 **Each guest** ([Apple's guide](https://support.apple.com/en-gb/117742); visionOS 2.4+ and iOS 18.4+ for the iPhone route):
 
@@ -58,7 +58,7 @@ it has run on the real robot.
 | What happens | What it means | Do |
 |---|---|---|
 | The address never loads | The Wi-Fi keeps devices apart, common on hotel and guest networks | Phone hotspot for both: uses almost no mobile data, as the traffic stays local. Restart the server to print the new address, accept the warning again |
-| Hotspot not possible either | | **Plan B, needs internet on both:** `cloudflared tunnel --no-autoupdate --url https://localhost:5450 --no-tls-verify` in a second terminal. It prints a public `trycloudflare.com` address: a real certificate, no warning, and it works across any network. About 75 ms per pose on the hotel's connection. Stop it afterwards: anyone with the address can see this page and move the simulated robot |
+| Hotspot not possible either | | **Plan B, needs internet on both:** `cloudflared tunnel --no-autoupdate --url https://localhost:5450 --no-tls-verify` in a second terminal. It prints a public `trycloudflare.com` address: a real certificate, no warning, and it works across any network. Expect the robot to lag visibly: a pose took about 75 ms from this Mac back to itself on the hotel's connection, and the headset's path is longer. Stop it afterwards: anyone with the address can see this page and move the simulated robot |
 | Enter VR stays grey | The robot hasn't arrived, or Safari reports no WebXR. The status line says which | Reload. Check the server is still running. No WebXR: look in Safari's advanced settings on the headset for a WebXR switch (it should be on by default; I haven't seen this screen) |
 | Robot stands still in VR | Hand tracking wasn't allowed, or the page lost the Mac | Crown out, read the status line, Enter VR again and allow |
 | Robot falls | It stands itself up again, and the Mac prints it | Carry on |
@@ -68,7 +68,7 @@ it has run on the real robot.
 ## What was checked, and what wasn't
 
 Run 2026-11-08 on the Mac: the server over TLS, an emulated headset in Chrome (socket, socket refused, socket hanging), three guests of different heights in a row,
-junk on the network, Ctrl-C. Simulator tick 1 ms of its 20 ms. No falls with flailing arms or hands dropping out.
+junk on the network, Ctrl-C, a pinch with the emulated hand, a crouch from the head going down, and the tunnel from this Mac. Simulator tick 1 ms of its 20 ms. No falls with flailing arms or hands dropping out.
 
 14 real people's takes (EgoDex) with the forearm removed, as Safari sees them:
 
@@ -78,7 +78,7 @@ junk on the network, Ctrl-C. Simulator tick 1 ms of its 20 ms. No falls with fla
 | Now, relaxed elbow | 0 | 5.5° | 2.6 cm | 0.1 % |
 | With a forearm, for comparison | 0 | 5.4° | 3.5 cm | 0.1 % |
 
-Only a real headset can show: Safari's WebXR and hand tracking on it, how the certificate goes, the rendering rate, comfort and latency,
+Only a real headset can show: Safari's WebXR and hand tracking on it, how the certificate goes, the rendering rate, comfort and latency, a real person's pinch,
 real WebXR hand data (the same joints as EgoDex's, from a different API), and whether any of it works in Guest User.
 
 Sources: [Apple, Guest User](https://support.apple.com/en-gb/117742); [iOS Safari refusing wss:// to a self-signed certificate](https://hotelexistence.pages.dev/ios-safaris-websockets-implementation-doesnt-work-with-self-signed-certs) (2020, iOS, not visionOS).

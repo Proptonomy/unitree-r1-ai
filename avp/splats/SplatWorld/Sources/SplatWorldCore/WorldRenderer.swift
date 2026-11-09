@@ -29,6 +29,10 @@ public final class WorldRenderer: @unchecked Sendable {
     /// Time of the last finished sort, seconds, and how many have finished.
     public private(set) var lastSortSeconds: TimeInterval = 0
     public private(set) var sortCount = 0
+    /// Why the world wasn't drawn, the last time it wasn't for a reason other than opacity: nothing on the screen says it. Read from the render thread.
+    public private(set) var lastError: String?
+    /// Frames the splat pass refused without an error: no sort ready yet, or the renderer busy.
+    public private(set) var framesRefused = 0
 
     public init(device: MTLDevice, colorFormat: MTLPixelFormat, depthFormat: MTLPixelFormat, viewCount: Int, framesInFlight: Int,
                 highQualityDepth: Bool = true) throws {
@@ -64,7 +68,12 @@ public final class WorldRenderer: @unchecked Sendable {
                        sortTimeout: TimeInterval = 0.1, to commandBuffer: MTLCommandBuffer) -> Bool {
         var drawn = false
         if opacity.isFinite, opacity > 0 {
-            drawn = (try? draw(eyes: eyes, poses: poses, color: color, depth: depth, rateMap: rateMap, arrayLength: arrayLength, sortTimeout: sortTimeout, to: commandBuffer)) ?? false
+            do {
+                drawn = try draw(eyes: eyes, poses: poses, color: color, depth: depth, rateMap: rateMap, arrayLength: arrayLength, sortTimeout: sortTimeout, to: commandBuffer)
+                if !drawn { framesRefused += 1 }
+            } catch {
+                lastError = String(describing: error)
+            }
         }
         if drawn {
             if opacity < 1 {

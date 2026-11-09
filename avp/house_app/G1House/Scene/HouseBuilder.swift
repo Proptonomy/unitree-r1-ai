@@ -33,9 +33,17 @@ enum HouseBuilder {
         let visual: Entity
         /// What a pinch lands on: floor, walls, furniture, treads. Named by kind.
         let targets: Entity
+        /// The sky and what's out of the windows: under `visual`, and hidden as soon as a fade starts (`fade`), or you see the fields through the walls and not your room.
+        let outdoors: Entity
         /// The image-based light, for anything else in the same room.
         let light: Entity
         var drawCalls: Int
+    }
+
+    /// How much of the world shows, for anything that fades it: what's fading it leaves the real room to show through, not the view outside. opacity on `entity`, the world's root in whichever app.
+    static func fade(_ built: Built, entity: Entity, opacity: Float) {
+        entity.components.set(OpacityComponent(opacity: opacity))
+        built.outdoors.isEnabled = opacity >= 0.98
     }
 
     /// Warm room light from the ceiling, dimmer bouncing off the floor: without this the house would be lit by an estimate of the person's real room.
@@ -173,6 +181,9 @@ enum HouseBuilder {
             light.components.set(ImageBasedLightComponent(source: .single(environment), intensityExponent: probeImage != nil ? (asset.header.probeExponent ?? 0) : Look.imageExponent))
             receiver = ImageBasedLightReceiverComponent(imageBasedLight: light)
         }
+        let outdoors = Entity()
+        outdoors.name = "outdoors"
+        visual.addChild(outdoors)
         var drawCalls = 0
         var textureResources: [Int: TextureResource] = [:]
         func resource(_ i: Int) async throws -> TextureResource? {
@@ -223,7 +234,7 @@ enum HouseBuilder {
             let entity = ModelEntity(mesh: mesh, materials: [material])
             entity.name = g.name
             if let receiver, g.kind != "sky" { entity.components.set(receiver) }
-            visual.addChild(entity)
+            if g.kind == "sky" { outdoors.addChild(entity) } else { visual.addChild(entity) }
             drawCalls += 1
         }
 
@@ -249,7 +260,7 @@ enum HouseBuilder {
         targets.name = "targets"
         root.addChild(targets)
         addTargets(asset.header, to: targets)
-        return Built(root: root, visual: visual, targets: targets, light: light, drawCalls: drawCalls)
+        return Built(root: root, visual: visual, targets: targets, outdoors: outdoors, light: light, drawCalls: drawCalls)
     }
 
     /// What the eyes' pinch lands on. The walls and furniture are there mainly to stop the look going through to the floor behind them.

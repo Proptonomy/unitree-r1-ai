@@ -11,7 +11,19 @@ import simd
 func renderCheck(assets: URL, out: String, tracks: String?, at: Double) async throws {
     let mirror = try Mirror(assets: assets)
     mirror.settle()
-    if let tracks {
+    // the person stands at the room's origin at 1.6 m, looking along -z
+    let head: [Double] = [0, 1.6, 0, 0, 0, 0, 1]
+    if let tracks, tracks == "wave" || tracks == "face" {
+        var c = ControlState(copyArms: tracks == "face", mode: .stay, facing: tracks == "face")
+        c.wave = tracks == "wave"
+        let hand = HandInput(pose: nil, tracked: false)
+        while mirror.time < at {
+            mirror.prepareTick(head: head, hands: [hand, hand], controls: c)
+            c.wave = false
+            for _ in 0..<mirror.substeps { mirror.substep() }
+            mirror.finishTick()
+        }
+    } else if let tracks {
         let take = try Take(path: tracks)
         while mirror.time < at {
             let (head, hands) = take.at(mirror.time)
@@ -28,9 +40,8 @@ func renderCheck(assets: URL, out: String, tracks: String?, at: Double) async th
     let view = RobotView()
     try await view.load(assets: assets)
     view.show(poses: poses)
-    // the person stands at the room's origin at 1.6 m, looking along -z
-    let head: [Double] = [0, 1.6, 0, 0, 0, 0, 1]
-    view.place(head: head, pelvisBody: mirror.robot.pelvis)
+    if mirror.frame == nil || tracks.map({ $0 != "wave" && $0 != "face" }) ?? true { mirror.place(head: head) }
+    view.apply(frame: mirror.frame!)
     print("root at \(view.root.position), triangles \(view.triangles)")
 
     let renderer = try RealityRenderer()

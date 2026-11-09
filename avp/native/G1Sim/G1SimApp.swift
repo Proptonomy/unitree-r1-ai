@@ -11,7 +11,7 @@ struct G1SimApp: App {
         WindowGroup {
             ContentView().environment(model)
         }
-        .defaultSize(width: 620, height: 460)
+        .defaultSize(width: 520, height: 420)
 
         // Mixed: the person's real room is the scene, and there's no full immersion's fade after a metre and a half of walking.
         ImmersiveSpace(id: "room") {
@@ -21,23 +21,45 @@ struct G1SimApp: App {
     }
 }
 
+enum WalkChoice: String, CaseIterable, Identifiable {
+    case follow = "Walk with me", stay = "Stay", send = "Tap to send"
+    var id: String { rawValue }
+    var mode: WalkMode {
+        switch self {
+        case .follow: return .follow
+        case .stay: return .stay
+        case .send: return .send
+        }
+    }
+}
+
 @MainActor @Observable
 final class AppModel {
     var bench = "Timing the simulation…"
     var benchDone = false
     var spaceOpen = false
-    var copyArms = false
+    var copyArms = true { didSet { send { [copyArms] in $0.copyArms = copyArms } } }
+    var walk = WalkChoice.follow { didSet { send { [mode = walk.mode] in $0.mode = mode } } }
+    var facing = false { didSet { send { [facing] in $0.facing = facing } } }
+    var touch = true { didSet { send { [touch] in $0.touch = touch } } }
+    var roomHidesIt = true
     var paused = false
+    var panelOpen = true
+    var showNumbers = false
     var status = ""
+    var headline = ""
     var problem: String?
     var trackingNote = ""
 
     let tracking = Tracking()
     private(set) var loop: SimLoop?
     private var timingLog: FileHandle?
-    var frameHz = 0.0
 
     static var assets: URL? { Bundle.main.url(forResource: "G1Assets", withExtension: nil) }
+
+    func send(_ change: (inout ControlState) -> Void) {
+        loop?.controls.change(change)
+    }
 
     func runBench() async {
         guard !benchDone else { return }
@@ -66,12 +88,13 @@ final class AppModel {
     func makeLoop() throws -> SimLoop {
         guard let assets = Self.assets else { throw NSError(domain: "G1Sim", code: 1, userInfo: [NSLocalizedDescriptionKey: "G1Assets is missing"]) }
         let mirror = try Mirror(assets: assets)
+        mirror.setFootFriction(1.2)
         let loop = SimLoop(mirror: mirror)
         let tracking = self.tracking
-        let arms = ArmsFlag.shared
-        loop.input = {
-            TickInput(head: arms.copying ? tracking.headNow() : nil, hands: arms.copying ? tracking.handsNow() : [], copyArms: arms.copying)
+        loop.controls.change { [copyArms, mode = walk.mode, facing, touch] in
+            $0.copyArms = copyArms; $0.mode = mode; $0.facing = facing; $0.touch = touch
         }
+        loop.input = { TickInput(head: tracking.headNow(), hands: tracking.handsNow()) }
         let url = Self.documents.appendingPathComponent("timing.jsonl")
         if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
         let log = try? FileHandle(forWritingTo: url)
@@ -80,13 +103,15 @@ final class AppModel {
         loop.onReport = { s in
             let row: [String: Any] = ["at": Date().timeIntervalSince1970, "sim_s": s.simTime, "realtime": s.realtime, "tick_ms": s.tickComputeMs, "tick_max_ms": s.tickComputeMaxMs,
                                       "prepare_ms": s.prepareMs, "substep_ms": s.substepMs, "late_ticks": s.lateTicks, "dropped_s": s.droppedSeconds, "falls": s.falls, "tilt_deg": s.tiltDeg,
-                                      "seen": s.seen, "wrist_err_cm": s.wristErrorCm, "thermal": ProcessInfo.processInfo.thermalState.rawValue, "frame_hz": FrameRate.shared.hz]
+                                      "seen": s.seen, "wrist_err_cm": s.wristErrorCm, "thermal": ProcessInfo.processInfo.thermalState.rawValue, "frame_hz": FrameRate.shared.hz,
+                                      "walking": s.walking, "walk_speed": s.walkSpeed, "to_person_m": s.distanceToPerson, "push_n": s.pushN, "floor_y": tracking.floorY.map { Double($0) } ?? NSNull()]
             if let data = try? JSONSerialization.data(withJSONObject: row) {
                 log?.write(data)
                 log?.write(Data("\n".utf8))
             }
         }
         self.loop = loop
+        paused = false
         return loop
     }
 
@@ -99,26 +124,23 @@ final class AppModel {
 
     func refreshStatus() {
         trackingNote = tracking.note
-        guard let loop else { status = ""; return }
+        guard let loop else { status = ""; headline = ""; return }
         let s = loop.currentStats
-        var text = String(format: "Real time %.2f · tick %.2f ms (max %.1f) of 20 · %.0f fps", s.realtime, s.tickComputeMs, s.tickComputeMaxMs, FrameRate.shared.hz)
-        if s.lateTicks > 0 { text += " · late \(s.lateTicks)" }
-        if s.fell { text += " · FELL, up again in a moment" }
-        if copyArms {
-            text += String(format: "\nL %@ %.1f cm · R %@ %.1f cm · tilt %.0f°", s.seen[0] ? "seen" : "lost", s.wristErrorCm[0], s.seen[1] ? "seen" : "lost", s.wristErrorCm[1], s.tiltDeg)
+        if paused {
+            headline = "Paused"
+        } else if s.fell {
+            headline = "It fell. Up again in a moment"
+        } else if s.pushN > 1 {
+            headline = "You're pushing it"
+        } else if s.walking {
+            headline = String(format: "Walking, %.1f m/s", s.walkSpeed)
+        } else {
+            headline = walk == .send ? "Standing. Look at the floor and pinch" : "Standing"
         }
+        var text = String(format: "Real time %.2f · tick %.1f ms of 20 · %.0f fps", s.realtime, s.tickComputeMs, FrameRate.shared.hz)
+        if s.lateTicks > 0 { text += " · late \(s.lateTicks)" }
+        text += String(format: "\nL %@ %.1f cm · R %@ %.1f cm · tilt %.0f° · %.1f m away", s.seen[0] ? "seen" : "lost", s.wristErrorCm[0], s.seen[1] ? "seen" : "lost", s.wristErrorCm[1], s.tiltDeg, s.distanceToPerson)
         status = text
-    }
-}
-
-/// The switch the simulation thread reads each tick.
-final class ArmsFlag: @unchecked Sendable {
-    static let shared = ArmsFlag()
-    private let lock = NSLock()
-    private var value = false
-    var copying: Bool {
-        get { lock.lock(); defer { lock.unlock() }; return value }
-        set { lock.lock(); value = newValue; lock.unlock() }
     }
 }
 
@@ -149,13 +171,17 @@ struct RoomSpace: View {
     @Environment(AppModel.self) private var model
     @State private var view = RobotView()
     @State private var frames = FrameHandler()
+    @State private var room = RoomMesh()
 
     var body: some View {
         RealityView { content, attachments in
             content.add(view.root)
+            content.add(room.root)
+            content.add(frames.floor)
+            content.add(frames.marker)
             let panelRoot = Entity()
-            content.add(panelRoot)
             panelRoot.position = SIMD3(0.3, 1.1, -0.7)      // until the head is known; without surroundings permission it stays here
+            content.add(panelRoot)
             if let panel = attachments.entity(for: "panel") { panelRoot.addChild(panel) }
             do {
                 guard let assets = AppModel.assets else { throw NSError(domain: "G1Sim", code: 1, userInfo: [NSLocalizedDescriptionKey: "G1Assets is missing"]) }
@@ -167,15 +193,30 @@ struct RoomSpace: View {
             } catch {
                 model.problem = error.localizedDescription
             }
+        } update: { _, _ in
+            frames.floor.isEnabled = model.walk == .send
+            room.root.isEnabled = model.roomHidesIt
         } attachments: {
             Attachment(id: "panel") { SpacePanel().environment(model) }
         }
+        .gesture(
+            SpatialTapGesture().targetedToAnyEntity().onEnded { tap in
+                guard tap.entity === frames.floor else { return }
+                let p = tap.convert(tap.location3D, from: .local, to: .scene)
+                frames.showMarker(at: p)
+                model.send { $0.sendTo = V3(Double(p.x), Double(p.y), Double(p.z)) }
+            }
+        )
         .upperLimbVisibility(.visible)
-        .task { await model.tracking.run() }
+        .task {
+            let room = self.room
+            model.tracking.onMesh = { update in await room.apply(update) }
+            await model.tracking.run()
+        }
         .task {
             while !Task.isCancelled {
                 model.refreshStatus()
-                try? await Task.sleep(for: .milliseconds(500))
+                try? await Task.sleep(for: .milliseconds(250))
             }
         }
         .onAppear { model.spaceOpen = true }
@@ -191,18 +232,36 @@ struct RoomSpace: View {
 @MainActor
 final class FrameHandler {
     var subscription: EventSubscription?
+    /// The real floor as something to look at and pinch, invisible, while Tap to send is on.
+    let floor: Entity = {
+        let e = Entity()
+        e.components.set(CollisionComponent(shapes: [.generateBox(size: [40, 0.01, 40])]))
+        e.components.set(InputTargetComponent(allowedInputTypes: .indirect))
+        e.isEnabled = false
+        return e
+    }()
+    /// A ring where it was sent.
+    let marker: ModelEntity = {
+        var material = UnlitMaterial(color: .init(red: 0.85, green: 0.47, blue: 0.29, alpha: 0.9))
+        material.blending = .transparent(opacity: 0.9)
+        let e = ModelEntity(mesh: .generateCylinder(height: 0.004, radius: 0.12), materials: [material])
+        e.isEnabled = false
+        return e
+    }()
+    private var markerUntil = 0.0
     private var view: RobotView?
     private var loop: SimLoop?
     private var tracking: Tracking?
     private var follower: PanelFollower?
-    private var placedResets = -1
+    private var appliedVersion = -1
+    private var appliedFloor: Float = 0
 
     func start(view: RobotView, loop: SimLoop, tracking: Tracking, follower: PanelFollower) {
         self.view = view
         self.loop = loop
         self.tracking = tracking
         self.follower = follower
-        placedResets = -1
+        appliedVersion = -1
     }
 
     func stop() {
@@ -212,16 +271,26 @@ final class FrameHandler {
         loop = nil
     }
 
+    func showMarker(at p: SIMD3<Float>) {
+        marker.position = SIMD3(p.x, p.y + 0.005, p.z)
+        marker.isEnabled = true
+        markerUntil = CACurrentMediaTime() + 5
+    }
+
     func frame() {
         FrameRate.shared.frame()
         guard let view, let loop, let tracking else { return }
         view.update(from: loop)
-        guard let head = tracking.headNow() else { return }
-        if placedResets != loop.resets, view.hasPoses {
-            placedResets = loop.resets
-            view.place(head: head, pelvisBody: loop.mirror.robot.pelvis)
+        if marker.isEnabled, CACurrentMediaTime() > markerUntil { marker.isEnabled = false }
+        let floorY = tracking.floorY ?? 0
+        let (roomFrame, version) = loop.currentFrame
+        if let roomFrame, version != appliedVersion || floorY != appliedFloor {
+            appliedVersion = version
+            appliedFloor = floorY
+            view.apply(frame: roomFrame, floorY: floorY)
+            floor.position = SIMD3(0, floorY, 0)
         }
-        follower?.update(head: head)
+        if let head = tracking.headNow() { follower?.update(head: head) }
     }
 }
 
@@ -242,7 +311,7 @@ final class PanelFollower {
         guard n > 0.01 else { return }
         forward /= n
         let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
-        let want = eye + forward * 0.75 + right * 0.3 - SIMD3<Float>(0, 0.25, 0)
+        let want = eye + forward * 0.75 + right * 0.3 - SIMD3<Float>(0, 0.28, 0)
         if !placed {
             panel.position = want
             placed = true
@@ -259,26 +328,54 @@ struct SpacePanel: View {
 
     var body: some View {
         @Bindable var m = model
-        VStack(alignment: .leading, spacing: 8) {
-            Text(model.status.isEmpty ? "Starting…" : model.status).font(.caption).monospacedDigit()
-            if let problem = model.problem { Text(problem).font(.caption).foregroundStyle(.red) }
-            Text(model.trackingNote).font(.caption2).foregroundStyle(.secondary)
+        VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
-                Button(model.copyArms ? "Stop copying" : "Copy my arms") {
-                    model.copyArms.toggle()
-                    ArmsFlag.shared.copying = model.copyArms
+                Text(model.headline.isEmpty ? "Starting…" : model.headline).font(.callout.weight(.semibold)).lineLimit(1)
+                Spacer(minLength: 8)
+                Button { withAnimation { m.panelOpen.toggle() } } label: {
+                    Image(systemName: model.panelOpen ? "chevron.down" : "chevron.up")
                 }
-                Button(model.paused ? "Resume" : "Pause") {
-                    model.paused.toggle()
-                    model.loop?.setPaused(model.paused)
-                }
-                Button("Reset") { model.loop?.requestReset() }
-                Button("Close") { Task { await dismissSpace() } }
+                .buttonBorderShape(.circle)
+                .accessibilityLabel(model.panelOpen ? "Fold the panel" : "Open the panel")
             }
-            .font(.caption)
+            if let problem = model.problem { Text(problem).font(.caption).foregroundStyle(.red) }
+            if model.panelOpen {
+                Picker("Walking", selection: $m.walk) {
+                    ForEach(WalkChoice.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Toggle("Copy my arms", isOn: $m.copyArms)
+                Toggle("Face me, like a mirror", isOn: $m.facing)
+                Toggle("I can push it", isOn: $m.touch)
+                Toggle("The real room hides it", isOn: $m.roomHidesIt)
+                HStack(spacing: 8) {
+                    Button("Come here") { model.send { $0.comeHere = true } }
+                        .disabled(model.walk == .follow)
+                    Button("Wave") { model.send { $0.wave = true } }
+                    Button("Shove") { model.send { $0.shove = true } }
+                }
+                HStack(spacing: 8) {
+                    Button(model.paused ? "Resume" : "Pause") {
+                        model.paused.toggle()
+                        model.loop?.setPaused(model.paused)
+                    }
+                    Button("Reset") { model.loop?.requestReset() }
+                    Button("Close", role: .destructive) { Task { await dismissSpace() } }
+                }
+                DisclosureGroup("Numbers", isExpanded: $m.showNumbers) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.status).monospacedDigit()
+                        Text(model.trackingNote).foregroundStyle(.secondary)
+                    }
+                    .font(.caption)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(.caption)
+            }
         }
-        .padding(14)
-        .frame(width: 430, alignment: .leading)
+        .font(.callout)
+        .padding(18)
+        .frame(width: 420, alignment: .leading)
         .glassBackgroundEffect()
     }
 }
@@ -292,7 +389,6 @@ struct ContentView: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("G1 Sim").font(.largeTitle.bold())
             Text("A simulated Unitree G1 in your room, running on this headset. No robot is involved.")
-            Text(model.bench).font(.footnote).monospacedDigit().foregroundStyle(.secondary)
             Button(model.spaceOpen ? "Close the room" : "Stand it in the room") {
                 Task {
                     if model.spaceOpen {
@@ -308,6 +404,8 @@ struct ContentView: View {
                 Text(model.status).font(.footnote).monospacedDigit()
                 Text(model.trackingNote).font(.footnote).foregroundStyle(.secondary)
             }
+            Spacer(minLength: 0)
+            Text(model.bench).font(.caption).monospacedDigit().foregroundStyle(.secondary)
         }
         .padding(32)
         .task { await model.runBench() }

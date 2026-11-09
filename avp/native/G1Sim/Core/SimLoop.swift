@@ -1,10 +1,10 @@
 import Foundation
+import simd
 
 /// What the person is doing, asked for once per 20 ms tick on the simulation thread.
 struct TickInput {
     var head: [Double]?             // px py pz qx qy qz qw, ARKit world
     var hands: [HandInput]
-    var copyArms: Bool
 }
 
 struct SimStats {
@@ -22,6 +22,10 @@ struct SimStats {
     var seen = [false, false]
     var wristErrorCm = [0.0, 0.0]
     var tiltDeg = 0.0
+    var walkSpeed = 0.0
+    var distanceToPerson = 0.0
+    var pushN = 0.0
+    var waving = false
 }
 
 /// The simulation on its own thread, in real time, nothing on the main thread. Python's step does ten physics substeps in one go; here they're spread over the 20 ms and
@@ -30,7 +34,8 @@ final class SimLoop: @unchecked Sendable {
     let mirror: Mirror
     let bodyCount: Int
     /// Called on the simulation thread. Must not block.
-    var input: () -> TickInput = { TickInput(head: nil, hands: [], copyArms: false) }
+    var input: () -> TickInput = { TickInput(head: nil, hands: []) }
+    let controls = SimControls()
     /// Called every 5 s on the simulation thread, for the timing log.
     var onReport: ((SimStats) -> Void)?
 
@@ -43,6 +48,8 @@ final class SimLoop: @unchecked Sendable {
     private var resetCount = 0
     private var thread: Thread?
     private var running = false
+    private var publishedFrame: RoomFrame?
+    private var publishedVersion = 0
 
     init(mirror: Mirror) {
         self.mirror = mirror
@@ -80,10 +87,10 @@ final class SimLoop: @unchecked Sendable {
         return stats
     }
 
-    /// Times the robot has been reset, so the view knows to place it again.
-    var resets: Int {
+    /// Where the robot's world is in the room, and a number that changes when it moves. nil until the person's head is known.
+    var currentFrame: (frame: RoomFrame?, version: Int) {
         lock.lock(); defer { lock.unlock() }
-        return resetCount
+        return (publishedFrame, publishedVersion)
     }
 
     /// Latest body poses, 7 floats each (x y z, qw qx qy qz) in MuJoCo's world. Returns false if nothing new since `seq`.
@@ -125,6 +132,7 @@ final class SimLoop: @unchecked Sendable {
         var fellAt: Double?
         var late = 0, dropped = 0.0, falls = 0
         var wasCopying = false
+        var seenVersion = -1
         var last = SimStats()
         while true {
             lock.lock()
@@ -139,7 +147,10 @@ final class SimLoop: @unchecked Sendable {
                 publish()
                 fellAt = nil
                 next = Self.now()
-                lock.lock(); resetCount += 1; lock.unlock()
+                lock.lock(); resetCount += 1; publishedFrame = nil; lock.unlock()
+                computeSum = 0; computeMax = 0; prepareSum = 0; substepSum = 0; ticks = 0
+                windowStart = next
+                windowSim = mirror.time
                 continue
             }
             if isPaused {
@@ -151,10 +162,20 @@ final class SimLoop: @unchecked Sendable {
             }
             let tick = Self.now()
             let given = input()
-            if given.copyArms, let head = given.head {
-                if !wasCopying { mirror.map.forgetPerson() }    // the heading it kept is from before they stopped
-                wasCopying = true
-                mirror.prepareTick(head: head, hands: given.hands)
+            let c = controls.take()
+            if let head = given.head {
+                if c.copyArms && !wasCopying { mirror.map.forgetPerson() }     // the heading it kept is from before they stopped
+                wasCopying = c.copyArms
+                mirror.prepareTick(head: head, hands: given.hands, controls: c)
+                if mirror.frameVersion != seenVersion {
+                    seenVersion = mirror.frameVersion
+                    lock.lock(); publishedFrame = mirror.frame; publishedVersion = seenVersion; lock.unlock()
+                }
+                last.distanceToPerson = mirror.frame.map { f in
+                    let p = f.fromARKit(V3(head[0], head[1], head[2]))
+                    let b = mirror.basePosition()
+                    return simd_length(SIMD2(p.x - b.x, p.y - b.y))
+                } ?? 0
             } else {
                 wasCopying = false
                 mirror.prepareIdleTick()
@@ -206,6 +227,11 @@ final class SimLoop: @unchecked Sendable {
                 last.seen = mirror.lastTracked
                 last.wristErrorCm = [mirror.wristError(0) * 100, mirror.wristError(1) * 100]
                 last.tiltDeg = mirror.tilt()
+                let vx = mirror.d.pointee.qvel[mirror.robot.rootV], vy = mirror.d.pointee.qvel[mirror.robot.rootV + 1]
+                last.walkSpeed = (vx * vx + vy * vy).squareRoot()
+                last.walking = mirror.robot.walkingPolicy
+                last.pushN = mirror.pushNewtons
+                last.waving = mirror.waving
                 lock.lock(); stats = last; lock.unlock()
                 if Int(mirror.time) / 5 != Int(windowSim) / 5 { onReport?(last) }
                 computeSum = 0; computeMax = 0; prepareSum = 0; substepSum = 0; ticks = 0

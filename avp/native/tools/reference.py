@@ -60,12 +60,12 @@ def arm_length(tr: wire.Tracks, g: RT.Geometry) -> float:
     return RT.fit_arm_length(tr.pose["left"][idx], tr.pose["right"][idx], tr.pose["head"][idx], g)
 
 
-def run(model: mujoco.MjModel, tr: wire.Tracks, arm: float, seconds: float, record: bool):
+def run(model: mujoco.MjModel, tr: wire.Tracks, arm: float, seconds: float, record: bool, walk: bool = False):
     """The take through G1Mirror on this model. (mirror, qpos per tick, rows for trace.bin, seconds per tick)."""
     g1_live.build_scene = lambda five=False: model
     g = RT.Geometry()
     g.human_arm_m = arm
-    mirror = g1_live.G1Mirror(g, anchor="head", five_fingers=True)
+    mirror = g1_live.G1Mirror(g, anchor="head", five_fingers=True, walk=walk) if walk else g1_live.G1Mirror(g, anchor="head", five_fingers=True)
     if record:
         mirror.r.g_bal, mirror.r.g_walk = RecordingSession(mirror.r.g_bal), RecordingSession(mirror.r.g_walk)
     mirror.settle()
@@ -88,12 +88,13 @@ def main():
     ap.add_argument("--name", required=True)
     ap.add_argument("--seconds", type=float, default=0)
     ap.add_argument("--compare", action="store_true")
+    ap.add_argument("--walk", action="store_true", help="with avp/mac/walk.py's walking, from the take's head")
     args = ap.parse_args()
     tr = wire.load(Path(args.tracks))
     arm = arm_length(tr, RT.Geometry())
     print(f"take {args.tracks}: {tr.duration():.1f} s, source {tr.source}, fitted arm {arm:.3f} m")
     phys = mujoco.MjModel.from_binary_path(str(ASSETS / "g1.mjb"))
-    mirror, settled, rows, per_tick = run(phys, tr, arm, args.seconds, record=True)
+    mirror, settled, rows, per_tick = run(phys, tr, arm, args.seconds, record=True, walk=args.walk)
     report = {**mirror.report(), "human_arm_m": arm, "tick_ms_python": round(per_tick * 1e3, 2)}
     print(json.dumps(report))
 

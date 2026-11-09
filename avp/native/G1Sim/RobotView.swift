@@ -27,7 +27,6 @@ final class RobotView {
     private var poses: [Float] = []
     private var seq: UInt64 = 0
     private(set) var triangles = 0
-    private let heading = Mapper()
     var hasPoses: Bool { !poses.isEmpty }
 
     func load(assets: URL) async throws {
@@ -77,21 +76,12 @@ final class RobotView {
         root.isEnabled = false
     }
 
-    /// As g1_live.RobotPicture: its feet `ahead` metres in front of where the person is, facing the way they face, so its left is their left.
-    /// Standing on the real floor: ARKit's y = 0 is the floor under the person when the space opened, as the model's z = 0 is.
-    func place(head: [Double], pelvisBody: Int, ahead: Double = 1.1) {
-        guard poses.count > 7 * pelvisBody + 2 else { return }
-        let base = V3(Double(poses[7 * pelvisBody]), Double(poses[7 * pelvisBody + 1]), 0)
-        let (_, yaw) = heading.shoulderCenter(head)     // its own Mapper: the simulation thread is using the one in the mirror
-        let R = rotz(yaw)
-        var feet = AR2R * V3(head[0], head[1], head[2]) + R * V3(ahead, 0, 0)
-        feet.z = 0
-        let origin = feet - R * V3(base.x, base.y, 0)
-        let toARKit = AR2R.transpose * R
-        let columns = (0..<3).map { c in SIMD3<Float>(Float(toARKit[c][0]), Float(toARKit[c][1]), Float(toARKit[c][2])) }
+    /// Carries MuJoCo's world to where the simulation put it. floorY: the real floor's height, where ARKit has found it.
+    func apply(frame: RoomFrame, floorY: Float = 0) {
+        let (rotation, position) = frame.toARKit
+        let columns = (0..<3).map { c in SIMD3<Float>(Float(rotation[c][0]), Float(rotation[c][1]), Float(rotation[c][2])) }
         root.orientation = simd_quatf(float3x3(columns[0], columns[1], columns[2]))
-        let at = AR2R.transpose * origin
-        root.position = SIMD3(Float(at.x), Float(at.y), Float(at.z))
+        root.position = SIMD3(Float(position.x), Float(position.y) + floorY, Float(position.z))
         root.isEnabled = true
     }
 

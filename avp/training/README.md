@@ -98,7 +98,17 @@ Things that went wrong on the way, because they change what to trust:
 
 `world_eval.py`, on this Mac only: the same tasks placed by `avp/worlds/chores.py` on each world's own counters, tables and beds, the policies from the synthetic apartment, 10 seeds each. World names and numbers per world stay on this machine: `~/.cache/r1ai/avp_training/<name>/worlds/summary.txt`.
 
-WORLD_RESULTS
+Policies of round 1 (with the forearm fix), against the scripted player, summed over the worlds that have each chore:
+
+| Task | Worlds | Scripted | Policy |
+|---|---:|---:|---:|
+| `pillow_on_bed` | 9 | 69/90 | 0/90 |
+| `sweep_crumbs` | 4 | 34/40 | 0/40 |
+| `wipe_counter` | 5 | 27/50 | 0/50 |
+| `rubbish_to_bin` | 7 | 40/70 | 11/70 |
+| `laundry_to_basket` | 11 | 57/110 | 7/110 (6 falls) |
+
+**The policies don't carry over to another layout.** The scripted player, which reads the layout, still does most of these; the policies learned one apartment's numbers. That's what a policy trained on one place with starts varied by centimetres does, and it is the main reason not to read the apartment's numbers as skill. What would change it: training across many layouts (`for_room` makes them), and state relative to the target, not to where the robot started.
 
 ## What the owner should play first
 

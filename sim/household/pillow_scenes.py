@@ -136,8 +136,11 @@ PARAMS = {
     "tent_shove": (0, (0, 1)),            # tent feed: no hold, the open hand pushes the pillow's back end, by contact alone
     "tent_shove_gap": (0.06, (0.0, 0.15)),  # m behind the pillow's end the grasp point starts
     "tent_shove_z": (0.0, (-0.05, 0.08)),   # m above the pillow's centre height the hand pushes
+    "tent_shove_dx": (0.0, (0.0, 0.15)),  # m toward the robot from the pillow's centre line the hand pushes (reach: batch 137 pushed at x 1.45 and the arm stopped 13-18 cm high)
+    "tent_shove_settle": (0.0, (0.0, 1.5)),  # s of a second descent onto the start point before pushing
     "tent_clear": (0.06, (0.0, 0.25)),    # tent: how high the hands pass over: at 0.06 they push the pillow 6-22 cm across the bed before the feed starts (batch 136)
     "tent_park": (0.0, (0.0, 0.3)),       # tent: before the pinch the pillow hand goes this far above the pillow's top (0: stays down): the pinch still shifts the pillow up to 13 cm with tent_clear 0.14 (batch 137)
+    "tent_first": (0, (0, 1)),            # tent: tent_draw and tent_stop only in the swap's first tent round (later rounds repeated and lost cover: batch 139)
     "tent_stop": (0.0, (0.0, 1.0)),       # tent feed: at this cover the mouth hand stops drawing, and two feeds later the feeding ends (0: all tent_pushes)
     "place_flat": (0, (0, 1)),            # the held pillow stays flat and may twist under the hands (_flat_hook)
     "place_clear": (0.06, (0.02, 0.3)),   # m the hands travel above the pillow before coming down on it
@@ -1919,9 +1922,12 @@ def _tent_shove(sim, ch: str, ph: str, mouth_at):
     back = half[1] + P(sim, "tent_shove_gap")
     p = sim.body_pos("pillow1")
     z = p[2] + P(sim, "tent_shove_z")
-    start = p - back * axis()
+    dxr = np.array([-P(sim, "tent_shove_dx"), 0.0, 0.0])
+    start = p - back * axis() + dxr
     start[2] = z
     sim.reach_over({ph: start}, 1.0, waist=True, clear=P(sim, "tent_clear"))
+    if P(sim, "tent_shove_settle"):
+        sim.reach({ph: start}, P(sim, "tent_shove_settle"), waist=True)
     sim.event("tent shove", pillow=[round(float(v), 3) for v in sim.body_pos("pillow1")],
               hand=[round(float(v), 3) for v in sim.grasp_point(ph)], target=[round(float(v), 3) for v in start],
               gap_m=round(sim.hand_gap(ph, "pillow1"), 3))
@@ -1934,7 +1940,7 @@ def _tent_shove(sim, ch: str, ph: str, mouth_at):
         draw = 0.0 if covered is not None else P(sim, "tent_draw")
         mouth_at = mouth_at + np.array([0.0, DRAPE_DIR * draw, 0.0])
         y += -DRAPE_DIR * 0.10
-        goal = np.array([p[0] - back * u[0] + sx, y, z])     # y as commanded: the hand lags 5 cm, re-reading it would lose that
+        goal = np.array([p[0] - back * u[0] + sx + dxr[0], y, z])     # y as commanded: the hand lags 5 cm, re-reading it would lose that
         sim.reach({ph: goal, ch: mouth_at}, 0.8, waist=True)
         fed += 0.10
         C = sim.cloth_xyz(ON_CASE)
@@ -1988,6 +1994,11 @@ def _stroke_on_tent(sim, result: dict, top_edge):
     sim.reach({ch: mouth_at}, 0.6, waist=True)
     fed = 0.0
     covered = None      # the feed at which the pillow was covered (tent_stop)
+    rnd = result.get("tent_rounds", 0)
+    result["tent_rounds"] = rnd + 1
+    later = bool(P(sim, "tent_first")) and rnd > 0
+    draw0 = 0.0 if later else P(sim, "tent_draw")
+    stop0 = 0.0 if later else P(sim, "tent_stop")
     if P(sim, "tent_shove"):
         _tent_shove(sim, ch, ph, mouth_at)
     for k in range(0 if P(sim, "tent_shove") else int(P(sim, "tent_pushes"))):
@@ -2018,7 +2029,7 @@ def _stroke_on_tent(sim, result: dict, top_edge):
         sx = -P(sim, "tent_steer") * float(np.clip(sim.body_pos("pillow1")[0] - Cm[0], -0.05, 0.05))
         # draw: a person's two hands mostly move together here, one rarely stays still (Vision Pro takes 2026-11-09, unlabelled)
         # center: on failing seeds the mouth slid 10-20 cm toward the robot while the pillow stayed (batch 134)
-        draw = 0.0 if covered is not None else P(sim, "tent_draw")
+        draw = 0.0 if covered is not None else draw0
         mx = P(sim, "tent_center") * float(np.clip(sim.body_pos("pillow1")[0] - Cm[0], -0.03, 0.03))
         mouth_at = mouth_at + np.array([mx, DRAPE_DIR * draw, 0.0])
         kp = {ch: mouth_at}
@@ -2044,7 +2055,7 @@ def _stroke_on_tent(sim, result: dict, top_edge):
                   mouth=[round(float(v), 3) for v in C[bags.opening(L.S.case_count)].mean(axis=0)],
                   case_hand=[round(float(v), 3) for v in sim.grasp_point(ch)],
                   pillow_hand=[round(float(v), 3) for v in sim.grasp_point(ph)])
-        if P(sim, "tent_stop") and covered is None and cover(sim) >= P(sim, "tent_stop"):
+        if stop0 and covered is None and cover(sim) >= stop0:
             covered = k
         if covered is not None and k >= covered + 2:
             break

@@ -32,6 +32,7 @@ import sim as S  # noqa: E402
 SIDES = ("left", "right")
 BUILTIN = {"pillow", "sponge", "laundry"}       # apartment.py and house.py make these; a task moves them
 LOOSE_PREFIXES = ("crumb", "tcrumb", "rubbish", "item")
+CLEAR_OF_HAND = 0.25    # m from a wrist
 ONE_TO_ONE = dict(human_arm_m=RT.Geometry.robot_arm_m)       # as xr_server's --house: at the robot's own scale a person's hand at their waist leaves its hand 25 cm above a bed
 
 
@@ -126,6 +127,37 @@ class TaskHands(house.Hands):
         self.sizes = tools if tools is not None else {}
         self.tool = {t: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, t) for t in self.sizes}
         self.holding = {"left": None, "right": None}
+        # A thing in the hand mustn't collide with the hand: the weld holds it where the fingers close on it, the fingers push against the weld, and letting go fires it across
+        # the room (measured: 0.8 m). A held thing keeps colliding with the world. It goes back to normal once it's clear of the hand.
+        self.geoms = {t: np.flatnonzero(m.geom_bodyid == b) for t, b in self.tool.items()}
+        self.normal = {t: m.geom_contype[g].copy() for t, g in self.geoms.items()}
+        for t, g in self.geoms.items():
+            m.geom_contype[g] = self.normal[t]
+        self.falling: dict[str, float] = {}
+        self.wrist = {s: m.body(f"{s}_wrist_yaw_link").id for s in ("left", "right")}
+
+    def forget(self):
+        super().forget()
+        for t, g in self.geoms.items():
+            self.m.geom_contype[g] = self.normal[t]
+        self.falling = {}
+
+    def update(self, d, closed: dict):
+        before = dict(self.holding)
+        super().update(d, closed)
+        for side, was in before.items():
+            now = self.holding[side]
+            if now in self.geoms and now != was:
+                self.m.geom_contype[self.geoms[now]] = 2      # out of the hand's mask (robot geoms: contype 8, conaffinity 9, or 1, 1) and in the world's (conaffinity 1)
+                self.falling.pop(now, None)
+            if was in self.geoms and now != was:
+                self.falling[was] = float(d.time)
+        for t, since in list(self.falling.items()):
+            p = d.xpos[self.tool[t]]
+            far = min(float(np.linalg.norm(p - d.xpos[w])) for w in self.wrist.values())
+            if far > CLEAR_OF_HAND or d.time - since > 1.5:
+                self.m.geom_contype[self.geoms[t]] = self.normal[t]
+                del self.falling[t]
 
     def _grip(self, d, side: str) -> str | None:
         at = d.site_xpos[self.pinch.site[side]]
@@ -273,6 +305,7 @@ class PolicyInput:
         mirror.walker = WalkerShim(mirror)
         mirror.map.update = mirror._capture(self._update)
         mirror.map.top_z = 0.0
+        mirror.map.yaw = mirror.map.yaw0 = 0.0
         self.home = {s: (np.array([0.2, (1 if s == "left" else -1) * 0.15, RT.Geometry.robot_shoulder_z - 0.2]), np.eye(3)) for s in SIDES}
 
     def set(self, wrists: dict, closed: dict, crouch: float, cmd):

@@ -127,7 +127,7 @@ def _one(job: dict) -> dict:
             if key not in _cached_policy:
                 _cached_policy[key] = TB.Policy(key)
             pol = _cached_policy[key]
-            res = PL.Attempt(task, seed, lambda m, s: PolicyDriver(m, pol, s), "policy", Path(job["record"]) if job.get("record") else None, video=job.get("video")).run()
+            res = PL.Attempt(task, seed, lambda m, s: PolicyDriver(m, pol, s), "policy", Path(job["record"]) if job.get("record") else None, video=job.get("video"), start_noise=job.get("start_noise", 1.0)).run()
         elif who == "takeover":
             key = job["policy"]
             if key not in _cached_policy:
@@ -137,12 +137,14 @@ def _one(job: dict) -> dict:
             sw = frac * float(job.get("typical_s") or task["seconds"])
             res = PL.Attempt(task, seed, lambda m, s: TakeoverDriver(m, pol, s, sw, dart=job.get("dart", 0.3)), "scripted", Path(job["record"]) if job.get("record") else None, note={"takeover_s": sw}).run()
         elif who == "scripted":
-            res = PL.Attempt(task, seed, PL.scripted_driver(), "scripted", video=job.get("video")).run()
+            res = PL.Attempt(task, seed, PL.scripted_driver(), "scripted", video=job.get("video"), start_noise=job.get("start_noise", 1.0)).run()
         elif who == "noone":
             res = PL.Attempt(task, seed, lambda m, s: B.NoOne(m, s), "noone", grace=task["seconds"]).run()
         elif who == "replay":
             import export as E
-            eps = E.load_dataset(Path(job["data"]))["episodes"]
+            if job["data"] not in _cached_policy:
+                _cached_policy[job["data"]] = E.load_dataset(Path(job["data"]))["episodes"]
+            eps = _cached_policy[job["data"]]
             pick = eps[seed % len(eps)]
             res = PL.Attempt(task, seed, lambda m, s: ReplayDriver(m, pick[1], s), "replay").run()
         else:
@@ -185,6 +187,7 @@ def main():
     ap.add_argument("--workers", type=int, default=8)
     ap.add_argument("--out", required=True)
     ap.add_argument("--dart", type=float, default=0.3)
+    ap.add_argument("--start-noise", type=float, default=1.0, help="how wide the starts are, against what the demonstrations had (1)")
     ap.add_argument("--record", help="takeover: keep the recordings here")
     a = ap.parse_args()
     import collect as C
@@ -204,6 +207,8 @@ def main():
                 jobs += [{"task": t, "seed": s, "who": who, "data": str(Path(a.data).expanduser() / t)} for s in seeds]
             else:
                 jobs += [{"task": t, "seed": s, "who": who} for s in seeds]
+    for j in jobs:
+        j["start_noise"] = a.start_noise
     out = Path(a.out).expanduser()
     out.mkdir(parents=True, exist_ok=True)
     rows = []

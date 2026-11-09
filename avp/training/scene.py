@@ -33,6 +33,8 @@ SIDES = ("left", "right")
 BUILTIN = {"pillow", "sponge", "laundry"}       # apartment.py and house.py make these; a task moves them
 LOOSE_PREFIXES = ("crumb", "tcrumb", "rubbish", "item")
 CLEAR_OF_HAND = 0.25    # m from a wrist
+# the grip's time constant, s. 0.02 stiff: a weld with no give turns tracking errors into forces no hand makes (docs/g1-whole-body-control.md, batch 129: 0.2 s cut them 3-5 times and the placements still worked)
+GRIP_SOFT = float(os.environ.get("R1AI_GRIP_SOFT", "0.2"))
 ONE_TO_ONE = dict(human_arm_m=RT.Geometry.robot_arm_m)       # as xr_server's --house: at the robot's own scale a person's hand at their waist leaves its hand 25 cm above a bed
 
 
@@ -156,6 +158,11 @@ class TaskHands(house.Hands):
             m.geom_contype[g] = self.normal[t]
         self.falling: dict[str, float] = {}
         self.wrist = {s: m.body(f"{s}_wrist_yaw_link").id for s in ("left", "right")}
+        # how much the assumed grip is asked to do: the gap it closes when it takes hold, the force and torque it then carries. Dex5's rating palm down is about 35 N, the wrist motor's 5 N m
+        self.grip_gap = 0.0
+        self.peak_n = 0.0
+        self.peak_nm = 0.0
+        self.eq = {(s, t): mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_EQUALITY, f"grip_{s}_{t}") for s in ("left", "right") for t in self.tool}
 
     def forget(self):
         super().forget()
@@ -164,6 +171,13 @@ class TaskHands(house.Hands):
         self.falling = {}
 
     def update(self, d, closed: dict):
+        for side, held in self.holding.items():
+            if held in self.tool:
+                rows = np.nonzero((d.efc_type == mujoco.mjtConstraint.mjCNSTR_EQUALITY) & (d.efc_id == self.eq[(side, held)]))[0]
+                if len(rows) >= 3:
+                    self.peak_n = max(self.peak_n, float(np.linalg.norm(d.efc_force[rows[:3]])))
+                if len(rows) >= 6:
+                    self.peak_nm = max(self.peak_nm, float(np.linalg.norm(d.efc_force[rows[3:6]])))
         before = dict(self.holding)
         super().update(d, closed)
         for side, was in before.items():
@@ -191,7 +205,8 @@ class TaskHands(house.Hands):
         if gaps:
             gap, tool = min(gaps)
             if gap < house.GRIP_REACH:
-                manip.grip_tool(self.m, d, tool, side)
+                self.grip_gap = max(self.grip_gap, gap)
+                manip.grip_tool(self.m, d, tool, side, soft=GRIP_SOFT)
                 return tool
         if self.has_cloth and self.pinch.close(d, side, cloths=["sheet"], radius=house.CLOTH_R):
             return "sheet"

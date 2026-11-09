@@ -179,15 +179,13 @@ def load(path: Path, sync: Path | None = None) -> Tracks:
     out = Tracks()
     rows: dict = {"left": [], "right": [], "head": []}
     sources = set()
-    last_seq = None
+    seqs: list[int] = []
     for p in iter_file(path):
         if p.kind == STATUS:
             out.statuses.append((p.t, json_body(p)))
         if p.kind in (HAND, HEAD, MARKER):
             sources.add(p.source)
-            if last_seq is not None and p.seq > last_seq + 1:
-                out.lost += p.seq - last_seq - 1
-            last_seq = p.seq
+            seqs.append(p.seq)
         if p.kind == HAND and p.side in (LEFT, RIGHT):
             mask, joints = hand_joints(p)
             side = "left" if p.side == LEFT else "right"
@@ -200,6 +198,8 @@ def load(path: Path, sync: Path | None = None) -> Tracks:
             rows["head"].append((p.t, head_pose(p), bool(p.tracked), 0))
         elif p.kind == MARKER:
             rows.setdefault(f"marker{p.side}", []).append((p.t, head_pose(p), bool(p.tracked), 0))
+    # after sorting: ARKit's tasks take numbers and write in slightly different orders, which isn't loss (a real headset's own file "lost" 74)
+    out.lost = int((np.diff(np.sort(np.array(seqs, np.int64))) - 1).clip(0).sum()) if len(seqs) > 1 else 0
     for k, r in rows.items():
         r.sort(key=lambda x: x[0])      # UDP may reorder; the file from the headset doesn't
         out.t[k] = np.array([x[0] for x in r])

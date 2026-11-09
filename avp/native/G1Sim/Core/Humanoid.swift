@@ -1,0 +1,298 @@
+import Accelerate
+import Foundation
+import simd
+
+/// y = W x + b.
+func denseLayer(_ w: UnsafePointer<Float>, _ bias: UnsafePointer<Float>, _ rows: Int, _ cols: Int, _ x: UnsafePointer<Float>, _ y: UnsafeMutablePointer<Float>) {
+    vDSP_mmul(w, 1, x, 1, y, 1, vDSP_Length(rows), 1, vDSP_Length(cols))
+    vDSP_vadd(y, 1, bias, 1, y, 1, vDSP_Length(rows))
+}
+
+/// What keeps a robot up, or doesn't. Writes the motors' targets once per 50 Hz tick.
+protocol Locomotion: AnyObject {
+    func reset()
+    func step(_ robot: Humanoid, _ d: UnsafeMutablePointer<mjData>)
+    /// The walking network, rather than the standing one.
+    var walking: Bool { get }
+}
+
+/// One robot in a compiled model, whatever else is in that model: joint addresses, the motor drivers' PD law at the physics rate, the policy at 50 Hz.
+final class Humanoid {
+    static let stepDt = 0.02
+    let def: RobotDefinition
+    let m: UnsafeMutablePointer<mjModel>
+    let qadr: [Int], vadr: [Int], act: [Int]
+    private(set) var handQ: [[Int]] = [], handV: [[Int]] = [], handA: [[Int]] = []
+    let rootQ: Int, rootV: Int, pelvis: Int
+    let loco: Locomotion
+    var target: [Double]
+    var armActive = false
+    var armTarget: [[Double]]
+    var handTarget: [[Double]]
+    var cmd = SIMD3<Double>(0, 0, 0)
+    var height: Double
+    /// Motors under arm override, by whether each is one of the arms'.
+    private let armOf: [(side: Int, k: Int)?]
+
+    init(model: UnsafeMutablePointer<mjModel>, definition: RobotDefinition, folder: URL) throws {
+        m = model
+        def = definition
+        func id(_ type: mjtObj, _ n: String) throws -> Int {
+            let i = Int(mj_name2id(model, Int32(type.rawValue), n))
+            if i < 0 { throw NSError(domain: "Humanoid", code: 2, userInfo: [NSLocalizedDescriptionKey: "\(definition.id): no \(n) in the model"]) }
+            return i
+        }
+        qadr = try definition.motors.map { Int(model.pointee.jnt_qposadr[try id(mjOBJ_JOINT, $0 + "_joint")]) }
+        vadr = try definition.motors.map { Int(model.pointee.jnt_dofadr[try id(mjOBJ_JOINT, $0 + "_joint")]) }
+        if definition.isMime {
+            act = []
+        } else {
+            act = try definition.motors.map { try id(mjOBJ_ACTUATOR, $0) }
+        }
+        for side in sideNames where !definition.handJoints.isEmpty {
+            let names = definition.handJoints.map { "\(side)_hand_\($0)" }
+            handQ.append(try names.map { Int(model.pointee.jnt_qposadr[try id(mjOBJ_JOINT, $0 + "_joint")]) })
+            handV.append(try names.map { Int(model.pointee.jnt_dofadr[try id(mjOBJ_JOINT, $0 + "_joint")]) })
+            handA.append(try names.map { try id(mjOBJ_ACTUATOR, $0) })
+        }
+        let root = try id(mjOBJ_JOINT, "floating_base_joint")
+        rootQ = Int(model.pointee.jnt_qposadr[root])
+        rootV = Int(model.pointee.jnt_dofadr[root])
+        pelvis = try id(mjOBJ_BODY, "pelvis")
+        target = definition.defaultQ
+        height = definition.standHeight
+        armTarget = definition.armMotors.map { [Double](repeating: 0, count: $0.count) }
+        handTarget = [[Double]](repeating: [Double](repeating: 0, count: definition.handJoints.count), count: 2)
+        var map = [(side: Int, k: Int)?](repeating: nil, count: definition.motors.count)
+        for (s, arm) in definition.armMotors.enumerated() { for (k, i) in arm.enumerated() { map[i] = (s, k) } }
+        armOf = map
+        switch definition.locomotion.type {
+        case "groot": loco = try GrootLocomotion(definition, folder)
+        case "mlp_816": loco = try ArmSdkLocomotion(definition, folder)
+        case "mime": loco = MimeLocomotion(definition)
+        default: throw NSError(domain: "Humanoid", code: 3, userInfo: [NSLocalizedDescriptionKey: "\(definition.id): no locomotion \(definition.locomotion.type)"])
+        }
+    }
+
+    var walkingPolicy: Bool { loco.walking }
+
+    func yaw(_ d: UnsafeMutablePointer<mjData>) -> Double {
+        let q = d.pointee.qpos + rootQ + 3
+        return atan2(2 * (q[0] * q[3] + q[1] * q[2]), 1 - 2 * (q[2] * q[2] + q[3] * q[3]))
+    }
+
+    func place(_ d: UnsafeMutablePointer<mjData>, x: Double, y: Double, yaw: Double, floor: Double = 0) {
+        let q = d.pointee.qpos!, v = d.pointee.qvel!
+        q[rootQ] = x; q[rootQ + 1] = y; q[rootQ + 2] = def.placeZ + floor
+        q[rootQ + 3] = cos(yaw / 2); q[rootQ + 4] = 0; q[rootQ + 5] = 0; q[rootQ + 6] = sin(yaw / 2)
+        for i in 0..<def.motors.count { q[qadr[i]] = def.defaultQ[i]; v[vadr[i]] = 0 }
+        for i in 0..<6 { v[rootV + i] = 0 }
+        for s in 0..<handQ.count {
+            for k in 0..<handQ[s].count { q[handQ[s][k]] = 0; v[handV[s][k]] = 0 }
+        }
+        target = def.defaultQ
+        loco.reset()
+    }
+
+    func resetCommands() {
+        armActive = false
+        height = def.standHeight
+        cmd = .zero
+        handTarget = handTarget.map { [Double](repeating: 0, count: $0.count) }
+        loco.reset()
+    }
+
+    func policyStep(_ d: UnsafeMutablePointer<mjData>) { loco.step(self, d) }
+
+    func applyPD(_ d: UnsafeMutablePointer<mjData>) {
+        if def.isMime { return }
+        let qpos = d.pointee.qpos!, qvel = d.pointee.qvel!, ctrl = d.pointee.ctrl!, bias = d.pointee.qfrc_bias!
+        for i in 0..<def.motors.count {
+            if armActive, let a = armOf[i] {
+                ctrl[act[i]] = def.overrideKp * (armTarget[a.side][a.k] - qpos[qadr[i]]) - def.overrideKd * qvel[vadr[i]] + bias[vadr[i]]
+            } else {
+                ctrl[act[i]] = def.kp[i] * (target[i] - qpos[qadr[i]]) - def.kd[i] * qvel[vadr[i]]
+            }
+        }
+        for p in def.anklePairs {
+            // joint-space stiffness, motor-space damping (r1.py, sim/mujoco-web's BaseDriver.pairPD)
+            let (a, b) = (p.a, p.b), mm = p.m
+            let det = mm[0] * mm[3] - mm[1] * mm[2]
+            let mi = [mm[3] / det, -mm[1] / det, -mm[2] / det, mm[0] / det]
+            let kdA = def.kd[a] * mm[0] * mm[0] + def.kd[b] * mm[2] * mm[2], kdB = def.kd[a] * mm[1] * mm[1] + def.kd[b] * mm[3] * mm[3]
+            let dqa = qvel[vadr[a]], dqb = qvel[vadr[b]]
+            let ta = kdA * (mi[0] * dqa + mi[1] * dqb), tb = kdB * (mi[2] * dqa + mi[3] * dqb)
+            ctrl[act[a]] = def.kp[a] * (target[a] - qpos[qadr[a]]) - (mi[0] * ta + mi[2] * tb)
+            ctrl[act[b]] = def.kp[b] * (target[b] - qpos[qadr[b]]) - (mi[1] * ta + mi[3] * tb)
+        }
+        for s in 0..<handQ.count {
+            for k in 0..<handQ[s].count {
+                ctrl[handA[s][k]] = def.handKp * (handTarget[s][k] - qpos[handQ[s][k]]) - def.handKd * qvel[handV[s][k]]
+            }
+        }
+    }
+
+    /// Each hand's joints, each finger as curled as the person's own. A pinch closes thumb, index and middle on each other, as a grip does.
+    func handPose(side: Int, closed: Double, curls: [Double]?) -> [Double] {
+        guard def.handJoints.count == 20 else { return [Double](repeating: closed, count: def.handJoints.count) }
+        var grip = def.handClosedLeft
+        if side == 1 { grip[def.handMirrorIndex] = -grip[def.handMirrorIndex] }
+        var out = [Double](repeating: 0, count: 20)
+        for i in 0..<5 {
+            let curl = curls?[i] ?? closed
+            let amount = i <= 2 ? max(curl, closed) : curl
+            for k in 0..<4 { out[4 * i + k] = grip[4 * i + k] * amount }
+        }
+        return out
+    }
+}
+
+/// GR00T-WholeBodyControl's two networks, on any robot that has the G1's 29 motors: g1.py's _groot_step.
+final class GrootLocomotion: Locomotion {
+    private let balance: Policy, walk: Policy
+    private let lo: SIMD3<Double>, hi: SIMD3<Double>
+    private var action = [Float](repeating: 0, count: Policy.outputSize)
+    private var history = [Float](repeating: 0, count: Policy.inputSize)
+    private var fresh = true
+    private(set) var walking = false
+
+    init(_ def: RobotDefinition, _ folder: URL) throws {
+        balance = try Policy(contentsOf: folder.appendingPathComponent(def.locomotion.balance ?? ""))
+        walk = try Policy(contentsOf: folder.appendingPathComponent(def.locomotion.walk ?? ""))
+        let l = def.locomotion.cmdLo ?? [0, 0, 0], h = def.locomotion.cmdHi ?? [0, 0, 0]
+        lo = SIMD3(l[0], l[1], l[2])
+        hi = SIMD3(h[0], h[1], h[2])
+    }
+
+    func reset() {
+        action = [Float](repeating: 0, count: Policy.outputSize)
+        fresh = true
+    }
+
+    func step(_ r: Humanoid, _ d: UnsafeMutablePointer<mjData>) {
+        let qpos = d.pointee.qpos!, qvel = d.pointee.qvel!
+        var rot = [mjtNum](repeating: 0, count: 9)
+        mju_quat2Mat(&rot, qpos + r.rootQ + 3)
+        let clipped = simd_clamp(r.cmd, lo, hi)
+        var o = [Float](repeating: 0, count: Policy.frameSize)
+        o[0] = Float(clipped.x * 2); o[1] = Float(clipped.y * 2); o[2] = Float(clipped.z * 0.25)
+        o[3] = Float(r.height)
+        for i in 0..<3 { o[7 + i] = Float(qvel[r.rootV + 3 + i] * 0.25) }
+        o[10] = Float(-rot[6]); o[11] = Float(-rot[7]); o[12] = Float(-rot[8])     // rot.T @ (0, 0, -1): minus the third row
+        for i in 0..<29 {
+            o[13 + i] = Float(qpos[r.qadr[i]] - r.def.defaultQ[i])
+            o[42 + i] = Float(qvel[r.vadr[i]] * 0.05)
+        }
+        for i in 0..<15 { o[71 + i] = action[i] }
+        if fresh {
+            history = [Float](repeating: 0, count: Policy.inputSize)
+        } else {
+            history.withUnsafeMutableBufferPointer { h in
+                _ = memmove(h.baseAddress!, h.baseAddress! + Policy.frameSize, (Policy.inputSize - Policy.frameSize) * MemoryLayout<Float>.size)
+            }
+        }
+        fresh = false
+        history.replaceSubrange((Policy.inputSize - Policy.frameSize)..<Policy.inputSize, with: o)
+        walking = simd_length(clipped) >= 0.05
+        let net = walking ? walk : balance
+        history.withUnsafeBufferPointer { h in
+            action.withUnsafeMutableBufferPointer { a in net.run(h.baseAddress!, a.baseAddress!) }
+        }
+        r.target = r.def.defaultQ
+        for i in 0..<15 { r.target[i] = r.def.defaultQ[i] + Double(action[i]) * 0.25 }
+    }
+}
+
+/// Unitree's R1 arm-SDK locomotion ("816"): legs and waist only, the arms are ours. r1.py's _frame and policy_step: gyro, gravity, command, q - default and dq in Isaac's order, last action; ten frames.
+final class ArmSdkLocomotion: Locomotion {
+    private let net: MLP
+    private let memory: Int, frameSize: Int, nd: Int
+    private let aidx: [Int], defaultIsaac: [Double], scaleIsaac: [Double], dof: [Int], actIdx: [Int], cmdScale: [Double]
+    private var last: [Float]
+    private var history: [Float]
+    private var output: [Float]
+    private var command = SIMD3<Float>(0, 0, 0)
+    private var fresh = true
+    private(set) var walking = false
+
+    init(_ def: RobotDefinition, _ folder: URL) throws {
+        let s = def.locomotion
+        net = try MLP(contentsOf: folder.appendingPathComponent(s.policy ?? ""), shapes: s.layers ?? [])
+        memory = s.memory ?? 10
+        aidx = s.actionIdx ?? []
+        nd = aidx.count
+        defaultIsaac = s.defaultIsaac ?? []
+        scaleIsaac = s.scaleIsaac ?? []
+        dof = s.controlDof ?? []
+        actIdx = s.controlAct ?? []
+        cmdScale = s.cmdScale ?? [0, 0, 0]
+        frameSize = 9 + 2 * nd + dof.count
+        last = [Float](repeating: 0, count: dof.count)
+        history = [Float](repeating: 0, count: memory * frameSize)
+        output = [Float](repeating: 0, count: net.outputs)
+    }
+
+    func reset() {
+        fresh = true
+        last = [Float](repeating: 0, count: dof.count)
+        command = .zero
+    }
+
+    private func frame(_ r: Humanoid, _ d: UnsafeMutablePointer<mjData>) -> [Float] {
+        let qpos = d.pointee.qpos!, qvel = d.pointee.qvel!
+        var rot = [mjtNum](repeating: 0, count: 9)
+        mju_quat2Mat(&rot, qpos + r.rootQ + 3)
+        var f = [Float](repeating: 0, count: frameSize)
+        for i in 0..<3 { f[i] = Float(qvel[r.rootV + 3 + i]) }
+        f[3] = Float(-rot[6]); f[4] = Float(-rot[7]); f[5] = Float(-rot[8])
+        f[6] = command.x; f[7] = command.y; f[8] = command.z
+        for i in 0..<nd {
+            let slot = aidx[i]
+            // Python casts the float32 default to double and subtracts, then stores float32
+            f[9 + slot] = Float(qpos[r.qadr[i]] - defaultIsaac[slot])
+            f[9 + nd + slot] = Float(qvel[r.vadr[i]])
+        }
+        for k in 0..<last.count { f[9 + 2 * nd + k] = last[k] }
+        return f
+    }
+
+    func step(_ r: Humanoid, _ d: UnsafeMutablePointer<mjData>) {
+        if fresh {
+            let f0 = frame(r, d)
+            for k in 0..<memory { history.replaceSubrange((k * frameSize)..<((k + 1) * frameSize), with: f0) }
+            fresh = false
+        }
+        func shaped(_ v: Double, _ m: Double) -> Float {
+            guard v.isFinite, m != 0 else { return 0 }
+            return Float(min(max(v / m, -1), 1) * m)
+        }
+        command = SIMD3(shaped(r.cmd.x, cmdScale[0]), shaped(r.cmd.y, cmdScale[1]), shaped(r.cmd.z, cmdScale[2]))
+        walking = simd_length(SIMD3<Double>(Double(command.x), Double(command.y), Double(command.z))) >= 0.05
+        let f = frame(r, d)
+        history.withUnsafeMutableBufferPointer { h in
+            _ = memmove(h.baseAddress!, h.baseAddress! + frameSize, (memory - 1) * frameSize * MemoryLayout<Float>.size)
+        }
+        history.replaceSubrange(((memory - 1) * frameSize)..<(memory * frameSize), with: f)
+        history.withUnsafeBufferPointer { h in
+            output.withUnsafeMutableBufferPointer { o in net.run(h.baseAddress!, o.baseAddress!) }
+        }
+        for k in 0..<last.count { last[k] = output[k] }
+        r.target = r.def.defaultQ
+        for k in 0..<dof.count { r.target[dof[k]] = defaultIsaac[actIdx[k]] + Double(last[k]) * scaleIsaac[actIdx[k]] }
+    }
+}
+
+/// No balance at all: the robot is a puppet moved through its poses, for a robot nobody has a policy for. Never offered as anything else: `RobotDefinition.balance` says "mime" and the menu says so.
+final class MimeLocomotion: Locomotion {
+    private let def: RobotDefinition
+    private var phase = 0.0
+    private(set) var walking = false
+
+    init(_ def: RobotDefinition) { self.def = def }
+
+    func reset() { phase = 0; walking = false }
+
+    func step(_ r: Humanoid, _ d: UnsafeMutablePointer<mjData>) {
+        walking = simd_length(r.cmd) > 0.03
+    }
+}

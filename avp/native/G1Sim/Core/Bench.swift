@@ -23,10 +23,10 @@ struct BenchReport: Codable {
 enum Bench {
     private static func now() -> Double { Double(DispatchTime.now().uptimeNanoseconds) * 1e-9 }
 
-    static func run(assets: URL, ticks: Int = 1000) throws -> BenchReport {
+    static func run(library: AssetLibrary, robot: String = "g1", ticks: Int = 1000) throws -> BenchReport {
         var trivialUs = Double.nan
         do {
-            let t = try loadMJB(assets.appendingPathComponent("trivial.mjb"))
+            let t = try loadMJB(library.root.appendingPathComponent("trivial.mjb"))
             let d = mj_makeData(t)!
             let n = 20000
             let t0 = now()
@@ -36,7 +36,8 @@ enum Bench {
             mj_deleteModel(t)
         }
         let t0 = now()
-        let mirror = try Mirror(assets: assets)
+        guard let model = library.model(robot: robot, world: AssetLibrary.yourRoomID) else { throw NSError(domain: "Bench", code: 1, userInfo: [NSLocalizedDescriptionKey: "no \(robot) in the assets"]) }
+        let mirror = try WorldSim(model: model, robotFolder: library.robotFolder(robot))
         let loadMs = (now() - t0) * 1e3
         mirror.settle()
         // A person's head and two moving hands, so the IK does its real work: a synthetic hand with no forearm, the expensive case.
@@ -62,7 +63,7 @@ enum Bench {
             }
             let head: [Double] = [0, 1.6, 0, 0, 0, 0, 1]
             let start = now()
-            mirror.prepareTick(head: head, hands: hands)
+            mirror.prepareTick(head: head, hands: hands, controls: ControlState(copyArms: true, mode: .off))
             let prepared = now()
             for _ in 0..<mirror.substeps {
                 let s0 = now()

@@ -11,6 +11,13 @@ struct ControlState {
     var wave = false        // one shot
     var comeHere = false    // one shot
     var sendTo: V3?         // one shot: a point in ARKit's world
+    var view = PersonView.behind
+    var assist = false      // an invisible hand on the pelvis past 14 deg of lean. What's recorded says how long it worked
+    var shoveWith: V3?      // one shot, for checks: this force, for shoveSeconds
+    var jump: (x: Double, y: Double, yaw: Double, floor: Double)?       // one shot: stand it there, the person with it
+    var reanchor = false    // one shot: the person back with the robot, wherever it got to
+    var startTask: String?  // one shot: from its spawn, the clock running, recording
+    var stopTask = false    // one shot
 }
 
 final class SimControls: @unchecked Sendable {
@@ -26,7 +33,7 @@ final class SimControls: @unchecked Sendable {
     func take() -> ControlState {
         lock.lock(); defer { lock.unlock() }
         let now = state
-        state.shove = false; state.wave = false; state.comeHere = false; state.sendTo = nil
+        state.shove = false; state.wave = false; state.comeHere = false; state.sendTo = nil; state.shoveWith = nil; state.jump = nil; state.reanchor = false; state.startTask = nil; state.stopTask = false
         return now
     }
 }

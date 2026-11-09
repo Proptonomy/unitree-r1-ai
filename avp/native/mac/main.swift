@@ -7,13 +7,25 @@ import simd
 ///     g1sim-check policy <assets> <parity dir>              each network against onnxruntime on recorded inputs
 ///     g1sim-check replay <assets> <parity dir> <tracks.avp> [--arm m] [--seconds s]     the take through the whole stack, compared to Python's
 ///     g1sim-check timing <assets> [ticks]
-///     g1sim-check render <assets> <out dir> [tracks.avp t]    what the person would see, by RealityKit's own renderer, with the app's own RobotView
+///     g1sim-check render <assets> <out dir> <world> <robot> [--task id] [--scene wave|face] [--at s]    what the app draws, offscreen
+///     g1sim-check world <assets> <world> <robot> [--task id] [--recordings dir] [--seconds s]     the vertical slice: a task from the world's json, a scripted person, the live score, a recording
+///     g1sim-check robot <assets> <id>                     a robot's network against onnxruntime, and a run against Python's, tick by tick
+///     g1sim-check tasks <checks.json>                     the task checks against avp/training's fixtures
 ///     g1sim-check walk <assets>                           a scripted person walking about, through every walking mode: lag, falls, how far stance feet slide
 ///     g1sim-check shove <assets> [newtons]                how often it stays up
 ///     g1sim-check fall <assets> <file.avp> [follow]      a fall the headset recorded (Documents/falls), run again here second by second
 ///     g1sim-check loop <assets> <seconds> [tracks.avp]    the app's real-time thread, paced by the clock, standing or replaying a take
 let args = CommandLine.arguments
 func die(_ s: String) -> Never { print(s); exit(1) }
+
+/// G1 on the empty floor, from <assets>/robots. arm: the person's, for the Python comparisons.
+func makeSim(_ assets: URL, robot: String = "g1", arm: Double? = nil) throws -> WorldSim {
+    let library = AssetLibrary(root: assets)
+    guard let model = library.model(robot: robot, world: AssetLibrary.yourRoomID) else { die("no \(robot) in \(assets.path)/robots: run tools/robots.py") }
+    let sim = try WorldSim(model: model, robotFolder: library.robotFolder(robot))
+    if let arm { sim.map.g.humanArmM = arm }
+    return sim
+}
 
 func readFloats(_ path: String) throws -> [Float] {
     let data = try Data(contentsOf: URL(fileURLWithPath: path))
@@ -61,10 +73,9 @@ func replay(assets: URL, parity: String, tracks: String, arm: Double?, seconds: 
     var g = Geometry()
     g.humanArmM = arm ?? (meta["human_arm_m"] as! Double)
     let take = try Take(path: tracks)
-    let mirror = try Mirror(assets: assets, geometry: g)
+    let mirror = try makeSim(assets, arm: g.humanArmM)
     mirror.settle()
-    mirror.walker.leads = false     // as Python: a step in the room is a step of the robot, and no more
-    let controls = ControlState(copyArms: true, mode: walk ? .follow : .off)
+        let controls = ControlState(copyArms: true, mode: walk ? .follow : .off)
     let settled = meta["settled_qpos"] as! [Double]
     var settleDiff = 0.0
     for i in 0..<settled.count { settleDiff = max(settleDiff, abs(settled[i] - mirror.d.pointee.qpos[i])) }
@@ -115,12 +126,13 @@ func replay(assets: URL, parity: String, tracks: String, arm: Double?, seconds: 
 }
 
 func timing(assets: URL, ticks: Int) throws {
-    let report = try Bench.run(assets: assets, ticks: ticks)
+    let report = try Bench.run(library: AssetLibrary(root: assets), ticks: ticks)
     print(report.text)
 }
 
 func paced(assets: URL, seconds: Double, tracks: String?, resetAt: Double? = nil, recordTo: URL? = nil) throws {
-    let mirror = try Mirror(assets: assets)
+    let mirror = try makeSim(assets)
+    mirror.setFootFriction(1.2)
     let loop = SimLoop(mirror: mirror)
     if let tracks {
         loop.controls.change { $0.copyArms = true; $0.mode = .off }
@@ -137,7 +149,7 @@ func paced(assets: URL, seconds: Double, tracks: String?, resetAt: Double? = nil
         DispatchQueue.global().asyncAfter(deadline: .now() + resetAt) { loop.requestReset() }
     }
     var worstRealtime = 1.0
-    var poses = [Float](), seq: UInt64 = 0, updates = 0, polls = 0
+    var poses = [Float](), previous = [Float](), seq: UInt64 = 0, updates = 0, polls = 0
     var seen = Set<[Float]>()
     let end = Date().addingTimeInterval(seconds)
     while Date() < end {
@@ -145,7 +157,7 @@ func paced(assets: URL, seconds: Double, tracks: String?, resetAt: Double? = nil
         polls += 1
         let now = loop.currentStats
         if now.simTime > 0, now.stalls == 0 { worstRealtime = min(worstRealtime, now.realtime) }
-        if loop.copyPoses(into: &poses, since: &seq) {
+        if loop.copyPoses(into: &poses, previous: &previous, since: &seq) {
             updates += 1
             seen.insert(Array(poses[(7 * 2)..<(7 * 2 + 3)]))
         }
@@ -153,6 +165,7 @@ func paced(assets: URL, seconds: Double, tracks: String?, resetAt: Double? = nil
     loop.stop()
     let s = loop.currentStats
     print(String(format: "real time %.3f, tick %.2f ms (max %.2f), prepare %.2f ms, substep %.3f ms, late ticks %d, dropped %.3f s, falls %d, sim %.1f s", s.realtime, s.tickComputeMs, s.tickComputeMaxMs, s.prepareMs, s.substepMs, s.lateTicks, s.droppedSeconds, s.falls, s.simTime))
+    print("pacing: \(s.pacing), tier \(s.tier)")
     print(String(format: "stalls %d, %.1f s; lowest real time reported outside a stall %.3f", s.stalls, s.stalledSeconds, worstRealtime))
     print("a 90 Hz reader got a new pose on \(updates) of \(polls) frames, \(seen.count) different")
 }
@@ -184,6 +197,14 @@ case "fall":
     try fallReplay(assets: URL(fileURLWithPath: args[2]), path: args[3], follow: args.contains("follow"))
 case "recorder":
     try recorderCheck(assets: URL(fileURLWithPath: args[2]), out: URL(fileURLWithPath: args[3]))
+case "world":
+    let rest = Array(args.dropFirst(5))
+    func flag(_ n: String) -> String? { rest.firstIndex(of: n).map { rest[$0 + 1] } }
+    try worldCheck(assets: URL(fileURLWithPath: args[2]), world: args[3], robot: args[4], taskID: flag("--task"), recordings: flag("--recordings").map { URL(fileURLWithPath: $0) }, seconds: Double(flag("--seconds") ?? "") ?? 0)
+case "robot":
+    try robotCheck(assets: URL(fileURLWithPath: args[2]), id: args[3])
+case "tasks":
+    try tasksCheck(path: args[2])
 case "walk":
     try walkCheck(assets: URL(fileURLWithPath: args[2]))
     try waveCheck(assets: URL(fileURLWithPath: args[2]))
@@ -194,11 +215,13 @@ case "fuzz":
 case "shove":
     try shoveCheck(assets: URL(fileURLWithPath: args[2]), newtons: args.count > 3 ? args[3].split(separator: ",").compactMap { Double($0) } : [60, 90, 120, 150, 200])
 case "render":
-    let at = args.count > 5 ? Double(args[5]) ?? 0 : 0
+    let a = URL(fileURLWithPath: args[2]), o = args[3], w = args[4], r = args[5]
+    let rest = Array(args.dropFirst(6))
+    func opt(_ n: String) -> String? { rest.firstIndex(of: n).map { rest[$0 + 1] } }
+    try FileManager.default.createDirectory(atPath: o, withIntermediateDirectories: true)
     let sem = DispatchSemaphore(value: 0)
-    let a = URL(fileURLWithPath: args[2]), o = args[3], t = args.count > 4 ? args[4] : nil
     Task { @MainActor in
-        do { try await renderCheck(assets: a, out: o, tracks: t, at: at) } catch { print("render failed: \(error)"); exit(1) }
+        do { try await renderCheck(assets: a, out: o, world: w, robot: r, task: opt("--task"), tracks: opt("--tracks"), at: Double(opt("--at") ?? "") ?? 0, scene: opt("--scene")) } catch { print("render failed: \(error)"); exit(1) }
         sem.signal()
     }
     while sem.wait(timeout: .now() + 0.01) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }

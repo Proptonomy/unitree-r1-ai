@@ -1,0 +1,248 @@
+import Foundation
+import simd
+
+/// Open a world the way the app does.
+func openWorld(_ library: AssetLibrary, world id: String, robot: String) throws -> (WorldSim, WorldInfo) {
+    let info = try JSONDecoder().decode(WorldInfo.self, from: Data(contentsOf: library.worldFolder(id).appendingPathComponent("world.json")))
+    guard let model = library.model(robot: robot, world: id) else { die("\(robot) in \(id) hasn't been built: tools/build_world_physics.py \(id) \(robot)") }
+    let clearance = try? Clearance(data: Data(contentsOf: library.worldFolder(id).appendingPathComponent("physics/clearance.bin")))
+    let sim = try WorldSim(model: model, robotFolder: library.robotFolder(robot), world: info, clearance: clearance)
+    sim.setFootFriction(1.2)
+    return (sim, info)
+}
+
+/// A flat open hand at a wrist position, along a direction: what Mapper reads.
+private func scriptedHand(side: Int, wrist: V3, along: V3, pinch: Bool) -> HandInput {
+    var j = [Double](repeating: 0, count: 27 * 7)
+    let across = simd_normalize(simd_cross(along, V3(0, 1, 0))) * (side == 0 ? 1.0 : -1.0)
+    func set(_ i: Int, _ p: V3) { j[7 * i] = p.x; j[7 * i + 1] = p.y; j[7 * i + 2] = p.z; j[7 * i + 6] = 1 }
+    set(0, wrist)
+    for k in 0..<4 { set(1 + k, wrist + along * (0.03 + (pinch ? 0.03 : 0.025) * Double(k)) + across * (pinch ? 0.01 : 0.04)) }
+    let spread = [0.03, 0.01, -0.01, -0.03]
+    for (f, first) in [5, 10, 15, 20].enumerated() {
+        for k in 0..<5 {
+            let dist: Double = k == 0 ? 0.03 : 0.08 + (pinch ? 0.01 : 0.03) * Double(k)
+            set(first + k, wrist + along * dist + across * spread[f])
+        }
+    }
+    if pinch { for k in 0..<3 { j[7 * 9 + k] = j[7 * 4 + k] } }       // index tip on the thumb tip
+    set(25, wrist); set(26, wrist)
+    return HandInput(pose: HandPose(joints: j), tracked: true)
+}
+
+/// The vertical slice, no headset: a world, a robot, a task from its world.json, a scripted person, a live score, a recording on disk.
+///     g1sim-check world <assets> <world> <robot> [--task id] [--recordings dir] [--seconds s]
+func worldCheck(assets: URL, world: String, robot: String, taskID: String?, recordings: URL?, seconds: Double) throws {
+    let library = AssetLibrary(root: assets)
+    let (sim, info) = try openWorld(library, world: world, robot: robot)
+    let task = taskID.flatMap { id in info.tasks.first { $0.id == id } } ?? info.tasks.first
+    // A task that solves itself, or starts solved, isn't one. Nobody touching it, its robot at its spawn, 6 s.
+    for t in info.tasks {
+        let (idle, _) = try openWorld(library, world: world, robot: robot)
+        let s = t.spawn.flatMap { n in info.spawns.first { $0.id == n } } ?? info.spawns[0]
+        idle.stand(x: s.x, y: s.y, yaw: s.yaw)
+        var a = TaskAttempt(task: t)
+        let st = SimTaskState(idle)
+        for _ in 0..<300 {
+            idle.prepareIdleTick()
+            for _ in 0..<idle.substeps { idle.substep() }
+            idle.finishTick()
+            a.step(state: st, fell: idle.fell, dt: Humanoid.stepDt)
+        }
+        let clearance = idle.walker.clear.at(V2(s.x, s.y))
+        print(String(format: "  %@: left alone 6 s: %@, score %d, robot %@, %.2f m clear of anything at its spawn", t.id, "\(a.phase)", a.score, idle.fell ? "FELL" : "stands", clearance))
+        if a.phase == .succeeded || a.score > 0 && !isCleared(t) { die("FAIL: \(t.id) solves itself") }
+        if idle.fell { die("FAIL: the robot falls at \(t.id)'s spawn") }
+    }
+    print("\(info.name): \(info.rooms.count) rooms, \(info.spawns.count) spawns, \(info.tasks.count) tasks. \(sim.robot.def.name): \(sim.robot.def.balance). Grippable: \(sim.hands.names)")
+    guard let task else { die("no task") }
+    let spawn = task.spawn.flatMap { s in info.spawns.first { $0.id == s } } ?? info.spawns[0]
+    sim.stand(x: spawn.x, y: spawn.y, yaw: spawn.yaw)
+    sim.settle()
+    print(String(format: "task %@: %@, from %@ (%.2f, %.2f)", task.id, task.title, spawn.id, spawn.x, spawn.y))
+    let state = SimTaskState(sim)
+    var attempt = TaskAttempt(task: task)
+    var recorder: PlayRecorder?
+    if let recordings {
+        recorder = try PlayRecorder(in: recordings, world: info.id, task: task.id, robot: robot, modelHash: "check", person: "scripted", sim: sim)
+    }
+    // A person: walks up, turns to face it, reaches its near edge, pinches, carries it held in front of them, turns to face where it goes, lets go.
+    var headYaw = 0.0
+    func headPose() -> [Double] { [0, 1.6, 0, 0, sin(headYaw / 2), 0, cos(headYaw / 2)] }
+    /// Turns the head towards a point in the world, a little each tick. Turning the head is what turns a robot that's with its person.
+    func face(_ p: V3) -> Double {
+        guard let f = sim.frame else { return 0 }
+        let room = AR2R.transpose * (f.origin + rotz(f.yaw) * p)
+        let want = atan2(-room.x, -room.z)
+        let e = wrapAngle(want - headYaw)
+        headYaw += min(max(e, -1.2 * Humanoid.stepDt), 1.2 * Humanoid.stepDt)
+        return e
+    }
+    func inFront(_ forward: Double, _ across: Double, _ up: Double) -> V3 {
+        V3(-sin(headYaw) * forward + cos(headYaw) * across, up, -cos(headYaw) * forward - sin(headYaw) * across)
+    }
+    let none = HandInput(pose: nil, tracked: false)
+    var controls = ControlState(copyArms: true, mode: .send, view: .inside)
+    sim.prepareTick(head: headPose(), hands: [none, none], controls: controls)
+    let target = task.needs.first ?? ""
+    let goal = taskGoal(task)
+    var ticks: [Double] = []
+    var phaseNote = ""
+    var t = 0.0
+    var fellOnce = false
+    var bodyAt = state.position(target)
+    var wrist = inFront(0.22, 0.2, 1.3)
+    var closed = false
+    var stage = 0
+    var stageAt = 0.0
+    var heldEver = false
+    var descend = 0.0
+    let endAt = seconds > 0 ? seconds : task.seconds
+    func next(_ note: String) { stage += 1; stageAt = t; phaseNote = note }
+    print(String(format: "at the start: base (%.2f, %.2f), the %@ at (%.2f, %.2f, %.2f), %@", sim.basePosition().x, sim.basePosition().y, target, bodyAt.x, bodyAt.y, bodyAt.z, "\(TaskCheck.check(task.success, state))"))
+    while t < endAt && attempt.phase == .running {
+        bodyAt = state.position(target)
+        let base2 = V2(sim.basePosition().x, sim.basePosition().y)
+        var want = inFront(0.22, 0.2, 1.3)
+        var pointing = simd_normalize(inFront(1, 0, 1.6) - V3(0, 1.6, 0) + V3(0, 0.1, 0))
+        func roomOf(_ p: V3) -> V3 { sim.frame.map { AR2R.transpose * ($0.origin + rotz($0.yaw) * p) } ?? want }
+        switch stage {
+        case 0:
+            if t > 0.5 {
+                let spot = standingSpot(sim, near: V2(bodyAt.x, bodyAt.y))
+                print(String(format: "%5.1f s to the %@: stand at (%.2f, %.2f), %.2f m clear; route %@", t, target, spot.x, spot.y, sim.walker.clear.at(spot), sim.send(to: spot) ? "found" : "REFUSED"))
+                next("walking to it")
+            }
+        case 1:
+            if sim.arrived || t - stageAt > 30 {
+                print(String(format: "%5.1f s there: (%.2f, %.2f), %.2f m from the %@", t, base2.x, base2.y, simd_length(base2 - V2(bodyAt.x, bodyAt.y)), target))
+                sim.placeHere(head: headPose())
+                controls.mode = .follow
+                headYaw = 0
+                next("turning to it")
+            }
+        case 2:
+            let e = face(bodyAt)
+            if abs(e) < 0.05 && abs(wrapAngle(sim.robot.yaw(sim.d) - atan2(bodyAt.y - base2.y, bodyAt.x - base2.x))) < 0.3 || t - stageAt > 6 { next("reaching") }
+        case 3:
+            _ = face(bodyAt)
+            // over its near edge: the pinch closes about 16 cm past the wrist
+            let toRobot = unitOf(base2 - V2(bodyAt.x, bodyAt.y))
+            let half = sim.hands.reach(of: target, along: toRobot)
+            // from above, or the forearm pushes it across the bed before the hand gets there; then down until the pinch would close on it, as a person's eyes would have them do
+            if t - stageAt > 2 { descend = min(descend + 0.0015, 0.26) }
+            let edge = bodyAt + V3(toRobot.x, toRobot.y, 0) * (half + 0.04) + V3(0, 0, 0.28 - descend)
+            want = roomOf(edge)
+            let fwd = roomOf(bodyAt) - want
+            pointing = simd_normalize(fwd + V3(0, -0.05, 0))
+            if sim.hands.gap(sim.d, side: 1, to: target) < 0.085 || t - stageAt > 9 {
+                closed = true
+                next("pinching")
+            }
+        case 4:
+            _ = face(bodyAt)
+            let toRobot = unitOf(base2 - V2(bodyAt.x, bodyAt.y))
+            let half = sim.hands.reach(of: target, along: toRobot)
+            want = roomOf(bodyAt + V3(toRobot.x, toRobot.y, 0) * (half + 0.04) + V3(0, 0, 0.28 - descend))
+            if t - stageAt > 0.5 {
+                heldEver = sim.hands.isHeld(target)
+                print(String(format: "%5.1f s pinch: right hand holds %@, wrist %.1f cm from where it was asked, site %.0f cm from the %@", t, sim.hands.heldName(1) ?? "nothing", sim.wristError(1) * 100, sim.hands.gap(sim.d, side: 1, to: target) * 100, target))
+                if !heldEver { closed = false }
+                next("lifting")
+            }
+        case 5:
+            want = inFront(0.33, 0.1, 1.25)
+            if t - stageAt > 1.5 {
+                let spot = standingSpot(sim, near: V2(goal.x, goal.y))
+                controls.mode = .send
+                print(String(format: "%5.1f s to the goal: stand at (%.2f, %.2f); route %@", t, spot.x, spot.y, sim.send(to: spot) ? "found" : "REFUSED"))
+                next("carrying")
+            }
+        case 6:
+            want = inFront(0.33, 0.1, 1.25)
+            if sim.arrived || t - stageAt > 30 {
+                print(String(format: "%5.1f s at the goal: (%.2f, %.2f), goal (%.2f, %.2f); still holding %@, it's at (%.2f, %.2f, %.2f)", t, base2.x, base2.y, goal.x, goal.y, sim.hands.heldName(1) ?? "nothing", bodyAt.x, bodyAt.y, bodyAt.z))
+                sim.placeHere(head: headPose())
+                controls.mode = .follow
+                headYaw = 0
+                next("turning to the goal")
+            }
+        case 7:
+            want = inFront(0.33, 0.1, 1.25)
+            let e = face(goal)
+            if abs(e) < 0.05 && abs(wrapAngle(sim.robot.yaw(sim.d) - atan2(goal.y - base2.y, goal.x - base2.x))) < 0.3 || t - stageAt > 6 { next("over the goal") }
+        case 8:
+            _ = face(goal)
+            let dir = unitOf(V2(goal.x, goal.y) - base2)
+            let reach = min(simd_length(V2(goal.x, goal.y) - base2), 0.45)
+            let over = V3(base2.x, base2.y, sim.robot.def.geometry.shoulderZ - 0.1) + V3(dir.x, dir.y, 0) * reach
+            want = roomOf(over)
+            if t - stageAt > 2.5 {
+                closed = false
+                next("letting go")
+            }
+        default:
+            want = inFront(0.22, 0.2, 1.3)
+        }
+        wrist += simd_clamp(want - wrist, V3(repeating: -0.012), V3(repeating: 0.012))
+        let hands = [scriptedHand(side: 0, wrist: inFront(0.2, -0.22, 1.2), along: pointing, pinch: false), scriptedHand(side: 1, wrist: wrist, along: pointing, pinch: closed)]
+        let start = Date()
+        let head = headPose()
+        recorder?.add(t: t, sim: sim, head: head, hands: hands)
+        sim.prepareTick(head: head, hands: hands, controls: controls)
+        for _ in 0..<sim.substeps { sim.substep() }
+        sim.finishTick()
+        ticks.append(Date().timeIntervalSince(start) * 1000)
+        attempt.step(state: state, fell: sim.fell, dt: Humanoid.stepDt)
+        if sim.fell, !fellOnce { fellOnce = true; attempt.noteFall(); print(String(format: "%5.1f s FELL, tilt %.0f, %@", t, sim.tilt(), sim.contactPairs().joined(separator: ", "))) }
+        t += Humanoid.stepDt
+        if Int(t * 50) % 500 == 0 {
+            print(String(format: "%5.1f s %@: score %d, %d of %d, tilt %.0f, %@ at (%.2f, %.2f, %.2f)", t, phaseNote, attempt.score, attempt.count.counted, attempt.count.needed, sim.tilt(), target, bodyAt.x, bodyAt.y, bodyAt.z))
+        }
+        if sim.fell { break }
+    }
+    recorder?.finish(success: attempt.phase == .succeeded, seconds: attempt.elapsed, score: attempt.score, falls: attempt.falls, assistSeconds: sim.assistSeconds, outcome: "\(attempt.phase)")
+    ticks.sort()
+    let mean = ticks.reduce(0, +) / Double(max(ticks.count, 1))
+    print(String(format: "RESULT %@ / %@ / %@: phase %@, score %d, %.1f s, held it %@, fell %@. Tick mean %.2f ms, p99 %.2f, max %.2f of 20", info.id, robot, task.id, "\(attempt.phase)", attempt.score, attempt.elapsed, heldEver ? "yes" : "no", fellOnce ? "yes" : "no", mean, ticks[Int(Double(ticks.count) * 0.99)], ticks.last ?? 0))
+    if let f = recorder?.folder { print("recorded in \(f.path)") }
+}
+
+/// Where a person would stand to reach this: the nearest spot with room for a body that a route gets to, and within arm's length if there is one.
+private func standingSpot(_ sim: WorldSim, near p: V2) -> V2 {
+    let from = V2(sim.basePosition().x, sim.basePosition().y)
+    var best: (V2, Double)?
+    for r in stride(from: 0.5, through: 1.3, by: 0.05) {
+        for k in 0..<32 {
+            let a = Double(k) * .pi / 16
+            let q = p + V2(cos(a), sin(a)) * r
+            guard sim.walker.clear.at(q) >= HouseWalker.routeLineM else { continue }
+            let cost = r * 3 + simd_length(q - from) * 0.1
+            if best == nil || cost < best!.1 { best = (q, cost) }
+        }
+        if best != nil { break }
+    }
+    return best?.0 ?? p
+}
+
+/// "cleared" counts what's already outside its region, so some score at the start is normal there.
+private func isCleared(_ t: WorldTask) -> Bool {
+    if case .leaf(let type, _, _, _) = t.success { return type == "cleared" }
+    return false
+}
+
+private func unitOf(_ v: V2) -> V2 {
+    let n = simd_length(v)
+    return n > 1e-6 ? v / n : V2(1, 0)
+}
+
+/// Where the task wants things: its region's centre.
+private func taskGoal(_ t: WorldTask) -> V3 {
+    func center(_ s: TaskSuccess) -> V3? {
+        switch s {
+        case .leaf(_, _, let r, _): return V3(r.center[0], r.center[1], r.center[2])
+        case .all(let parts): return parts.first.flatMap(center)
+        }
+    }
+    return center(t.success) ?? .zero
+}

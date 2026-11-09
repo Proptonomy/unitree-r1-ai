@@ -11,7 +11,7 @@ import UniformTypeIdentifiers
 @testable import G1HouseLogic
 @testable import G1HouseScene
 
-struct View { var name: String; var x, y, eye, yaw, pitch: Float }
+struct View: Decodable { var name: String; var x, y, eye, yaw, pitch: Float; var fov: Float? = nil }
 
 let eye: Float = 1.6
 let views: [View] = [
@@ -35,7 +35,11 @@ func run() async throws {
     let out = URL(fileURLWithPath: args.count > 1 ? args[1] : "/tmp/house-preview")
     let wanted = Set(args.dropFirst(2))
     try FileManager.default.createDirectory(at: out, withIntermediateDirectories: true)
-    let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("G1House/Generated/house.g1h")
+    // HOUSE_FILE: any world's visual.g1h. VIEWS: a views.json of {name, x, y, eye, yaw, pitch, fov} in plan coordinates.
+    let env = ProcessInfo.processInfo.environment
+    let file = env["HOUSE_FILE"].map { URL(fileURLWithPath: $0) } ?? URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent().appendingPathComponent("G1House/Generated/house.g1h")
+    var views = views
+    if let v = env["VIEWS"], let data = try? Data(contentsOf: URL(fileURLWithPath: v)), let list = try? JSONDecoder().decode([View].self, from: data) { views = list }
     var t = Date()
     let asset = try HouseAsset.load(file)
     print("parsed \(asset.meshes.count) groups, \(asset.header.triangles) triangles in \(Date().timeIntervalSince(t)) s")
@@ -53,7 +57,7 @@ func run() async throws {
     let camera = PerspectiveCamera()
     camera.camera.fieldOfViewInDegrees = 75
     camera.camera.near = 0.05
-    camera.camera.far = 60
+    camera.camera.far = 2000
     renderer.entities.append(camera)
     renderer.activeCamera = camera
     renderer.cameraSettings.colorBackground = .color(CGColor(red: 0.2, green: 0.3, blue: 0.35, alpha: 1))     // where the real room would be: anything this colour is a hole
@@ -65,6 +69,7 @@ func run() async throws {
 
     for v in views where wanted.isEmpty || wanted.contains(v.name) {
         built.visual.findEntity(named: "ceiling")?.isEnabled = v.name != "above"
+        camera.camera.fieldOfViewInDegrees = v.fov ?? 75
         camera.position = SIMD3(v.x, v.eye, -v.y)
         // the camera looks along -z: turn by the plan's yaw (north is -z, so yaw - pi/2 about y), then tilt
         let q = simd_quatf(angle: v.yaw - .pi / 2, axis: SIMD3(0, 1, 0)) * simd_quatf(angle: v.pitch, axis: SIMD3(1, 0, 0))

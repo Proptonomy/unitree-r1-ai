@@ -1,0 +1,796 @@
+// Bakes a world's light. Reads a visual.g1h of version 1 and writes version 2: path-traced daylight, bounce and lamps in lightmaps on flat surfaces and per vertex on the rest, generated wood,
+// tile, paint and fabric multiplied in, and a reflection probe. Nothing needs a live light after this.
+//
+//   avp/house_app/bake/build.sh && ~/.cache/g1house-swiftpm/house-bake <in.g1h> <out.g1h> [--spp 1024] [--sun azimuth,elevation] [--exposure x]
+import CoreGraphics
+import Foundation
+import ImageIO
+import simd
+import UniformTypeIdentifiers
+
+var args = Array(CommandLine.arguments.dropFirst())
+func option(_ name: String) -> String? {
+    guard let i = args.firstIndex(of: name), i + 1 < args.count else { return nil }
+    let v = args[i + 1]
+    args.removeSubrange(i...(i + 1))
+    return v
+}
+let spp = Int(option("--spp") ?? "") ?? 1024
+let sunOption = option("--sun")
+let exposureOption = option("--exposure").flatMap(Float.init)
+let densityScale = Float(option("--detail") ?? "") ?? 1
+guard args.count == 2 else {
+    print("usage: house-bake <in.g1h> <out.g1h> [--spp n] [--sun azimuth,elevation] [--exposure x] [--detail scale]")
+    exit(2)
+}
+let t0 = Date()
+func log(_ s: String) { print(String(format: "%6.1f s  ", Date().timeIntervalSince(t0)) + s) }
+
+let asset = try HouseAsset.load(URL(fileURLWithPath: args[0]))
+let source = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: args[0])).subdata(in: 12..<(12 + Int(Data(contentsOf: URL(fileURLWithPath: args[0])).withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self) })))) as! [String: Any]
+log("read \(asset.meshes.count) groups, \(asset.header.triangles) triangles")
+
+// ---- what blocks light, and what colour it comes back
+var occV: [SIMD3<Float>] = [], occI: [UInt32] = [], occA: [SIMD3<Float>] = []
+for m in asset.meshes where !["sky", "glass", "robot", "prop"].contains(m.group.kind) {
+    let k = UInt32(occV.count)
+    occV += m.positions
+    occI += m.indices.map { $0 + k }
+    let lin = SIMD3(toLinear(m.group.rgba[0]), toLinear(m.group.rgba[1]), toLinear(m.group.rgba[2]))
+    // the mean of the patterns on it: floorboards are darker than their base colour
+    let a = m.group.kind == "floor" ? lin * 0.78 : lin
+    occA += [SIMD3<Float>](repeating: simd_min(a, SIMD3(repeating: 0.92)), count: m.indices.count / 3)
+}
+
+var rig = LightRig()
+var sunAz: Float = 215, sunEl: Float = 38
+if let sun = source["sun"] as? [String: Double] {
+    sunAz = Float(sun["azimuth_deg"] ?? Double(sunAz))
+    sunEl = Float(sun["elevation_deg"] ?? Double(sunEl))
+}
+if let s = sunOption?.split(separator: ",").compactMap({ Float($0) }), s.count == 2 { sunAz = s[0]; sunEl = s[1] }
+// azimuth: degrees from east (+x) towards north (-z here). The direction to the sun.
+rig.sunDir = simd_normalize(SIMD3(cos(sunEl * .pi / 180) * cos(sunAz * .pi / 180), sin(sunEl * .pi / 180), -cos(sunEl * .pi / 180) * sin(sunAz * .pi / 180)))
+// Lamps on low, for the rooms the daylight doesn't reach: a person doesn't notice them until they're in the hall.
+rig.lamps = asset.header.lamps.map { (SIMD3($0.x, asset.header.wallHeight - 0.03, -$0.y), SIMD3<Float>(1.0, 0.86, 0.68) * 5.5) }
+let tracer = try Tracer(vertices: occV, indices: occI, albedo: occA, rig: rig)
+log("\(occI.count / 3) triangles in the ray tracer; sun az \(sunAz) el \(sunEl); \(rig.lamps.count) lamps")
+
+// ---- flat, big and few triangles: a chart in a lightmap. The rest: light per vertex.
+struct Chart {
+    var group: Int
+    var triangles: [Int]            // index of the triangle's first index in the group
+    var origin: SIMD3<Float>
+    var uAxis: SIMD3<Float>, vAxis: SIMD3<Float>, normal: SIMD3<Float>
+    var width: Float, height: Float
+    var finish: Finish
+    var base: SIMD3<Float>
+    // light lattice
+    var lightW = 0, lightH = 0
+    var light: [SIMD3<Float>] = []
+    var valid: [Bool] = []
+    // place in the atlas
+    var atlas = 0
+    var px = 0, py = 0, pw = 0, ph = 0
+    var density: Float = 0
+}
+
+struct Weld: Hashable { var x: Int32, y: Int32, z: Int32 }
+func weld(_ p: SIMD3<Float>) -> Weld { Weld(x: Int32((p.x * 500).rounded()), y: Int32((p.y * 500).rounded()), z: Int32((p.z * 500).rounded())) }
+
+let minChartArea: Float = 0.03, minTriangleArea: Float = 0.0035
+var charts: [Chart] = []
+var charted: [[Bool]] = []
+var finishOf: [Finish] = []
+let materialField = (source["groups"] as? [[String: Any]])?.map { $0["material"] as? String } ?? []
+for (gi, m) in asset.meshes.enumerated() {
+    let g = m.group
+    let finish = guessFinish(kind: g.kind, name: g.name, material: gi < materialField.count ? materialField[gi] : nil, rgba: g.rgba, metallic: g.metallic)
+    finishOf.append(finish)
+    let triCount = m.indices.count / 3
+    var flag = [Bool](repeating: false, count: triCount)
+    defer { charted.append(flag) }
+    if ["sky", "glass", "robot", "prop"].contains(g.kind) { continue }
+    // Coplanar triangles that touch: union-find over shared corners, per plane.
+    struct Plane: Hashable { var nx: Int32, ny: Int32, nz: Int32, d: Int32 }
+    var byPlane: [Plane: [Int]] = [:]
+    for t in 0..<triCount {
+        let a = m.positions[Int(m.indices[3 * t])], b = m.positions[Int(m.indices[3 * t + 1])], c = m.positions[Int(m.indices[3 * t + 2])]
+        var n = simd_cross(b - a, c - a)
+        let l = simd_length(n)
+        guard l > 1e-7 else { continue }
+        n /= l
+        let key = Plane(nx: Int32((n.x * 60).rounded()), ny: Int32((n.y * 60).rounded()), nz: Int32((n.z * 60).rounded()), d: Int32((simd_dot(n, a) * 200).rounded()))
+        byPlane[key, default: []].append(t)
+    }
+    for (_, tris) in byPlane {
+        var parent = Array(tris.indices)
+        func find(_ i: Int) -> Int {
+            var r = i
+            while parent[r] != r { r = parent[r] }
+            var c = i
+            while parent[c] != r { (parent[c], c) = (r, parent[c]) }
+            return r
+        }
+        var corner: [Weld: Int] = [:]
+        for (k, t) in tris.enumerated() {
+            for j in 0..<3 {
+                let w = weld(m.positions[Int(m.indices[3 * t + j])])
+                if let o = corner[w] { parent[find(k)] = find(o) } else { corner[w] = k }
+            }
+        }
+        var parts: [Int: [Int]] = [:]
+        for (k, t) in tris.enumerated() { parts[find(k), default: []].append(t) }
+        for (_, part) in parts {
+            var area: Float = 0
+            var longest: (Float, SIMD3<Float>) = (0, SIMD3(1, 0, 0))
+            for t in part {
+                let a = m.positions[Int(m.indices[3 * t])], b = m.positions[Int(m.indices[3 * t + 1])], c = m.positions[Int(m.indices[3 * t + 2])]
+                area += simd_length(simd_cross(b - a, c - a)) / 2
+                for (p, q) in [(a, b), (b, c), (c, a)] where simd_length(q - p) > longest.0 { longest = (simd_length(q - p), simd_normalize(q - p)) }
+            }
+            guard area >= minChartArea, area / Float(part.count) >= minTriangleArea else { continue }
+            let t0 = part[0]
+            let a = m.positions[Int(m.indices[3 * t0])], b = m.positions[Int(m.indices[3 * t0 + 1])], c = m.positions[Int(m.indices[3 * t0 + 2])]
+            let n = simd_normalize(simd_cross(b - a, c - a))
+            // along a world axis where one's near, or the longest edge: a board runs the long way, and texels line up with walls
+            var u = longest.1
+            for axis in [SIMD3<Float>(1, 0, 0), SIMD3<Float>(0, 0, 1), SIMD3<Float>(0, 1, 0)] where abs(simd_dot(axis, n)) < 0.3 {
+                let proj = axis - n * simd_dot(axis, n)
+                if abs(simd_dot(simd_normalize(proj), u)) > 0.98 { u = simd_normalize(proj) }
+            }
+            u = simd_normalize(u - n * simd_dot(u, n))
+            let v = simd_cross(n, u)
+            var lo = SIMD2<Float>(repeating: .infinity), hi = SIMD2<Float>(repeating: -.infinity)
+            for t in part {
+                for j in 0..<3 {
+                    let p = m.positions[Int(m.indices[3 * t + j])]
+                    let q = SIMD2(simd_dot(p, u), simd_dot(p, v))
+                    lo = simd_min(lo, q); hi = simd_max(hi, q)
+                }
+            }
+            let origin = a + u * (lo.x - simd_dot(a, u)) + v * (lo.y - simd_dot(a, v))
+            let base = SIMD3(toLinear(g.rgba[0]), toLinear(g.rgba[1]), toLinear(g.rgba[2]))
+            charts.append(Chart(group: gi, triangles: part, origin: origin, uAxis: u, vAxis: v, normal: n, width: hi.x - lo.x, height: hi.y - lo.y, finish: finish, base: base))
+            for t in part { flag[t] = true }
+        }
+    }
+}
+let chartedTris = charted.enumerated().map { $0.element.filter { $0 }.count }.reduce(0, +)
+log("\(charts.count) charts over \(chartedTris) triangles")
+
+// ---- the light on each chart, on a coarse lattice
+let lightCell: Float = 0.025
+func pointInTriangle(_ p: SIMD2<Float>, _ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>, grow: Float) -> Bool {
+    func side(_ p: SIMD2<Float>, _ a: SIMD2<Float>, _ b: SIMD2<Float>) -> Float {
+        let e = b - a
+        let l = max(simd_length(e), 1e-6)
+        return (e.x * (p.y - a.y) - e.y * (p.x - a.x)) / l
+    }
+    let s0 = side(p, a, b), s1 = side(p, b, c), s2 = side(p, c, a)
+    let up = s0 >= -grow && s1 >= -grow && s2 >= -grow
+    let down = s0 <= grow && s1 <= grow && s2 <= grow
+    return up || down
+}
+func closestPoint(_ p: SIMD2<Float>, _ a: SIMD2<Float>, _ b: SIMD2<Float>, _ c: SIMD2<Float>) -> SIMD2<Float> {
+    if pointInTriangle(p, a, b, c, grow: 0) { return p }
+    func onSegment(_ a: SIMD2<Float>, _ b: SIMD2<Float>) -> SIMD2<Float> {
+        let e = b - a
+        let t = max(0, min(1, simd_dot(p - a, e) / max(simd_dot(e, e), 1e-9)))
+        return a + e * t
+    }
+    return [onSegment(a, b), onSegment(b, c), onSegment(c, a)].min { simd_length($0 - p) < simd_length($1 - p) }!
+}
+/// A step of about 1.5 cm from a point on a chart's edge to well inside it.
+func inwardStep(_ at: SIMD2<Float>, _ tris: [(SIMD2<Float>, SIMD2<Float>, SIMD2<Float>)]) -> SIMD2<Float> {
+    var best = SIMD2<Float>.zero, score: Float = -1
+    for k in 0..<16 {
+        let a = Float(k) / 16 * 2 * .pi
+        let d = SIMD2(cos(a), sin(a)) * 0.015
+        let probe = at + d
+        if tris.contains(where: { pointInTriangle(probe, $0.0, $0.1, $0.2, grow: -0.004) }) {
+            // the direction with the most surface behind it
+            let further = at + d * 2
+            let s: Float = tris.contains(where: { pointInTriangle(further, $0.0, $0.1, $0.2, grow: 0) }) ? 2 : 1
+            if s > score { score = s; best = d }
+        }
+    }
+    return best
+}
+var samples: [(p: SIMD3<Float>, n: SIMD3<Float>)] = []
+var sampleOwner: [(chart: Int, cell: Int)] = []
+for c in charts.indices {
+    let chart = charts[c]
+    let m = asset.meshes[chart.group]
+    let cell = max(lightCell, sqrt(chart.width * chart.height) > 6 ? 0.03 : lightCell)
+    let w = max(2, Int((chart.width / cell).rounded(.up)) + 1), h = max(2, Int((chart.height / cell).rounded(.up)) + 1)
+    charts[c].lightW = w
+    charts[c].lightH = h
+    charts[c].light = [SIMD3<Float>](repeating: .zero, count: w * h)
+    charts[c].valid = [Bool](repeating: false, count: w * h)
+    let tri2D = chart.triangles.map { t -> (SIMD2<Float>, SIMD2<Float>, SIMD2<Float>) in
+        func f(_ j: Int) -> SIMD2<Float> {
+            let p = m.positions[Int(m.indices[3 * t + j])] - chart.origin
+            return SIMD2(simd_dot(p, chart.uAxis), simd_dot(p, chart.vAxis))
+        }
+        return (f(0), f(1), f(2))
+    }
+    let dx = chart.width / Float(w - 1), dy = chart.height / Float(h - 1)
+    for y in 0..<h {
+        for x in 0..<w {
+            let q = SIMD2(Float(x) * dx, Float(y) * dy)
+            guard let host = tri2D.first(where: { pointInTriangle(q, $0.0, $0.1, $0.2, grow: max(dx, dy) * 0.8) }) else { continue }
+            // Off a surface's edge and beyond it is the far side of whatever it meets: above the ceiling, the sky. Every point goes where the surface really is, a little in from any edge.
+            var at = q
+            if !tri2D.contains(where: { pointInTriangle(q, $0.0, $0.1, $0.2, grow: -0.012) }) {
+                let centroid = (host.0 + host.1 + host.2) / 3
+                var best = host.0, bestD = Float.infinity
+                for t in tri2D {
+                    let e = closestPoint(q, t.0, t.1, t.2)
+                    let d = simd_length(e - q)
+                    if d < bestD { bestD = d; best = e }
+                }
+                _ = centroid
+                // in from the edge it was snapped to, along the direction into the nearest triangle
+                let inward = inwardStep(best, tri2D)
+                at = best + inward
+            }
+            let p = chart.origin + chart.uAxis * at.x + chart.vAxis * at.y
+            samples.append((p, chart.normal))
+            sampleOwner.append((c, y * w + x))
+        }
+    }
+}
+log("\(samples.count) lattice points")
+
+// A point just inside a wall's end, or under a cabinet, sees back faces: not a surface anyone can see. Its light comes from its neighbours.
+var traced = tracer.trace(samples, spp: spp)
+for (i, o) in sampleOwner.enumerated() {
+    guard traced[i].back < 0.25 else { continue }
+    charts[o.chart].light[o.cell] = traced[i].rgb
+    charts[o.chart].valid[o.cell] = true
+}
+log("lightmaps traced")
+
+func fillAndSmooth(_ c: inout Chart) {
+    let w = c.lightW, h = c.lightH
+    // grow valid light outwards, so a texture's filtering never meets black
+    for _ in 0..<40 {
+        var changed = false
+        var next = c.light, nextValid = c.valid
+        for y in 0..<h {
+            for x in 0..<w where !c.valid[y * w + x] {
+                var sum = SIMD3<Float>.zero, n: Float = 0
+                for (ax, ay) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1), (x - 1, y - 1), (x + 1, y + 1), (x - 1, y + 1), (x + 1, y - 1)] where ax >= 0 && ay >= 0 && ax < w && ay < h && c.valid[ay * w + ax] {
+                    sum += c.light[ay * w + ax]; n += 1
+                }
+                if n > 0 {
+                    next[y * w + x] = sum / n
+                    nextValid[y * w + x] = true
+                    changed = true
+                }
+            }
+        }
+        c.light = next
+        c.valid = nextValid
+        if !changed { break }
+    }
+    // a small blur against the path tracer's noise: 5 cm is under any shadow edge worth keeping, and hard sun edges come out soft anyway
+    var blurred = c.light
+    for y in 0..<h {
+        for x in 0..<w {
+            var sum = SIMD3<Float>.zero, n: Float = 0
+            for ay in max(0, y - 1)...min(h - 1, y + 1) {
+                for ax in max(0, x - 1)...min(w - 1, x + 1) {
+                    let weight: Float = (ax == x ? 2 : 1) * (ay == y ? 2 : 1)
+                    sum += c.light[ay * w + ax] * weight
+                    n += weight
+                }
+            }
+            blurred[y * w + x] = sum / n
+        }
+    }
+    c.light = blurred
+}
+for c in charts.indices { fillAndSmooth(&charts[c]) }
+// Sky and sun, drawn to match the light they gave: one dome with a picture on it replaces the world's bands of colour.
+
+// ---- the light at every other vertex
+var vertexSamples: [(p: SIMD3<Float>, n: SIMD3<Float>)] = []
+var vertexOwner: [(g: Int, v: Int)] = []
+var vertexLight: [[SIMD3<Float>]] = asset.meshes.map { [SIMD3<Float>](repeating: .zero, count: $0.positions.count) }
+for (gi, m) in asset.meshes.enumerated() where m.group.kind != "sky" && m.group.kind != "glass" {
+    var used = [Bool](repeating: false, count: m.positions.count)
+    for t in 0..<(m.indices.count / 3) where !charted[gi][t] {
+        for j in 0..<3 { used[Int(m.indices[3 * t + j])] = true }
+    }
+    for v in m.positions.indices where used[v] {
+        let n = simd_length(m.normals[v]) > 0.5 ? simd_normalize(m.normals[v]) : SIMD3(0, 1, 0)
+        vertexSamples.append((m.positions[v] + n * 0.004, n))
+        vertexOwner.append((gi, v))
+    }
+}
+log("\(vertexSamples.count) vertices")
+let vertexSpp = min(spp, 512)
+var vertexTraced = tracer.trace(vertexSamples, spp: vertexSpp)
+// An open shell's normal may face into the thing: a vertex that sees mostly back faces is tried the other way.
+var flipped: [Int] = []
+for i in vertexTraced.indices where vertexTraced[i].back > 0.5 { flipped.append(i) }
+if !flipped.isEmpty {
+    let again = tracer.trace(flipped.map { i in
+        let s = vertexSamples[i]
+        return (s.p - s.n * 0.008, -s.n)
+    }, spp: vertexSpp / 2)
+    for (k, i) in flipped.enumerated() where again[k].back < vertexTraced[i].back { vertexTraced[i] = again[k] }
+}
+for (i, o) in vertexOwner.enumerated() { vertexLight[o.g][o.v] = vertexTraced[i].rgb }
+// Smoothed over each group's triangles, once, against noise. Vertices of the same corner with different normals are left separate: that's an edge.
+for (gi, m) in asset.meshes.enumerated() where m.group.kind != "sky" && m.group.kind != "glass" {
+    var sum = vertexLight[gi], count = [Float](repeating: 1, count: m.positions.count)
+    for t in 0..<(m.indices.count / 3) where !charted[gi][t] {
+        let a = Int(m.indices[3 * t]), b = Int(m.indices[3 * t + 1]), c = Int(m.indices[3 * t + 2])
+        for (x, y) in [(a, b), (b, c), (c, a), (b, a), (c, b), (a, c)] {
+            sum[x] += vertexLight[gi][y] * 0.5
+            count[x] += 0.5
+        }
+    }
+    for v in m.positions.indices { vertexLight[gi][v] = sum[v] / count[v] }
+}
+log("vertices traced")
+
+// ---- exposure: what a person's eye settles on in these rooms
+let wallLums = charts.filter { $0.finish.name == "paint" }.flatMap { c in stride(from: 0, to: c.light.count, by: 7).map { simd_dot(c.light[$0], SIMD3(0.2126, 0.7152, 0.0722)) } }.sorted()
+let median = wallLums.isEmpty ? 1 : wallLums[wallLums.count / 2]
+// radiance off a white wall at that median light, up to about 62% of the screen
+let exposure = exposureOption ?? (0.60 / max(median * 0.85 / .pi, 0.01))
+log(String(format: "median wall irradiance %.3f, exposure %.2f", median, exposure))
+// White balance: most of the way to neutral on the walls' average, leaving them a little warm. Eyes do this in any room.
+var wallMean = SIMD3<Float>(repeating: 0)
+var wallN: Float = 0
+for c in charts where c.finish.name == "paint" {
+    for i in stride(from: 0, to: c.light.count, by: 7) { wallMean += c.light[i]; wallN += 1 }
+}
+wallMean /= max(wallN, 1)
+let neutral = simd_dot(wallMean, SIMD3(0.2126, 0.7152, 0.0722))
+let balance: SIMD3<Float> = {
+    let raw = SIMD3(neutral / max(wallMean.x, 1e-4), neutral / max(wallMean.y, 1e-4), neutral / max(wallMean.z, 1e-4))
+    let warmth = SIMD3<Float>(1.015, 1.0, 0.975)
+    return raw * warmth
+}()
+log("white balance \(balance)")
+
+/// A soft shoulder, so a sunlit patch keeps its colour and nothing burns out flat. Linear in, linear out.
+func tone(_ x: Float) -> Float {
+    let w: Float = 3.2
+    return x * (1 + x / (w * w)) / (1 + x)
+}
+/// Light as a multiplier on albedo: scene-referred irradiance to display. Keeps the light's colour, and shoulders by its strength.
+func lit(_ e: SIMD3<Float>) -> SIMD3<Float> {
+    let scene = e * balance * exposure / .pi
+    let l = max(simd_dot(scene, SIMD3(0.2126, 0.7152, 0.0722)), 1e-5)
+    // tone() has 1 at infinity-ish: scaled so a mid value stays where exposure put it
+    let t = tone(l * 1.6) / 1.6 * 1.45
+    // a little contrast about the middle, which a room's shade needs and bounce light takes away: corners and contact shadows read
+    let mid: Float = 0.42
+    let contrast = mid * pow(max(t, 1e-4) / mid, 1.22)
+    return scene / l * contrast
+}
+
+// ---- atlases: one per finish, so one draw call and one material
+struct Atlas { var finish: Finish; var width: Int; var height: Int; var charts: [Int] }
+var atlases: [Atlas] = []
+let byFinish = Dictionary(grouping: charts.indices, by: { charts[$0].finish.name })
+let maxAtlas = 4096
+for (name, list) in byFinish.sorted(by: { $0.key < $1.key }) {
+    var density = finishes[name]!.density * densityScale
+    while true {
+        var area = 0
+        for c in list {
+            let w = Int((charts[c].width / density).rounded(.up)) + 6, h = Int((charts[c].height / density).rounded(.up)) + 6
+            area += w * h
+        }
+        if Float(area) * 1.2 <= Float(maxAtlas * maxAtlas) && list.allSatisfy({ charts[$0].width / density + 6 < Float(maxAtlas) && charts[$0].height / density + 6 < Float(maxAtlas) }) { break }
+        density *= 1.15
+    }
+    // shelves, tallest first, across a power-of-two width
+    let order = list.sorted { charts[$0].height > charts[$1].height }
+    var area = 0
+    for c in list { area += (Int(charts[c].width / density) + 7) * (Int(charts[c].height / density) + 7) }
+    var width = 256
+    while width * width < Int(Float(area) * 1.15) && width < maxAtlas { width *= 2 }
+    width = max(width, min(maxAtlas, (order.map { Int(charts[$0].width / density) + 7 }.max() ?? 0)))
+    var pow2 = 256; while pow2 < width { pow2 *= 2 }
+    width = pow2
+    var x = 0, y = 0, shelf = 0
+    for c in order {
+        let w = Int((charts[c].width / density).rounded(.up)) + 6, h = Int((charts[c].height / density).rounded(.up)) + 6
+        if x + w > width { x = 0; y += shelf; shelf = 0 }
+        charts[c].atlas = atlases.count
+        charts[c].px = x; charts[c].py = y; charts[c].pw = w; charts[c].ph = h
+        charts[c].density = density
+        x += w
+        shelf = max(shelf, h)
+    }
+    let height = y + shelf
+    atlases.append(Atlas(finish: finishes[name]!, width: width, height: max(height, 4), charts: order))
+    log(String(format: "atlas %@: %d x %d, %.1f mm a texel, %d charts", name, width, max(height, 4), density * 1000, list.count))
+}
+
+func lightAt(_ c: Chart, u: Float, v: Float) -> SIMD3<Float> {
+    let fx = max(0, min(Float(c.lightW - 1), u / max(c.width, 1e-5) * Float(c.lightW - 1)))
+    let fy = max(0, min(Float(c.lightH - 1), v / max(c.height, 1e-5) * Float(c.lightH - 1)))
+    let x0 = Int(fx), y0 = Int(fy), x1 = min(x0 + 1, c.lightW - 1), y1 = min(y0 + 1, c.lightH - 1)
+    let a = fx - Float(x0), b = fy - Float(y0)
+    let l00 = c.light[y0 * c.lightW + x0], l10 = c.light[y0 * c.lightW + x1], l01 = c.light[y1 * c.lightW + x0], l11 = c.light[y1 * c.lightW + x1]
+    return (l00 * (1 - a) + l10 * a) * (1 - b) + (l01 * (1 - a) + l11 * a) * b
+}
+
+func pngData(_ pixels: inout [UInt8], width: Int, height: Int) -> Data {
+    let space = CGColorSpace(name: CGColorSpace.sRGB)!
+    let image = pixels.withUnsafeMutableBytes { raw -> CGImage in
+        CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!.makeImage()!
+    }
+    let out = NSMutableData()
+    let dest = CGImageDestinationCreateWithData(out, UTType.png.identifier as CFString, 1, nil)!
+    CGImageDestinationAddImage(dest, image, nil)
+    CGImageDestinationFinalize(dest)
+    return out as Data
+}
+
+var textures: [(meta: [String: Any], data: Data)] = []
+// atlas textures
+var atlasTexture: [Int] = []
+for (ai, atlas) in atlases.enumerated() {
+    var pixels = [UInt8](repeating: 255, count: atlas.width * atlas.height * 4)
+    pixels.withUnsafeMutableBytes { raw in
+        let out = raw.bindMemory(to: UInt8.self)
+        let base = UnsafeMutablePointer(out.baseAddress!)
+        let w = atlas.width
+        DispatchQueue.concurrentPerform(iterations: atlas.charts.count) { k in
+            let c = charts[atlas.charts[k]]
+            for y in 0..<c.ph {
+                for x in 0..<c.pw {
+                    // 3 texels of gutter all round, repeating the edge, for filtering and mip levels
+                    let cu = max(0, min(Float(c.pw - 6), Float(x - 3) + 0.5)) * c.density
+                    let cv = max(0, min(Float(c.ph - 6), Float(y - 3) + 0.5)) * c.density
+                    let u = min(cu, c.width), v = min(cv, c.height)
+                    let p = c.origin + c.uAxis * u + c.vAxis * v
+                    let a = albedo(c.finish, base: c.base, p: p, u: u, v: v, density: c.density)
+                    let e = lit(lightAt(c, u: u, v: v))
+                    let at = ((c.py + y) * w + c.px + x) * 4
+                    let colour = c.finish.metallic > 0.5 ? a * simd_min(e, SIMD3(repeating: 1)) : a * e
+                    base[at] = UInt8(toSRGB(colour.x) * 255 + 0.5)
+                    base[at + 1] = UInt8(toSRGB(colour.y) * 255 + 0.5)
+                    base[at + 2] = UInt8(toSRGB(colour.z) * 255 + 0.5)
+                }
+            }
+        }
+    }
+    let png = pngData(&pixels, width: atlas.width, height: atlas.height)
+    atlasTexture.append(textures.count)
+    textures.append((["name": "atlas-\(atlas.finish.name)", "width": atlas.width, "height": atlas.height, "mips": true], png))
+    log("composed \(atlas.finish.name): \(png.count / 1024) KB PNG, \(atlas.width * atlas.height * 4 * 4 / 3 / 1024 / 1024) MB in memory")
+    _ = ai
+}
+
+// ---- the palette: 2 x 2 texels per colour, for light per vertex. u across a block is how much light, v how warm: bilinear filtering between its four texel centres gives any mix exactly, and there are no vertices to split.
+let coolTint = SIMD3<Float>(0.95, 0.99, 1.05), warmTint = SIMD3<Float>(1.13, 0.99, 0.82)
+/// Bright colours can't show more than white: what full level means for each, so level stays light and light stays right.
+func paletteRange(_ colour: SIMD3<Float>) -> Float {
+    let top = max(max(colour.x, colour.y), colour.z) * 1.13
+    return min(1.45, 1 / max(top, 0.05))
+}
+struct Key: Hashable { var c: SIMD3<Int32>; var finish: String }
+var paletteIndex: [Key: Int] = [:]
+var paletteColours: [SIMD3<Float>] = []
+func paletteSlot(_ g: HouseHeader.Group, _ f: Finish) -> Int {
+    let c = SIMD3(Int32((g.rgba[0] * 255).rounded()), Int32((g.rgba[1] * 255).rounded()), Int32((g.rgba[2] * 255).rounded()))
+    let key = Key(c: c, finish: f.name)
+    if let i = paletteIndex[key] { return i }
+    let i = paletteColours.count
+    paletteIndex[key] = i
+    paletteColours.append(SIMD3(toLinear(g.rgba[0]), toLinear(g.rgba[1]), toLinear(g.rgba[2])))
+    return i
+}
+
+// ---- the output: chunks in space, so what's behind you can be culled
+struct OutGroup {
+    var name: String, kind: String, rgba: [Float], finish: Finish?
+    var positions: [SIMD3<Float>] = [], normals: [SIMD3<Float>] = [], uvs: [SIMD2<Float>] = [], indices: [UInt32] = []
+    var texture: Int?
+    var map: [Int: UInt32] = [:]
+}
+var out: [String: OutGroup] = [:]
+let chunkSize: Float = 4
+func chunkKey(_ p: SIMD3<Float>) -> String { "\(Int((p.x / chunkSize).rounded(.down))),\(Int((p.z / chunkSize).rounded(.down)))" }
+
+// charts: their own vertices
+for c in charts.indices {
+    let chart = charts[c]
+    let m = asset.meshes[chart.group]
+    let atlas = atlases[chart.atlas]
+    let kept = ["floor", "tile", "wall", "ceiling", "robot", "prop"].contains(m.group.kind) ? m.group.kind : "static"
+    let key = "\(atlas.finish.name)-\(kept)" + (kept == "prop" || kept == "robot" ? "-\(m.group.name)" : "")
+    var g = out[key] ?? OutGroup(name: key, kind: kept, rgba: m.group.rgba, finish: atlas.finish, texture: atlasTexture[chart.atlas])
+    g.map = [:]
+    for t in chart.triangles {
+        for j in 0..<3 {
+            let v = Int(m.indices[3 * t + j])
+            if let k = g.map[v] {
+                g.indices.append(k)
+                continue
+            }
+            let q = m.positions[v] - chart.origin
+            let u = simd_dot(q, chart.uAxis), w = simd_dot(q, chart.vAxis)
+            let px = Float(chart.px) + 3 + u / chart.density, py = Float(chart.py) + 3 + w / chart.density
+            g.map[v] = UInt32(g.positions.count)
+            g.indices.append(UInt32(g.positions.count))
+            g.positions.append(m.positions[v])
+            g.normals.append(chart.normal)
+            g.uvs.append(SIMD2(px / Float(atlas.width), py / Float(atlas.height)))
+        }
+    }
+    out[key] = g
+}
+// everything else: palette UVs
+var paletteUses: [(group: String, index: Int)] = []
+struct PendingUV { var group: String; var at: Int; var slot: Int; var level: Float; var warm: Float }
+var pending: [PendingUV] = []
+for (gi, m) in asset.meshes.enumerated() {
+    let g = m.group
+    if g.kind == "sky" || g.kind == "glass" {
+        out["\(g.name)#\(gi)"] = OutGroup(name: g.name, kind: g.kind, rgba: g.rgba, finish: nil, positions: m.positions, normals: m.normals, uvs: [], indices: m.indices, texture: nil)
+        continue
+    }
+    let finish = finishOf[gi]
+    let slot = paletteSlot(g, finish)
+    for t in 0..<(m.indices.count / 3) where !charted[gi][t] {
+        let a = m.positions[Int(m.indices[3 * t])], b = m.positions[Int(m.indices[3 * t + 1])], c = m.positions[Int(m.indices[3 * t + 2])]
+        let centre = (a + b + c) / 3
+        // what moves stays apart from what's built: a robot or a prop may be hidden as a whole
+        let moving = g.kind == "robot" || g.kind == "prop"
+        let key = moving ? "\(g.kind)-\(g.name)-\(finish.name)" : "\(finish.name)-v-\(chunkKey(centre))"
+        var o = out[key] ?? OutGroup(name: moving ? g.name : key, kind: moving ? g.kind : "static", rgba: g.rgba, finish: finish)
+        if o.map.isEmpty && !o.positions.isEmpty { /* keeps building */ }
+        for j in 0..<3 {
+            let v = Int(m.indices[3 * t + j])
+            let mapKey = gi << 40 | v
+            if let k = o.map[mapKey] {
+                o.indices.append(k)
+                continue
+            }
+            let e = lit(vertexLight[gi][v])
+            let lum = simd_dot(e, SIMD3(0.2126, 0.7152, 0.0722))
+            let colour = SIMD3(toLinear(g.rgba[0]), toLinear(g.rgba[1]), toLinear(g.rgba[2]))
+            let level = max(0, min(1, lum / paletteRange(colour)))
+            // how warm: the red-to-blue ratio this light has, between the two tints'
+            let warm = max(0, min(1, (e.x / max(e.z, 1e-3) - 0.905) / (1.378 - 0.905)))
+            o.map[mapKey] = UInt32(o.positions.count)
+            o.indices.append(UInt32(o.positions.count))
+            o.positions.append(m.positions[v])
+            o.normals.append(m.normals[v])
+            pending.append(PendingUV(group: key, at: o.uvs.count, slot: slot, level: level, warm: warm))
+            o.uvs.append(.zero)
+        }
+        out[key] = o
+    }
+}
+// the palette texture, now its size is known
+let blocks = paletteColours.count
+let palWidth = min(256, max(2, blocks * 2)), palRows = max(1, Int(ceil(Double(blocks * 2) / Double(palWidth)))), palHeight = palRows * 2
+if blocks > 0 {
+    var pixels = [UInt8](repeating: 255, count: palWidth * palHeight * 4)
+    for (i, colour) in paletteColours.enumerated() {
+        let bx = (i * 2) % palWidth, by = (i * 2 / palWidth) * 2
+        // top of the range: what a fully lit surface of this colour shows
+        for (x, y, tint, on) in [(0, 0, coolTint, Float(0)), (1, 0, coolTint, Float(1)), (0, 1, warmTint, Float(0)), (1, 1, warmTint, Float(1))] {
+            let c = simd_min(colour * tint * paletteRange(colour) * on, SIMD3(repeating: 1))
+            let at = ((by + y) * palWidth + bx + x) * 4
+            pixels[at] = UInt8(toSRGB(c.x) * 255 + 0.5); pixels[at + 1] = UInt8(toSRGB(c.y) * 255 + 0.5); pixels[at + 2] = UInt8(toSRGB(c.z) * 255 + 0.5)
+        }
+    }
+    let png = pngData(&pixels, width: palWidth, height: palHeight)
+    let palTex = textures.count
+    textures.append((["name": "palette", "width": palWidth, "height": palHeight, "mips": false], png))
+    for p in pending {
+        let bx = (p.slot * 2) % palWidth, by = (p.slot * 2 / palWidth) * 2
+        // between the four texel centres of its block, and never past them
+        let u = (Float(bx) + 0.5 + p.level) / Float(palWidth), v = (Float(by) + 0.5 + p.warm) / Float(palHeight)
+        out[p.group]!.uvs[p.at] = SIMD2(u, v)
+        out[p.group]!.texture = palTex
+    }
+    log("palette: \(blocks) colours, \(palWidth) x \(palHeight)")
+}
+
+// ---- the reflection probe: what the room looks like from about the middle, at eye height
+let f = asset.header.footprint
+let centre = SIMD3((f[0] + f[1]) / 2, 1.5, -(f[2] + f[3]) / 2)
+let probeW = 192, probeH = 96
+var probeRays: [(p: SIMD3<Float>, n: SIMD3<Float>)] = []
+for y in 0..<probeH {
+    for x in 0..<probeW {
+        let lon = (Float(x) + 0.5) / Float(probeW) * 2 * .pi, lat = (Float(y) + 0.5) / Float(probeH) * .pi
+        probeRays.append((centre, SIMD3(sin(lat) * sin(lon), cos(lat), sin(lat) * cos(lon))))
+    }
+}
+let probe = tracer.trace(probeRays, spp: 256, radianceMode: true)
+var probePixels = [UInt8](repeating: 255, count: probeW * probeH * 4)
+for i in probe.indices {
+    let l = probe[i].rgb * exposure
+    probePixels[4 * i] = UInt8(toSRGB(tone(l.x)) * 255 + 0.5)
+    probePixels[4 * i + 1] = UInt8(toSRGB(tone(l.y)) * 255 + 0.5)
+    probePixels[4 * i + 2] = UInt8(toSRGB(tone(l.z)) * 255 + 0.5)
+}
+let probeTex = textures.count
+textures.append((["name": "probe", "width": probeW, "height": probeH, "mips": false], pngData(&probePixels, width: probeW, height: probeH)))
+log("probe traced")
+
+// ---- the sky: the same function the light came from (Tracer's sky), with soft clouds, on a dome that doesn't care where you stand
+func skyColour(_ d: SIMD3<Float>) -> SIMD3<Float> {
+    let t = pow(max(0, min(1, max(d.y, 0))), 0.45)
+    var c = SIMD3<Float>(1.35, 1.42, 1.52) * (1 - t) + SIMD3<Float>(0.42, 0.62, 1.05) * t
+    let s = max(0, simd_dot(d, simd_normalize(rig.sunDir)))
+    c += SIMD3<Float>(1.0, 0.85, 0.65) * pow(s, 12) * 0.5
+    c += SIMD3<Float>(1, 0.95, 0.85) * pow(s, 900) * 6
+    return c
+}
+func cloudNoise(_ x: Float, _ y: Float) -> Float { albedoNoise(x, y) }
+extension SIMD3 where Scalar == Float {
+    var toned: SIMD3<Float> { SIMD3(tone(x), tone(y), tone(z)) }
+}
+let skyW = 2048, skyH = 512
+var skyPixels = [UInt8](repeating: 255, count: skyW * skyH * 4)
+skyPixels.withUnsafeMutableBytes { raw in
+    let base = raw.bindMemory(to: UInt8.self).baseAddress!
+    DispatchQueue.concurrentPerform(iterations: skyH) { y in
+        for x in 0..<skyW {
+            let lon = (Float(x) + 0.5) / Float(skyW) * 2 * .pi, el = (1 - (Float(y) + 0.5) / Float(skyH)) * .pi / 2
+            let d = SIMD3(cos(el) * sin(lon), sin(el), cos(el) * cos(lon))
+            var c = skyColour(d)
+            // clouds, flattened towards the horizon as a real layer is
+            let scale: Float = 1 / max(d.y + 0.12, 0.12)
+            let cover = cloudNoise(d.x * scale * 2.2 + 3, d.z * scale * 2.2 + 7)
+            let amount = max(0, min(1, (cover - 0.5) / 0.22)) * max(0, min(1, d.y * 6))
+            c = c * (1 - amount) + SIMD3<Float>(1.5, 1.48, 1.45) * amount
+            let l = c * exposure * 0.32
+            let at = (y * skyW + x) * 4
+            base[at] = UInt8(toSRGB(tone(l.x)) * 255 + 0.5)
+            base[at + 1] = UInt8(toSRGB(tone(l.y)) * 255 + 0.5)
+            base[at + 2] = UInt8(toSRGB(tone(l.z)) * 255 + 0.5)
+        }
+    }
+}
+let skyTex = textures.count
+textures.append((["name": "sky", "width": skyW, "height": skyH, "mips": true], pngData(&skyPixels, width: skyW, height: skyH)))
+do {
+    var dome = OutGroup(name: "sky-dome", kind: "sky", rgba: [1, 1, 1, 1], finish: Finish(name: "sky", pattern: .plain, unlit: true, roughness: 1, metallic: 0, specular: 0, culling: "none", density: 1), texture: skyTex)
+    let R: Float = 450, rings = 12, seg = 64
+    for j in 0...rings {
+        for i in 0...seg {
+            let u = Float(i) / Float(seg), v = Float(j) / Float(rings)
+            let lon = u * 2 * .pi, el = (1 - v) * .pi / 2
+            let d = SIMD3(cos(el) * sin(lon), sin(el), cos(el) * cos(lon))
+            dome.positions.append(centre + d * R - SIMD3(0, centre.y, 0))
+            dome.normals.append(-d)
+            dome.uvs.append(SIMD2(u, v))
+        }
+    }
+    for j in 0..<rings {
+        for i in 0..<seg {
+            let a = UInt32(j * (seg + 1) + i), b = a + 1, c = a + UInt32(seg + 1), d = c + 1
+            dome.indices += [a, c, b, b, c, d]
+        }
+    }
+    out["sky-dome"] = dome
+    // the world's own bands are replaced. Its ground and hills stay, painted: mottled fields, and each hill's colour going to the sky's at its top, as distance does
+    for k in out.keys where k.hasPrefix("sky") && k != "sky-dome" { out[k] = nil }
+    let haze = simd_min(skyColour(simd_normalize(SIMD3(0.7, 0.03, 0.7))) * exposure * 0.32, SIMD3(repeating: 1)).toned
+    for k in out.keys where out[k]!.kind == "sky" && k != "sky-dome" {
+        var g = out[k]!
+        let c = SIMD3(toLinear(g.rgba[0]), toLinear(g.rgba[1]), toLinear(g.rgba[2]))
+        let base = c * (exposure * 0.32 / 0.75)
+        if g.name == "ground" {
+            let size = 1024
+            var px = [UInt8](repeating: 255, count: size * size * 4)
+            let span: Float = 700
+            px.withUnsafeMutableBytes { raw in
+                let b = raw.bindMemory(to: UInt8.self).baseAddress!
+                DispatchQueue.concurrentPerform(iterations: size) { y in
+                    for x in 0..<size {
+                        let wx = (Float(x) / Float(size) - 0.5) * span, wz = (Float(y) / Float(size) - 0.5) * span
+                        let fields = albedoNoise(wx * 0.012, wz * 0.012)
+                        let fine = albedoNoise(wx * 0.11 + 9, wz * 0.11 + 4)
+                        let t = 0.72 + 0.5 * fields + 0.22 * (fine - 0.5)
+                        let d = simd_length(SIMD2(wx, wz)) / (span / 2)
+                        let fade = max(0, min(1, (d - 0.25) / 0.7))
+                        let col = simd_min(base * t, SIMD3(repeating: 1)).toned * (1 - fade) + haze * fade
+                        let at = (y * size + x) * 4
+                        b[at] = UInt8(toSRGB(col.x) * 255 + 0.5); b[at + 1] = UInt8(toSRGB(col.y) * 255 + 0.5); b[at + 2] = UInt8(toSRGB(col.z) * 255 + 0.5)
+                    }
+                }
+            }
+            let tex = textures.count
+            textures.append((["name": "ground", "width": size, "height": size, "mips": true], pngData(&px, width: size, height: size)))
+            g.texture = tex
+            g.finish = Finish(name: "sky", pattern: .plain, unlit: true, roughness: 1, metallic: 0, specular: 0, culling: "none", density: 1)
+            g.uvs = g.positions.map { SIMD2(($0.x) / span + 0.5, ($0.z) / span + 0.5) }
+            // around the centre of the world's own footprint is close enough: nobody walks to the horizon
+            out[k] = g
+        } else {
+            // a hill: 2 x 16 pixels up its height
+            var px = [UInt8](repeating: 255, count: 2 * 32 * 4)
+            for y in 0..<32 {
+                let t = Float(y) / 31       // 0 at its top
+                let far: Float = g.name.contains("far") ? 0.55 : 0.2
+                let col = simd_min(base, SIMD3(repeating: 1)).toned * (1 - far) * (0.86 + 0.14 * t) + haze * (far + (1 - t) * 0.15)
+                for x in 0..<2 {
+                    let at = (y * 2 + x) * 4
+                    px[at] = UInt8(toSRGB(col.x) * 255 + 0.5); px[at + 1] = UInt8(toSRGB(col.y) * 255 + 0.5); px[at + 2] = UInt8(toSRGB(col.z) * 255 + 0.5)
+                }
+            }
+            let tex = textures.count
+            textures.append((["name": g.name, "width": 2, "height": 32, "mips": false], pngData(&px, width: 2, height: 32)))
+            g.texture = tex
+            g.finish = Finish(name: "sky", pattern: .plain, unlit: true, roughness: 1, metallic: 0, specular: 0, culling: "none", density: 1)
+            let top = g.positions.map(\.y).max() ?? 1, bottom = g.positions.map(\.y).min() ?? 0
+            g.uvs = g.positions.map { SIMD2(0.5, 1 - ($0.y - bottom) / max(top - bottom, 0.01) * 0.97 - 0.015) }
+            out[k] = g
+        }
+    }
+}
+
+// ---- write
+var header = source
+var groupsJSON: [[String: Any]] = []
+var blobs = Data()
+var totalTris = 0, robotTris = 0
+func append<T>(_ a: [T]) { a.withUnsafeBytes { blobs.append(contentsOf: $0) } }
+for (_, g) in out.sorted(by: { $0.key < $1.key }) where !g.indices.isEmpty {
+    var j: [String: Any] = ["name": g.name, "kind": g.kind, "rgba": g.rgba, "vertices": g.positions.count, "triangles": g.indices.count / 3]
+    let lo = g.positions.reduce(SIMD3<Float>(repeating: .infinity)) { simd_min($0, $1) }, hi = g.positions.reduce(SIMD3<Float>(repeating: -.infinity)) { simd_max($0, $1) }
+    j["lo"] = [lo.x, lo.y, lo.z]; j["hi"] = [hi.x, hi.y, hi.z]
+    j["roughness"] = g.finish?.roughness ?? 0.9
+    j["metallic"] = g.finish?.metallic ?? 0
+    if let f = g.finish, let tex = g.texture {
+        j["uv"] = true
+        j["texture"] = tex
+        j["unlit"] = f.unlit
+        j["specular"] = f.specular
+        j["culling"] = f.culling
+    }
+    groupsJSON.append(j)
+    append(g.positions.flatMap { [$0.x, $0.y, $0.z] })
+    append(g.normals.flatMap { [$0.x, $0.y, $0.z] })
+    if g.texture != nil, g.finish != nil { append(g.uvs.flatMap { [$0.x, $0.y] }) }
+    append(g.indices)
+    totalTris += g.indices.count / 3
+    if g.kind == "robot" { robotTris += g.indices.count / 3 }
+}
+header["version"] = 2
+header["groups"] = groupsJSON
+header["triangles"] = totalTris
+header["robotTriangles"] = robotTris
+header["baked"] = true
+header["probe"] = probeTex
+var meta = [[String: Any]]()
+var texBlob = Data()
+for t in textures {
+    var m = t.meta
+    m["bytes"] = t.data.count
+    meta.append(m)
+    texBlob.append(t.data)
+}
+header["textures"] = meta
+var text = try JSONSerialization.data(withJSONObject: header, options: [.sortedKeys])
+text.append(Data(repeating: 0x20, count: (4 - text.count % 4) % 4))
+var file = Data("G1HS".utf8)
+var version = UInt32(2).littleEndian, length = UInt32(text.count).littleEndian
+withUnsafeBytes(of: &version) { file.append(contentsOf: $0) }
+withUnsafeBytes(of: &length) { file.append(contentsOf: $0) }
+file.append(text)
+file.append(blobs)
+file.append(texBlob)
+try file.write(to: URL(fileURLWithPath: args[1]))
+let vram = meta.reduce(0) { $0 + ($1["width"] as! Int) * ($1["height"] as! Int) * 4 * (($1["mips"] as! Bool) ? 4 : 3) / 3 }
+print(String(format: "%@: %.1f MB, %d triangles (robot %d), %d draw calls, textures %.0f MB in memory", args[1], Double(file.count) / 1e6, totalTris, robotTris, groupsJSON.count, Double(vram) / 1e6))
+log("done")

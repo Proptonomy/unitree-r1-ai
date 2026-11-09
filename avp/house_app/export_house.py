@@ -38,7 +38,7 @@ import house  # noqa: E402
 import stream  # noqa: E402
 
 VERSION = 1
-OUT = HERE / "G1House/Generated/house.g1h"
+OUT = Path.home() / ".cache/g1house/house_raw.g1h"     # before the bake (bake/build.sh, build.sh): what goes in the app is G1House/Generated/house.g1h
 ROBOT_AT = (3.0, 5.2, -np.pi / 2)       # beside the bed on its east side, facing the bedroom door. Clear of the hanging sheet and the chest
 SETTLE_S = 3.0                          # the sheet takes its time to drape (xr_server.py)
 ALL_ROOMS = ("bedroom", "kitchen", "living", "hall", "bathroom")
@@ -195,8 +195,8 @@ def fine(v: np.ndarray, f: np.ndarray, keep: int) -> tuple[np.ndarray, np.ndarra
 
 
 class Bucket:
-    def __init__(self, name: str, kind: str, rgba, roughness: float, metallic: float):
-        self.name, self.kind, self.rgba, self.roughness, self.metallic = name, kind, rgba, roughness, metallic
+    def __init__(self, name: str, kind: str, rgba, roughness: float, metallic: float, material: str | None = None):
+        self.name, self.kind, self.rgba, self.roughness, self.metallic, self.material = name, kind, rgba, roughness, metallic, material
         self.v, self.n, self.f = [], [], []
         self.count = 0
 
@@ -290,6 +290,131 @@ def smooth_cloth(p: np.ndarray, tri: np.ndarray, rounds: int = 2) -> tuple[np.nd
     out_y = on & side_near & (dy < dx)
     p[out_y, 1] = cy + np.sign(p[out_y, 1] - cy) * (bl / 2 + 0.012)
     return p, tri
+
+
+# Windows, drawn only: the physics' walls stay whole, and the plan with them. (wall, from, to along it, sill, head). The apartment had none: a sim doesn't need any, a person walking through it does.
+WINDOWS = {
+    "wall_w": [(3.5, 5.3, 0.85, 2.15)],                         # bedroom, west
+    "wall_s": [(0.85, 1.55, 1.45, 2.05), (5.15, 6.55, 0.95, 2.15), (7.05, 8.45, 0.95, 2.15)],     # bathroom, high and small; living room, over the sofa
+    "wall_e": [(0.45, 1.65, 1.0, 2.15)],                        # foot of the stairs
+    "wall_n": [(3.1, 3.75, 1.0, 2.15), (5.3, 6.5, 1.2, 2.1)],   # bedroom's corner; kitchen, over the sink
+}
+FRAME_W, FRAME_D = 0.05, 0.14       # m: how wide and how deep a frame's section is
+
+
+def wall_pieces(lo: np.ndarray, hi: np.ndarray, along: int, openings: list) -> list:
+    """A wall's box as boxes, with openings: (from, to, sill, head). Each result is (lo, hi)."""
+    pieces = []
+    at = lo[along]
+    for a, b, sill, head in sorted(openings):
+        if a > at:
+            p0, p1 = lo.copy(), hi.copy()
+            p0[along], p1[along] = at, a
+            pieces.append((p0, p1))
+        for z0, z1 in ((lo[2], sill), (head, hi[2])):
+            if z1 > z0:
+                p0, p1 = lo.copy(), hi.copy()
+                p0[along], p1[along], p0[2], p1[2] = a, b, z0, z1
+                pieces.append((p0, p1))
+        at = b
+    if at < hi[along]:
+        p0, p1 = lo.copy(), hi.copy()
+        p0[along] = at
+        pieces.append((p0, p1))
+    return pieces
+
+
+def box_between(lo, hi) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    v, n, f = box_mesh((np.asarray(hi) - np.asarray(lo)) / 2)
+    return v + (np.asarray(hi) + np.asarray(lo)) / 2, n, f
+
+
+def window_parts(lo: np.ndarray, hi: np.ndarray, along: int, a: float, b: float, sill: float, head: float, frame: "Bucket", glass: "Bucket", ledge: "Bucket"):
+    """A frame round the opening, a mullion if it's wide, a pane in the middle of the wall, a sill on the inside."""
+    across = 1 - along
+    mid = (lo[across] + hi[across]) / 2
+    d = FRAME_D / 2
+
+    def add(bucket, u0, u1, z0, z1, depth=d, centre=mid):
+        p0, p1 = np.zeros(3), np.zeros(3)
+        p0[along], p1[along], p0[across], p1[across], p0[2], p1[2] = u0, u1, centre - depth, centre + depth, z0, z1
+        v, n, f = box_between(p0, p1)
+        bucket.add(rk(v), rk(n), f)
+
+    w = FRAME_W
+    add(frame, a, b, sill, sill + w)
+    add(frame, a, b, head - w, head)
+    add(frame, a, a + w, sill + w, head - w)
+    add(frame, b - w, b, sill + w, head - w)
+    if b - a > 0.9:
+        c = (a + b) / 2
+        add(frame, c - w / 2, c + w / 2, sill + w, head - w)
+    add(glass, a + w, b - w, sill + w, head - w, depth=0.004)
+    # a sill proud of the wall, inside and out
+    add(ledge, a - 0.03, b + 0.03, sill - 0.03, sill, depth=(hi[across] - lo[across]) / 2 + 0.035)
+
+
+def table_legs(lo, hi, bucket: "Bucket"):
+    """The physics has a block under the table, for what stands in the way. A person sees legs and a rail."""
+    t = 0.045
+    for x in (lo[0] + 0.05, hi[0] - 0.05 - t):
+        for y in (lo[1] + 0.05, hi[1] - 0.05 - t):
+            v, n, f = box_between((x, y, lo[2]), (x + t, y + t, hi[2]))
+            bucket.add(rk(v), rk(n), f)
+    for p0, p1 in (((lo[0] + 0.05, lo[1] + 0.06, hi[2] - 0.07), (hi[0] - 0.05, lo[1] + 0.08, hi[2])), ((lo[0] + 0.05, hi[1] - 0.08, hi[2] - 0.07), (hi[0] - 0.05, hi[1] - 0.06, hi[2]))):
+        v, n, f = box_between(p0, p1)
+        bucket.add(rk(v), rk(n), f)
+
+
+def skirting(lo, hi, along: int, bucket: "Bucket", inside_x: tuple, inside_y: tuple):
+    """A board along each side of a wall piece that faces a room."""
+    h, d = 0.085, 0.014
+    across = 1 - along
+    if hi[along] - lo[along] < 0.05 or lo[2] > 0.05:
+        return
+    rect = (inside_x, inside_y)
+    for side, at0, at1 in ((-1, lo[across] - d, lo[across]), (1, hi[across], hi[across] + d)):
+        mid = (at0 + at1) / 2
+        if not (rect[across][0] <= mid <= rect[across][1]):     # the outside of the building
+            continue
+        p0, p1 = np.zeros(3), np.zeros(3)
+        p0[along], p1[along] = lo[along], hi[along]
+        p0[across], p1[across] = at0, at1
+        p0[2], p1[2] = 0.0, h
+        v, n, f = box_between(p0, p1)
+        bucket.add(rk(v), rk(n), f)
+
+
+def outside(buckets: list):
+    """What's beyond the windows that isn't the sky: a meadow, and hills. Nothing here is a real place. The bake draws the sky itself."""
+    cx, cy = A.L.room[0] / 2, A.L.room[1] / 2
+    ground = Bucket("ground", "sky", [0.44, 0.52, 0.30, 1], 1.0, 0.0)
+    v, n, f = quad((cx - 300, cy - 300, -0.5), (cx + 300, cy - 300, -0.5), (cx + 300, cy + 300, -0.5), (cx - 300, cy + 300, -0.5), (0, 0, 1))
+    ground.add(rk(v), rk(n), f)
+    buckets.append(ground)
+    for name, radius, height, seed, rgba in (("hills_far", 240.0, 26.0, 3, [0.56, 0.64, 0.72, 1]), ("hills_near", 130.0, 11.0, 8, [0.42, 0.52, 0.42, 1])):
+        rng = np.random.default_rng(seed)
+        phases = rng.uniform(0, 2 * np.pi, 5)
+        pts, normals, faces = [], [], []
+        seg = 96
+        for i in range(seg):
+            th = 2 * np.pi * i / seg
+            h = height * (0.55 + 0.25 * np.sin(2 * th + phases[0]) + 0.13 * np.sin(5 * th + phases[1]) + 0.07 * np.sin(11 * th + phases[2]) + 0.04 * np.sin(23 * th + phases[3]))
+            d = np.array([np.cos(th), np.sin(th), 0.0])
+            pts += [np.array([cx, cy, -0.5]) + radius * d, np.array([cx, cy, -0.5 + h]) + radius * d]
+            normals += [-d, -d]
+        for i in range(seg):
+            j = (i + 1) % seg
+            a, b, c, e = 2 * i, 2 * j, 2 * j + 1, 2 * i + 1
+            faces += [[a, c, b], [a, e, c]]
+        bucket = Bucket(name, "sky", rgba, 1.0, 0.0)
+        bucket.add(rk(np.array(pts)), rk(np.array(normals)), np.array(faces))
+        buckets.append(bucket)
+
+
+# MuJoCo's material names here, as what they're made of
+MATERIALS = {"wood": "wood", "wood_dark": "wood", "frame": "wood", "basket": "wood", "mattress": "fabric", "pillow": "fabric", "duvet": "fabric", "cushion": "fabric",
+             "counter": "ceramic", "cabinet": "plastic", "steel": "metal", "tile": "tile"}
 
 
 def rectangles_without(x0, x1, y0, y1, hx0, hx1, hy0, hy1):
@@ -504,14 +629,25 @@ def export(out: Path, furniture_budget: int, robot_budget: int):
             if key not in robot_palette:
                 robot_palette[key] = Bucket(f"robot{len(robot_palette)}", "robot", rgba, 0.42, 0.25)      # xr.html's robot, which was judged by eye
             return robot_palette[key]
+        mid = m.geom_matid[g]
+        material = MATERIALS.get(mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_MATERIAL, int(mid)) if mid >= 0 else "")
         for colour, b in palette:
-            if rgba[3] == b.rgba[3] and (metal > 0.5) == (b.metallic > 0.5) and np.linalg.norm(colour[:3] - rgba[:3]) < COLOUR_MERGE:
+            if rgba[3] == b.rgba[3] and (metal > 0.5) == (b.metallic > 0.5) and b.material == material and np.linalg.norm(colour[:3] - rgba[:3]) < COLOUR_MERGE:
                 return b
-        b = Bucket(f"c{len(palette)}", "static", rgba, rough, metal)
+        b = Bucket(f"c{len(palette)}", "static", rgba, rough, metal, material)
         palette.append((rgba, b))
         return b
 
     extra = []
+    frame = Bucket("window_frame", "static", [0.93, 0.93, 0.91, 1], 0.5, 0.0, "ceramic")
+    ledge = Bucket("window_sill", "static", [0.90, 0.89, 0.86, 1], 0.5, 0.0, "ceramic")
+    panes = Bucket("glass", "glass", [0.85, 0.92, 0.95, 0.14], 0.05, 0.0)
+    skirt = Bucket("skirting", "static", [0.91, 0.90, 0.87, 1], 0.6, 0.0, "plastic")
+    cushion = Bucket("cushions", "static", [0.56, 0.36, 0.26, 1], 0.95, 0.0, "fabric")
+    # A shelf under the air fryer, which the sim stands at 1.25 m on nothing
+    shelf = Bucket("shelf", "static", [0.34, 0.24, 0.16, 1], 0.5, 0.0, "wood")
+    sv, sn, sf = box_between((4.15, 6.56, 1.21), (4.72, 6.98, 1.25))
+    shelf.add(rk(sv), rk(sn), sf)
     for g in sorted(shown, key=lambda g: -geom_tris(g)):
         name, kind = names[g], int(m.geom_type[g])
         if name == "pillow":     # a physics box at the foot of the bed for the robot to reach. Drawn below: a pillow, where a pillow goes
@@ -531,6 +667,33 @@ def export(out: Path, furniture_budget: int, robot_budget: int):
                 continue
             v, n, f = made
         p = world_points(v, pos, mat)
+        if name.startswith("wall_") and "lintel" not in name:
+            wlo, whi = p.min(axis=0), p.max(axis=0)
+            walong = 0 if whi[0] - wlo[0] > whi[1] - wlo[1] else 1
+            skirting(wlo, whi, walong, skirt, (0, A.L.room[0]), (0, A.L.room[1]))
+        if name == "dining_table_legs":
+            table_legs(p.min(axis=0), p.max(axis=0), bucket_for(g))
+            continue
+        if name.startswith("couch_pillow"):
+            # a cushion, not a physics box
+            cv, cn, cf = pillow_mesh(half=(0.22, 0.2, 0.09))
+            lean = np.array([[1, 0, 0], [0, 0, -1], [0, 1, 0]], float)     # upright, facing into the room
+            tilt = np.array([[1, 0, 0], [0, np.cos(0.25), -np.sin(0.25)], [0, np.sin(0.25), np.cos(0.25)]])
+            R = tilt @ lean
+            cushion.add(rk(cv @ R.T + pos), rk(cn @ R.T), cf)
+            continue
+        cuts = next(([w for w in WINDOWS[k]] for k in WINDOWS if name.startswith(k + "_") or name == k), None)
+        if cuts and "lintel" not in name:
+            lo, hi = p.min(axis=0), p.max(axis=0)
+            along = 0 if hi[0] - lo[0] > hi[1] - lo[1] else 1
+            cuts = [c for c in cuts if lo[along] <= c[0] and c[1] <= hi[along]]
+            if cuts:
+                for p0, p1 in wall_pieces(lo, hi, along, cuts):
+                    pv, pn, pf = box_between(p0, p1)
+                    wall_bucket.add(rk(pv), rk(pn), pf)
+                for a, b, sill, head in cuts:
+                    window_parts(lo, hi, along, a, b, sill, head, frame, panes, ledge)
+                continue
         bucket_for(g).add(rk(p), rk(world_normals(n, mat)), f)
 
     W, H = A.L.room
@@ -552,7 +715,7 @@ def export(out: Path, furniture_budget: int, robot_budget: int):
         v, n, f = quad((x0, y0, z + 0.002), (x1, y0, z + 0.002), (x1, y1, z + 0.002), (x0, y1, z + 0.002), (0, 0, 1))
         ceiling.add(rk(v), rk(n), f)
     # The draped sheet, smoothed: MuJoCo's 21 cm cloth grid is physics, and up close its corners read as torn paper.
-    sheet = Bucket("sheet", "prop", [0.96, 0.96, 0.98, 1], 0.9, 0.0)
+    sheet = Bucket("sheet", "prop", [0.96, 0.96, 0.98, 1], 0.9, 0.0, "fabric")
     for k in range(m.nflex):
         if m.flex_dim[k] != 2:
             continue
@@ -562,14 +725,15 @@ def export(out: Path, furniture_budget: int, robot_budget: int):
         pts, normals, faces = stream.crease_normals(p, tri, 180.0)      # no hard edges, and both sides: a thin thing seen from under as well
         sheet.add(rk(pts), rk(normals), faces)
         sheet.add(rk(pts), -rk(normals), faces[:, ::-1])
-    pillow = Bucket("pillow", "prop", [0.97, 0.97, 0.99, 1], 0.9, 0.0)
+    pillow = Bucket("pillow", "prop", [0.97, 0.97, 0.99, 1], 0.9, 0.0, "fabric")
     cx, cy = A.L.bed_center
     for side in (-0.42, 0.42):
         v, n, f = pillow_mesh()
         at = np.array([cx + side, cy + A.L.bed_size[1] / 2 - 0.34, house.LAYOUT.mattress_top + 0.095])
         pillow.add(rk(v + at), rk(n), f)
 
-    buckets = [b for _, b in palette if b.count] + [b for b in robot_palette.values()] + [wall_bucket, floor, tile, ceiling, pillow] + list(props.values()) + ([sheet] if sheet.count else [])
+    buckets = [b for _, b in palette if b.count] + [b for b in robot_palette.values()] + [wall_bucket, floor, tile, ceiling, pillow, frame, ledge, panes, skirt, cushion, shelf] + list(props.values()) + ([sheet] if sheet.count else [])
+    outside(buckets)
     groups, blobs = [], []
     total = 0
     bounds_lo, bounds_hi = np.full(3, np.inf), np.full(3, -np.inf)
@@ -581,6 +745,8 @@ def export(out: Path, furniture_budget: int, robot_budget: int):
         bounds_lo, bounds_hi = np.minimum(bounds_lo, v.min(axis=0)), np.maximum(bounds_hi, v.max(axis=0))
         groups.append({"name": b.name, "kind": b.kind, "rgba": [round(float(c), 4) for c in b.rgba], "roughness": round(b.roughness, 3), "metallic": round(b.metallic, 3),
                        "vertices": int(len(v)), "triangles": int(len(f)), "lo": np.round(v.min(axis=0), 4).tolist(), "hi": np.round(v.max(axis=0), 4).tolist()})
+        if b.material:
+            groups[-1]["material"] = b.material
         blobs.append((v, n, f))
     robot_tris = sum(g["triangles"] for g in groups if g["kind"] == "robot")
     header = {
@@ -598,12 +764,13 @@ def export(out: Path, furniture_budget: int, robot_budget: int):
         "raised": raised,
         "footprint": [-A.WALL_T, W + A.WALL_T, -A.WALL_T, H + A.WALL_T],
         "start": "hall",
+        "sun": {"azimuth_deg": 215, "elevation_deg": 34},
     }
     write(out, header, blobs)
     size = out.stat().st_size
     print(f"{out}: {size / 1e6:.1f} MB, {total} triangles (robot {robot_tris}), {len(groups)} groups = draw calls; "
           f"bounds {np.round(bounds_lo, 2).tolist()} to {np.round(bounds_hi, 2).tolist()}; {len(walls)} walls, {len(blockers)} blockers, {len(raised)} raised")
-    if not (-0.05 <= bounds_lo[1] and bounds_hi[1] < 4.0):
+    if not (-0.51 <= bounds_lo[1] and bounds_hi[1] < 40.0):
         raise SystemExit("A floor that isn't at 0, or something flying: the axes are wrong.")
 
 

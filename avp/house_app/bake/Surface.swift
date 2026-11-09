@@ -1,0 +1,128 @@
+import Foundation
+import simd
+
+/// What a group is made of, and how it's drawn. A world can say (`material` in the group); otherwise it's guessed from its kind, name and colour.
+struct Finish: Hashable {
+    enum Pattern: Hashable { case plain, planks, tiles, paint, grain, weave }
+    var name: String
+    var pattern: Pattern
+    var unlit: Bool
+    var roughness: Float
+    var metallic: Float
+    var specular: Float
+    var culling: String
+    var density: Float          // metres per texel of colour in a lightmapped chart
+}
+
+let finishes: [String: Finish] = [
+    "wood-floor": Finish(name: "wood-floor", pattern: .planks, unlit: false, roughness: 0.32, metallic: 0, specular: 0.5, culling: "back", density: 0.004),
+    "tile": Finish(name: "tile", pattern: .tiles, unlit: false, roughness: 0.18, metallic: 0, specular: 0.6, culling: "back", density: 0.004),
+    "paint": Finish(name: "paint", pattern: .paint, unlit: true, roughness: 0.9, metallic: 0, specular: 0, culling: "back", density: 0.012),
+    "wood": Finish(name: "wood", pattern: .grain, unlit: false, roughness: 0.42, metallic: 0, specular: 0.4, culling: "none", density: 0.006),
+    "fabric": Finish(name: "fabric", pattern: .weave, unlit: true, roughness: 0.95, metallic: 0, specular: 0, culling: "none", density: 0.008),
+    "plastic": Finish(name: "plastic", pattern: .plain, unlit: false, roughness: 0.38, metallic: 0, specular: 0.5, culling: "none", density: 0.012),
+    "ceramic": Finish(name: "ceramic", pattern: .plain, unlit: false, roughness: 0.14, metallic: 0, specular: 0.65, culling: "none", density: 0.012),
+    "metal": Finish(name: "metal", pattern: .plain, unlit: false, roughness: 0.3, metallic: 1, specular: 0.5, culling: "none", density: 0.012),
+]
+
+func guessFinish(kind: String, name: String, material: String?, rgba: [Float], metallic: Float) -> Finish {
+    if let m = material, let f = finishes[m == "floor" ? "wood-floor" : m] { return f }
+    switch kind {
+    case "floor": return finishes["wood-floor"]!
+    case "tile": return finishes["tile"]!
+    case "wall", "ceiling": return finishes["paint"]!
+    default: break
+    }
+    if metallic > 0.5 { return finishes["metal"]! }
+    let n = name.lowercased()
+    for (word, f) in [("wood", "wood"), ("oak", "wood"), ("frame", "wood"), ("walnut", "wood"), ("duvet", "fabric"), ("mattress", "fabric"), ("cushion", "fabric"), ("linen", "fabric"), ("rug", "fabric"), ("curtain", "fabric"), ("fabric", "fabric"), ("sheet", "fabric"), ("towel", "fabric"), ("sofa", "fabric"), ("pillow", "fabric"), ("steel", "metal"), ("chrome", "metal"), ("metal", "metal"), ("gloss", "ceramic"), ("ceramic", "ceramic"), ("porcelain", "ceramic"), ("counter", "ceramic")] where n.contains(word) {
+        return finishes[f]!
+    }
+    let r = rgba[0], g = rgba[1], b = rgba[2]
+    let hi = max(r, g, b), lo = min(r, g, b)
+    let sat = hi > 0.01 ? (hi - lo) / hi : 0
+    if r > g, g > b, sat > 0.25, sat < 0.85, hi < 0.8 { return finishes["wood"]! }       // a brown
+    if sat < 0.1, hi > 0.8 { return finishes["ceramic"]! }                                // white goods
+    return finishes["plastic"]!
+}
+
+// sRGB
+@inline(__always) func toLinear(_ c: Float) -> Float { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+@inline(__always) func toSRGB(_ c: Float) -> Float { let v = max(0, min(1, c)); return v <= 0.0031308 ? v * 12.92 : 1.055 * pow(v, 1 / 2.4) - 0.055 }
+
+// Value noise, for what wears and grain look like. Nothing here is a photograph.
+@inline(__always) private func hash(_ x: Int32, _ y: Int32, _ s: Int32 = 0) -> Float {
+    var h = UInt32(bitPattern: x &* 374761393 &+ y &* 668265263 &+ s &* 1274126177)
+    h = (h ^ (h >> 13)) &* 1274126177
+    return Float((h ^ (h >> 16)) & 0xFFFFFF) / Float(0xFFFFFF)
+}
+private func noise(_ x: Float, _ y: Float, _ s: Int32 = 0) -> Float {
+    let ix = Int32(floor(x)), iy = Int32(floor(y))
+    let fx = x - floor(x), fy = y - floor(y)
+    let u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy)
+    let a = hash(ix, iy, s), b = hash(ix + 1, iy, s), c = hash(ix, iy + 1, s), d = hash(ix + 1, iy + 1, s)
+    return a + (b - a) * u + (c - a) * v + (a - b - c + d) * u * v
+}
+private func fbm(_ x: Float, _ y: Float, _ s: Int32 = 0, octaves: Int = 4) -> Float {
+    var sum: Float = 0, amp: Float = 0.5, f: Float = 1
+    for k in 0..<octaves {
+        sum += amp * noise(x * f, y * f, s &+ Int32(k))
+        amp *= 0.5
+        f *= 2.03
+    }
+    return sum
+}
+
+func albedoNoise(_ x: Float, _ y: Float) -> Float { fbm(x, y, 51, octaves: 5) * 1.35 - 0.1 }
+
+/// The colour of a surface at a point on it, linear. (u, v): metres along its long and short sides. p: the world position, so patterns line up across pieces.
+func albedo(_ f: Finish, base: SIMD3<Float>, p: SIMD3<Float>, u: Float, v: Float, density: Float) -> SIMD3<Float> {
+    switch f.pattern {
+    case .plain:
+        return base
+    case .paint:
+        let t = 1 + 0.018 * (fbm(u * 3, v * 3, 3) - 0.5) + 0.008 * (noise(u * 120, v * 120, 5) - 0.5)
+        return base * t
+    case .weave:
+        let t = 1 + 0.07 * (noise(u * 90, v * 90, 7) - 0.5) + 0.05 * (fbm(u * 6, v * 6, 8) - 0.5)
+        return base * t
+    case .grain:
+        // along the long side
+        let g = fbm(u * 2.2, v * 34, 11, octaves: 5)
+        let streak = noise(u * 7, v * 160, 12)
+        let t = 0.78 + 0.46 * g + 0.10 * (streak - 0.5)
+        return SIMD3(base.x * t, base.y * pow(t, 1.08), base.z * pow(t, 1.2))
+    case .planks:
+        // boards along x, 14 cm wide, 1.4 to 2.4 m long, each its own piece of tree
+        let width: Float = 0.14
+        let row = Int32(floor(p.z / width))
+        let offset = hash(row, 11) * 2.4
+        let lengthSeed = hash(row, 12)
+        let length = 1.4 + lengthSeed
+        let along = (p.x + offset) / length
+        let board = Int32(floor(along))
+        let tone = hash(board, row, 21)
+        let tone2 = hash(board, row, 22)
+        let z = p.z - Float(row) * width, x = (along - floor(along)) * length
+        let warm = 0.82 + 0.34 * tone
+        let px = p.x + Float(board) * 13.7 + tone2 * 50, pz = p.z + Float(row) * 3.1
+        let g = fbm(px * 1.6, pz * 26, 31, octaves: 5)
+        let figure = fbm(px * 0.55 + g * 1.2, pz * 9, 32, octaves: 3)
+        let streak = noise(px * 9, pz * 210, 33)
+        var t = warm * (0.66 + 0.42 * g + 0.34 * (figure - 0.5) + 0.08 * (streak - 0.5))
+        // the gap between boards, a soft dark line about 1.5 mm wide
+        let edge = min(min(z, width - z), min(x, length - x))
+        let gap = max(0, min(1, edge / max(density * 0.8, 0.0012)))
+        t *= 0.58 + 0.42 * gap
+        return SIMD3(base.x * t, base.y * pow(t, 1.12), base.z * pow(t, 1.3))
+    case .tiles:
+        let size: Float = 0.3
+        let ix = Int32(floor(p.x / size)), iz = Int32(floor(p.z / size))
+        let tx = p.x - Float(ix) * size, tz = p.z - Float(iz) * size
+        let edge = min(min(tx, size - tx), min(tz, size - tz))
+        if edge < 0.002 { return SIMD3(0.28, 0.27, 0.25) }
+        let tone = 0.96 + 0.05 * hash(ix, iz, 41)
+        let cloud = 1 + 0.03 * (fbm(p.x * 5, p.z * 5, 42) - 0.5)
+        return base * tone * cloud
+    }
+}

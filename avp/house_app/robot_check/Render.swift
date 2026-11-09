@@ -21,7 +21,7 @@ func renderRun(dir: URL, houseFile: URL, out: URL) async throws {
     let camera = PerspectiveCamera()
     camera.camera.fieldOfViewInDegrees = 90
     camera.camera.near = 0.03
-    camera.camera.far = 60
+    camera.camera.far = 2000
     renderer.entities.append(camera)
     renderer.activeCamera = camera
     renderer.cameraSettings.colorBackground = .color(CGColor(red: 0.2, green: 0.3, blue: 0.35, alpha: 1))

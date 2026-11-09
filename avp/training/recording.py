@@ -29,6 +29,16 @@ SIDES = ("left", "right")
 TICK = 0.02
 
 
+def scene_mod():
+    import scene
+    return scene
+
+
+def manip_mod():
+    import manip
+    return manip
+
+
 def git_sha() -> str:
     try:
         return subprocess.run(["git", "rev-parse", "--short", "HEAD"], cwd=ROOT, capture_output=True, text=True, timeout=5).stdout.strip() or "unknown"
@@ -102,7 +112,8 @@ class Recorder:
         m = self.mirror
         meta = {"format": 1, "world": self.world, "task": self.task["id"], "robot": getattr(m, "robot_id", "g1"), "model_hash": m.model_hash, "person": self.person, "success": bool(result["success"]),
                 "seconds": round(self.n * TICK, 2), "app_version": f"avp/training {git_sha()}", "seed": m.seed, "rate_hz": 50, "nq": m.m.nq, "nv": m.m.nv, "columns": self.names,
-                "held_names": self.held_names, "arms_yield": bool(getattr(m, "arms_yield", False)), "realism": sorted(getattr(m, "realism", ())), "dyn": getattr(m, "dyn", {}), "home": list(m.home), "starts": m.starts, "result": result, "task_spec": self.task, "note": self.note}
+                "held_names": self.held_names, "arms_yield": bool(getattr(m, "arms_yield", False)), "realism": sorted(getattr(m, "realism", ())), "dyn": getattr(m, "dyn", {}),
+                "grip_reach": scene_mod().GRIP_REACH, "grip_soft": scene_mod().GRIP_SOFT, "tool_hold": {t: manip_mod().TOOL_HOLD.get(t, ("weld", None))[0] for t in m.hands.sizes}, "home": list(m.home), "starts": m.starts, "result": result, "task_spec": self.task, "note": self.note}
         (self.dir / "meta.json").write_text(json.dumps(meta, indent=1))
         return self.dir
 

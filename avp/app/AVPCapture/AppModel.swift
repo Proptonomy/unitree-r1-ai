@@ -24,8 +24,6 @@ final class AppModel {
     var handAgeMs: Double?
     var spaceOpen = false
     var showHands = true
-    var showRobot = true
-    var teleop = false
     var task = UserDefaults.standard.string(forKey: "task") ?? AppModel.tasks[1] {
         didSet { UserDefaults.standard.set(task, forKey: "task") }
     }
@@ -56,7 +54,7 @@ final class AppModel {
     }
 
     init() {
-        let rec = recorder, lnk = link, view = tracker.live
+        let rec = recorder, lnk = link
         tracker.emit = { packet in
             lnk.send(packet)
             rec.append(packet)
@@ -68,25 +66,17 @@ final class AppModel {
         }
         tracker.note = { [weak self] msg in Task { @MainActor in self?.note = msg } }
         link.onNote = { [weak self] msg in Task { @MainActor in self?.note = msg } }
-        link.onRobot = { picture in view.robot(picture, now: CACurrentMediaTimeSeconds()) }
         link.onState = { [weak self] connected, name in
             Task { @MainActor in
                 self?.macConnected = connected
                 self?.macName = name
-                // Drive only works while the Mac listens. Coming back later must not find the switch still on.
-                if !connected, self?.teleop == true { self?.teleop = false; self?.note = "Mac lost: Drive the robot turned off" }
             }
         }
         link.onCommand = { [weak self] obj in
-            let cmd = obj["cmd"] as? String, take = obj["take"] as? String, armed = obj["armed"] as? Bool
+            let cmd = obj["cmd"] as? String, take = obj["take"] as? String
             Task { @MainActor in
                 if cmd == "start" { self?.macStart(take: take) }
                 if cmd == "stop" { self?.macStop() }
-                if cmd == "teleop", armed == false, self?.teleop == true {
-                    self?.teleop = false
-                    self?.note = "Tracking lost: Drive the robot turned off. Turn it on again to go on."
-                    self?.sendStatus()
-                }
             }
         }
         let synthetic = isSynthetic
@@ -122,7 +112,7 @@ final class AppModel {
     /// Once a second, and at once when something the Mac waits on changes. In the take's file too, so a take carries its own numbers.
     func sendStatus() {
         var body: [String: Any] = ["recording": recording, "take": take, "hand_hz": handHz, "head_hz": headHz,
-                                   "packets": recorder.packets, "space_open": spaceOpen, "teleop": teleop,
+                                   "packets": recorder.packets, "space_open": spaceOpen, "teleop": false,   // no switch here any more: r1_teleop --live stays disarmed
                                    "left_seen": leftSeen, "right_seen": rightSeen,
                                    "left_hidden_s": leftHidden, "right_hidden_s": rightHidden,
                                    "link_dropped": link.dropped, "free_gb": Double(TakeRecorder.freeBytes) / 1e9]
@@ -144,18 +134,12 @@ final class AppModel {
 
     func trackingEnded() {
         spaceOpen = false
-        teleop = false
         trackingTask?.cancel()
         trackingTask = nil
         if recording {
             stopRecording()
             note = "The capture space closed: \(note)"
         }
-        sendStatus()
-    }
-
-    func setTeleop(_ on: Bool) {
-        teleop = on && spaceOpen
         sendStatus()
     }
 

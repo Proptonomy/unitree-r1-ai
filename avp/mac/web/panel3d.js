@@ -72,7 +72,9 @@ export class Panel3D {
       y += 74;
     }
     if (menu) {
-      const top = y, rows = Math.max(1, Math.floor((H - 24 - (top + 34)) / 54));
+      const robots = menu.robots.length > 1 ? 62 : 0;
+      if (robots) menu.robots.forEach((r, i) => this.button(24 + i * 250, H - 68, 240, 46, r.id === "r1" ? "Robot: R1" : "Robot: G1", { robot: r.id }, r.id === menu.robot));
+      const top = y, rows = Math.max(1, Math.floor((H - 24 - robots - (top + 34)) / 54));
       const column = (x, w, title, items, page, turn, draw) => {
         c.fillStyle = "#aaa"; c.font = "24px -apple-system, system-ui, sans-serif";
         const pages = Math.max(1, Math.ceil(items.length / Math.max(1, rows - (items.length > rows ? 1 : 0))));

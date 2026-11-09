@@ -358,7 +358,11 @@ class Session:
             return cached
         # From a model that still has its visual meshes: a package's physics has had them taken out. Body names are the same.
         import mujoco
-        m = g1_live.build_scene(True)
+        if self.robot == "r1":
+            import r1 as R1M
+            m = R1M.r1_spec(hands=False).compile()
+        else:
+            m = g1_live.build_scene(True)
         d = mujoco.MjData(m)
         mujoco.mj_forward(m, d)
         pelvis = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, "pelvis")
@@ -448,8 +452,13 @@ class Session:
         return {"type": "menu", "worlds": worlds, "world": self.world.id, "robots": self.robots(), "robot": self.robot, "tasks": [{"id": t["id"], "title": t["title"], "seconds": t["seconds"], "room": t.get("room", "")} for t in self.tasks.values()],
                 "task": self.task["id"] if self.task else None, "stations": [{"id": k, "label": getattr(v, "what", k)[:40]} for k, v in self.stations.items()], "station": self.station}
 
-    def robots(self) -> list[dict]:
-        return [{"id": "g1", "name": "Unitree G1"}]
+    def robots(self, world: XW.World | None = None) -> list[dict]:
+        """Those that can stand in this world: the R1 needs the world's physics built with it, and has no fingers and only five joints in each arm."""
+        world = world or self.world
+        out = [{"id": "g1", "name": "Unitree G1"}]
+        if world.physics("r1"):
+            out.append({"id": "r1", "name": "Unitree R1 (no fingers, simpler arms)"})
+        return out
 
     # ---- what the pages are told ------------------------------------------------------------------------------------------------------------
 
@@ -564,9 +573,10 @@ class Session:
                 if why:
                     print(XW.LOUD.format(why), flush=True)
                     return why
-        robot = sel.get("robot", self.robot)
-        if robot not in {r["id"] for r in self.robots()}:
-            return f"no robot {robot!r}"
+        robot = sel.get("robot")
+        if robot is not None and robot not in {r["id"] for r in self.robots(world)}:
+            return f"no robot {robot!r} in {world.id}"
+        robot = robot or self.robot
         tasks = XT.tasks_of(world) if world is not self.world else self.tasks
         if "task" in sel and sel["task"] is not None and sel["task"] not in tasks:
             return f"no task {sel['task']!r} in {world.id}"
@@ -586,6 +596,8 @@ class Session:
         want, self.want = self.want, {}
         world = self.worlds[want.get("world", self.world.id)]
         robot = want.get("robot", self.robot)
+        if robot not in {r["id"] for r in self.robots(world)}:     # the world doesn't have this one built
+            robot = "g1"
         new_place = world is not self.world or robot != self.robot
         task_id = want["task"] if "task" in want else (self.task["id"] if self.task and not new_place else None)
         if want.get("again") and self.task:

@@ -190,6 +190,56 @@ def test_menu_and_switching():
     print("menu ok")
 
 
+def test_r1():
+    """The R1 on the same path: it stands with arms moving, its recording reads back. Offered only where its physics is built."""
+    import time
+    import test_xr_server as T
+    import xr_tasks as XT
+    XT.training_scene()
+    import recording as R
+    worlds = XW.catalog()
+    pkg = next((w for w in worlds.values() if w.physics("r1") and w.doc.get("tasks")), None)
+    if pkg is None:
+        print("no world with the R1 built: skipped")
+        return
+    with tempfile.TemporaryDirectory() as tmp:
+        s = X.Session(None, world=pkg.id, recordings=tmp, worlds=worlds)
+        assert "r1" in {r["id"] for r in s.menu()["robots"]}
+        assert s.select({"robot": "r1"}) is None
+        s.tick()
+        assert s.robot == "r1" and s.last_error == "", s.last_error
+        assert {g["body"] for g in dict(s.stage_layers)["robot"].doc["geoms"]} >= {"pelvis", "left_elbow_link"}
+        assert all("n" in v for v in dict(s.stage_layers)["robot"].doc["meshes"].values())
+        for i in range(250):
+            hand = lambda side, x: T.relaxed_hand(side, np.array([x, 1.1 + 0.08 * np.sin(i * 0.05), -0.25]))[0][:25].round(4).reshape(-1).tolist()  # noqa: E731
+            s.receive({"head": [0, 1.5, 0, 0, 0, 0, 1], "left": hand("left", -0.25), "right": hand("right", 0.25)})
+            s.tick()
+        assert s.resets == 0 and not s.mirror.fell(), "it stands, arms moving"
+        print(f"R1: stood 5 s with moving arms, tilt {s.mirror.max_tilt:.1f}, wrist {100 * float(np.median([max(r['left'], r['right']) for r in s.mirror.err[-100:]])):.0f} cm")
+        task = next(t for t in s.tasks.values() if not t.get("library"))
+        s._enter(s.world, "r1", {**task, "seconds": 2.0})
+        run = s.run_task
+        ticks = 0
+        while run.phase != "done" and ticks < 2000:
+            s.receive({"head": [0, 1.5, 0, 0, 0, 0, 1], "left": None, "right": None})
+            s.tick()
+            ticks += 1
+            if run.phase in ("waiting", "countdown"):
+                time.sleep(0.01)
+        folder = Path(run.result["folder"])
+        assert json.loads((folder / "meta.json").read_text())["robot"] == "r1"
+        problems = R.validate(folder)
+        assert not problems, problems
+        # A world without it built takes the G1 instead of failing
+        without = next((w.id for w in worlds.values() if not w.physics("r1")), None)
+        if without:
+            assert s.select({"world": without, "robot": "r1"}), "not offered there"
+            assert s.select({"world": without}) is None
+            s.tick()
+            assert s.robot == "g1" and s.world.id == without, s.robot
+    print("r1 ok")
+
+
 def test_attempt_through_the_session():
     """A real attempt, through receive() and tick() as the page has it: the scripted player sends poses, the task is scored and timed, and the recording reads back valid."""
     import xr_tasks as XT
@@ -311,5 +361,6 @@ if __name__ == "__main__":
     test_menu_and_switching()
     test_package_task()
     test_package_recording()
+    test_r1()
     test_attempt_through_the_session()
     print("ok")

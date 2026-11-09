@@ -94,7 +94,7 @@ avp/demo.sh <world id>      # a world from ~/.cache/r1ai/avp_worlds/. Real place
 avp/demo.sh plain           # the empty floor
 ```
 
-The page's menu switches world, room, robot and task without a restart. Pick a task: where it has to end up shows in green, there's a 3 s countdown once someone is there, then a timer and a live score. It ends when the check has held for a second, the time is up, or the robot falls. **Each attempt is saved** in `~/.cache/r1ai/avp_training/recordings/<world>/<task>/<time>/` (`--recordings` to change that), as FORMAT.md says, with its result.
+The page's menu switches world, room, robot and task without a restart. The R1 is offered only where a world has it built (the apartment, so far), with fixed hands and five-joint arms: it stood and walked with no falls in short tests, its wrists 10-13 cm off, and no task has been finished with it. Pick a task: where it has to end up shows in green, there's a 3 s countdown once someone is there, then a timer and a live score. It ends when the check has held for a second, the time is up, or the robot falls. **Each attempt is saved** in `~/.cache/r1ai/avp_training/recordings/<world>/<task>/<time>/` (`--recordings` to change that), as FORMAT.md says, with its result.
 
 **On a laptop:** press *Play with keyboard and mouse*. WASD walks, the mouse looks (J L I K without one), right button + mouse or the arrows move a hand, the wheel or Z X reach, click or Space pinches, G keeps it closed, Tab changes hand, C crouches, V swaps between over its shoulder and your own eyes, M shrinks the panel. It sends the same poses to the same `/pose` as a headset's page, so the robot and the tasks can't run differently.
 

@@ -16,6 +16,8 @@ from pathlib import Path
 
 import numpy as np
 
+import g1_live as L
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "avp/training"))
 
@@ -86,6 +88,68 @@ def physics_hash(path: Path) -> str:
         return hashlib.sha256(path.read_bytes()).hexdigest()[:16]
 
 
+R1_POLICY = "816_154"       # legs and waist only, the arms are ours: as native-sim's, and the one that's on the real robot's firmware
+
+
+class R1IK(L.ArmIK):
+    """g1_live.ArmIK for the R1's five-joint arms: no wrist pitch or yaw, so a hand's orientation can only be met in part. The wrist's weight in the fit is what's left to give."""
+    ROT_W = 0.1
+    REST = np.array([-0.4, 0.25, 0.0, 0.3, 0.0])
+    MIRROR = np.array([1, -1, -1, 1, -1])
+    NAMES = ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow", "wrist_roll")
+
+    def __init__(self, m):
+        import mujoco
+        self.m = m
+        self.kin = mujoco.MjData(m)
+        jid = lambda n: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_JOINT, n)  # noqa: E731
+        self.qa = {s: np.array([m.jnt_qposadr[jid(f"{s}_{j}_joint")] for j in self.NAMES]) for s in L.SIDES}
+        self.va = {s: np.array([m.jnt_dofadr[jid(f"{s}_{j}_joint")] for j in self.NAMES]) for s in L.SIDES}
+        self.lo = {s: m.jnt_range[[jid(f"{s}_{j}_joint") for j in self.NAMES], 0].copy() for s in L.SIDES}
+        self.hi = {s: m.jnt_range[[jid(f"{s}_{j}_joint") for j in self.NAMES], 1].copy() for s in L.SIDES}
+        self.wrist = {s: m.body(f"{s}_wrist_roll_link").id for s in L.SIDES}
+        self.elbow = {s: m.body(f"{s}_elbow_link").id for s in L.SIDES}
+        self.shoulder = {s: m.body(f"{s}_shoulder_pitch_link").id for s in L.SIDES}
+        mujoco.mj_kinematics(m, self.kin)
+        self.upper = float(np.linalg.norm(self.kin.xpos[self.elbow["left"]] - self.kin.xpos[self.shoulder["left"]]))
+        self.fore = float(np.linalg.norm(self.kin.xpos[self.wrist["left"]] - self.kin.xpos[self.elbow["left"]]))
+        self.err = {s: 0.0 for s in L.SIDES}
+
+
+def r1_geometry(model) -> dict:
+    """Where the R1's shoulders are in Mapper's frame, whose pelvis is the G1's 0.793, and how long its arm is. From the model, nothing typed in."""
+    import mujoco
+    d = mujoco.MjData(model)
+    mujoco.mj_forward(model, d)
+    pelvis = d.xpos[model.body("pelvis").id]
+    shoulder = d.xpos[model.body("left_shoulder_pitch_link").id]
+    elbow = d.xpos[model.body("left_elbow_link").id]
+    wrist = d.xpos[model.body("left_wrist_roll_link").id]
+    arm = float(np.linalg.norm(elbow - shoulder) + np.linalg.norm(wrist - elbow))
+    return {"human_arm_m": arm, "robot_arm_m": arm, "robot_shoulder_z": 0.793 + float(shoulder[2] - pelvis[2]), "robot_shoulder_x": float(shoulder[0] - pelvis[0])}
+
+
+def r1_mirror(spec: dict, seed: int, model, digest: str, home: tuple, walk: bool):
+    """The R1 in a TaskMirror, with g1.G1, the IK and the proportions swapped for its own while it's built. No fingers: a pinch still grips, as it does on any robot here, by a constraint at the hand."""
+    import r1 as R1M
+    Sc = training_scene()
+
+    class R1Mirror(Sc.TaskMirror):
+        def step(self, head, hands):
+            self.five = False
+            super().step(head, hands)
+            self.r.hand_target = {"left": np.zeros(0), "right": np.zeros(0)}     # it has no fingers: recording.py expects none
+
+    keep = L.G1M.G1, L.ArmIK, Sc.ONE_TO_ONE
+    L.G1M.G1 = lambda m, hand_joints=None: R1M.R1(m, policy=R1_POLICY, hand_joints=[])
+    L.ArmIK = R1IK
+    Sc.ONE_TO_ONE = r1_geometry(model)
+    try:
+        return R1Mirror(spec, seed, walk=walk, start_noise=0.0, model=(model, digest), home=home)
+    finally:
+        L.G1M.G1, L.ArmIK, Sc.ONE_TO_ONE = keep
+
+
 def package_mirror(world, robot: str, task: dict | None, seed: int, spawn: str | None = None, walk: bool = True):
     """A TaskMirror on this package's physics. With no task, a person free to do what they like in the world: every movable can be gripped, nothing is scored."""
     import mujoco
@@ -98,7 +162,10 @@ def package_mirror(world, robot: str, task: dict | None, seed: int, spawn: str |
     spec = dict(task) if task else {"id": "free", "title": "Free play", "room": "", "needs": [], "seconds": 1e9, "success": {"type": "all", "of": []}}
     spec.pop("props", None)
     spec["props"] = []
-    return Sc.TaskMirror(spec, seed, walk=walk, start_noise=0.0, model=(model, physics_hash(path)), home=(stand["x"], stand["y"], stand["yaw"]))
+    home = (stand["x"], stand["y"], stand["yaw"])
+    if robot == "r1":
+        return r1_mirror(spec, seed, model, physics_hash(path), home, walk)
+    return Sc.TaskMirror(spec, seed, walk=walk, start_noise=0.0, model=(model, physics_hash(path)), home=home)
 
 
 class TaskRun:
@@ -140,6 +207,8 @@ class TaskRun:
         self.note = "Keyboard and mouse: a made-up hand shape, no real hand motion. Don't train from this as if a person's hand had moved so." if who == "desktop_stand_in" else None
         try:
             self.rec = R.Recorder(self.mirror, self.root, who, world=self.world_id, source=self.source, note=self.note)
+            if getattr(self.mirror, "robot_id", "g1") == "r1":      # ten arm joints and no fingers: the columns recording.validate reads an R1's as
+                self.rec.names = R.column_names(self.mirror.m.nq, self.mirror.m.nv, 10, 0)
         except Exception:  # noqa: BLE001 - a disk problem mustn't stop someone playing
             traceback.print_exc()
             self.rec = None

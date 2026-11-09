@@ -19,6 +19,9 @@ SIDES = ("left", "right")
 DT = 0.02
 ABOVE = 0.08
 REACH = 0.36            # m ahead of the base, comfortably: 0.40 is where IK runs out
+PRESS_M = float(__import__("os").environ.get("R1AI_PRESS_M", "0.018"))     # how far below the sponge's resting height the hand is sent: how hard it presses
+RESTAND_M = 0.05        # pushed back this far from where it stood: step it back in
+RESTAND_PAST = 0.2      # m past where it stood the person steps: further than Walker's START_M (0.15), so it walks
 INTEGRAL_GAIN = 2.5     # 1/s: by eye, not by servo
 INTEGRAL_MAX = 0.10     # m
 
@@ -50,6 +53,7 @@ class Player:
         self.press = {s: False for s in SIDES}
         self.done = False
         self.events = []
+        self.post = None        # (xy, yaw) where the robot should stand now, set once it has settled and after each walk
         self.script = self._run()
         wrist = {s: mirror.m.body(f"{s}_wrist_yaw_link").id for s in SIDES}
         self.wrist_id = wrist
@@ -128,6 +132,7 @@ class Player:
 
     def over(self, side: str, point, clear_z: float, speed: float = 0.35):
         """To a point from above: up and ahead of the body, across at clear_z, down. A hand going straight there from its side hits the chest, or the edge of what it's reaching over."""
+        yield from self.restand()
         base, yaw = self.m.base()
         Rz = RT.rotz(yaw)
         sign = 1.0 if side == "left" else -1.0
@@ -201,8 +206,26 @@ class Player:
             base, now = self.m.base()
             turned = abs((yaw - now + np.pi) % (2 * np.pi) - np.pi) < 0.2
             if not w.walking and w.goal is not None and np.linalg.norm(base[:2] - w.goal) < tol + 0.04 and np.linalg.norm(w.wanted - w.rest) < 0.05 and turned:
+                self.post = (base[:2].copy(), now)
                 return      # it's where it's going, or as near as Clearance lets it: a person sees that and goes on from there
             yield
+
+    def restand(self, drift: float = RESTAND_M):
+        """Back to where it stood, if it has been pushed off: with no spring at the pelvis, pressing on a counter shoves the robot back 15 cm, out of reach (measured), and a person sees that and
+        steps in. The person steps a little past it, so Walker starts, and Walker stops the robot where Clearance lets it."""
+        if self.post is None:
+            self.post = (self.m.base()[0][:2].copy(), self.m.base()[1])
+            return
+        (x0, yaw0), (base, _) = (self.post[0], self.post[1]), self.m.base()
+        ahead = np.array([np.cos(yaw0), np.sin(yaw0)])
+        off = x0 - base[:2]
+        if float(off @ ahead) < drift and float(np.linalg.norm(off)) < 1.5 * drift:
+            return
+        self.note("restand", np.round(off, 3).tolist())
+        post = self.post
+        target = x0 + ahead * RESTAND_PAST
+        yield from self.go_room(target[0], target[1], yaw0, speed=0.25, tol=0.06, timeout=6.0)
+        self.post = post        # still where it should stand, not where Clearance stopped it
 
     def crouch(self, m: float, rate: float = 0.12):
         z0 = self.person.neck[2]
@@ -217,6 +240,7 @@ class Player:
     # ---- the tasks ------------------------------------------------------------------------------------------------------------------------
     def _run(self):
         yield from self.wait(0.3)
+        self.post = (self.m.base()[0][:2].copy(), self.m.base()[1])
         yield from getattr(self, "_" + self.task["plan"]["kind"])(self.task["plan"])
         yield from self.wait(0.5)
 
@@ -302,7 +326,7 @@ class Player:
         name = "sponge"
         yield from self._pick(side, name, into=0.02, above=0.07)
         over = self.m.grasp(side)[2] - self.pos(name)[2]            # the hand's height above the sponge's middle
-        z_press = plan["top"] + 0.02 + over - 0.018                 # pressed: the counter lays it flat
+        z_press = plan["top"] + 0.02 + over - PRESS_M                # pressed: the counter lays it flat
         z_lift = z_press + 0.07
         cx, cy = plan["crumb_center"]
         hx, hy = plan["crumb_half"]
@@ -313,6 +337,8 @@ class Player:
             for y in rows:
                 y = y + self.rng.uniform(-0.008, 0.008)
                 self.press[side] = False
+                yield from self.to({side: self.w(x0, y, z_lift + 0.04)}, speed=0.35, tol=0.05, timeout=0.6)
+                yield from self.restand()
                 yield from self.to({side: self.w(x0, y, z_lift)}, speed=0.35, tol=0.04, timeout=1.0)
                 yield from self.to({side: self.w(x0, y, z_press)}, speed=0.2, tol=0.03, timeout=0.6)
                 self.press[side] = True
@@ -337,6 +363,7 @@ class Player:
             for x in lanes:
                 x = x + self.rng.uniform(-0.008, 0.008)
                 self.press[side] = False
+                yield from self.restand()
                 yield from self.to({side: self.w(x, y_far, z_lift)}, speed=0.35, tol=0.04, timeout=1.0)
                 yield from self.to({side: self.w(x, y_far, z_press)}, speed=0.2, tol=0.03, timeout=0.5)
                 self.press[side] = True

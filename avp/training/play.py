@@ -1,0 +1,115 @@
+"""One attempt at a task: a driver sends poses or a policy's numbers, physics answers, the check scores it, the recorder keeps it. Simulation only.
+
+    sim/household/.venv/bin/python avp/training/play.py <task> [--seed 0] [--out dir] [--video x.mp4] [--who scripted|noone]
+    sim/household/.venv/bin/python avp/training/play.py <task> --replay <folder of tracks.avp>      # real human motion through the same path
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import numpy as np  # noqa: E402
+
+import recording as R  # noqa: E402
+import scene as Sc  # noqa: E402
+import scripted as B  # noqa: E402
+import tasks as T  # noqa: E402
+
+CACHE = Path.home() / ".cache/r1ai/avp_training"
+
+
+def peek(mirror) -> dict:
+    d, r = mirror.d, mirror.r
+    base = d.qpos[r.root_q:r.root_q + 3]
+    return {"t": round(mirror.t, 2), "base": [round(float(v), 3) for v in base], "yaw": round(r.yaw(d), 3), "holding": dict(mirror.hands.holding), "tilt": round(mirror.max_tilt, 1)}
+
+
+class Attempt:
+    """Runs one attempt until the check has held, or the task's time is up, or the robot falls."""
+
+    def __init__(self, task: dict, seed: int, driver_factory, who: str, out: Path | None = None, video: str | None = None, verbose: bool = False, start_noise: float = 1.0, grace: float = 4.0):
+        self.task, self.seed = task, seed
+        self.mirror = Sc.TaskMirror(task, seed, video=video, start_noise=start_noise)
+        self.driver = driver_factory(self.mirror, seed)
+        self.who = who
+        self.state = T.MjState(self.mirror.m, self.mirror.d, self.mirror.hands.is_held)
+        self.rec = R.Recorder(self.mirror, out, who, source=getattr(self.driver, "source", None)) if out else None
+        self.verbose = verbose
+        self.grace = grace
+
+    def run(self) -> dict:
+        m, task = self.mirror, self.task
+        wall = time.perf_counter()
+        t0 = m.t
+        held_for = 0.0
+        done_at = None
+        counted = last = T.check(task["success"], self.state)
+        ok = False
+        best = last["counted"]
+        reason = "time"
+        next_print = 0.0
+        ticks = 0
+        while m.t - t0 < task["seconds"]:
+            head, hands = self.driver.next_input()
+            m.step(head, hands)
+            ticks += 1
+            if self.rec:
+                self.rec.tick(None if getattr(self.driver, "source", 0) == "policy" else head, None if getattr(self.driver, "source", 0) == "policy" else hands)
+            last = T.check(task["success"], self.state)
+            best = max(best, last["counted"])
+            held_for = held_for + m.r.step_dt if last["pass"] else 0.0
+            if m.fell():
+                reason = "fell"
+                break
+            if held_for >= T.SUCCESS_HOLD_S:
+                ok, reason = True, "passed"
+                break
+            if getattr(self.driver, "done", False):
+                done_at = m.t if done_at is None else done_at
+                if m.t - done_at > self.grace and not getattr(self.driver, "wait_for_time", False):
+                    reason = "stopped"
+                    break
+            if self.verbose and m.t >= next_print:
+                next_print = m.t + 2.0
+                print(peek(m), last["counted"], "/", last["total"], flush=True)
+            if len(m.err) > 100:
+                del m.err[:50]
+        counted = last
+        result = {"success": bool(ok and not m.fell()), "reason": reason, "seconds": round(m.t - t0, 2), "counted": counted["counted"], "needed": counted["needed"], "total": counted["total"], "best_counted": best,
+                  "check_at_end": bool(counted["pass"]), "max_tilt_deg": round(m.max_tilt, 1), "fell": bool(m.fell()), "seed": self.seed, "task": task["id"], "who": self.who,
+                  "wall_s": round(time.perf_counter() - wall, 1), "ticks": ticks}
+        if self.rec:
+            result["folder"] = str(self.rec.close(result))
+        m.close()
+        return result
+
+
+def scripted_driver(tremor=1.0, dart=0.0):
+    return lambda mirror, seed: B.Player(mirror, seed, tremor=tremor, dart=dart)
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("task")
+    ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--out")
+    ap.add_argument("--video")
+    ap.add_argument("--who", default="scripted", choices=["scripted", "noone"])
+    ap.add_argument("--dart", type=float, default=0.0)
+    ap.add_argument("--verbose", action="store_true")
+    a = ap.parse_args()
+    task = T.synthetic_by_id()[a.task]
+    fac = scripted_driver(dart=a.dart) if a.who == "scripted" else (lambda m, s: B.NoOne(m, s))
+    res = Attempt(task, a.seed, fac, a.who, Path(a.out) if a.out else None, a.video, verbose=a.verbose).run()
+    print(json.dumps(res, indent=1))
+
+
+if __name__ == "__main__":
+    np.set_printoptions(precision=3, suppress=True)
+    main()

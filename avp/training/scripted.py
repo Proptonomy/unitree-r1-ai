@@ -1,0 +1,339 @@
+"""A scripted player: a stand-in for a person with a headset, so the pipeline has data when nobody can play. Its output is head and hand poses, through the real Mapper, Walker
+and IK, and it steers by eye as a person does: it reads where its hand and the things really are (true state, which no real robot has) and corrects. Marked person: "scripted".
+
+Seeds vary the starts (TaskMirror), the timing and the tremor. `dart` adds slow drifts of the hand that it then has to correct, so a dataset shows recoveries, not one path.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+import person as P
+import retarget as RT
+import scene as Sc
+
+SIDES = ("left", "right")
+DT = 0.02
+ABOVE = 0.13
+INTEGRAL_GAIN = 2.5     # 1/s: by eye, not by servo
+INTEGRAL_MAX = 0.10     # m
+
+
+def min_jerk(s: float) -> float:
+    s = float(np.clip(s, 0, 1))
+    return s * s * s * (10 - 15 * s + 6 * s * s)
+
+
+class Player:
+    """Run a task: each next_input() advances the plan a tick and gives (head, hands) for mirror.step."""
+
+    def __init__(self, mirror, seed: int = 0, tremor: float = 1.0, dart: float = 0.0):
+        self.m = mirror
+        self.task = mirror.task
+        self.rng = np.random.default_rng(seed + 1000)
+        self.person = P.FakePerson(mirror)
+        self.tremor, self.dart = tremor, dart
+        g = mirror.map.g
+        self.rest = {s: Sc.rest_wrist(s, g)[0] for s in SIDES}     # wrist, Mapper's frame
+        self.body = {s: self.rest[s].copy() for s in SIDES}
+        self.world = {"left": None, "right": None}     # the grasp point's goal in the world; None: the hand stays where it is on the body
+        self.R = {s: P.tilt_down(P.PALM_DOWN[s], 1.2) for s in SIDES}
+        self.closed = {"left": 0.0, "right": 0.0}
+        self.integ = {s: np.zeros(3) for s in SIDES}
+        self.noise = {s: np.zeros(3) for s in SIDES}
+        self.drift = {s: np.zeros(3) for s in SIDES}
+        self.press = {s: False for s in SIDES}
+        self.done = False
+        self.events = []
+        self.script = self._run()
+        wrist = {s: mirror.m.body(f"{s}_wrist_yaw_link").id for s in SIDES}
+        self.wrist_id = wrist
+        self.work_tilt = 0.35
+
+    def note(self, *what):
+        self.events.append((round(self.m.t, 2), *what))
+
+    # ---- each tick ---------------------------------------------------------------------------------------------------------------------
+    def next_input(self):
+        if not self.done:
+            try:
+                next(self.script)
+            except StopIteration:
+                self.done = True
+        return self._pose()
+
+    def _pose(self):
+        m = self.m
+        head = self.person.head()
+        center, Rbody = self.person.body_frame(head)
+        hands = {}
+        for s in SIDES:
+            self.noise[s] += (-self.noise[s] / 0.25) * DT + 0.0035 * self.tremor * np.sqrt(2 * DT / 0.25) * self.rng.standard_normal(3)
+            self.drift[s] += (-self.drift[s] / 1.2) * DT + 0.012 * self.dart * np.sqrt(2 * DT / 1.2) * self.rng.standard_normal(3)
+            if self.world[s] is not None:
+                goal = self.world[s]
+                site = m.grasp(s)
+                e = goal - site
+                if np.linalg.norm(e) < 0.10:       # near the goal the eye corrects; on the way it doesn't wind up
+                    self.integ[s] = np.clip(self.integ[s] + INTEGRAL_GAIN * DT * e, -INTEGRAL_MAX, INTEGRAL_MAX)
+                if self.press[s]:                  # pressing on something: the height is the pressing, not a miss to correct
+                    self.integ[s][2] = 0.0
+                lever = site - m.d.xpos[self.wrist_id[s]]
+                self.body[s] = m.to_robot_frame(goal + self.integ[s] - lever)
+            target = self.body[s] + self.noise[s] + self.drift[s]
+            hands[s] = (self.person.hand(s, target, self.R[s], self.closed[s], center, Rbody), True)
+        return head, hands
+
+    # ---- building blocks: each is a generator, one yield a tick --------------------------------------------------------------------------
+    def wait(self, seconds: float):
+        for _ in range(max(1, int(seconds * self.rng.uniform(0.85, 1.15) / DT))):
+            yield
+
+    def to(self, goals: dict, speed: float = 0.35, tol: float = 0.025, timeout: float = 3.0):
+        """Hands to world points, along a smooth path, then until they're there or the patience runs out."""
+        starts = {s: (self.world[s].copy() if self.world[s] is not None else self.m.grasp(s)) for s in goals}
+        dist = max(float(np.linalg.norm(np.asarray(goals[s]) - starts[s])) for s in goals)
+        n = max(5, int(dist / (speed * self.rng.uniform(0.85, 1.15)) / DT))
+        for s in goals:
+            if self.world[s] is None:
+                self.integ[s] = np.zeros(3)
+        for i in range(1, n + 1):
+            a = min_jerk(i / n)
+            for s in goals:
+                self.world[s] = starts[s] + a * (np.asarray(goals[s], float) - starts[s])
+            yield
+        for _ in range(int(timeout / DT)):
+            if all(np.linalg.norm(self.m.grasp(s) - goals[s]) < tol for s in goals):
+                return
+            yield
+
+    def over(self, side: str, point, clear_z: float, speed: float = 0.35):
+        """To a point from above: up and ahead of the body, across at clear_z, down. A hand going straight there from its side hits the chest, or the edge of what it's reaching over."""
+        self.R[side] = P.tilt_down(P.PALM_DOWN[side], self.work_tilt)
+        base, yaw = self.m.base()
+        Rz = RT.rotz(yaw)
+        sign = 1.0 if side == "left" else -1.0
+        here = self.m.grasp(side) if self.world[side] is None else self.world[side]
+        local = Rz.T @ (here - base)
+        want = Rz.T @ (np.asarray(point, float) - base)
+        if here[2] < clear_z - 0.03:
+            out = base + Rz @ np.array([max(local[0], 0.24), sign * max(sign * local[1], 0.16), 0.0])
+            yield from self.to({side: np.array([out[0], out[1], clear_z])}, speed=speed, tol=0.05, timeout=1.0)
+            local = Rz.T @ (self.world[side] - base)
+        # ahead first, then across: the straight line across the body runs into it
+        if abs(want[1] - local[1]) > 0.1 and local[0] < want[0] - 0.05:
+            ahead = base + Rz @ np.array([want[0], local[1], 0.0])
+            yield from self.to({side: np.array([ahead[0], ahead[1], clear_z])}, speed=speed, tol=0.05, timeout=0.6)
+        yield from self.to({side: np.array([point[0], point[1], clear_z])}, speed=speed, tol=0.04, timeout=1.5)
+        yield from self.to({side: np.asarray(point, float)}, speed=0.2, tol=0.02, timeout=2.0)
+
+    def rest_hand(self, side: str):
+        """Up off what it let go of, back towards the body, down at its side."""
+        here = self.m.grasp(side)
+        up = here + [0, 0, 0.12]
+        yield from self.to({side: up}, speed=0.3, tol=0.05, timeout=0.3)
+        base, yaw = self.m.base()
+        back = base + RT.rotz(yaw) @ np.array([0.16, (1 if side == "left" else -1) * 0.26, 0.0])
+        yield from self.to({side: np.array([back[0], back[1], up[2]])}, speed=0.3, tol=0.06, timeout=0.3)
+        self.world[side] = None
+        self.R[side] = P.tilt_down(P.PALM_DOWN[side], 1.2)
+        self.body[side] = self.rest[side].copy()
+        yield from self.wait(0.3)
+
+    def pinch(self, sides, on: bool):
+        for i in range(1, 16):
+            for s in sides:
+                self.closed[s] = i / 15 if on else 1 - i / 15
+            yield
+
+    def carry(self, sides=SIDES):
+        """The hands stay where they are relative to the body: walking, a person's arms go with them."""
+        for s in sides:
+            self.world[s] = None
+            self.body[s] = self.m.to_robot_frame(self.m.d.xpos[self.wrist_id[s]])
+
+    def go_room(self, x: float, y: float, yaw: float, speed: float = 0.3, tol: float = 0.08, timeout: float = 15.0):
+        """Walk to a world point. The person walks there in their room: the robot follows via Walker."""
+        w = self.m.walker
+        while w.origin is None:
+            yield
+        h = self.m.home[2]
+        c, s = np.cos(h), np.sin(h)
+        d = np.array([x, y]) - w.start
+        room = w.origin + np.array([c * d[0] + s * d[1], -s * d[0] + c * d[1]])
+        start, start_h = self.person.neck[:2].copy(), self.person.heading
+        want_h = (yaw - h + np.pi) % (2 * np.pi) - np.pi
+        dist = float(np.linalg.norm(room - start))
+        n = max(10, int(dist / speed / DT))
+        for i in range(1, n + 1):
+            a = i / n
+            self.person.neck[:2] = start + a * (room - start)
+            self.person.heading = start_h + a * (want_h - start_h)
+            yield
+        for _ in range(int(timeout / DT)):
+            base, _ = self.m.base()
+            if not w.walking and w.goal is not None and np.linalg.norm(base[:2] - w.goal) < tol + 0.04 and np.linalg.norm(w.wanted - w.rest) < 0.05:
+                return      # it's where it's going, or as near as Clearance lets it: a person sees that and goes on from there
+            yield
+
+    def crouch(self, m: float, rate: float = 0.12):
+        z0 = self.person.neck[2]
+        z1 = self.person.stand_z - m
+        for i in range(1, max(2, int(abs(z1 - z0) / rate / DT)) + 1):
+            self.person.neck[2] = z0 + (z1 - z0) * i / max(2, int(abs(z1 - z0) / rate / DT))
+            yield
+
+    def pos(self, name: str) -> np.ndarray:
+        return self.m.d.xpos[self.m.m.body(name).id].copy()
+
+    # ---- the tasks ------------------------------------------------------------------------------------------------------------------------
+    def _run(self):
+        yield from self.wait(0.3)
+        yield from getattr(self, "_" + self.task["plan"]["kind"])(self.task["plan"])
+        yield from self.wait(0.5)
+
+    def _top_of(self, name: str, tools: dict | None = None) -> float:
+        tools = tools or self.m.hands.sizes
+        return float(self.pos(name)[2] + tools[name][2])
+
+    def _pick(self, side: str, name: str, above: float = ABOVE, into: float = 0.05):
+        """Over it, down onto it, pinch, up."""
+        self.note("pick", name)
+        at = self.pos(name)
+        top = self._top_of(name)
+        # a big thing is taken at its near side: its middle may be out of reach, and a hand grips what's within its own size
+        base, _ = self.m.base()
+        half = self.m.hands.sizes[name]
+        toward = base[:2] - at[:2]
+        toward = toward / max(float(np.linalg.norm(toward)), 1e-6)
+        near = at[:2] + toward * max(0.0, min(half[0], half[1]) - 0.03)
+        for attempt in range(3):
+            yield from self.over(side, np.array([near[0], near[1], top + into]), top + above)
+            yield from self.pinch([side], True)
+            yield from self.wait(0.15)
+            if self.m.hands.holding[side] == name:
+                self.note("held", name, attempt)
+                return
+            self.note("missed", name, attempt, self.m.hands.holding[side], np.round(self.m.grasp(side) - np.array([near[0], near[1], top + into]), 3).tolist())
+            yield from self.pinch([side], False)      # a person sees it didn't come: open, up, look again
+            yield from self.to({side: self.m.grasp(side) + [0, 0, 0.08]}, speed=0.3, tol=0.05, timeout=0.4)
+            at = self.pos(name)
+            top = self._top_of(name)
+            near = at[:2] + toward * max(0.0, min(half[0], half[1]) - 0.03)
+
+    def _place(self, plan):
+        side = plan["hand"]
+        slots = plan.get("slots")
+        for k, name in enumerate(plan["items"]):
+            yield from self._pick(side, name)
+            at = self.m.grasp(side)
+            lift = plan.get("lift_z") or (plan["drop_z"] + 0.04 if plan["source_z"] is None else max(plan["drop_z"] + 0.04, plan["source_z"] + 0.2))
+            yield from self.to({side: np.array([at[0], at[1], lift])}, speed=0.2, tol=0.04, timeout=1.5)
+            if plan.get("walk_to"):
+                base, yaw = self.m.base()
+                # in towards the body before walking: an arm out ahead catches what the robot walks past
+                near = base + RT.rotz(yaw) @ np.array([plan.get("carry_ahead", 0.22), 0.14 if side == "left" else -0.14, 0])
+                yield from self.to({side: np.array([near[0], near[1], lift])}, speed=0.2, tol=0.05, timeout=1.0)
+                self.carry([side])
+                legs = plan["walk_to"] if isinstance(plan["walk_to"], list) else [plan["walk_to"]]
+                for w in legs:
+                    yield from self.go_room(w["x"], w["y"], w["yaw"])
+                    self.note("walked", np.round(self.m.base()[0], 3).tolist(), w)
+                yield from self.wait(0.4)
+            xy = np.array(slots[k] if slots else plan["release_xy"], float)
+            # the thing goes over the target, not the hand: it hangs where it was gripped (a person sees that)
+            off = (self.pos(name) - self.m.grasp(side))[:2]
+            over = np.array([*(xy - off), self.m.grasp(side)[2]])
+            yield from self.to({side: over}, speed=0.25, tol=0.04, timeout=2.0)
+            off = (self.pos(name) - self.m.grasp(side))[:2]
+            yield from self.to({side: np.array([*(xy - off), plan["drop_z"]])}, speed=0.15, tol=0.03, timeout=1.0)
+            yield from self.wait(0.3)
+            self.note("release", name, np.round(self.m.grasp(side), 3).tolist(), np.round(self.pos(name), 3).tolist(), self.m.hands.holding[side])
+            yield from self.pinch([side], False)
+            yield from self.wait(0.4)
+            yield from self.rest_hand(side)
+            yield from self.wait(0.5)
+            self.note("landed", name, np.round(self.pos(name), 3).tolist())
+
+    def _wipe(self, plan):
+        side = plan["hand"]
+        name = "sponge"
+        at = self.pos(name)
+        yield from self.over(side, at + [0, 0, 0.045], at[2] + 0.12)
+        yield from self.pinch([side], True)
+        yield from self.wait(0.15)
+        over = self.m.grasp(side)[2] - self.pos(name)[2]            # the hand's height above the sponge's middle
+        z_press = plan["top"] + 0.02 + over - 0.018                 # pressed: the counter lays it flat
+        z_lift = z_press + 0.07
+        cx, cy = plan["crumb_center"]
+        hx, hy = plan["crumb_half"]
+        x0 = cx - hx - 0.08
+        x1 = plan["edge_x"] + 0.04
+        rows = np.linspace(cy - hy, cy + hy, 3)
+        for _pass in range(2):
+            for y in rows:
+                y = y + self.rng.uniform(-0.008, 0.008)
+                self.press[side] = False
+                yield from self.to({side: np.array([x0, y, z_lift])}, speed=0.35, tol=0.04, timeout=1.0)
+                yield from self.to({side: np.array([x0, y, z_press])}, speed=0.2, tol=0.03, timeout=0.6)
+                self.press[side] = True
+                yield from self.to({side: np.array([x1, y, z_press])}, speed=0.22, tol=0.04, timeout=0.6)
+                self.press[side] = False
+                yield from self.to({side: np.array([x1, y, z_lift])}, speed=0.25, tol=0.05, timeout=0.5)
+        yield from self.pinch([side], False)
+
+    def _sweep(self, plan):
+        """The side of the hand as a blade, fingers across the body, palm towards it: drawn back over the near edge, as a person clears crumbs into the other hand."""
+        cx, cy = plan["crumb_center"]
+        hx, hy = plan["crumb_half"]
+        z_lift, z_rake = plan["top"] + 0.11, plan["top"] + 0.042
+        y_far, y_off = cy + hy + 0.05, plan["edge_y"] - 0.05
+        blade = {"left": np.column_stack([[0, -1.0, 0], [1.0, 0, 0], [0, 0, 1.0]]), "right": np.column_stack([[0, 1.0, 0], [-1.0, 0, 0], [0, 0, 1.0]])}
+        lanes = [(-0.17, "left"), (-0.06, "left"), (0.06, "right"), (0.17, "right")]
+        for _pass in range(2):
+            for off, hand in lanes:
+                other = "right" if hand == "left" else "left"
+                if self.world[other] is not None:
+                    yield from self.rest_hand(other)
+                x = cx + off * (hx / 0.2) + self.rng.uniform(-0.008, 0.008)
+                self.work_tilt = 0.35
+                yield from self.over(hand, np.array([x, y_far, z_lift]), z_lift, speed=0.4)
+                self.R[hand] = blade[hand]
+                yield from self.wait(0.25)
+                yield from self.to({hand: np.array([x, y_far, z_rake])}, speed=0.2, tol=0.02, timeout=0.5)
+                self.press[hand] = True
+                yield from self.to({hand: np.array([x, y_off, z_rake])}, speed=0.2, tol=0.04, timeout=0.6)
+                self.press[hand] = False
+                yield from self.to({hand: np.array([x, y_off, z_lift])}, speed=0.3, tol=0.05, timeout=0.4)
+
+    def _strip(self, plan):
+        cx, foot, top = plan["center_x"], plan["foot_y"], plan["top"]
+        yield from self.crouch(0.08)
+        self.R = {s: P.tilt_down(P.PALM_DOWN[s], self.work_tilt) for s in SIDES}
+        goals = {"left": np.array([cx - 0.22, foot + 0.04, top + 0.04]), "right": np.array([cx + 0.22, foot + 0.04, top + 0.04])}
+        for s in SIDES:
+            yield from self.to({s: goals[s] + [0, -0.1, 0.12]}, speed=0.3, tol=0.06, timeout=1.0)
+        yield from self.to(goals, speed=0.2, tol=0.05, timeout=2.0)
+        yield from self.pinch(SIDES, True)
+        yield from self.wait(0.2)
+        self.carry()
+        yield from self.crouch(0.0)
+        base, yaw = self.m.base()
+        yield from self.go_room(base[0], plan["back_to_y"], yaw, speed=0.25, tol=0.15, timeout=30.0)
+        yield from self.wait(1.0)
+        yield from self.pinch(SIDES, False)
+
+
+class NoOne:
+    """The do-nothing baseline: nobody in the headset. Mapper holds the hands at rest; nothing is pinched. If this ever passes, the check is wrong."""
+
+    def __init__(self, mirror, seed: int = 0):
+        self.head = FakeHead
+        self.done = True
+
+    def next_input(self):
+        return FakeHead, {"left": (None, False), "right": (None, False)}
+
+
+FakeHead = np.array([0, 1.5, 0, 0, 0, 0, 1.0])
+RT  # noqa: B018 - the Mapper's module: FakePerson is its inverse

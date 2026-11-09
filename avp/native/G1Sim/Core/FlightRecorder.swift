@@ -40,7 +40,7 @@ final class FlightRecorder {
         return out
     }
 
-    private static func floats(_ v: [Float]) -> Data {
+    static func floats(_ v: [Float]) -> Data {
         var out = Data(capacity: v.count * 4)
         for f in v { withUnsafeBytes(of: f.bitPattern.littleEndian) { out.append(contentsOf: $0) } }
         return out

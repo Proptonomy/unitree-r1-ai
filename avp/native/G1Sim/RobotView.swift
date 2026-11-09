@@ -3,14 +3,12 @@ import RealityKit
 import simd
 #if canImport(UIKit)
 import UIKit
-private typealias PlatformColor = UIColor
 #else
 import AppKit
-private typealias PlatformColor = NSColor
 #endif
 
-/// The G1 in the room: one entity per body with its visual meshes under it, moved from the poses the simulation publishes. The room's real light falls on it through
-/// RealityKit's default image-based lighting. Same materials as the WebXR page: MuJoCo draws rgba as it stands, so read it as sRGB, or the robot's 0.2 black comes out mid-grey.
+/// The robot and what moves, in the room: one entity per body with its visual meshes under it, moved from the poses the simulation publishes. Under `root`, which is MuJoCo's world carried to where it stands in the room,
+/// and which also holds the world's visual. Same materials as the WebXR page: MuJoCo draws rgba as it stands, so read it as sRGB, or the robot's 0.2 black comes out mid-grey.
 @MainActor
 final class RobotView {
     private struct Manifest: Decodable {
@@ -19,19 +17,27 @@ final class RobotView {
         let meshes: [Mesh]
         let geoms: [Geom]
         let triangles: Int
+        let bodies: [String]
     }
 
-    /// MuJoCo's world, carried to where the robot should stand in the room.
+    /// MuJoCo's world, carried to where the simulation put it.
     let root = Entity()
     private var bodies: [Int: Entity] = [:]
     private var poses: [Float] = []
+    private var previous: [Float] = []
     private var seq: UInt64 = 0
+    private var shadowFollowers: [(entity: Entity, body: Int, size: Float)] = []
+    private var shadowTexture: TextureResource?
     private(set) var triangles = 0
+    /// Bodies that moved since the world was loaded and their props: for checks.
     var hasPoses: Bool { !poses.isEmpty }
+    /// The world's light, for the robot to be lit the same: ImageBasedLightReceiverComponent.
+    var lightReceiver: ImageBasedLightReceiverComponent?
 
-    func load(assets: URL) async throws {
-        let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: assets.appendingPathComponent("g1_render.json")))
-        let blob = try Data(contentsOf: assets.appendingPathComponent("g1_render.bin"))
+    /// A robot's meshes, by what its render.json says. bodyIndex: the same robot's bodies in this world's model, which has others in it.
+    func load(robot folder: URL, bodyIndex: (String) -> Int?, shiny: Bool = true) async throws {
+        let manifest = try JSONDecoder().decode(Manifest.self, from: Data(contentsOf: folder.appendingPathComponent("render.json")))
+        let blob = try Data(contentsOf: folder.appendingPathComponent("render.bin"), options: .mappedIfSafe)
         var resources: [MeshResource?] = Array(repeating: nil, count: manifest.meshes.count)
         for (i, mesh) in manifest.meshes.enumerated() {
             let positionsAt = mesh.offset, normalsAt = positionsAt + 12 * mesh.vertices, facesAt = normalsAt + 12 * mesh.vertices
@@ -53,30 +59,116 @@ final class RobotView {
             resources[i] = try await MeshResource(from: [descriptor])
         }
         for geom in manifest.geoms {
-            guard let resource = resources[geom.mesh] else { continue }
-            var material = PhysicallyBasedMaterial()
-            material.baseColor = .init(tint: PlatformColor(red: CGFloat(geom.rgba[0]), green: CGFloat(geom.rgba[1]), blue: CGFloat(geom.rgba[2]), alpha: 1))
-            material.roughness = .init(floatLiteral: 0.42)
-            material.metallic = .init(floatLiteral: 0.25)
-            let entity = ModelEntity(mesh: resource, materials: [material])
+            guard let resource = resources[geom.mesh], let b = bodyIndex(manifest.bodies[geom.body]) else { continue }
+            let entity = ModelEntity(mesh: resource, materials: [Self.robotMaterial(geom.rgba)])
             entity.position = SIMD3(geom.pos[0], geom.pos[1], geom.pos[2])
             entity.orientation = simd_quatf(ix: geom.quat[1], iy: geom.quat[2], iz: geom.quat[3], r: geom.quat[0])
-            entity.components.set(GroundingShadowComponent(castsShadow: true))
-            let body: Entity
-            if let known = bodies[geom.body] {
-                body = known
-            } else {
-                body = Entity()
-                bodies[geom.body] = body
-                root.addChild(body)
-            }
-            body.addChild(entity)
+            if let lightReceiver { entity.components.set(lightReceiver) }
+            body(b).addChild(entity)
         }
-        triangles = manifest.triangles
+        triangles += manifest.triangles
         root.isEnabled = false
     }
 
-    /// Carries MuJoCo's world to where the simulation put it. floorY: the real floor's height, where ARKit has found it.
+    private func body(_ b: Int) -> Entity {
+        if let known = bodies[b] { return known }
+        let e = Entity()
+        bodies[b] = e
+        root.addChild(e)
+        return e
+    }
+
+    /// Painted metal for the light parts, soft rubbery black for the dark, both catching the room: a robot that's flat grey is a robot nobody believes.
+    static func robotMaterial(_ rgba: [Float]) -> PhysicallyBasedMaterial {
+        var m = PhysicallyBasedMaterial()
+        let tone = (rgba[0] + rgba[1] + rgba[2]) / 3
+        m.baseColor = .init(tint: PlatformColor(red: CGFloat(rgba[0]), green: CGFloat(rgba[1]), blue: CGFloat(rgba[2]), alpha: 1))
+        if tone < 0.35 {
+            m.roughness = .init(floatLiteral: 0.55)
+            m.metallic = .init(floatLiteral: 0.0)
+            m.specular = .init(floatLiteral: 0.5)
+        } else if tone > 0.72 {       // the hands
+            m.roughness = .init(floatLiteral: 0.38)
+            m.metallic = .init(floatLiteral: 0.55)
+        } else {
+            m.roughness = .init(floatLiteral: 0.3)
+            m.metallic = .init(floatLiteral: 0.45)
+            m.clearcoat = .init(floatLiteral: 0.6)
+            m.clearcoatRoughness = .init(floatLiteral: 0.2)
+        }
+        m.faceCulling = .none        // CAD parts come as open shells: a culled panel seen from behind is a hole
+        return m
+    }
+
+    /// Things that move and aren't the robot: their own look from a props.g1h, one group per body, in the body's frame. See addCollider for a world that hasn't one.
+    func addProps(_ asset: HouseAsset, bodyIndex: (String) -> Int?) async throws {
+        for m in asset.meshes where m.group.kind == "prop" {
+            let name = String(m.group.name.split(separator: ":").first ?? "")
+            guard let b = bodyIndex(name) else { continue }
+            var descriptor = MeshDescriptor(name: m.group.name)
+            descriptor.positions = MeshBuffers.Positions(m.positions)
+            descriptor.normals = MeshBuffers.Normals(m.normals)
+            descriptor.primitives = .triangles(m.indices)
+            let resource = try await MeshResource(from: [descriptor])
+            var material = PhysicallyBasedMaterial()
+            material.baseColor = .init(tint: PlatformColor(red: CGFloat(m.group.rgba[0]), green: CGFloat(m.group.rgba[1]), blue: CGFloat(m.group.rgba[2]), alpha: 1))
+            material.roughness = .init(floatLiteral: max(m.group.roughness, 0.5))
+            material.metallic = .init(floatLiteral: m.group.metallic)
+            let e = ModelEntity(mesh: resource, materials: [material])
+            if let lightReceiver { e.components.set(lightReceiver) }
+            body(b).addChild(e)
+        }
+    }
+
+    /// What a movable collides as, drawn: for a world with no prop meshes. Plain, and exactly where the physics thinks it is.
+    func addCollider(body b: Int, type: Int, size: SIMD3<Float>, pos: SIMD3<Float>, quat: simd_quatf, rgba: [Float]) {
+        let mesh: MeshResource
+        switch type {
+        case Int(mjGEOM_SPHERE.rawValue): mesh = .generateSphere(radius: size.x)
+        case Int(mjGEOM_CYLINDER.rawValue): mesh = .generateCylinder(height: size.y * 2, radius: size.x)
+        case Int(mjGEOM_BOX.rawValue): mesh = .generateBox(size: size * 2, cornerRadius: min(size.x, min(size.y, size.z)) * 0.3)
+        default: return
+        }
+        var material = PhysicallyBasedMaterial()
+        material.baseColor = .init(tint: PlatformColor(red: CGFloat(rgba[0]), green: CGFloat(rgba[1]), blue: CGFloat(rgba[2]), alpha: 1))
+        material.roughness = .init(floatLiteral: 0.65)
+        let e = ModelEntity(mesh: mesh, materials: [material])
+        e.position = pos
+        // RealityKit's cylinder stands along y, MuJoCo's along z
+        e.orientation = type == Int(mjGEOM_CYLINDER.rawValue) ? quat * simd_quatf(angle: .pi / 2, axis: SIMD3(1, 0, 0)) : quat
+        if let lightReceiver { e.components.set(lightReceiver) }
+        body(b).addChild(e)
+    }
+
+    /// A soft dark patch on the floor under a body: what says a thing stands on the floor, and the one piece of grounding that works over a virtual floor and a real one alike.
+    func addContactShadow(body b: Int, size: Float, opacity: Float = 0.55) async {
+        if shadowTexture == nil { shadowTexture = try? await TextureResource(image: Self.softDisc(), options: .init(semantic: .color)) }
+        guard let shadowTexture else { return }
+        var m = UnlitMaterial()
+        m.color = .init(tint: .black)
+        m.blending = .transparent(opacity: .init(scale: opacity, texture: .init(shadowTexture)))
+        let e = ModelEntity(mesh: .generatePlane(width: 1, depth: 1), materials: [m])
+        e.scale = SIMD3(size, 1, size)
+        root.addChild(e)
+        shadowFollowers.append((e, b, size))
+    }
+
+    /// Black with a soft edge, in its alpha.
+    private static func softDisc(size: Int = 128) -> CGImage {
+        var px = [UInt8](repeating: 0, count: size * size * 4)
+        for y in 0..<size {
+            for x in 0..<size {
+                let dx = (Float(x) + 0.5) / Float(size) * 2 - 1, dy = (Float(y) + 0.5) / Float(size) * 2 - 1
+                let r = min(1, (dx * dx + dy * dy).squareRoot())
+                let a = pow(1 - r, 1.6) * (3 - 2 * (1 - r))
+                px[(y * size + x) * 4 + 3] = UInt8(max(0, min(255, 255 * a * 0.9)))
+            }
+        }
+        let ctx = CGContext(data: &px, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        return ctx.makeImage()!
+    }
+
+    /// Carries MuJoCo's world to where the simulation put it. floorY: the real floor's height, where ARKit has found it, when its floor is the world's.
     func apply(frame: RoomFrame, floorY: Float = 0) {
         let (rotation, position) = frame.toARKit
         let columns = (0..<3).map { c in SIMD3<Float>(Float(rotation[c][0]), Float(rotation[c][1]), Float(rotation[c][2])) }
@@ -87,15 +179,37 @@ final class RobotView {
 
     /// Each display frame, on the main thread. Copies out and returns at once.
     func update(from loop: SimLoop) {
-        guard loop.copyPoses(into: &poses, since: &seq) else { return }
-        moveBodies()
+        guard loop.copyPoses(into: &poses, previous: &previous, since: &seq) else {
+            guard loop.interpolated else { return }
+            moveBodies(alpha: loop.renderAlpha())
+            return
+        }
+        moveBodies(alpha: loop.interpolated ? loop.renderAlpha() : 1)
     }
 
-    func moveBodies() {
+    func moveBodies(alpha: Float = 1) {
+        let blend = alpha < 1 && previous.count == poses.count
+        func at(_ i: Int) -> (SIMD3<Float>, simd_quatf) {
+            if blend {
+                let p0 = SIMD3(previous[i], previous[i + 1], previous[i + 2]), p1 = SIMD3(poses[i], poses[i + 1], poses[i + 2])
+                let q0 = SIMD4(previous[i + 4], previous[i + 5], previous[i + 6], previous[i + 3])
+                var q1 = SIMD4(poses[i + 4], poses[i + 5], poses[i + 6], poses[i + 3])
+                if simd_dot(q0, q1) < 0 { q1 = -q1 }
+                return (p0 + (p1 - p0) * alpha, simd_quatf(vector: simd_normalize(q0 + (q1 - q0) * alpha)))
+            }
+            return (SIMD3(poses[i], poses[i + 1], poses[i + 2]), simd_quatf(ix: poses[i + 4], iy: poses[i + 5], iz: poses[i + 6], r: poses[i + 3]))
+        }
         for (b, entity) in bodies {
-            let i = 7 * b
-            entity.position = SIMD3(poses[i], poses[i + 1], poses[i + 2])
-            entity.orientation = simd_quatf(ix: poses[i + 4], iy: poses[i + 5], iz: poses[i + 6], r: poses[i + 3])
+            let (p, q) = at(7 * b)
+            entity.position = p
+            entity.orientation = q
+        }
+        for s in shadowFollowers {
+            let (p, _) = at(7 * s.body)
+            s.entity.position = SIMD3(p.x, p.y, 0.003)
+            // lying flat on MuJoCo's floor, z up: a plane's normal is y. Fainter as it lifts off.
+            s.entity.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3(1, 0, 0))
+            s.entity.scale = SIMD3(repeating: s.size) * (1 + min(p.z, 1) * 0.35)
         }
     }
 

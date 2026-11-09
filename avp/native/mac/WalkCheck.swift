@@ -13,7 +13,7 @@ private func head(x: Double, z: Double, heading: Double, height: Double = 1.6) -
 /// Do its feet slide? What matters is the sole against the floor, not the ankle, which moves as a planted foot rolls heel to toe. So: for every contact between a foot and the floor, the speed
 /// over the floor of the point of the foot at that contact.
 final class FootWatch {
-    let mirror: Mirror
+    let mirror: WorldSim
     let feet: [Int]
     var floor: Int32
     var speeds: [Double] = []
@@ -21,7 +21,7 @@ final class FootWatch {
     var loaded: [Double] = []       // the same, only while that foot carries at least a third of the robot's weight: standing on it, not lifting off or landing
     var slidLoaded = 0.0
 
-    init(_ mirror: Mirror) {
+    init(_ mirror: WorldSim) {
         self.mirror = mirror
         let names: [String] = ["left_ankle_roll_link", "right_ankle_roll_link"]
         let model = mirror.m
@@ -68,11 +68,10 @@ private func stats(_ v: [Double]) -> String {
 }
 
 /// One person's route through one mode. Prints what a person would notice.
-private func route(assets: URL, name: String, legs: [Leg], controls: ControlState, leads: Bool = true, events: [(Double, (inout ControlState) -> Void)] = []) throws {
-    let mirror = try Mirror(assets: assets)
+private func route(assets: URL, name: String, legs: [Leg], controls: ControlState, events: [(Double, (inout ControlState) -> Void)] = []) throws {
+    let mirror = try makeSim(assets)
     mirror.setFootFriction(Double(ProcessInfo.processInfo.environment["G1_FOOT_FRICTION"] ?? "") ?? 1.2)      // as the app
     mirror.settle()
-    mirror.walker.leads = leads
     let watch = FootWatch(mirror)
     var x = 0.0, z = 0.0, heading = 0.0
     var c = controls
@@ -82,10 +81,10 @@ private func route(assets: URL, name: String, legs: [Leg], controls: ControlStat
     let none = HandInput(pose: nil, tracked: false)
     var fell = false
     for leg in legs {
-        for _ in 0..<Int(leg.seconds / G1Robot.stepDt) {
-            heading += leg.turnRate * G1Robot.stepDt
-            x += -sin(heading) * leg.speed * G1Robot.stepDt     // forward is -z at heading 0, turning left leads to -x
-            z += -cos(heading) * leg.speed * G1Robot.stepDt
+        for _ in 0..<Int(leg.seconds / Humanoid.stepDt) {
+            heading += leg.turnRate * Humanoid.stepDt
+            x += -sin(heading) * leg.speed * Humanoid.stepDt     // forward is -z at heading 0, turning left leads to -x
+            z += -cos(heading) * leg.speed * Humanoid.stepDt
             var tick = c
             while let e = pending.first, e.0 <= t {
                 e.1(&tick)
@@ -99,7 +98,7 @@ private func route(assets: URL, name: String, legs: [Leg], controls: ControlStat
                 watch.sample()
             }
             mirror.finishTick()
-            t += G1Robot.stepDt
+            t += Humanoid.stepDt
             let b = mirror.basePosition()
             walked += simd_length(SIMD2(b.x - lastBase.x, b.y - lastBase.y))
             lastBase = b
@@ -155,7 +154,7 @@ func walkCheck(assets: URL) throws {
 func waveCheck(assets: URL) throws {
     let none = HandInput(pose: nil, tracked: false)
     let h = head(x: 0, z: 0, heading: 0)
-    let mirror = try Mirror(assets: assets)
+    let mirror = try makeSim(assets)
     mirror.settle()
     let wrist = mirror.wristBody[1]
     var c = ControlState(copyArms: false, mode: .stay)
@@ -175,7 +174,7 @@ func waveCheck(assets: URL) throws {
 /// A fall the headset recorded, run again here with the app's settings.
 func fallReplay(assets: URL, path: String, follow: Bool) throws {
     let take = try Take(path: path)
-    let mirror = try Mirror(assets: assets)
+    let mirror = try makeSim(assets)
     mirror.setFootFriction(1.2)
     mirror.settle()
     let c = ControlState(copyArms: true, mode: follow ? .follow : .stay)
@@ -197,7 +196,7 @@ func fallReplay(assets: URL, path: String, follow: Bool) throws {
 
 /// The recorder on a real fall and the guard on a fall loop, through the app's own thread: hard shoves until it falls, and back with what it recorded.
 func recorderCheck(assets: URL, out: URL) throws {
-    let mirror = try Mirror(assets: assets)
+    let mirror = try makeSim(assets)
     mirror.setFootFriction(1.2)
     mirror.shoveNewtons = 900
     let loop = SimLoop(mirror: mirror)
@@ -227,7 +226,7 @@ func shoveCheck(assets: URL, newtons: [Double]) throws {
         var falls = 0, tiltPeak = 0.0
         let trials = 12
         for _ in 0..<trials {
-            let mirror = try Mirror(assets: assets)
+            let mirror = try makeSim(assets)
             mirror.setFootFriction(1.2)
             mirror.settle()
             mirror.shoveNewtons = n
@@ -243,4 +242,88 @@ func shoveCheck(assets: URL, newtons: [Double]) throws {
         }
         print(String(format: "shove %.0f N for %.2f s: fell %d of %d, peak tilt %.0f deg", n, 0.2, falls, trials, tiltPeak))
     }
+}
+
+/// A robot other than the one everything else was proven on: its network against onnxruntime on recorded inputs, then the same commands as Python's run, tick by tick.
+func robotCheck(assets: URL, id: String) throws {
+    let parity = Foundation.URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".cache/r1ai/avp_native/parity/robot_\(id)")
+    let meta = try JSONSerialization.jsonObject(with: Data(contentsOf: parity.appendingPathComponent("meta.json"))) as! [String: Any]
+    let library = AssetLibrary(root: assets)
+    let def = try RobotDefinition.load(library.robotFolder(id))
+    let inputs = meta["inputs"] as! Int, outputs = meta["outputs"] as! Int
+    let net = try MLP(contentsOf: library.robotFolder(id).appendingPathComponent(def.locomotion.policy ?? ""), shapes: def.locomotion.layers ?? [])
+    let cases = try readFloats(parity.appendingPathComponent("policy.bin").path)
+    let row = inputs + outputs
+    var worst: Float = 0
+    var out = [Float](repeating: 0, count: outputs)
+    cases.withUnsafeBufferPointer { c in
+        for i in 0..<(cases.count / row) {
+            net.run(c.baseAddress! + i * row, &out)
+            for k in 0..<outputs { worst = max(worst, abs(out[k] - c[i * row + inputs + k])) }
+        }
+    }
+    print("\(id) policy: \(cases.count / row) recorded inputs, max |swift - onnxruntime| \(worst)")
+    if worst > 2e-4 { die("FAIL: over tolerance 2e-4") }
+
+    let sim = try makeSim(assets, robot: id)
+    let trace = try Data(contentsOf: parity.appendingPathComponent("trace.bin")).withUnsafeBytes { Array($0.bindMemory(to: Double.self)) }
+    let width = meta["row"] as! Int
+    var at = 0
+    var baseWorst = 0.0, jointWorst = 0.0, firstOff: Int?
+    let legs = meta["legs"] as! [[Any]]
+    for leg in legs {
+        let c = leg[0] as! [Double], seconds = (leg[1] as! NSNumber).doubleValue
+        sim.robot.cmd = SIMD3(c[0], c[1], c[2])
+        for _ in 0..<Int(seconds / Humanoid.stepDt) {
+            sim.robot.policyStep(sim.d)
+            for _ in 0..<sim.substeps { sim.substep() }
+            sim.finishTick()
+            let t = at * width
+            let root = sim.robot.rootQ
+            for k in 0..<2 { baseWorst = max(baseWorst, abs(sim.d.pointee.qpos[root + k] - trace[t + root + k])) }
+            for (i, q) in sim.robot.qadr.enumerated() {
+                let e = abs(sim.d.pointee.qpos[q] - trace[t + root + 7 + i])
+                jointWorst = max(jointWorst, e)
+                if firstOff == nil, e > 1e-6 { firstOff = at }
+            }
+            at += 1
+        }
+    }
+    let b = sim.basePosition()
+    print(String(format: "\(id) run: %d ticks, Swift ended at (%.3f, %.3f, %.3f), Python at \(meta["end"]!); base max diff %.4f m, joints max diff %.4f rad, first > 1e-6 at tick \(firstOff.map(String.init) ?? "never"); fell \(sim.fell), peak tilt %.1f", at, b.x, b.y, b.z, baseWorst, jointWorst, sim.maxTilt))
+}
+
+/// avp/training/fixtures/checks.json: tasks.check's own answers.
+func tasksCheck(path: String) throws {
+    struct Case: Decodable {
+        struct Body: Decodable { var pos: [Double]; var speed: Double?; var held: Bool? }
+        var name: String?
+        var success: TaskSuccess
+        var bodies: [String: Body]
+        var pass: Bool
+        var counted: Int
+        var needed: Int
+        var total: Int
+    }
+    struct Fixed: TaskState {
+        let s: [String: Case.Body]
+        func position(_ b: String) -> V3 { let p = s[b]!.pos; return V3(p[0], p[1], p[2]) }
+        func speed(_ b: String) -> Double { s[b]?.speed ?? 0 }
+        func held(_ b: String) -> Bool { s[b]?.held ?? false }
+    }
+    let data = try Data(contentsOf: URL(fileURLWithPath: path))
+    let top = try JSONSerialization.jsonObject(with: data)
+    let list: Data
+    if let d = top as? [String: Any], let c = d["cases"] { list = try JSONSerialization.data(withJSONObject: c) } else { list = data }
+    let cases = try JSONDecoder().decode([Case].self, from: list)
+    var bad = 0
+    for (i, c) in cases.enumerated() {
+        let got = TaskCheck.check(c.success, Fixed(s: c.bodies))
+        if got.pass != c.pass || got.counted != c.counted || got.needed != c.needed || got.total != c.total {
+            bad += 1
+            print("case \(i) \(c.name ?? ""): got \(got), expected pass \(c.pass) \(c.counted)/\(c.needed)/\(c.total)")
+        }
+    }
+    print("tasks: \(cases.count) fixtures, \(bad) wrong")
+    if bad > 0 { die("FAIL") }
 }

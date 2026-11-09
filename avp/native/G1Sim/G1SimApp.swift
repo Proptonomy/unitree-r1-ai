@@ -2,18 +2,18 @@ import QuartzCore
 import RealityKit
 import SwiftUI
 
-/// The simulated G1 on the headset itself, no Mac and no network. Simulation only: nothing here talks to a robot.
+/// Robot World: pick a world, pick a robot, pick a task, walk around and work. Everything runs on the headset, no Mac and no network. Simulation only: nothing here talks to a robot.
 @main
-struct G1SimApp: App {
+struct RobotWorldApp: App {
     @State private var model = AppModel()
 
     var body: some SwiftUI.Scene {
         WindowGroup {
-            ContentView().environment(model)
+            MenuView().environment(model)
         }
-        .defaultSize(width: 520, height: 420)
+        .defaultSize(width: 760, height: 620)
 
-        // Mixed: the person's real room is the scene, and there's no full immersion's fade after a metre and a half of walking.
+        // Mixed, and nothing else: only here can the app give way to the real room whenever the safety says so. A world that hides the room does it by being opaque in front of it.
         ImmersiveSpace(id: "room") {
             RoomSpace().environment(model)
         }
@@ -22,7 +22,7 @@ struct G1SimApp: App {
 }
 
 enum WalkChoice: String, CaseIterable, Identifiable {
-    case follow = "Walk with me", stay = "Stay", send = "Tap to send"
+    case follow = "With me", stay = "Stay", send = "Tap to send"
     var id: String { rawValue }
     var mode: WalkMode {
         switch self {
@@ -33,30 +33,64 @@ enum WalkChoice: String, CaseIterable, Identifiable {
     }
 }
 
+enum ViewChoice: String, CaseIterable, Identifiable {
+    case inside = "Be the robot", behind = "Watch it"
+    var id: String { rawValue }
+    var view: PersonView { self == .inside ? .inside : .behind }
+}
+
 @MainActor @Observable
 final class AppModel {
+    let library: AssetLibrary?
+    let worlds: [WorldInfo]
+    let robots: [RobotDefinition]
+    var worldID = AssetLibrary.yourRoomID
+    var robotID = "g1"
+    var taskID: String?
+
     var bench = "Timing the simulation…"
     var benchDone = false
     var spaceOpen = false
+    var loading = false
     var copyArms = true { didSet { send { [copyArms] in $0.copyArms = copyArms } } }
     var walk = WalkChoice.follow { didSet { send { [mode = walk.mode] in $0.mode = mode } } }
+    var viewChoice = ViewChoice.behind { didSet { send { [view = viewChoice.view] in $0.view = view } } }
     var facing = false { didSet { send { [facing] in $0.facing = facing } } }
     var touch = true { didSet { send { [touch] in $0.touch = touch } } }
+    var assist = true { didSet { send { [assist] in $0.assist = assist } } }
     var roomHidesIt = true
+    /// G1 House's rule: on at every launch, because guests will wear it. It can be switched off, and then the panel says so all the time. Tracking loss and the rest stay on either way.
+    var fadeNearRealObjects = true
+    var wantsRoom = false
     var paused = false
     var panelOpen = true
     var showNumbers = false
     var status = ""
     var headline = ""
     var problem: String?
+    var note: String?
     var trackingNote = ""
-    private var armsStopNoted = false
+    var safetyReason = RoomReason.none
+    var opacity: Float = 1
+    var stats = SimStats()
 
     let tracking = Tracking()
     private(set) var loop: SimLoop?
     private var timingLog: FileHandle?
 
-    static var assets: URL? { Bundle.main.url(forResource: "G1Assets", withExtension: nil) }
+    init() {
+        let root = Bundle.main.url(forResource: "G1Assets", withExtension: nil)
+        library = root.map { AssetLibrary(root: $0) }
+        worlds = library?.worlds ?? []
+        robots = library?.robots ?? []
+        if let first = worlds.first { worldID = first.id; viewChoice = .inside }
+    }
+
+    var currentWorld: WorldInfo? { worlds.first { $0.id == worldID } }
+    var currentRobot: RobotDefinition? { robots.first { $0.id == robotID } }
+    var currentTask: WorldTask? { taskID.flatMap { id in currentWorld?.tasks.first { $0.id == id } } }
+    var inWorld: Bool { worldID != AssetLibrary.yourRoomID }
+    func built(_ robot: String, in world: String) -> Bool { library?.model(robot: robot, world: world) != nil }
 
     func send(_ change: (inout ControlState) -> Void) {
         loop?.controls.change(change)
@@ -64,13 +98,13 @@ final class AppModel {
 
     func runBench() async {
         guard !benchDone else { return }
-        guard let assets = Self.assets else {
+        guard let library else {
             bench = "G1Assets is missing from the app"
             return
         }
         let result = await Task.detached(priority: .userInitiated) { () -> String in
             do {
-                let report = try Bench.run(assets: assets)
+                let report = try Bench.run(library: library)
                 if let json = try? JSONEncoder().encode(report) {
                     try? json.write(to: Self.documents.appendingPathComponent("bench.json"))
                 }
@@ -85,28 +119,35 @@ final class AppModel {
 
     nonisolated private static var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
 
-    /// The simulation for one open space. Its thread starts here; nothing heavy runs on the main thread.
-    func makeLoop() throws -> SimLoop {
-        guard let assets = Self.assets else { throw NSError(domain: "G1Sim", code: 1, userInfo: [NSLocalizedDescriptionKey: "G1Assets is missing"]) }
-        let mirror = try Mirror(assets: assets)
-        mirror.setFootFriction(1.2)
-        let loop = SimLoop(mirror: mirror)
+    /// The simulation for one open space. Loaded off the main thread; its own thread starts when the stage has its meshes.
+    func makeLoop(sim: WorldSim, sensors: RoomSensors?) -> SimLoop {
+        let loop = SimLoop(mirror: sim)
         let tracking = self.tracking
-        loop.controls.change { [copyArms, mode = walk.mode, facing, touch] in
-            $0.copyArms = copyArms; $0.mode = mode; $0.facing = facing; $0.touch = touch
-        }
-        loop.input = { TickInput(head: tracking.headNow(), hands: tracking.handsNow()) }
+        loop.worldID = worldID
+        loop.robotID = robotID
+        loop.modelHash = library?.modelHash(robot: robotID, world: worldID) ?? ""
         loop.recordTo = Self.documents
+        loop.recordingsTo = Self.documents.appendingPathComponent("recordings")
+        loop.controls.change { [copyArms, mode = walk.mode, view = viewChoice.view, facing, touch, assist] in
+            $0.copyArms = copyArms; $0.mode = mode; $0.view = view; $0.facing = facing; $0.touch = touch; $0.assist = assist
+        }
+        if let sensors {
+            loop.input = { TickInput(head: sensors.headNow(), hands: sensors.handsNow()) }
+        } else {
+            loop.input = { TickInput(head: tracking.headNow(), hands: tracking.handsNow()) }
+        }
         let url = Self.documents.appendingPathComponent("timing.jsonl")
         if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
         let log = try? FileHandle(forWritingTo: url)
         _ = try? log?.seekToEnd()
         timingLog = log
+        let world = worldID, robot = robotID
         loop.onReport = { s in
-            let row: [String: Any] = ["at": Date().timeIntervalSince1970, "sim_s": s.simTime, "realtime": s.realtime, "tick_ms": s.tickComputeMs, "tick_max_ms": s.tickComputeMaxMs,
-                                      "prepare_ms": s.prepareMs, "substep_ms": s.substepMs, "late_ticks": s.lateTicks, "dropped_s": s.droppedSeconds, "stalls": s.stalls, "stalled_s": s.stalledSeconds, "arms_stopped": s.armsStopped, "falls": s.falls, "tilt_deg": s.tiltDeg,
-                                      "seen": s.seen, "wrist_err_cm": s.wristErrorCm, "thermal": ProcessInfo.processInfo.thermalState.rawValue, "frame_hz": FrameRate.shared.hz,
-                                      "walking": s.walking, "walk_speed": s.walkSpeed, "to_person_m": s.distanceToPerson, "push_n": s.pushN, "floor_y": tracking.floorY.map { Double($0) } ?? NSNull()]
+            let row: [String: Any] = ["at": Date().timeIntervalSince1970, "world": world, "robot": robot, "sim_s": s.simTime, "realtime": s.realtime, "tick_ms": s.tickComputeMs, "tick_max_ms": s.tickComputeMaxMs,
+                                      "prepare_ms": s.prepareMs, "substep_ms": s.substepMs, "late_ticks": s.lateTicks, "dropped_s": s.droppedSeconds, "stalls": s.stalls, "stalled_s": s.stalledSeconds, "arms_stopped": s.armsStopped,
+                                      "falls": s.falls, "tilt_deg": s.tiltDeg, "seen": s.seen, "wrist_err_cm": s.wristErrorCm, "thermal": ProcessInfo.processInfo.thermalState.rawValue, "frame_hz": FrameRate.shared.hz,
+                                      "walking": s.walking, "walk_speed": s.walkSpeed, "to_person_m": s.distanceToPerson, "push_n": s.pushN, "assist_nm": s.assistNm, "assist_s": s.assistSeconds, "pacing": s.pacing, "tier": s.tier,
+                                      "task": s.taskID ?? "", "score": s.taskScore, "floor_y": tracking.floorY.map { Double($0) } ?? NSNull()]
             if let data = try? JSONSerialization.data(withJSONObject: row) {
                 log?.write(data)
                 log?.write(Data("\n".utf8))
@@ -128,29 +169,40 @@ final class AppModel {
         trackingNote = tracking.note
         guard let loop else { status = ""; headline = ""; return }
         let s = loop.currentStats
+        stats = s
         if s.armsStopped, copyArms, !armsStopNoted {     // the simulation switched it off: the toggle says so
             armsStopNoted = true
             copyArms = false
         }
         if !s.armsStopped { armsStopNoted = false }
-        if paused {
+        if inWorld, safetyReason != .none, opacity < 0.99 {
+            headline = safetyReason.text
+        } else if paused {
             headline = "Paused"
         } else if s.fell {
             headline = s.armsStopped ? "It kept falling. Arm copying is off" : "It fell. Up again in a moment"
         } else if s.armsStopped && !copyArms {
             headline = "It kept falling, so I stopped copying your arms"
+        } else if let held = s.holding.compactMap({ $0 }).first {
+            headline = "Holding the \(held)"
         } else if s.pushN > 1 {
             headline = "You're pushing it"
+        } else if s.routeRefused {
+            headline = "There's no way there"
         } else if s.walking {
             headline = String(format: "Walking, %.1f m/s", s.walkSpeed)
         } else {
-            headline = walk == .send ? "Standing. Look at the floor and pinch" : "Standing"
+            headline = walk == .send ? "Look at the floor and pinch" : "Standing"
         }
-        var text = String(format: "Real time %.2f · tick %.1f ms of 20 · %.0f fps", s.realtime, s.tickComputeMs, FrameRate.shared.hz)
+        var text = String(format: "Real time %.2f · tick %.1f ms of 20 · %.0f fps · %@", s.realtime, s.tickComputeMs, FrameRate.shared.hz, s.pacing)
+        if s.tier > 0 { text += " · saving effort \(s.tier)" }
         if s.lateTicks > 0 { text += " · late \(s.lateTicks)" }
+        if s.stalls > 0 { text += " · suspended \(s.stalls)" }
         text += String(format: "\nL %@ %.1f cm · R %@ %.1f cm · tilt %.0f° · %.1f m away", s.seen[0] ? "seen" : "lost", s.wristErrorCm[0], s.seen[1] ? "seen" : "lost", s.wristErrorCm[1], s.tiltDeg, s.distanceToPerson)
+        if s.assistSeconds > 0 { text += String(format: " · balance help %.0f s", s.assistSeconds) }
         status = text
     }
+    private var armsStopNoted = false
 }
 
 /// Measured from the render callback, for the panel and the timing log.
@@ -178,49 +230,46 @@ final class FrameRate: @unchecked Sendable {
 
 struct RoomSpace: View {
     @Environment(AppModel.self) private var model
-    @State private var view = RobotView()
-    @State private var frames = FrameHandler()
-    @State private var room = RoomMesh()
+    @State private var session = RoomSession()
 
     var body: some View {
         RealityView { content, attachments in
-            content.add(view.root)
-            content.add(room.root)
-            content.add(frames.floor)
-            content.add(frames.marker)
+            content.add(session.stage.root)
+            content.add(session.room.root)
+            content.add(session.floorTarget)
+            content.add(session.marker)
             let panelRoot = Entity()
             panelRoot.position = SIMD3(0.3, 1.1, -0.7)      // until the head is known; without surroundings permission it stays here
             content.add(panelRoot)
             if let panel = attachments.entity(for: "panel") { panelRoot.addChild(panel) }
+            session.panel = panelRoot
             do {
-                guard let assets = AppModel.assets else { throw NSError(domain: "G1Sim", code: 1, userInfo: [NSLocalizedDescriptionKey: "G1Assets is missing"]) }
-                try await view.load(assets: assets)
-                let loop = try model.makeLoop()
-                loop.start()
-                frames.start(view: view, loop: loop, tracking: model.tracking, follower: PanelFollower(panel: panelRoot))
-                frames.subscription = content.subscribe(to: SceneEvents.Update.self) { [frames] _ in frames.frame() }
+                try await session.open(model: model)
             } catch {
                 model.problem = error.localizedDescription
+                model.loading = false
             }
+            session.subscription = content.subscribe(to: SceneEvents.Update.self) { [session] _ in session.frame(model: model) }
         } update: { _, _ in
-            frames.floor.isEnabled = model.walk == .send
-            room.root.isEnabled = model.roomHidesIt
+            session.floorTarget.isEnabled = !model.inWorld && model.walk == .send
+            session.room.root.isEnabled = !model.inWorld && model.roomHidesIt
         } attachments: {
             Attachment(id: "panel") { SpacePanel().environment(model) }
         }
         .gesture(
             SpatialTapGesture().targetedToAnyEntity().onEnded { tap in
-                guard tap.entity === frames.floor else { return }
-                let p = tap.convert(tap.location3D, from: .local, to: .scene)
-                frames.showMarker(at: p)
-                model.send { $0.sendTo = V3(Double(p.x), Double(p.y), Double(p.z)) }
+                session.tapped(tap.entity, at: tap.convert(tap.location3D, from: .local, to: .scene), model: model)
             }
         )
         .upperLimbVisibility(.visible)
         .task {
-            let room = self.room
-            model.tracking.onMesh = { update in await room.apply(update) }
-            await model.tracking.run()
+            if model.inWorld {
+                await session.sensors.run()
+            } else {
+                let room = session.room
+                model.tracking.onMesh = { update in await room.apply(update) }
+                await model.tracking.run()
+            }
         }
         .task {
             while !Task.isCancelled {
@@ -231,18 +280,36 @@ struct RoomSpace: View {
         .onAppear { model.spaceOpen = true }
         .onDisappear {
             model.spaceOpen = false
-            frames.stop()
+            session.close()
             model.endLoop()
         }
     }
 }
 
-/// What runs on the main thread each display frame: copy the latest poses, place the robot when it needs placing, move the panel. Nothing that can stall.
+/// One open space, on the main thread each display frame: copy the latest poses, place the world, ask the safety how much of it may hide the room, move the panel. Nothing that can stall.
 @MainActor
-final class FrameHandler {
+final class RoomSession {
+    let stage = WorldStage()
+    let room = RoomMesh()
+    let sensors = RoomSensors(hands: true)
+    var panel: Entity?
     var subscription: EventSubscription?
-    /// The real floor as something to look at and pinch, invisible, while Tap to send is on.
-    let floor: Entity = {
+    private var loop: SimLoop?
+    private var roomGuard = RoomGuard()
+    private var floorLocked = false
+    private var teleport = TeleportFade()
+    private var follow = LazyFollow()
+    private var pendingJump: (x: Double, y: Double, yaw: Double, floor: Double)?
+    private var appliedVersion = -1
+    private var appliedFloor: Float = 0
+    private var floorY: Float = 0
+    private var opacitySet: Float = -1
+    private var markerUntil = 0.0
+    private var lastFrame = CACurrentMediaTime()
+    private var inWorld = false
+
+    /// The real floor as something to look at and pinch, invisible, for Tap to send in Your Room. A world has its own (HouseBuilder's targets).
+    let floorTarget: Entity = {
         let e = Entity()
         e.components.set(CollisionComponent(shapes: [.generateBox(size: [40, 0.01, 40])]))
         e.components.set(InputTargetComponent(allowedInputTypes: .indirect))
@@ -251,83 +318,155 @@ final class FrameHandler {
     }()
     /// A ring where it was sent.
     let marker: ModelEntity = {
-        var material = UnlitMaterial(color: .init(red: 0.85, green: 0.47, blue: 0.29, alpha: 0.9))
+        var material = UnlitMaterial(color: PlatformColor(red: 0.85, green: 0.47, blue: 0.29, alpha: 0.9))
         material.blending = .transparent(opacity: 0.9)
         let e = ModelEntity(mesh: .generateCylinder(height: 0.004, radius: 0.12), materials: [material])
         e.isEnabled = false
         return e
     }()
-    private var markerUntil = 0.0
-    private var view: RobotView?
-    private var loop: SimLoop?
-    private var tracking: Tracking?
-    private var follower: PanelFollower?
-    private var appliedVersion = -1
-    private var appliedFloor: Float = 0
 
-    func start(view: RobotView, loop: SimLoop, tracking: Tracking, follower: PanelFollower) {
-        self.view = view
+    func open(model: AppModel) async throws {
+        RoomJump.shared.session = self
+        guard let library = model.library else { throw NSError(domain: "RobotWorld", code: 1, userInfo: [NSLocalizedDescriptionKey: "G1Assets is missing"]) }
+        model.loading = true
+        inWorld = model.inWorld
+        let world = model.currentWorld
+        let worldID = model.worldID, robotID = model.robotID
+        let sim = try await Task.detached(priority: .userInitiated) { () -> WorldSim in
+            guard let url = library.model(robot: robotID, world: worldID) else {
+                throw NSError(domain: "RobotWorld", code: 2, userInfo: [NSLocalizedDescriptionKey: "\(robotID) hasn't been built for this world"])
+            }
+            let clear = worldID == AssetLibrary.yourRoomID ? nil : try? Clearance(data: Data(contentsOf: library.worldFolder(worldID).appendingPathComponent("physics/clearance.bin")))
+            let s = try WorldSim(model: url, robotFolder: library.robotFolder(robotID), world: world, clearance: clear)
+            s.setFootFriction(1.2)
+            return s
+        }.value
+        try await stage.load(library: library, world: worldID, robot: robotID, sim: sim)
+        let loop = model.makeLoop(sim: sim, sensors: inWorld ? sensors : nil)
         self.loop = loop
-        self.tracking = tracking
-        self.follower = follower
-        appliedVersion = -1
+        loop.start()
+        if let task = model.currentTask { loop.controls.change { $0.startTask = task.id } }
+        model.loading = false
     }
 
-    func stop() {
+    func close() {
         subscription?.cancel()
         subscription = nil
-        view = nil
         loop = nil
     }
 
-    func showMarker(at p: SIMD3<Float>) {
+    func tapped(_ entity: Entity, at p: SIMD3<Float>, model: AppModel) {
+        if entity === floorTarget {
+            showMarker(at: p)
+            model.send { $0.sendTo = V3(Double(p.x), Double(p.y), Double(p.z)) }
+            return
+        }
+        guard inWorld, ["floor", "tread", "blocker"].contains(entity.name), let plan = stage.plan, let frame = loop?.currentFrame.frame else {
+            if entity.name == "wall" { model.note = "That's a wall. Look at the floor and pinch." }
+            return
+        }
+        let target = frame.fromARKit(V3(Double(p.x), Double(p.y), Double(p.z)))
+        if model.walk == .send {
+            showMarker(at: p)
+            model.send { $0.sendTo = V3(Double(p.x), Double(p.y), Double(p.z)) }
+            return
+        }
+        let head = sensors.headNow().map { h in frame.fromARKit(V3(h[0], h[1], h[2])) } ?? target
+        switch plan.decide(from: SIMD2(Float(head.x), Float(head.y)), target: SIMD2(Float(target.x), Float(target.y))) {
+        case .go(let spot, let height):
+            jump(x: Double(spot.x), y: Double(spot.y), yaw: nil, floor: Double(height))
+            model.note = nil
+        case .refused(let why):
+            switch why {
+            case .outside: model.note = "That's outside."
+            case .throughWall: model.note = "There's a wall in the way."
+            case .wall: model.note = "That's a wall."
+            case .furniture: model.note = "No room to stand there."
+            }
+        }
+    }
+
+    /// Through a short fade into the real room, and the robot with them.
+    func jump(x: Double, y: Double, yaw: Double?, floor: Double = 0) {
+        pendingJump = (x, y, yaw ?? .nan, floor)
+        teleport.begin(now: CACurrentMediaTime())
+    }
+
+    private func showMarker(at p: SIMD3<Float>) {
         marker.position = SIMD3(p.x, p.y + 0.005, p.z)
         marker.isEnabled = true
         markerUntil = CACurrentMediaTime() + 5
     }
 
-    func frame() {
+    func frame(model: AppModel) {
         FrameRate.shared.frame()
-        guard let view, let loop, let tracking else { return }
-        view.update(from: loop)
-        if marker.isEnabled, CACurrentMediaTime() > markerUntil { marker.isEnabled = false }
-        let floorY = tracking.floorY ?? 0
+        let now = CACurrentMediaTime()
+        let dt = Float(min(now - lastFrame, 0.1))
+        lastFrame = now
+        guard let loop else { return }
+        stage.view.update(from: loop)
+        if marker.isEnabled, now > markerUntil { marker.isEnabled = false }
+        var head: SIMD3<Float>?, forward: SIMD3<Float>?
+        var opacity: Float = 1
+        if inWorld {
+            let sample = sensors.sample(now: now)
+            head = sample.head
+            forward = sample.forward
+            let reading = sample.reading
+            let out = roomGuard.step(reading, wantsRoom: model.wantsRoom, watchRoom: model.fadeNearRealObjects, now: now)
+            if roomGuard.scanned, !floorLocked {
+                roomGuard.lockFloor()
+                floorLocked = true
+            }
+            floorY = roomGuard.floorY
+            model.safetyReason = out.reason
+            let fade = teleport.step(now: now)
+            if fade.moveNow, let j = pendingJump {
+                pendingJump = nil
+                loop.controls.change { $0.jump = (j.x, j.y, j.yaw, j.floor) }
+            }
+            opacity = out.opacity * fade.multiplier
+            model.opacity = opacity
+        } else if let h = model.tracking.headNow() {
+            head = SIMD3(Float(h[0]), Float(h[1]), Float(h[2]))
+            let q = simd_quatf(ix: Float(h[3]), iy: Float(h[4]), iz: Float(h[5]), r: Float(h[6]))
+            forward = q.act(SIMD3<Float>(0, 0, -1))
+            floorY = model.tracking.floorY ?? 0
+        }
         let (roomFrame, version) = loop.currentFrame
-        if let roomFrame, version != appliedVersion || floorY != appliedFloor {
+        // Inside, the person's shoulders are on its shoulders and the world's height follows from that. Behind, its floor is theirs.
+        let floorOffset: Float = model.viewChoice == .behind ? floorY : 0
+        if let roomFrame, version != appliedVersion || floorOffset != appliedFloor {
             appliedVersion = version
-            appliedFloor = floorY
-            view.apply(frame: roomFrame, floorY: floorY)
-            floor.position = SIMD3(0, floorY, 0)
+            appliedFloor = floorOffset
+            stage.view.apply(frame: roomFrame, floorY: floorOffset)
+            floorTarget.position = SIMD3(0, floorOffset, 0)
         }
-        if let head = tracking.headNow() { follower?.update(head: head) }
-    }
-}
-
-/// Keeps the panel in view while the person walks about. It floats in the room rather than hanging from the head, so it can be looked at and tapped.
-@MainActor
-final class PanelFollower {
-    private let panel: Entity
-    private var placed = false
-
-    init(panel: Entity) { self.panel = panel }
-
-    func update(head: [Double]) {
-        let eye = SIMD3<Float>(Float(head[0]), Float(head[1]), Float(head[2]))
-        let q = simd_quatf(ix: Float(head[3]), iy: Float(head[4]), iz: Float(head[5]), r: Float(head[6]))
-        var forward = q.act(SIMD3<Float>(0, 0, -1))
-        forward.y = 0
-        let n = simd_length(forward)
-        guard n > 0.01 else { return }
-        forward /= n
-        let right = simd_normalize(simd_cross(forward, SIMD3<Float>(0, 1, 0)))
-        let want = eye + forward * 0.75 + right * 0.3 - SIMD3<Float>(0, 0.28, 0)
-        if !placed {
-            panel.position = want
-            placed = true
-        } else if simd_distance(want, panel.position) > 0.35 {       // only when it has fallen behind, or it swims with every turn of the head
-            panel.position += (want - panel.position) * 0.03
+        if inWorld {
+            let off = opacity <= 0.001 || roomFrame == nil
+            if stage.root.isEnabled == off { stage.root.isEnabled = !off }
+            if !off, abs(opacity - opacitySet) > 0.002 || (opacity >= 1 && opacitySet < 1) {
+                stage.root.components.set(OpacityComponent(opacity: opacity))
+                opacitySet = opacity
+            }
+            stage.built?.targets.isEnabled = !off && opacity > 0.25
         }
-        panel.look(at: eye, from: panel.position, relativeTo: nil, forward: .positiveZ)
+        if let head, let forward, let panel {
+            if inWorld, let plan = stage.plan, let f = roomFrame {
+                let at = f.fromARKit(V3(Double(head.x), Double(head.y), Double(head.z)))
+                let ahead = f.fromARKit(V3(Double(head.x + forward.x), Double(head.y), Double(head.z + forward.z))) - at
+                let dir = SIMD2(Float(ahead.x), Float(ahead.y))
+                if simd_length(dir) > 0.05 {
+                    // in front of any wall of the world: a panel behind one can't be seen or pinched, and it holds Show My Room
+                    let clear = plan.clearDistance(from: SIMD2(Float(at.x), Float(at.y)), along: simd_normalize(dir), limit: 0.62)
+                    follow.distance = max(0.32, clear - 0.04)
+                }
+            }
+            let p = follow.step(head: head, forward: forward, dt: dt)
+            panel.position = p
+            let to = head - p
+            panel.orientation = simd_quatf(angle: atan2(to.x, to.z), axis: SIMD3(0, 1, 0)) * simd_quatf(angle: -atan2(to.y, simd_length(SIMD2(to.x, to.z))), axis: SIMD3(1, 0, 0))
+        }
     }
 }
 
@@ -338,8 +477,14 @@ struct SpacePanel: View {
     var body: some View {
         @Bindable var m = model
         VStack(alignment: .leading, spacing: 10) {
+            if model.loading {
+                HStack { ProgressView(); Text("Building the world…") }
+            }
+            if let id = model.stats.taskID {
+                TaskCard(id: id).environment(model)
+            }
             HStack(spacing: 8) {
-                Text(model.headline.isEmpty ? "Starting…" : model.headline).font(.callout.weight(.semibold)).lineLimit(1)
+                Text(model.headline.isEmpty ? "Starting…" : model.headline).font(.callout.weight(.semibold)).lineLimit(2)
                 Spacer(minLength: 8)
                 Button { withAnimation { m.panelOpen.toggle() } } label: {
                     Image(systemName: model.panelOpen ? "chevron.down" : "chevron.up")
@@ -348,20 +493,54 @@ struct SpacePanel: View {
                 .accessibilityLabel(model.panelOpen ? "Fold the panel" : "Open the panel")
             }
             if let problem = model.problem { Text(problem).font(.caption).foregroundStyle(.red) }
+            if let note = model.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+            if model.inWorld {
+                Button(model.wantsRoom ? "Back to the world" : "Show my room") { m.wantsRoom.toggle() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(model.wantsRoom ? .accentColor : .orange)
+            }
             if model.panelOpen {
+                Picker("You", selection: $m.viewChoice) {
+                    ForEach(ViewChoice.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
                 Picker("Walking", selection: $m.walk) {
                     ForEach(WalkChoice.allCases) { Text($0.rawValue).tag($0) }
                 }
                 .pickerStyle(.segmented)
                 Toggle("Copy my arms", isOn: $m.copyArms)
-                Toggle("Face me, like a mirror", isOn: $m.facing)
-                Toggle("I can push it", isOn: $m.touch)
-                Toggle("The real room hides it", isOn: $m.roomHidesIt)
+                if model.viewChoice == .behind { Toggle("Face me, like a mirror", isOn: $m.facing) }
+                if model.currentRobot?.isMime == false {
+                    Toggle("I can push it", isOn: $m.touch)
+                    Toggle("Help it balance", isOn: $m.assist)
+                }
+                if model.inWorld {
+                    Toggle("Fade near real objects", isOn: $m.fadeNearRealObjects)
+                    if !model.fadeNearRealObjects { Text("Real objects won't fade the world. Watch your step.").font(.caption).foregroundStyle(.orange) }
+                } else {
+                    Toggle("The real room hides it", isOn: $m.roomHidesIt)
+                }
+                if let world = model.currentWorld, !world.spawns.isEmpty {
+                    Menu("Go to…") {
+                        ForEach(world.spawns.filter { !$0.id.hasPrefix("station_") }) { s in
+                            Button(s.label) { RoomJump.shared.go(s, in: world) }
+                        }
+                    }
+                }
+                if let world = model.currentWorld, !world.tasks.isEmpty {
+                    Menu(model.stats.taskID == nil ? "Start a task…" : "Another task…") {
+                        ForEach(world.tasks) { t in
+                            Button(t.title) { model.send { $0.startTask = t.id } }
+                        }
+                    }
+                }
                 HStack(spacing: 8) {
                     Button("Come here") { model.send { $0.comeHere = true } }
                         .disabled(model.walk == .follow)
                     Button("Wave") { model.send { $0.wave = true } }
-                    Button("Shove") { model.send { $0.shove = true } }
+                    if model.currentRobot?.isMime == false {
+                        Button("Shove") { model.send { $0.shove = true } }
+                    }
                 }
                 HStack(spacing: 8) {
                     Button(model.paused ? "Resume" : "Pause") {
@@ -369,7 +548,7 @@ struct SpacePanel: View {
                         model.loop?.setPaused(model.paused)
                     }
                     Button("Reset") { model.loop?.requestReset() }
-                    Button("Close", role: .destructive) { Task { await dismissSpace() } }
+                    Button("Back to the menu", role: .destructive) { Task { await dismissSpace() } }
                 }
                 DisclosureGroup("Numbers", isExpanded: $m.showNumbers) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -384,39 +563,160 @@ struct SpacePanel: View {
         }
         .font(.callout)
         .padding(18)
-        .frame(width: 420, alignment: .leading)
+        .frame(width: 440, alignment: .leading)
         .glassBackgroundEffect()
     }
 }
 
-struct ContentView: View {
+/// A task as it goes: the clock, how far, and at the end what happened.
+struct TaskCard: View {
+    @Environment(AppModel.self) private var model
+    let id: String
+
+    var body: some View {
+        let s = model.stats
+        VStack(alignment: .leading, spacing: 6) {
+            Text(s.taskTitle).font(.headline).lineLimit(2)
+            switch s.taskPhase {
+            case .running:
+                HStack {
+                    Text(clock(max(0, s.taskSeconds - s.taskElapsed))).font(.title.monospacedDigit().weight(.bold))
+                        .foregroundStyle(s.taskSeconds - s.taskElapsed < 15 ? .orange : .primary)
+                    Spacer()
+                    Text("\(s.taskScore)").font(.title.monospacedDigit().weight(.bold))
+                }
+                ProgressView(value: Double(s.taskScore), total: 100)
+                Text("\(s.taskCounted) of \(s.taskNeeded) done").font(.caption).foregroundStyle(.secondary)
+            case .succeeded:
+                Label(String(format: "Done in %@", clock(s.taskElapsed)), systemImage: "checkmark.seal.fill").font(.title2.weight(.bold)).foregroundStyle(.green)
+                finishButtons(s)
+            case .timedOut:
+                Label("Time's up: \(s.taskScore) of 100", systemImage: "clock.fill").font(.title2.weight(.bold)).foregroundStyle(.orange)
+                finishButtons(s)
+            case .abandoned:
+                Text("Stopped").foregroundStyle(.secondary)
+            }
+            if s.taskFalls > 0 { Text("Fell \(s.taskFalls) time\(s.taskFalls == 1 ? "" : "s")").font(.caption).foregroundStyle(.orange) }
+        }
+        .padding(12)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    @ViewBuilder private func finishButtons(_ s: SimStats) -> some View {
+        if s.recordingFolder != nil { Text("Recorded for training.").font(.caption).foregroundStyle(.secondary) }
+        HStack {
+            Button("Again") { model.send { $0.startTask = id } }
+            Button("Stop") { model.send { $0.stopTask = true } }
+        }
+    }
+
+    private func clock(_ seconds: Double) -> String {
+        let s = Int(seconds.rounded(.up))
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+/// So the panel can ask the session for a teleport: it has the fade.
+@MainActor
+final class RoomJump {
+    static let shared = RoomJump()
+    weak var session: RoomSession?
+    func go(_ s: WorldInfo.Spawn, in world: WorldInfo) {
+        session?.jump(x: s.x, y: s.y, yaw: s.yaw, floor: s.floor.map { world.floors[$0].z } ?? 0)
+    }
+}
+
+/// Pick a world, a robot, a task.
+struct MenuView: View {
     @Environment(AppModel.self) private var model
     @Environment(\.openImmersiveSpace) private var openSpace
     @Environment(\.dismissImmersiveSpace) private var dismissSpace
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Text("G1 Sim").font(.largeTitle.bold())
-            Text("A simulated Unitree G1 in your room, running on this headset. No robot is involved.")
-            Button(model.spaceOpen ? "Close the room" : "Stand it in the room") {
-                Task {
-                    if model.spaceOpen {
-                        await dismissSpace()
-                    } else if case .error = await openSpace(id: "room") {
-                        model.problem = "The space didn't open. Is another app's space open?"
+        @Bindable var m = model
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("Robot World").font(.extraLargeTitle2.bold())
+                Text("Simulated robots in places you can walk through. Everything runs on this headset. No real robot is involved.").foregroundStyle(.secondary)
+
+                section("World") {
+                    choice(title: "Your room", detail: "No world around you: the robot stands in your real room.", selected: model.worldID == AssetLibrary.yourRoomID) {
+                        m.worldID = AssetLibrary.yourRoomID
+                        m.taskID = nil
+                        m.viewChoice = .behind
+                    }
+                    ForEach(model.worlds) { w in
+                        choice(title: w.name, detail: "\(w.rooms.count) rooms · \(w.tasks.count) task\(w.tasks.count == 1 ? "" : "s") · hides your real room", selected: model.worldID == w.id) {
+                            m.worldID = w.id
+                            m.taskID = nil
+                            m.viewChoice = .inside
+                        }
                     }
                 }
+                section("Robot") {
+                    ForEach(model.robots, id: \.id) { r in
+                        let ok = model.built(r.id, in: model.worldID)
+                        choice(title: r.name + (r.isMime ? "  (mime)" : ""), detail: ok ? r.note : "Not built for this world", selected: model.robotID == r.id) {
+                            if ok { m.robotID = r.id }
+                        }
+                        .disabled(!ok)
+                    }
+                }
+                if let world = model.currentWorld, !world.tasks.isEmpty {
+                    section("Task") {
+                        choice(title: "Just walk around", detail: "No clock, no score.", selected: model.taskID == nil) { m.taskID = nil }
+                        ForEach(world.tasks) { t in
+                            choice(title: t.title, detail: "\(Int(t.seconds)) seconds", selected: model.taskID == t.id) { m.taskID = t.id }
+                        }
+                    }
+                }
+                if model.inWorld {
+                    Text("A world covers your real room. Clear a space, stay out of the way of anyone else, and use Show My Room whenever you want to see where you are. Your hands always show.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                Button {
+                    Task {
+                        if model.spaceOpen {
+                            await dismissSpace()
+                        } else if case .error = await openSpace(id: "room") {
+                            model.problem = "The space didn't open. Is another app's space open?"
+                        }
+                    }
+                } label: {
+                    Text(model.spaceOpen ? "Close it" : "Go").font(.title2.bold()).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(!model.benchDone || (!model.spaceOpen && !model.built(model.robotID, in: model.worldID)))
+                if let problem = model.problem { Text(problem).foregroundStyle(.red) }
+                if model.spaceOpen { Text(model.status).font(.footnote).monospacedDigit() }
+                Text(model.bench).font(.caption2).monospacedDigit().foregroundStyle(.tertiary)
             }
-            .disabled(!model.benchDone)
-            if let problem = model.problem { Text(problem).foregroundStyle(.red) }
-            if model.spaceOpen {
-                Text(model.status).font(.footnote).monospacedDigit()
-                Text(model.trackingNote).font(.footnote).foregroundStyle(.secondary)
-            }
-            Spacer(minLength: 0)
-            Text(model.bench).font(.caption).monospacedDigit().foregroundStyle(.secondary)
+            .padding(32)
         }
-        .padding(32)
         .task { await model.runBench() }
+    }
+
+    @ViewBuilder private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.title3.weight(.semibold))
+            content()
+        }
+    }
+
+    private func choice(title: String, detail: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body.weight(.medium))
+                    Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer()
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(selected ? Color.accentColor : .secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.roundedRectangle(radius: 14))
     }
 }

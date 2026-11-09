@@ -49,7 +49,7 @@ func stressCheck(assets: URL) throws {
         poses.append(p)
     }
     for pose in poses {
-        let mirror = try Mirror(assets: assets)
+        let mirror = try makeSim(assets)
         mirror.setFootFriction(1.2)
         mirror.settle()
         let c = ControlState(copyArms: true, mode: .stay)
@@ -58,7 +58,7 @@ func stressCheck(assets: URL) throws {
         var errSum = [0.0, 0.0]
         while t < 12 {
             let height = 1.6 - min(t / 2, 1) * pose.bend
-            if pose.turn > 0, heading < (pose.turn >= 3 ? Double.pi : Double.pi / 2) { heading += pose.turn * G1Robot.stepDt }
+            if pose.turn > 0, heading < (pose.turn >= 3 ? Double.pi : Double.pi / 2) { heading += pose.turn * Humanoid.stepDt }
             let h: [Double] = [0, height, 0, 0, sin(heading / 2), 0, cos(heading / 2)]
             let shoulderY = height - 0.2
             var hands = [HandInput]()
@@ -73,7 +73,7 @@ func stressCheck(assets: URL) throws {
             mirror.prepareTick(head: h, hands: hands, controls: c)
             for _ in 0..<mirror.substeps { mirror.substep() }
             mirror.finishTick()
-            t += G1Robot.stepDt
+            t += Humanoid.stepDt
             if t > 4 {
                 tiltSum += mirror.tilt(); n += 1
                 errSum[0] += mirror.wristError(0); errSum[1] += mirror.wristError(1)
@@ -102,7 +102,7 @@ func fuzzCheck(assets: URL, trials: Int, seed: UInt64, facing: Bool, wild: Bool 
     var falls = 0, tall = [Double]()
     for trial in 0..<trials {
         var g = RNG(state: seed &+ UInt64(trial) &* 1000003)
-        let mirror = try Mirror(assets: assets)
+        let mirror = try makeSim(assets)
         mirror.setFootFriction(1.2)
         mirror.settle()
         let c = ControlState(copyArms: true, mode: mode, facing: facing)
@@ -131,9 +131,9 @@ func fuzzCheck(assets: URL, trials: Int, seed: UInt64, facing: Bool, wild: Bool 
                 didReset = true
                 mirror.reset(); mirror.map.forgetPerson(); mirror.settle()
             }
-            heading += turnRate * G1Robot.stepDt
-            x += -sin(heading) * walkSpeed * G1Robot.stepDt
-            z += -cos(heading) * walkSpeed * G1Robot.stepDt
+            heading += turnRate * Humanoid.stepDt
+            x += -sin(heading) * walkSpeed * Humanoid.stepDt
+            z += -cos(heading) * walkSpeed * Humanoid.stepDt
             let height = 1.6 - min(t / 2, 1) * drop
             // yaw then pitch, quaternion product q_yaw * q_pitch
             let qy = simd_quatd(angle: heading, axis: V3(0, 1, 0)), qp = simd_quatd(angle: pitch, axis: V3(1, 0, 0))
@@ -155,7 +155,7 @@ func fuzzCheck(assets: URL, trials: Int, seed: UInt64, facing: Bool, wild: Bool 
             mirror.prepareTick(head: h, hands: hands, controls: c)
             for _ in 0..<mirror.substeps { mirror.substep() }
             mirror.finishTick()
-            t += G1Robot.stepDt
+            t += Humanoid.stepDt
             if mirror.fell { fell = t; break }
         }
         tall.append(mirror.maxTilt)

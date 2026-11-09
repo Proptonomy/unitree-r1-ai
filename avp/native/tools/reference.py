@@ -29,7 +29,7 @@ import retarget as RT  # noqa: E402
 import wire  # noqa: E402
 
 PARITY = Path.home() / ".cache/r1ai/avp_native/parity"
-ASSETS = ROOT / "avp/native/G1Assets"
+ASSETS = ROOT / "avp/native/G1Assets/robots/g1"
 
 
 class RecordingSession:
@@ -93,7 +93,7 @@ def main():
     tr = wire.load(Path(args.tracks))
     arm = arm_length(tr, RT.Geometry())
     print(f"take {args.tracks}: {tr.duration():.1f} s, source {tr.source}, fitted arm {arm:.3f} m")
-    phys = mujoco.MjModel.from_binary_path(str(ASSETS / "g1.mjb"))
+    phys = mujoco.MjModel.from_binary_path(str(ASSETS / "bare.mjb"))
     mirror, settled, rows, per_tick = run(phys, tr, arm, args.seconds, record=True, walk=args.walk)
     report = {**mirror.report(), "human_arm_m": arm, "tick_ms_python": round(per_tick * 1e3, 2)}
     print(json.dumps(report))

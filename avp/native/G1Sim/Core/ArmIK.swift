@@ -18,6 +18,8 @@ func naturalElbow(shoulder: V3, wrist: V3, outward: V3, upper: Double, fore: Dou
 }
 
 final class ArmIK {
+    /// How hard to work: Python's 8 iterations per side per tick, fewer when a world is over budget.
+    var iterations = 8
     static let rotW = 0.3, elbowW = 0.4, lam = 0.05, hintW = 0.1, postureW = 0.03
     static let restLeft: [Double] = [-0.4, 0.25, 0.0, 0.3, 0.0, 0.0, 0.0]
     static let mirror: [Double] = [1, -1, -1, 1, -1, 1, -1]
@@ -31,9 +33,20 @@ final class ArmIK {
     let upper: Double, fore: Double
     var err: [Double] = [0, 0]
     private var jp: [mjtNum], jr: [mjtNum], je: [mjtNum]
+    private let restLeft: [Double], mirrorSigns: [Double]
+    let dof: Int
 
-    init(_ model: UnsafeMutablePointer<mjModel>) {
+    /// The G1's arms. Any other robot: the init below.
+    convenience init(_ model: UnsafeMutablePointer<mjModel>) {
+        self.init(model, jointNames: Self.armNames, rest: Self.restLeft, mirror: Self.mirror)
+    }
+
+    /// wrist_yaw_link, elbow_link and shoulder_pitch_link are what every robot's export names them.
+    init(_ model: UnsafeMutablePointer<mjModel>, jointNames: [String], rest: [Double], mirror: [Double]) {
         m = model
+        restLeft = rest
+        mirrorSigns = mirror
+        dof = jointNames.count
         let data = mj_makeData(model)!
         kin = data
         let nv = Int(model.pointee.nv)
@@ -42,7 +55,7 @@ final class ArmIK {
         je = jp
         func jid(_ n: String) -> Int { Int(mj_name2id(model, Int32(mjOBJ_JOINT.rawValue), n)) }
         func bid(_ n: String) -> Int32 { mj_name2id(model, Int32(mjOBJ_BODY.rawValue), n) }
-        let ids = sideNames.map { s in Self.armNames.map { jid("\(s)_\($0)_joint") } }
+        let ids = sideNames.map { s in jointNames.map { jid("\(s)_\($0)_joint") } }
         qa = ids.map { $0.map { Int(model.pointee.jnt_qposadr[$0]) } }
         va = ids.map { $0.map { Int(model.pointee.jnt_dofadr[$0]) } }
         lo = ids.map { $0.map { model.pointee.jnt_range[2 * $0] } }
@@ -64,45 +77,47 @@ final class ArmIK {
     }
 
     func rest(_ side: Int) -> [Double] {
-        side == 0 ? Self.restLeft : zip(Self.restLeft, Self.mirror).map { $0 * $1 }
+        side == 0 ? restLeft : zip(restLeft, mirrorSigns).map { $0 * $1 }
     }
 
-    /// Solves dq = J^T (J J^T + l^2 I)^-1 e the cheap way round: (J^T J + l^2 I) dq = J^T e, the same dq by the push-through identity, 7 x 7 whatever J's rows.
+    /// Solves dq = J^T (J J^T + l^2 I)^-1 e the cheap way round: (J^T J + l^2 I) dq = J^T e, the same dq by the push-through identity, n x n whatever J's rows.
     private func step(_ J: [[Double]], _ e: [Double]) -> [Double] {
-        var A = [Double](repeating: 0, count: 49)
-        var b = [Double](repeating: 0, count: 7)
+        let n = dof
+        var A = [Double](repeating: 0, count: n * n)
+        var b = [Double](repeating: 0, count: n)
         for (row, ej) in zip(J, e) {
-            for i in 0..<7 {
+            for i in 0..<n {
                 b[i] += row[i] * ej
-                for k in 0...i { A[7 * i + k] += row[i] * row[k] }
+                for k in 0...i { A[n * i + k] += row[i] * row[k] }
             }
         }
-        for i in 0..<7 { A[7 * i + i] += Self.lam * Self.lam }
+        for i in 0..<n { A[n * i + i] += Self.lam * Self.lam }
         // Cholesky of the lower triangle, A is SPD with lam > 0
-        for i in 0..<7 {
+        for i in 0..<n {
             for k in 0...i {
-                var s = A[7 * i + k]
-                for t in 0..<k { s -= A[7 * i + t] * A[7 * k + t] }
-                A[7 * i + k] = i == k ? sqrt(s) : s / A[7 * k + k]
+                var s = A[n * i + k]
+                for t in 0..<k { s -= A[n * i + t] * A[n * k + t] }
+                A[n * i + k] = i == k ? sqrt(s) : s / A[n * k + k]
             }
         }
-        for i in 0..<7 {
+        for i in 0..<n {
             var s = b[i]
-            for t in 0..<i { s -= A[7 * i + t] * b[t] }
-            b[i] = s / A[7 * i + i]
+            for t in 0..<i { s -= A[n * i + t] * b[t] }
+            b[i] = s / A[n * i + i]
         }
-        for i in stride(from: 6, through: 0, by: -1) {
+        for i in stride(from: n - 1, through: 0, by: -1) {
             var s = b[i]
-            for t in (i + 1)..<7 { s -= A[7 * t + i] * b[t] }
-            b[i] = s / A[7 * i + i]
+            for t in (i + 1)..<n { s -= A[n * t + i] * b[t] }
+            b[i] = s / A[n * i + i]
         }
         return b
     }
 
-    func solve(qpos: UnsafePointer<mjtNum>, start: [[Double]], wrists: [(V3, SIMD4<Double>)], elbows: [V3?], iters: Int = 8) -> [[Double]] {
+    func solve(qpos: UnsafePointer<mjtNum>, start: [[Double]], wrists: [(V3, SIMD4<Double>)], elbows: [V3?]) -> [[Double]] {
+        let iters = iterations
         let q = kin.pointee.qpos!
         memcpy(q, qpos, Int(m.pointee.nq) * MemoryLayout<mjtNum>.size)
-        for s in 0..<2 { for i in 0..<7 { q[qa[s][i]] = start[s][i] } }
+        for s in 0..<2 { for i in 0..<dof { q[qa[s][i]] = start[s][i] } }
         for _ in 0..<iters {
             mj_kinematics(m, kin)
             mj_comPos(m, kin)
@@ -119,7 +134,7 @@ final class ArmIK {
                 let nv = Int(m.pointee.nv)
                 var J = [[Double]]()
                 var e = [Double]()
-                J.reserveCapacity(16); e.reserveCapacity(16)
+                J.reserveCapacity(9 + dof); e.reserveCapacity(9 + dof)
                 for r in 0..<3 {
                     J.append(va[s].map { jp[r * nv + $0] })
                     e.append(ePos[r])
@@ -145,15 +160,15 @@ final class ArmIK {
                 }
                 if elbows[s] == nil && Self.postureW > 0 {
                     let restPose = rest(s)
-                    for i in 0..<7 {
-                        var row = [Double](repeating: 0, count: 7)
+                    for i in 0..<dof {
+                        var row = [Double](repeating: 0, count: dof)
                         row[i] = Self.postureW
                         J.append(row)
                         e.append(Self.postureW * (restPose[i] - q[qa[s][i]]))
                     }
                 }
                 let dq = step(J, e)
-                for i in 0..<7 { q[qa[s][i]] = min(max(q[qa[s][i]] + dq[i], lo[s][i]), hi[s][i]) }
+                for i in 0..<dof { q[qa[s][i]] = min(max(q[qa[s][i]] + dq[i], lo[s][i]), hi[s][i]) }
                 err[s] = simd_length(ePos)
             }
         }

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the G1 simulator app and put it on the Vision Pro. It never launches it: opening an immersive space would take the headset from whoever wears it.
+# Build Robot World and put it on the Vision Pro. It never launches it: opening an immersive space would take the headset from whoever wears it.
 #
 #   avp/native/build.sh check      compile for the headset, no signing
 #   avp/native/build.sh sim        compile for the simulator
@@ -28,9 +28,11 @@ if [ "$MODE" = report ]; then
   exit 0
 fi
 [ -f "$HOME/.cache/r1ai/avp_native/lib/xros/libmujoco_engine.a" ] || ./build_mujoco.sh
-if [ ! -f G1Assets/g1.mjb ]; then
-  R1AI_G1_POLICY=groot ../../sim/household/.venv/bin/python tools/export_assets.py
+if [ ! -f G1Assets/robots/g1/robot.json ]; then
+  R1AI_G1_POLICY=groot ../../sim/household/.venv/bin/python tools/robots.py
 fi
+[ -f G1Assets/trivial.mjb ] || R1AI_G1_POLICY=groot ../../sim/household/.venv/bin/python tools/export_assets.py
+python3 tools/bundle_assets.py
 ARGS=(-project G1Sim.xcodeproj -scheme G1Sim -configuration Release -derivedDataPath "$OUT")
 case "$MODE" in
   check) exec xcodebuild "${ARGS[@]}" -sdk xros -destination 'generic/platform=visionOS' CODE_SIGNING_ALLOWED=NO build ;;

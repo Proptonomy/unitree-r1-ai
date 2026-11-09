@@ -1234,7 +1234,10 @@ def _place_hold(sim, pc, u, gx: float, gy: float) -> bool:
         gaps = {h: sim.hand_gap(h, "pillow1") for h in hold}
     rg = {h: round(float(v), 3) for h, v in gaps.items()}
     if max(gaps.values()) > contact:
-        sim.event("place miss", phase=4, pillow=[round(float(v), 3) for v in sim.d.xpos[b][:2]], gaps_m=rg)
+        sim.event("place miss", phase=4, pillow=[round(float(v), 3) for v in sim.d.xpos[b][:2]], gaps_m=rg,
+                  hands={h: [round(float(v), 3) for v in sim.grasp_point(h)] for h in hold},
+                  targets={h: [round(float(x), 3) for x in v] for h, v in hold.items()},
+                  base=[round(float(v), 3) for v in sim.r.base_pos(sim.d)[:2]], yaw_deg=round(float(np.degrees(sim.r.yaw(sim.d))), 1))
         sim.reach({h: sim.grasp_point(h) + np.array([0.0, 0.0, 0.08]) for h in hold}, 0.4, waist=True)
         return False
     p0 = sim.d.xpos[b].copy()
@@ -1434,7 +1437,10 @@ def _place_pillow(sim, result: dict, gx: float, gy: float):
         before = pp()
         rgaps = {h: round(float(v), 3) for h, v in gaps.items()}
         if max(gaps.values()) > contact:
-            sim.event("place miss", phase=phase, pillow=before, gaps_m=rgaps)
+            sim.event("place miss", phase=phase, pillow=before, gaps_m=rgaps, top=round(float(top), 3),
+                      hands={h: [round(float(v), 3) for v in sim.grasp_point(h)] for h in hold},
+                      targets={h: [round(float(x), 3) for x in v[:2]] for h, v in hold.items()},
+                      base=[round(float(v), 3) for v in sim.r.base_pos(sim.d)[:2]], yaw_deg=round(float(np.degrees(sim.r.yaw(sim.d))), 1))
             misses += 1
             if misses >= 3:
                 break

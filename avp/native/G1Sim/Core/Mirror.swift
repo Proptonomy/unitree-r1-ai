@@ -16,8 +16,34 @@ func fiveFingerPose(side: Int, closed: Double, curls: [Double]?) -> [Double] {
     return out
 }
 
+/// MuJoCo's defaults print to a console nobody sees here, and its error handler then exits: into the log first, so a crash leaves a reason.
+/// Set once, before anything else touches the engine.
+let mujocoHandlersInstalled: Void = {
+    mju_user_warning = { message in
+        if let message { logMuJoCo("warning: " + String(cString: message)) }
+    }
+    mju_user_error = { message in
+        if let message { logMuJoCo("error: " + String(cString: message)) }
+    }
+}()
+
+func logMuJoCo(_ line: String) {
+    NSLog("MuJoCo %@", line)
+    guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+    let url = docs.appendingPathComponent("mujoco.log")
+    let data = Data((line + "\n").utf8)
+    if let h = try? FileHandle(forWritingTo: url) {
+        _ = try? h.seekToEnd()
+        h.write(data)
+        try? h.close()
+    } else {
+        try? data.write(to: url)
+    }
+}
+
 /// The engine's loader takes bytes; the file loader is in the XML layer this build leaves out. nil from MuJoCo means a wrong version or a bad file.
 func loadMJB(_ url: URL) throws -> UnsafeMutablePointer<mjModel> {
+    _ = mujocoHandlersInstalled
     let data = try Data(contentsOf: url)
     let model = data.withUnsafeBytes { mj_loadModelBuffer($0.baseAddress, mjtSize($0.count)) }
     guard let model else {
@@ -156,4 +182,14 @@ final class Mirror {
     }
 
     var fell: Bool { d.pointee.qpos[robot.rootQ + 2] < 0.45 }
+
+    /// How many times the engine has found the state diverged and quietly reset it to the model's zero pose (mj_step does, with a warning). The policy's history
+    /// doesn't know: a reset of our own has to follow.
+    var divergences: Int32 {
+        withUnsafePointer(to: d.pointee.warning) { p in
+            p.withMemoryRebound(to: mjWarningStat.self, capacity: Int(mjNWARNING.rawValue)) { w in
+                w[Int(mjWARN_BADQPOS.rawValue)].number + w[Int(mjWARN_BADQVEL.rawValue)].number + w[Int(mjWARN_BADQACC.rawValue)].number
+            }
+        }
+    }
 }

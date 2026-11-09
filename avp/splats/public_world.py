@@ -60,6 +60,7 @@ def main() -> None:
     ap.add_argument("world_id", choices=sorted(PUBLIC_SCENES))
     ap.add_argument("set", type=Path)
     ap.add_argument("--splat", type=Path, default=None, help="the finished splat (.spz), in the set's frame")
+    ap.add_argument("--trained", default="", help="how the splat was made, for world.json: trainer, steps, cap, held-out PSNR")
     ap.add_argument("--no-physics", action="store_true")
     ap.add_argument("--no-render", action="store_true")
     a = ap.parse_args()
@@ -85,7 +86,7 @@ def main() -> None:
                       "the room's id is office (office.py's), its label and kind the scene's"] + world["notes"]
     if a.splat:
         shutil.copy2(a.splat, out / "splat.spz")
-        world["splat"] = {"file": "splat.spz", "bytes": (out / "splat.spz").stat().st_size}
+        world["splat"] = {"file": "splat.spz", "bytes": (out / "splat.spz").stat().st_size, "trained": a.trained}
     (out / "world.json").write_text(json.dumps(world, indent=1))
     print(a.world_id, "->", out, f"{len(world['tasks'])} tasks, movables {world['movables']}")
 

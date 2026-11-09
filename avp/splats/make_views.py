@@ -34,6 +34,8 @@ def main() -> None:
     ap.add_argument("--world", type=Path, help="world.json: also a view from each of its spawns; the robot stands 2 m ahead of the first")
     ap.add_argument("--eye", type=float, default=1.6)
     ap.add_argument("--fov-y", type=float, default=60.0, help="degrees")
+    ap.add_argument("--ahead", type=float, default=2.0, help="m: with --world, how far ahead of the first spawn the robot stands")
+    ap.add_argument("--cam-dist", type=float, default=2.2, help="m: the robot views' distance from it")
     ap.add_argument("--set", action="store_true", help="SCAN is a Brush set (transforms.json, e.g. prep_eyeful.py's), not a Proptonomy Scan")
     a = ap.parse_args()
     a.out.mkdir(parents=True, exist_ok=True)
@@ -55,11 +57,11 @@ def main() -> None:
         for sp in spawns:
             views.append(dict(name=f"spawn_{sp['id']}", eye=[sp["x"], sp["y"], a.eye], yaw=sp["yaw"], pitch=-0.12, fov_y=fov))
         first = spawns[0]
-        rx, ry = first["x"] + 2.0 * float(np.cos(first["yaw"])), first["y"] + 2.0 * float(np.sin(first["yaw"]))
+        rx, ry = first["x"] + a.ahead * float(np.cos(first["yaw"])), first["y"] + a.ahead * float(np.sin(first["yaw"]))
         yaw = first["yaw"] + np.pi  # faces the person
     for name, turn in (("robot_front", 0.0), ("robot_side", np.pi / 2), ("robot_back", np.pi)):
         look = yaw + turn
-        views.append(dict(name=name, eye=[rx + 2.2 * float(np.cos(look)), ry + 2.2 * float(np.sin(look)), a.eye], yaw=float(look + np.pi), pitch=-0.25, fov_y=fov))
+        views.append(dict(name=name, eye=[rx + a.cam_dist * float(np.cos(look)), ry + a.cam_dist * float(np.sin(look)), a.eye], yaw=float(look + np.pi), pitch=-0.25, fov_y=fov))
     json.dump(views, open(a.out / "views.json", "w"), indent=0)
 
     walk = []

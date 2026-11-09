@@ -339,6 +339,7 @@ final class RoomSession {
             let clear = worldID == AssetLibrary.yourRoomID ? nil : try? Clearance(data: Data(contentsOf: library.worldFolder(worldID).appendingPathComponent("physics/clearance.bin")))
             let s = try WorldSim(model: url, robotFolder: library.robotFolder(robotID), world: world, clearance: clear)
             s.setFootFriction(1.2)
+            s.armAccelLimit = WorldSim.gentleArmAccel
             return s
         }.value
         try await stage.load(library: library, world: worldID, robot: robotID, sim: sim)

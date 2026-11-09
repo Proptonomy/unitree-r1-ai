@@ -219,20 +219,21 @@ func recorderCheck(assets: URL, out: URL) throws {
     print(files.joined(separator: "\n"))
 }
 
-func shoveCheck(assets: URL, newtons: [Double]) throws {
+func shoveCheck(assets: URL, newtons: [Double], robot: String = "g1", assist: Bool = false) throws {
     let none = HandInput(pose: nil, tracked: false)
     let h = head(x: 0, z: 0, heading: 0)
     for n in newtons {
         var falls = 0, tiltPeak = 0.0
-        let trials = 12
-        for _ in 0..<trials {
-            let mirror = try makeSim(assets)
+        let trials = 16
+        for k in 0..<trials {
+            let mirror = try makeSim(assets, robot: robot)
             mirror.setFootFriction(1.2)
             mirror.settle()
-            mirror.shoveNewtons = n
             var c = ControlState(copyArms: false, mode: .stay)
-            for k in 0..<200 {
-                c.shove = k == 25
+            c.assist = assist
+            for i in 0..<250 {
+                let a = Double(k) / Double(trials) * 2 * .pi     // every direction, the same each run
+                c.shoveWith = i == 25 ? V3(n * cos(a), n * sin(a), 0) : nil
                 mirror.prepareTick(head: h, hands: [none, none], controls: c)
                 for _ in 0..<mirror.substeps { mirror.substep() }
                 mirror.finishTick()
@@ -240,7 +241,7 @@ func shoveCheck(assets: URL, newtons: [Double]) throws {
             }
             tiltPeak = max(tiltPeak, mirror.maxTilt)
         }
-        print(String(format: "shove %.0f N for %.2f s: fell %d of %d, peak tilt %.0f deg", n, 0.2, falls, trials, tiltPeak))
+        print(String(format: "\(robot) shove %.0f N for 0.20 s%@: fell %d of %d, peak tilt %.0f deg", n, assist ? " with assist" : "", falls, trials, tiltPeak))
     }
 }
 

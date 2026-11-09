@@ -153,7 +153,7 @@ final class RobotView {
         shadowFollowers.append((e, b, size))
     }
 
-    /// Black with a soft edge, in its alpha.
+    /// A soft disc.
     private static func softDisc(size: Int = 128) -> CGImage {
         var px = [UInt8](repeating: 0, count: size * size * 4)
         for y in 0..<size {
@@ -161,7 +161,9 @@ final class RobotView {
                 let dx = (Float(x) + 0.5) / Float(size) * 2 - 1, dy = (Float(y) + 0.5) / Float(size) * 2 - 1
                 let r = min(1, (dx * dx + dy * dy).squareRoot())
                 let a = pow(1 - r, 1.6) * (3 - 2 * (1 - r))
-                px[(y * size + x) * 4 + 3] = UInt8(max(0, min(255, 255 * a * 0.9)))
+                // the same in colour and alpha: which an opacity map reads isn't documented, and this is right for either
+                let v = UInt8(max(0, min(255, 255 * a * 0.9)))
+                for c in 0..<4 { px[(y * size + x) * 4 + c] = v }
             }
         }
         let ctx = CGContext(data: &px, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!

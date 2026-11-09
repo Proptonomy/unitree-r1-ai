@@ -44,7 +44,7 @@ SETTLE_S = 3.0                          # the sheet takes its time to drape (xr_
 ALL_ROOMS = ("bedroom", "kitchen", "living", "hall", "bathroom")
 SKIP_BODIES = ("dirt",)                 # physics props for a floor-cleaning task nobody does here
 COLOUR_MERGE = 0.05                     # sRGB distance below which two colours are one material: 193 colours were 193 draw calls
-WELD_M = 0.002                          # 0.5 mm left 430k: a loose edge is a border the decimator won't touch. Well under stream.py's 6 mm, which folded thin walls
+WELD_M = 0.002                          # 0.5 mm left 430k: a loose edge is a border the decimator won't touch. Well under stream.py's 6 mm, which folded thin walls. (Small round things look crumpled at any weld: SimReady's converted meshes are already down to 4000 faces.)
 VIEW_STEP = 0.4                         # m between the places on the plan a person's eye could be, looking for what can ever be seen
 VIEW_HEIGHTS = (1.0, 1.65)
 VIEW_PIXELS = 160
@@ -462,6 +462,32 @@ def kitchen_cabinets(body: "Bucket", top: "Bucket"):
     top.add(rk(v), rk(n), f)
 
 
+def wall_finish(accent: "Bucket", splash: "Bucket", wainscot: "Bucket"):
+    """Paint and tile as thin layers on the walls, drawn only. A wall in another colour does more for a room than any object in it."""
+    W, H = A.L.room
+    T = 0.002
+
+    def panel(bucket, along, at, inward, a, b, z0, z1):
+        across = 1 - along
+        p0, p1 = np.zeros(3), np.zeros(3)
+        p0[along], p1[along], p0[2], p1[2] = a, b, z0, z1
+        p0[across], p1[across] = sorted((at, at + inward * T))
+        v, n, f = box_between(p0, p1)
+        bucket.add(rk(v), rk(n), f)
+    # Bedroom: the wall behind the bed, up to its door frame on the east
+    panel(accent, 0, H, -1, 0.0, 3.05, 0.085, A.WALL_H - 0.001)
+    # Kitchen: between worktop and wall units, along the north wall
+    panel(splash, 0, H, -1, A.L.living_x + 0.05, 5.27, A.L.counter_top, 1.5)
+    panel(splash, 0, H, -1, 6.53, 8.02, A.L.counter_top, 1.5)
+    panel(splash, 0, H, -1, 5.27, 6.53, A.L.counter_top, 1.17)      # under the window's sill
+    # Bathroom: tile to a metre twenty, broken by its door
+    bx, by = A.L.bath_x, A.L.bed_wall_y
+    panel(wainscot, 0, 0.0, 1, 0.0, bx - 0.05, 0.0, 1.2)
+    panel(wainscot, 1, 0.0, 1, 0.0, by - 0.05, 0.0, 1.2)
+    panel(wainscot, 0, by - 0.05, -1, 0.0, bx - 0.05, 0.0, 1.2)
+    panel(wainscot, 1, bx - 0.05, -1, 0.0, A.L.bath_door_y[0] - 0.07, 0.0, 1.2)
+
+
 def outside(buckets: list):
     """What's beyond the windows that isn't the sky: a meadow, and hills. Nothing here is a real place. The bake draws the sky itself."""
     cx, cy = A.L.room[0] / 2, A.L.room[1] / 2
@@ -738,6 +764,10 @@ def export(out: Path, furniture_budget: int, robot_budget: int):
     units = Bucket("wall_units", "static", [0.90, 0.90, 0.87, 1], 0.5, 0.0, "plastic")
     unit_top = Bucket("wall_unit_top", "static", [0.46, 0.33, 0.22, 1], 0.5, 0.0, "wood")
     kitchen_cabinets(units, unit_top)
+    accent = Bucket("accent_wall", "wall", [0.48, 0.56, 0.50, 1], 0.9, 0.0, "paint")
+    splash = Bucket("splashback", "static", [0.88, 0.89, 0.87, 1], 0.2, 0.0, "metro")
+    wainscot = Bucket("wainscot", "static", [0.82, 0.86, 0.87, 1], 0.2, 0.0, "metro")
+    wall_finish(accent, splash, wainscot)
     for g in sorted(shown, key=lambda g: -geom_tris(g)):
         name, kind = names[g], int(m.geom_type[g])
         if name == "pillow":     # a physics box at the foot of the bed for the robot to reach. Drawn below: a pillow, where a pillow goes
@@ -822,7 +852,7 @@ def export(out: Path, furniture_budget: int, robot_budget: int):
         at = np.array([cx + side, cy + A.L.bed_size[1] / 2 - 0.34, house.LAYOUT.mattress_top + 0.095])
         pillow.add(rk(v + at), rk(n), f)
 
-    buckets = [b for _, b in palette if b.count] + [b for b in robot_palette.values()] + [wall_bucket, floor, tile, ceiling, pillow, frame, ledge, panes, skirt, cushion, shelf, rug, rug2, art, picture_frames, linen, curtain_rail, casing, units, unit_top] + list(props.values()) + ([sheet] if sheet.count else [])
+    buckets = [b for _, b in palette if b.count] + [b for b in robot_palette.values()] + [wall_bucket, floor, tile, ceiling, pillow, frame, ledge, panes, skirt, cushion, shelf, rug, rug2, art, picture_frames, linen, curtain_rail, casing, units, unit_top, accent, splash, wainscot] + list(props.values()) + ([sheet] if sheet.count else [])
     outside(buckets)
     groups, blobs = [], []
     total = 0

@@ -80,7 +80,7 @@ struct Chart {
 struct Weld: Hashable { var x: Int32, y: Int32, z: Int32 }
 func weld(_ p: SIMD3<Float>) -> Weld { Weld(x: Int32((p.x * 500).rounded()), y: Int32((p.y * 500).rounded()), z: Int32((p.z * 500).rounded())) }
 
-let minChartArea: Float = 0.03, minTriangleArea: Float = 0.0035
+let minChartArea: Float = 0.03, minTriangleArea: Float = 0.0035, minChartSide: Float = 0.07
 var charts: [Chart] = []
 var charted: [[Bool]] = []
 var finishOf: [Finish] = []
@@ -166,6 +166,8 @@ for (gi, m) in asset.meshes.enumerated() {
                 let l2 = SIMD2(lo.y, -hi.x), h2 = SIMD2(hi.y, -lo.x)
                 lo = l2; hi = h2
             }
+            // A sliver isn't a surface: the facets of a curtain's folds or a window frame's edge. Their vertices carry their light well enough.
+            guard min(hi.x - lo.x, hi.y - lo.y) >= minChartSide else { continue }
             let origin = a + u * (lo.x - simd_dot(a, u)) + v * (lo.y - simd_dot(a, v))
             let base = SIMD3(toLinear(g.rgba[0]), toLinear(g.rgba[1]), toLinear(g.rgba[2]))
             charts.append(Chart(group: gi, triangles: part, origin: origin, uAxis: u, vAxis: v, normal: n, width: hi.x - lo.x, height: hi.y - lo.y, finish: finish, base: base))
@@ -274,16 +276,20 @@ if !inverted.isEmpty {
     let picks = sampleOwner.indices.filter { set.contains(sampleOwner[$0].chart) }
     let again = tracer.trace(picks.map { i in (samples[i].p, -samples[i].n) }, spp: spp)
     var sumAgain = [Int: Float](), countAgain = [Int: Float]()
-    for (k, i) in picks.enumerated() {
-        sumAgain[sampleOwner[i].chart, default: 0] += again[k].back
-        countAgain[sampleOwner[i].chart, default: 0] += 1
-    }
-    var flippedCharts = 0
+    var lightBefore = [Int: Float](), lightAfter = [Int: Float]()
+    let lum = SIMD3<Float>(0.2126, 0.7152, 0.0722)
     for (k, i) in picks.enumerated() {
         let c = sampleOwner[i].chart
-        if sumAgain[c]! / countAgain[c]! < backSum[c] / backCount[c] { traced[i] = again[k] }
+        sumAgain[c, default: 0] += again[k].back
+        countAgain[c, default: 0] += 1
+        lightBefore[c, default: 0] += simd_dot(traced[i].rgb, lum)
+        lightAfter[c, default: 0] += simd_dot(again[k].rgb, lum)
     }
-    for c in inverted where sumAgain[c]! / countAgain[c]! < backSum[c] / backCount[c] {
+    // the other side has to be better on both counts: facing out, and lit. What faces a wall sees fewer back faces and no light.
+    func better(_ c: Int) -> Bool { sumAgain[c]! / countAgain[c]! < backSum[c] / backCount[c] && lightAfter[c]! > lightBefore[c]! }
+    var flippedCharts = 0
+    for (k, i) in picks.enumerated() where better(sampleOwner[i].chart) { traced[i] = again[k] }
+    for c in inverted where better(c) {
         charts[c].normal = -charts[c].normal
         flippedCharts += 1
     }
@@ -369,7 +375,35 @@ if !flipped.isEmpty {
     let lum = SIMD3<Float>(0.2126, 0.7152, 0.0722)
     for (k, i) in flipped.enumerated() where again[k].back < vertexTraced[i].back && simd_dot(again[k].rgb, lum) > simd_dot(vertexTraced[i].rgb, lum) { vertexTraced[i] = again[k] }
 }
-for (i, o) in vertexOwner.enumerated() { vertexLight[o.g][o.v] = vertexTraced[i].rgb }
+var vertexValid: [[Bool]] = asset.meshes.map { [Bool](repeating: true, count: $0.positions.count) }
+for (i, o) in vertexOwner.enumerated() {
+    vertexLight[o.g][o.v] = vertexTraced[i].rgb
+    // Inside something from either side: nobody can see this point lit from where it stands, and a triangle that reaches it mustn't go black on the way there.
+    vertexValid[o.g][o.v] = vertexTraced[i].back < 0.45
+}
+// Their light comes from their neighbours on the mesh, spreading until every one has some.
+for (gi, m) in asset.meshes.enumerated() where m.group.kind != "sky" && m.group.kind != "glass" {
+    guard vertexValid[gi].contains(false) else { continue }
+    var valid = vertexValid[gi]
+    for _ in 0..<24 {
+        var changed = false
+        var sum = [SIMD3<Float>](repeating: .zero, count: m.positions.count)
+        var count = [Float](repeating: 0, count: m.positions.count)
+        for t in 0..<(m.indices.count / 3) where !charted[gi][t] {
+            let a = Int(m.indices[3 * t]), b = Int(m.indices[3 * t + 1]), c = Int(m.indices[3 * t + 2])
+            for (x, y) in [(a, b), (b, c), (c, a), (b, a), (c, b), (a, c)] where valid[y] && !valid[x] {
+                sum[x] += vertexLight[gi][y]
+                count[x] += 1
+            }
+        }
+        for v in m.positions.indices where !valid[v] && count[v] > 0 {
+            vertexLight[gi][v] = sum[v] / count[v]
+            valid[v] = true
+            changed = true
+        }
+        if !changed { break }
+    }
+}
 // Smoothed over each group's triangles, once, against noise. Vertices of the same corner with different normals are left separate: that's an edge.
 for (gi, m) in asset.meshes.enumerated() where m.group.kind != "sky" && m.group.kind != "glass" {
     var sum = vertexLight[gi], count = [Float](repeating: 1, count: m.positions.count)

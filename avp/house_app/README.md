@@ -14,9 +14,11 @@ The asset (`G1House/Generated/house.g1h`, gitignored) holds Unitree's and SimRea
 
 `bake/` is a path tracer on the Mac's GPU (Metal ray tracing, under a minute). It reads any `visual.g1h` (`avp/worlds/FORMAT.md`) and writes a version 2 with no live lights left to run: daylight through the windows, bounce, lamps and soft contact shadows. Big flat surfaces get lightmaps, multiplied into generated wood, tile, paint, weave and grain: 4 mm a texel on the floor. Everything else has its light per vertex, carried in its UV through a palette of 2 x 2 texels, so a chair needs no texture and no extra vertices. The reflection probe is the room seen from its middle.
 
-**Cost of the apartment:** 404k triangles (96k of them the statue), 74 draw calls chunked by space so what's behind you can be culled, 109 MB of textures. Nothing has measured it on a headset. What's been looked at is the Mac's offscreen RealityKit: `build.sh preview`, or `HOUSE_FILE=... VIEWS=views.json` for any world.
+**Cost of the apartment:** 404k triangles (96k of them the statue), 79 draw calls chunked by space so what's behind you can be culled, 122 MB of textures with mips. Nothing has measured it on a headset. What's been looked at is the Mac's offscreen RealityKit: `build.sh preview`, or `HOUSE_FILE=... VIEWS=views.json` for any world.
 
 ## Be the robot
+
+This is a working fallback. Robot World (`avp/native`) is the one simulator meant to ship this mode, with its own `WorldSim`, and it shares this folder's `Logic`, `HouseBuilder` and `Sensors`; this version goes when that's on the headset.
 
 **Be the robot** in the window: the G1 in the apartment, simulated on the headset by G1 Sim's stack (MuJoCo, GR00T's balance and walk policies, the same Mapper and IK), with `avp/mac`'s house on top: `walk.py`'s clearance and `house.py`'s grips. `G1House/SimCore` is `avp/native/G1Sim/Core` pinned at c324323, because that is being reworked into Robot World; this app should move onto it when it settles.
 
@@ -43,6 +45,8 @@ The system's protection, which fades content about 1.5 m from where you started,
 So all of the protection is ours, in `Logic/Safety.swift` and `Logic/ObstacleMap.swift`, tested only off the headset so far (`Tests/`).
 
 ## What the safety does
+
+**For the owner: this default was set for you, overnight, and you haven't decided it.** You turned the fade off to get the app working. It's now on at every launch, with the fault behind that fixed. If it gets in your way, the switch is on the panel; if you'd rather have it off by default, it's one line (`watchRoom` in `G1HouseApp.swift`, `RobotSpace.swift`).
 
 **On at every launch.** "Fade near real objects" (a switch on the panel and in the window) controls the first, fourth and fifth rows below. The owner turned it off on the first real run to get the app working, when it read 0-0.25 m to the nearest surface wherever they stood and the house never appeared. Most of those readings were 10-20 cm above the floor, and the cutoff, by a rounding fault, was 10 cm. It's now 25-30 cm, never lower: `Tests/LogEvidenceTests` replays that log. The owner hasn't decided this default yet: it was set for them, because guests will wear this. Off for a session, the panel says so all the time.
 

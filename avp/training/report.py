@@ -58,11 +58,41 @@ def markdown(table: list[dict]) -> str:
     return "\n".join(lines)
 
 
+def ladder(steps: list[tuple[str, list[Path]]], seeds: range, who=("scripted", "policy", "replay")) -> str:
+    """One row per task and step, a column per player, on the same seeds: how each change moves each rate. steps: (label, result folders whose rows count for it)."""
+    lines = ["| task | step | " + " | ".join(who) + " | falls (all players) | slips, lost grips (all) |", "|---|---|" + "---:|" * (len(who) + 2)]
+    data = {}
+    for label, folders in steps:
+        for f in folders:
+            f, _, only = str(f).partition("@")
+            for r in load(Path(f)):
+                if r.get("seed") in seeds and (not only or r["who"] in only.split(",")):
+                    data.setdefault((r["task"], label), {}).setdefault(r["who"], {})[r["seed"]] = r      # a later folder replaces an earlier one's row
+    tasks = sorted({t for t, _ in data})
+    for t in tasks:
+        for label, _ in steps:
+            byw = data.get((t, label), {})
+            cells = []
+            for w in who:
+                rs = list(byw.get(w, {}).values())
+                cells.append(f"{sum(r['success'] for r in rs)}/{len(rs)}" if rs else "")
+            rs = [r for x in byw.values() for r in x.values()]
+            lines.append(f"| {t} | {label} | " + " | ".join(cells) + f" | {sum(bool(r.get('fell')) for r in rs)} | {sum(r.get('slips', 0) for r in rs)}, {sum(r.get('lost_grips', 0) for r in rs)} |")
+    return "\n".join(lines)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("run")
     ap.add_argument("--eval", default="eval0,eval1,eval2")
+    ap.add_argument("--ladder", nargs="*", help="label=folder[@who,who][+folder...], in order: one table, the same seeds")
+    ap.add_argument("--seeds", default="9000:9030")
     a = ap.parse_args()
+    if a.ladder:
+        lo, hi = (int(x) for x in a.seeds.split(":"))
+        steps = [(x.split("=")[0], [str(Path(f).expanduser()) for f in x.split("=")[1].split("+")]) for x in a.ladder]
+        print(ladder(steps, range(lo, hi)))
+        return
     home = Path(a.run).expanduser()
     for name in a.eval.split(","):
         res = load(home / name)

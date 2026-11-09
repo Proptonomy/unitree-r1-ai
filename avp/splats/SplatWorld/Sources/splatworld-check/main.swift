@@ -50,6 +50,7 @@ func savePNG(_ t: MTLTexture, _ url: URL) {
 }
 
 func main() async throws {
+    setvbuf(stdout, nil, _IOLBF, 0)
     let args = CommandLine.arguments
     guard args.count >= 4 else { print("usage: splatworld-check render|bench <splat> <views.json> ..."); exit(2) }
     let mode = args[1], splat = URL(fileURLWithPath: args[2])
@@ -203,6 +204,7 @@ func main() async throws {
         last = now
     }
     for _ in 0..<2 { inFlight.wait() }
+    for _ in 0..<2 { inFlight.signal() }  // a semaphore freed below its starting value traps
     let sorted = gpu.sorted()
     func pct(_ list: [Double], _ p: Double) -> Double { list[min(list.count - 1, Int(Double(list.count) * p))] * 1000 }
     let wallSorted = wall.sorted()

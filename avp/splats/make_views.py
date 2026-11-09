@@ -31,6 +31,7 @@ def main() -> None:
     ap.add_argument("--robot-x", type=float, default=10.99)
     ap.add_argument("--robot-y", type=float, default=9.62)
     ap.add_argument("--robot-yaw", type=float, default=76.7, help="degrees")
+    ap.add_argument("--world", type=Path, help="world.json: also a view from each of its spawns; the robot stands 2 m ahead of the first")
     ap.add_argument("--eye", type=float, default=1.6)
     ap.add_argument("--fov-y", type=float, default=60.0, help="degrees")
     a = ap.parse_args()
@@ -45,6 +46,13 @@ def main() -> None:
     # the robot from 2.2 m away, facing it, at eye height
     yaw = np.radians(a.robot_yaw)
     rx, ry = a.robot_x, a.robot_y
+    if a.world:
+        spawns = json.load(open(a.world))["spawns"]
+        for sp in spawns:
+            views.append(dict(name=f"spawn_{sp['id']}", eye=[sp["x"], sp["y"], a.eye], yaw=sp["yaw"], pitch=-0.12, fov_y=fov))
+        first = spawns[0]
+        rx, ry = first["x"] + 2.0 * float(np.cos(first["yaw"])), first["y"] + 2.0 * float(np.sin(first["yaw"]))
+        yaw = first["yaw"] + np.pi  # faces the person
     for name, turn in (("robot_front", 0.0), ("robot_side", np.pi / 2), ("robot_back", np.pi)):
         look = yaw + turn
         views.append(dict(name=name, eye=[rx + 2.2 * float(np.cos(look)), ry + 2.2 * float(np.sin(look)), a.eye], yaw=float(look + np.pi), pitch=-0.25, fov_y=fov))
@@ -52,8 +60,8 @@ def main() -> None:
 
     walk = []
     for i, c in enumerate(cams[::20]):
-        p, yaw, _ = cam_pose(c)
-        walk.append(dict(name=f"w{i}", eye=[float(p[0]), float(p[1]), a.eye], yaw=yaw, pitch=-0.1, fov_y=np.radians(90.0)))
+        p, walk_yaw, _ = cam_pose(c)
+        walk.append(dict(name=f"w{i}", eye=[float(p[0]), float(p[1]), a.eye], yaw=walk_yaw, pitch=-0.1, fov_y=np.radians(90.0)))
     json.dump(walk, open(a.out / "walk.json", "w"))
     print(len(views), "views,", len(walk), "points on the walk")
 

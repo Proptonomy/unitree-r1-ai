@@ -25,7 +25,6 @@ import shell as S  # noqa: E402
 COUNTER_TOP = 0.9
 SINK_W = 0.5            # m
 KITCHEN_REACH = 0.35        # m: storage this close to an appliance is part of its kitchen run
-BUDGET = {"couch": 20000}     # SimReady's sofa holds up decimated. Its chair, toilet, wash-stand and appliances didn't: those are generated (pieces.py)
 LABELS = {"Kitchen": "kitchen", "Dining Room": "dining", "Living Room": "living", "Bathroom": "bathroom", "Laundry": "laundry", "Bedroom": "bedroom"}
 
 
@@ -428,11 +427,9 @@ class Furnisher:
         elif t == "sofa":
             yaw, w, d = orient(self.shell, o)
             f = frame_of(o, yaw)
-            size = P.model(vis, f, "couch", BUDGET["couch"], w, d, 0.82)
-            self.boxes.append(P.Box("sofa_seat", tuple(f.point((0, 0, 0.21))), (w / 2, d / 2, 0.21), f.yaw))
-            self.boxes.append(P.Box("sofa_back", tuple(f.point((0, -d / 2 + 0.11, 0.5))), (w / 2, 0.11, 0.32), f.yaw))
+            self.boxes += P.sofa(vis, f, w, d)
             for i, s in enumerate((-1, 1)):
-                P.cushion(vis, f, (s * (w / 2 - 0.34), -d / 2 + 0.34, 0.6), 0.19, "cushion_rust" if i else "cushion_teal", 0.45)
+                P.cushion(vis, f, (s * (w / 2 - 0.32), -d / 2 + 0.34, 0.6), 0.19, "cushion_rust" if i else "cushion_teal", 0.45)
             self.placed.append(Placed(t, f, w, d, room, o))
         elif t == "chair":
             yaw, w, d = orient(self.shell, o)
@@ -449,6 +446,8 @@ class Furnisher:
             f = frame_of(o, yaw)
             self.boxes += P.toilet(vis, f, w, d)
         elif t == "sink":
+            if o.get("_host"):      # the storage it's drawn inside is the wash-stand
+                return
             yaw, w, d = orient(self.shell, o)
             f = frame_of(o, yaw)
             self._vanity(f, w, d)

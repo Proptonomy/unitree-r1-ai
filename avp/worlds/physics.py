@@ -157,15 +157,14 @@ def touching_at_spawn(m: mujoco.MjModel, d: mujoco.MjData, pelvis: int) -> list[
 
 
 def settle_stations(m: mujoco.MjModel, spawns: list[dict], tasks: list[dict], step: float = 0.04, limit: float = 0.3):
-    """A chore's station stands close to its surface, and the robot's forearms stick out when it balances. Walk each one back along its line of sight until the arms are clear."""
+    """A room's spawn can stand close to something, and the robot's forearms stick out when it balances. Walk each one back along its line of sight until the arms are clear."""
     import dex5
     import g1 as G1M
 
     d = mujoco.MjData(m)
     r = G1M.G1(m, hand_joints=dex5.JOINTS)
-    used = {t["spawn"] for t in tasks}
     for s in spawns:
-        if s["id"] not in used or s.get("chore"):       # the library's stands are measured from its working edges, for its own starting pose
+        if s.get("chore"):       # the library's stands are measured from its working edges, for its own starting pose
             continue
         backed = 0.0
         while backed <= limit:

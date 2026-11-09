@@ -1,4 +1,4 @@
-"""Furniture and fittings, each drawn and collided from a footprint on the plan: SimReady's model where one fits, otherwise a generated piece with the proportions of the real thing.
+"""Furniture and fittings, each drawn and collided from a footprint on the plan, generated with the proportions of the real thing. SimReady's models were tried first: decimated, its chairs, toilets, wash-stands, appliances and sofas came out torn.
 
 A piece works in a local frame: x across its width, y towards its front, z up, origin at the middle of its footprint on the floor. Frame turns that into the world and collects
 box colliders, which are all physics needs of it and keep a tick short.
@@ -18,7 +18,6 @@ from shapely import affinity  # noqa: E402
 from shapely.geometry import Point, box as sbox  # noqa: E402
 
 import mesh as M  # noqa: E402
-import simlib  # noqa: E402
 
 
 @dataclass
@@ -46,7 +45,7 @@ class Palette:
     """Colours of a real Norwegian flat: white walls, oak, grey textiles. One draw call per material, so a limited set on purpose. rough/metal as PBR."""
 
     MATERIALS = {
-        "wall": ("wall", [0.99, 0.985, 0.97, 1], 0.92), "ceiling": ("ceiling", [0.98, 0.98, 0.96, 1], 0.92),
+        "sofa": ("static", [0.42, 0.42, 0.44, 1], 0.95), "sofa_cushion": ("static", [0.47, 0.47, 0.49, 1], 0.95), "wall": ("wall", [0.99, 0.985, 0.97, 1], 0.92), "ceiling": ("ceiling", [0.98, 0.98, 0.96, 1], 0.92),
         "trim": ("static", [0.97, 0.97, 0.95, 1], 0.5), "door": ("static", [0.95, 0.95, 0.93, 1], 0.45),
         "wet_wall": ("wall", [0.90, 0.92, 0.92, 1], 0.35), "seam": ("static", [0.72, 0.72, 0.70, 1], 0.9),
         "oak": ("static", [0.72, 0.56, 0.40, 1], 0.6), "walnut": ("static", [0.36, 0.25, 0.17, 1], 0.55), "birch": ("static", [0.84, 0.74, 0.60, 1], 0.6),
@@ -65,7 +64,7 @@ class Palette:
     GLASS = ("glass", [0.72, 0.84, 0.90, 0.16], 0.1)
     # what a colour is made of, for the light bake's finishes (avp/house_app/bake/Surface.swift): grain, weave, tile joints
     MADE_OF = {"wall": "paint", "ceiling": "paint", "wet_wall": "paint", "trim": "paint", "door": "paint", "seam": "plastic", "oak": "wood", "walnut": "wood", "birch": "wood", "tread": "wood", "basket": "wood",
-               "white_gloss": "ceramic", "cabinet": "plastic", "worktop": "ceramic", "wood_worktop": "wood", "steel": "metal", "chrome": "metal", "black": "plastic", "black_glass": "plastic", "sheet": "fabric",
+               "white_gloss": "ceramic", "cabinet": "plastic", "worktop": "ceramic", "wood_worktop": "wood", "steel": "metal", "chrome": "metal", "black": "plastic", "black_glass": "plastic", "sheet": "fabric", "sofa": "fabric", "sofa_cushion": "fabric",
                "duvet": "fabric", "duvet_warm": "fabric", "throw": "fabric", "pillow": "fabric", "cushion_rust": "fabric", "cushion_teal": "fabric", "rug": "rug", "rug_dark": "rug", "curtain": "fabric",
                "plant": "plastic", "pot": "ceramic", "lamp": "fabric", "tile_wall": "tile", "towel": "fabric", "art_a": "art", "art_b": "art", "book_a": "fabric", "book_b": "fabric", "book_c": "fabric",
                "radiator": "plastic", "shower_tray": "ceramic"}
@@ -82,38 +81,6 @@ def mat(vis: M.Visual, name: str) -> M.Bucket:
 def glass(vis: M.Visual) -> M.Bucket:
     kind, rgba, rough = Palette.GLASS
     return vis.material("glass", kind, rgba, rough)
-
-
-def model(vis: M.Visual, frame: Frame, item: str, budget: int, width: float | None, depth: float | None, height: float | None, z: float = 0.0, uniform: bool = False):
-    """A SimReady model fitted to width x depth x height (None: its own, scaled with the rest), its front along the frame's +y. uniform keeps its proportions, fitting inside."""
-    ps = simlib.parts(item, budget)
-    lo, hi = simlib.bounds(ps)
-    size = hi - lo
-    centre = (lo + hi) / 2
-    # the model's own axes: front along its front angle. Turn it so that front is +y
-    turn = M.rz(math.pi / 2 - math.radians(simlib.FRONT.get(item, -90)))
-    turned = np.abs(turn[:2, :2]) @ size[:2]       # size along local x, y after the turn
-    sx = width / turned[0] if width else None
-    sy = depth / turned[1] if depth else None
-    sz = height / size[2] if height else None
-    known = [s for s in (sx, sy, sz) if s]
-    mean = float(np.mean(known)) if known else 1.0
-    if uniform:
-        sx = sy = sz = min(known) if known else 1.0
-    sx, sy, sz = sx or mean, sy or mean, sz or mean
-    # the scale in the model's axes: its x, y take whichever of ours they became after the turn
-    if abs(turn[0, 0]) > 0.5:
-        scale = np.array([sx, sy, sz])
-    else:
-        scale = np.array([sy, sx, sz])
-    for p in ps:
-        v = (p["v"].astype(float) - np.array([centre[0], centre[1], lo[2]])) * scale
-        n = p["n"].astype(float) / scale
-        n /= np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-9)
-        placed = frame.m(M.moved((v, n, p["f"]), turn, (0, 0, z)))
-        rgba = p["rgba"]
-        vis.colour(rgba, 0.6 if max(rgba[:3]) < 0.6 else 0.45, 0.0).add(placed)
-    return size * scale
 
 
 def bed(vis: M.Visual, f: Frame, w: float, d: float, seed: int, top: float = 0.52) -> list[Box]:
@@ -510,7 +477,8 @@ def vanity(vis: M.Visual, f: Frame, w: float, d: float, top: float = 0.85) -> li
     oval = affinity.translate(oval, 0, 0.02)
     slab = sbox(-w / 2, -d / 2, w / 2, d / 2 + 0.015).difference(oval)
     white = mat(vis, "white_gloss")
-    white.add(f.m(M.extrude(slab, body, top, top=True, bottom=False)))
+    white.add(f.m(M.extrude(slab, body, top, top=False, bottom=False)))
+    white.add(f.m(M.flat_fine(slab, top)))
     white.add(f.m(M.moved(M.lathe([(0.0, top - 0.13, 0, 1), (0.55, top - 0.13, 0.05, 1), (0.85, top - 0.1, -0.6, 0.8), (1.0, top - 0.005, -1, 0.1)], 28), scale=(a, b, 1.0), t=(0, 0.02, 0))))
     mat(vis, "chrome").add(f.m(M.moved(M.cylinder(0.018, 0, 0.004, 14), t=(0, 0.02, top - 0.128))))
     faucet(vis, Frame(*f.point((0, -d / 2 + 0.05, 0))[:2], f.yaw), top, small=True)
@@ -546,3 +514,28 @@ def tv(vis: M.Visual, f: Frame, w: float, z: float, stand: bool) -> float:
         mat(vis, "black").add(f.m(M.z_box(0.035, 0.012, z, bottom + 0.03)))
         mat(vis, "steel").add(f.m(M.z_box(w * 0.16, 0.09, z, z + 0.008)))
     return h + (bottom - z)
+
+
+def sofa(vis: M.Visual, f: Frame, w: float, d: float) -> list[Box]:
+    """Seat cushions on a low frame, back cushions, arms, thin legs. Back towards -y."""
+    d = max(d, 0.75)
+    cloth = mat(vis, "sofa")
+    arm, back = 0.11, 0.17
+    seats = max(2, min(3, round((w - 2 * arm) / 0.75)))
+    inner = w - 2 * arm
+    cloth.add(f.m(M.rounded_box((w / 2, d / 2, 0.075), 0.02, 2, (0, 0, 0.225))))
+    cloth.add(f.m(M.rounded_box((w / 2, back / 2, 0.29), 0.035, 2, (0, -d / 2 + back / 2, 0.45))))
+    for s in (-1, 1):
+        cloth.add(f.m(M.rounded_box((arm / 2, d / 2 - 0.005, 0.16), 0.04, 3, (s * (w / 2 - arm / 2), 0, 0.42))))
+    cw = inner / seats
+    depth = d - back
+    soft = mat(vis, "sofa_cushion")
+    for i in range(seats):
+        x = -inner / 2 + cw * (i + 0.5)
+        soft.add(f.m(M.rounded_box((cw / 2 - 0.006, depth / 2 - 0.004, 0.075), 0.045, 3, (x, -d / 2 + back + depth / 2 + 0.015, 0.37))))
+        soft.add(f.m(M.moved(M.rounded_box((cw / 2 - 0.012, 0.07, 0.19), 0.06, 3), np.array([[1, 0, 0], [0, 0.97, -0.24], [0, 0.24, 0.97]]), (x, -d / 2 + back + 0.075, 0.62))))
+    legs = mat(vis, "black")
+    for sx in (-1, 1):
+        for sy in (-1, 1):
+            legs.add(f.m(M.moved(M.cylinder(0.013, 0, 0.16, 8, 0.018), t=(sx * (w / 2 - 0.06), sy * (d / 2 - 0.07), 0))))
+    return [Box("sofa_seat", tuple(f.point((0, 0, 0.22))), (w / 2, d / 2, 0.22), f.yaw), Box("sofa_back", tuple(f.point((0, -d / 2 + back / 2, 0.5))), (w / 2, back / 2, 0.32), f.yaw)]

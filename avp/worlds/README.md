@@ -21,7 +21,7 @@ First time: the two extra packages in `deps.py`, `avp/house_app/bake/build.sh` (
 | | `plan_raster.py` | No DXF, only a plan's picture: walls by colour, the rest hand-traced in a small private file |
 | | `office.py` | A scan already reduced to a simulator scene (`src/r1ai/simworld/scenes/`) |
 | Building | `shell.py` | Walls extruded with real openings, lintels, sills, frames, glass, floors, ceilings, skirting, door leaves. Closes outlines the scan left open, and says so |
-| Furniture | `furnish.py`, `pieces.py`, `simlib.py` | Every piece at its footprint. SimReady's sofa, which holds up; everything else generated, because their decimated chairs, toilets, wash-stands and appliances came out torn |
+| Furniture | `furnish.py`, `pieces.py` | Every piece at its footprint, generated. SimReady's models were tried first: decimated, its chairs, toilets, wash-stands, appliances and sofas came out torn |
 | Chores | `chores.py`, `check_chores.py` | `avp/training/tasks.py`'s chores with their props built into the world, wherever they fit within a standing robot's reach; a chore that fits nowhere isn't there and `notes` says why. `check_chores.py` runs the scripted player on each and records the result in `checks.chores` |
 | Physics | `physics.py` | Box colliders, `scene.xml`, `physics/g1.mjb` through `avp/training/scene.py`'s robot and grips, and the stand test |
 | Light | `avp/house_app/bake` | Path-traced daylight and bounce into the textures. Sun direction is chosen, not measured |

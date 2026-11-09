@@ -6,6 +6,8 @@
     marker (28 bytes): the same, for a printed marker; side is its number (avp/app/make_markers.py)
     json:              UTF-8 status, hello or command
     ping, pong:        the Mac sends ping with its clock (ms) in t; pong echoes it as f64 and carries the headset's in t
+    robot:             Mac to headset, a simulated robot to draw in the room: count u16, then per point parent i16 (-1 none) and
+                       x y z (f32), ARKit world frame; tracked = 1 while someone is driving it. Each packet stands alone.
 
 tracks.avp files are these same packets, each prefixed with its u16 length. `t` is the headset's clock in seconds.
 """
@@ -21,7 +23,7 @@ import numpy as np
 
 MAGIC = b"AVP1"
 HEADER = struct.Struct("<4sBBBBId")
-HAND, HEAD, STATUS, HELLO, PING, PONG, COMMAND, MARKER = 1, 2, 3, 4, 5, 6, 7, 8
+HAND, HEAD, STATUS, HELLO, PING, PONG, COMMAND, MARKER, ROBOT = 1, 2, 3, 4, 5, 6, 7, 8, 9
 # video: pose tracking from a camera (from_video.py). dataset: someone else's recording (from_egodex.py). webxr: Safari
 ARKIT, SYNTHETIC, VIDEO, DATASET, WEBXR = 0, 1, 2, 3, 4
 SOURCE_NAMES = {ARKIT: "arkit", SYNTHETIC: "synthetic", VIDEO: "video", DATASET: "dataset", WEBXR: "webxr"}
@@ -38,6 +40,9 @@ JOINTS = [
 J = {n: i for i, n in enumerate(JOINTS)}
 HAND_PAYLOAD = 4 + 27 * 7 * 4
 HEAD_PAYLOAD = 7 * 4
+ROBOT_POINT = struct.Struct("<hfff")
+MAX_DATAGRAM = 1400          # bigger would fragment on a normal network, and one lost fragment loses the packet
+MAX_ROBOT_POINTS = (MAX_DATAGRAM - HEADER.size - 2) // ROBOT_POINT.size
 
 
 @dataclass
@@ -68,6 +73,8 @@ def decode(data: bytes) -> Packet | None:
         return None
     if kind in (HEAD, MARKER) and len(payload) != HEAD_PAYLOAD:
         return None
+    if kind == ROBOT and (len(payload) < 2 or len(payload) != 2 + ROBOT_POINT.size * struct.unpack_from("<H", payload)[0]):
+        return None
     return Packet(kind, source, side, tracked, seq, t, payload)
 
 
@@ -77,8 +84,38 @@ def hand_joints(p: Packet) -> tuple[int, np.ndarray]:
     return mask, np.frombuffer(p.payload, "<f4", offset=4).reshape(27, 7).astype(np.float64)
 
 
+FOREARM_BITS = (1 << J["forearmWrist"]) | (1 << J["forearmArm"])
+
+
+def without_guessed_forearm(joints: np.ndarray, mask: int) -> np.ndarray:
+    """ARKit fills in joints it isn't tracking. The elbow is worked out from the forearm, so an invented forearm is an invented
+    elbow: move forearmArm onto forearmWrist, which everything downstream reads as no forearm."""
+    if int(mask) & FOREARM_BITS == FOREARM_BITS:
+        return joints
+    out = joints.copy()
+    out[J["forearmArm"]] = out[J["forearmWrist"]]
+    return out
+
+
 def head_pose(p: Packet) -> np.ndarray:
     return np.frombuffer(p.payload, "<f4").astype(np.float64)
+
+
+def encode_robot(t: float, parents, points, active: bool = False, seq: int = 0) -> bytes:
+    """A robot as sticks: parents[i] is the index of the point i hangs from (-1 for none), points is (N, 3) in ARKit's frame."""
+    pts = np.asarray(points, float)
+    n = len(pts)
+    if n > MAX_ROBOT_POINTS or len(parents) != n:
+        raise ValueError(f"robot packet: {n} points, {len(parents)} parents, at most {MAX_ROBOT_POINTS}")
+    body = struct.pack("<H", n) + b"".join(ROBOT_POINT.pack(int(parents[i]), *pts[i]) for i in range(n))
+    return encode(ROBOT, t, body, tracked=int(active), seq=seq)
+
+
+def robot_points(p: Packet) -> tuple[list[int], np.ndarray]:
+    """(parents, (N, 3) points) of a robot packet."""
+    n = struct.unpack_from("<H", p.payload)[0]
+    rows = [ROBOT_POINT.unpack_from(p.payload, 2 + i * ROBOT_POINT.size) for i in range(n)]
+    return [r[0] for r in rows], np.array([r[1:] for r in rows], float).reshape(n, 3)
 
 
 def json_body(p: Packet) -> dict:
@@ -114,6 +151,8 @@ class Tracks:
     mask: dict = field(default_factory=dict)     # "left"/"right" -> per-joint tracked bits (N)
     lost: int = 0                                # gaps in seq: packets the network dropped (live copy only)
     offset_ms: float | None = None               # server ms = t * 1000 + offset_ms
+    statuses: list = field(default_factory=list)  # (t, the headset's once-a-second status)
+    sync: list = field(default_factory=list)     # the ping rows of avp.sync.jsonl
 
     def to_server_ms(self, t):
         if self.offset_ms is None:
@@ -138,6 +177,8 @@ def load(path: Path, sync: Path | None = None) -> Tracks:
     sources = set()
     last_seq = None
     for p in iter_file(path):
+        if p.kind == STATUS:
+            out.statuses.append((p.t, json_body(p)))
         if p.kind in (HAND, HEAD, MARKER):
             sources.add(p.source)
             if last_seq is not None and p.seq > last_seq + 1:
@@ -160,6 +201,7 @@ def load(path: Path, sync: Path | None = None) -> Tracks:
     out.source = next((SOURCE_NAMES[s] for s in (SYNTHETIC, DATASET, VIDEO, WEBXR, ARKIT) if s in sources), "unknown")
     if sync and Path(sync).exists():
         lines = [json.loads(x) for x in Path(sync).read_text().splitlines() if x.strip()]
+        out.sync = lines
         if lines:
             best = min(lines, key=lambda x: x["rtt_ms"])     # the fastest round trip has the least queueing in it
             out.offset_ms = float(best["offset_ms"])

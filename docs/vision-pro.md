@@ -173,7 +173,8 @@ IK and motors with Unitree's effort limits.
 | G1 wrist vs target, 14 episodes, 7 to 66 s, each arm's own median | 1.1 cm typical, 3.5 cm worst; p95 4.3 cm typical, 11 cm worst |
 | Hand orientation achieved vs target, same episodes | 3.4-4.2 deg median, 22-24 deg p95 (the IK weights it at 0.3) |
 | Hands mirrored? Person's palm vs the Dex3's finger curl | no: same side on both hands, every frame. The Dex3's thumb opposes from the palm side rather than beside the fingers, so a human grip maps to it only roughly |
-| Balance on those | 0 falls of 14, 5.4 deg worst tilt, 5 cm worst drift |
+| Balance on those, arm length 0.57 m | 0 falls of 14, 5.4 deg worst tilt, 5 cm worst drift |
+| The same with the arm length fitted from each take (what `g1_live.py --tracks` does) | still 0 falls, but `basic_fold-0` stumbles: 21 deg tilt, 21 cm drift, left wrist 14 cm median, 46 cm p95. Only for arms of 0.53 to 0.55 m: 0.50, 0.52 and 0.56 and up stay under 5 deg. The other 13 are like the row above. Not understood, and the "typical" numbers above are for 0.57 m |
 | A hand ARKit doesn't see (2 episodes, the whole time; others up to 21 %) | holds its last target, no fall. Excluded from the wrist numbers |
 | R1 arm directions through the bridge, simulator, 14 s of folding | 3.5-5 deg median; 15-33 deg p95 where the speed limit or the self-collision filter steps in |
 | Exported dataset: `action` joints vs the person's scaled wrist | 2 mm median, 3 cm p95 |
@@ -190,6 +191,24 @@ Three failures that shaped this, each of which looked like a working robot until
   and the shoulder centre jumps by 1 m between frames, so the robot copies noise. `from_video.py` exists but this input
   is not usable for arms. It's the plainest argument for the headset's own tracking. Next candidate for video:
   several synced cameras, or WiLoR + YOLO-pose from `tools/video_collect`.
+
+A review of the code against Apple's SDK before the first run found ways a real run could have gone wrong without any of the tests above
+noticing, all now fixed and tested on the fake headset where a Mac can test them:
+
+- **The arms went on acting on poses that had stopped coming.** Hello and status keep the link looking alive after tracking stops (headset
+  off, space closed), so the bridge's release on silence never fired. Each stream now has its own arrival time. Real arms also wait for
+  the person's switch in the app.
+- **One lost UDP packet could cost a take:** a lost start, no lossless copy; a lost stop, the next take in the old file. Commands now go
+  again until the headset's status matches.
+- **Reopening the capture space restarted nothing**, because a stopped data provider can't run again. Now new ones each time.
+- **Elbows from forearm joints ARKit was only guessing**, and arms free to change configuration when a hand came back.
+- **Bonjour could resolve to an IPv6 address** the receiver doesn't listen on, and UDP would never say so. The app now asks for IPv4.
+- **The dataset exporter used the lossy live copy**: the lossless one never reached the take's folder.
+
+What Apple doesn't document, and only a headset can answer: what closing the space, taking the headset off and backgrounding do to data
+providers; whether anchor timestamps are CACurrentMediaTime's clock (headers and a forum report say so, and `hand_age_ms` now measures it);
+how often printed markers update (reported about 1 Hz); and whether AVAssetWriter takes the camera's pixel formats. The checklist is in
+`avp/README.md`.
 
 Not shown by any of this: how far it holds with a pillow in hand (no object in the sim here), standing people (these are
 mostly seated) and the headset's real rate and dropouts. Wrist error says the robot goes where it's told, not that the

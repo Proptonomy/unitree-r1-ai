@@ -3,16 +3,23 @@
 Research, measurements and sources: [docs/vision-pro.md](../docs/vision-pro.md). Nothing here commands a real robot unless
 someone passes `--robot` to `r1_teleop.py` by hand.
 
+**Nothing here has run on a real headset yet.** "Fake headset" below means the app's own Swift network and file code compiled for the
+Mac (`app/fake_headset`) over a real socket. Everything that needs ARKit or RealityKit is compiled and signed, and has never run.
+
 | What | Where | State (2026-11-08) |
 |---|---|---|
-| Record hands + head on the headset, room visible | `app/` (AVPCapture, visionOS app) | builds for the device SDK; network code run on the Mac; **not yet on a headset** |
-| Receive and record on the Mac | `mac/receiver.py`, `tools/demo_recorder` | run with the app's own network code |
+| Record hands + head on the headset, room visible | `app/` (AVPCapture, visionOS app) | builds and signs for the device; network and file code run on the fake headset; **not yet on a headset** |
+| See the tracked joints, red when ARKit lost them, and a panel that stays in view | `app/AVPCaptureApp.swift` | compiled only |
+| Receive and record on the Mac | `mac/receiver.py`, `tools/demo_recorder` | run with the fake headset, commands lost on purpose |
 | One Record button with the cameras | `tools/demo_recorder` | run with the same |
-| Retargeting and the dynamic G1 | `mac/retarget.py`, `mac/g1_live.py` | measured on EgoDex: 1.2 cm wrist error |
+| Is this take any good? | `mac/take_report.py` | run on EgoDex and made-up takes; thresholds are starting points, **unset by real takes** |
+| Retargeting and the dynamic G1 | `mac/retarget.py`, `mac/g1_live.py` | measured on EgoDex: 1.1 cm typical wrist error |
+| G1 in your room, in the capture space | `mac/g1_live.py --live`, `mac/xr_server.py --app` | packets reach the fake headset and land in the right place; **drawing compiled only** |
 | G1 sim in the headset, nothing to install | `mac/xr_server.py` | run in Chrome with an emulated headset; **not yet in Safari on a headset** |
-| R1's arms through the bridge | `mac/r1_teleop.py` | run on the simulator bridge only |
+| R1's arms through the bridge | `mac/r1_teleop.py` | run on the simulator bridge with the fake headset, including tracking lost mid-run |
 | Printed markers for the pillow's pose | `app/make_markers.py`, `app/markers_print.pdf` | in the app; **not yet on a headset** |
-| Takes to a training dataset | `mac/export_lerobot.py` | run on EgoDex: exported joints match the scaled wrist to 2 mm median |
+| Takes to a training dataset, with video | `mac/export_lerobot.py` | run on EgoDex and a video that is its own clock: 1.7 ms median, 5 ms worst from row to frame |
+| Lossless copies back in their takes | `app/fetch_takes.sh`, `mac/merge_takes.py` | merge tested; **the fetch has never run** |
 | Tracking Streamer without the App Store | `tracking_streamer/sideload.sh` | not built: stopped on the capped hotel Wi-Fi; try `sideload.sh check` on a fast line |
 
 ## First time, about 15 minutes
@@ -27,8 +34,19 @@ someone passes `--robot` to `r1_teleop.py` by hand.
 3. **Developer Mode:** on the headset, Settings → Privacy & Security → Developer Mode → on. It restarts.
 4. **Install:** `TEAM=<your team id> avp/app/build.sh`. A free account: on the headset, Settings → General → VPN & Device
    Management → trust your developer certificate, then build again.
-5. **First test:** `uv run python avp/mac/receiver.py`. Open AVP Capture → Open capture space → allow hands. The terminal shows
-   hand and head rates and the round trip. **Tell me the numbers**: rate and dropouts are the things we could not measure.
+5. **First test:** `uv run python avp/mac/receiver.py --record /tmp/first --seconds 120`. Open AVP Capture → Open capture space → allow
+   hands. It starts recording when the headset connects and prints a report at the end. Then go through this list, each item being
+   something no test here can show:
+
+   | Do this | Look for |
+   |---|---|
+   | Hands in view, 30 s | Rate per hand in the report; `hand_age_ms` near zero (if it's seconds, ARKit's timestamps aren't the head's clock, and the report fails the take) |
+   | One hand into a pillowcase | The joints turn red or vanish in the room; how long `longest_hidden_s` gets; whether ARKit invents a hand or admits it |
+   | Close the capture space, open it again | Hands come back in the window's Hz line. Mid-take, the take should end and be saved |
+   | Take the headset off for 20 s, put it back | Hands come back; the report warns of a clock jump if it slept. Apple documents none of this |
+   | Hold a printed marker in view | `marker0` in the report: seen, its rate (reported as about 1 Hz) and its wobble |
+   | A take from the Mac with Wi-Fi off and on | The Record page says NOT IN STEP, then recovers; `fetch_takes.sh` then brings the whole take back |
+   | The G1: `g1_live.py --live` | Is it 1.1 m ahead, feet on the floor, your left its left? |
 
 ## Record a take
 
@@ -37,18 +55,24 @@ uv run python tools/demo_recorder/server.py     # open http://localhost:5442/
 ```
 
 Put a phone on your chest or behind your shoulder (QR code on the page). The Vision Pro panel shows the headset when AVP Capture is
-open with the space open. Record starts both; clap once; do the task. Afterwards, for the lossless copy from the headset:
-`avp/app/fetch_takes.sh`. Then see it on the robot:
+open with the space open, and how much of each hand it sees. Record starts both, and goes on asking until the headset confirms: a
+lost packet can't leave a take without its lossless copy, and the panel says when they are out of step. Clap once; do the task. Each
+take gets a verdict from `take_report.py` on the page. Afterwards, for the lossless copy from the headset: `avp/app/fetch_takes.sh`,
+which also puts each one in its take's folder. Then see it on the robot:
 
 ```bash
 sim/household/.venv/bin/python avp/mac/g1_live.py --tracks <take>/avp.tracks.avp --out /tmp/g1.mp4
 ```
 
-To a dataset (the headset's own tracking only, unless told otherwise):
+Check a take: `uv run --no-project --with numpy python avp/mac/take_report.py <take>`. To a dataset (the headset's own tracking only,
+unless told otherwise; takes the report fails and takes marked test or bad stay out, and are listed):
 
 ```bash
-sim/household/.venv/bin/python avp/mac/export_lerobot.py <take> <take> ... --out sim/household/data/avp_lerobot
+sim/household/.venv/bin/python avp/mac/export_lerobot.py <take> <take> ... --out sim/household/data/avp_lerobot --videos
 ```
+
+`--videos` adds each camera, cut to the rows by the shared clock. On the headset without a Mac, Record works too: pick the task in the
+window, then Good or Bad after the take. Those stay in `avp_device/`, with no cameras and no clock to the Mac.
 
 Pillow's pose: print `app/markers_print.pdf` at 100 %, check 8 cm with a ruler, glue to the foam pillow or stiff card. They appear as
 `marker0..3` in the tracks when ARKit sees them.
@@ -62,7 +86,10 @@ sim/household/.venv/bin/python avp/mac/xr_server.py                             
 
 In Safari on the headset: open the https address, accept the certificate warning once, Enter VR, allow hand tracking. The G1 stands
 a metre ahead facing your way, your hands are orange dots. **Check if the room is hidden** (expected: WebXR on this headset is VR
-only). With AVP Capture streaming instead: `g1_live.py --live --out /tmp/g1.mp4`.
+only).
+
+To see the G1 in your room, use AVP Capture instead: `sim/household/.venv/bin/python avp/mac/g1_live.py --live` (or `xr_server.py --app`
+to also watch it on the Mac). The robot appears as sticks in the capture space 1.1 m ahead, grey, and blue while it follows you.
 
 ## The R1's arms, simulator
 
@@ -71,11 +98,17 @@ uv run r1ai bridge --backend sim --sim-profile ideal --port 8799 &
 uv run python avp/mac/r1_teleop.py --tracks <take>/avp.tracks.avp    # or --live
 ```
 
+`--live` sends nothing until you turn on **Drive the robot** in the app. Both hands or your head gone for a second, the app gone
+silent, or another device saying hello turns it off, releases the arms, and it stays off until you turn it on again. Targets stop at
+once for a hand ARKit lost or whose forearm it is guessing, and the bridge's own timeout is the last resort. A hidden hand's arm holds
+still at full weight while the other arm goes on. With `--robot` a test stream can't drive it, and `--headset-ip` locks it to your headset.
+
 ## Test without a headset
 
 ```bash
-uv run pytest tests/test_avp_wire.py tests/test_avp_r1.py
+uv run pytest tests/test_avp_wire.py tests/test_avp_r1.py tests/test_avp_live.py tests/test_avp_report.py tests/test_avp_fake_headset.py tests/test_demo_recorder_avp.py
 sim/household/.venv/bin/python avp/tests/test_roundtrip.py
+sim/household/.venv/bin/python avp/tests/test_export_video.py
 uv run --no-project --with numpy python avp/mac/receiver.py --record /tmp/t --seconds 5 & avp/app/fake_headset/run.sh 8
 ```
 

@@ -11,3 +11,5 @@ mkdir -p "$OUT"
 xcrun devicectl device copy from --device "$DEVICE" --domain-type appDataContainer --domain-identifier "$BUNDLE_ID" \
   --source Documents/takes --destination "$OUT"
 echo "$OUT"; ls -1 "$OUT"
+# the takes the Mac started: lossless tracks into the folder with their cameras
+uv run --no-project --with numpy python "$ROOT/avp/mac/merge_takes.py" "$OUT"

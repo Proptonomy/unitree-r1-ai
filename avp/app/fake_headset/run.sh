@@ -4,5 +4,5 @@ set -e
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="${TMPDIR:-/tmp}/avp-fake-headset"
 A="$HERE/../AVPCapture"
-swiftc -swift-version 5 -o "$OUT" "$HERE/main.swift" "$A/Wire.swift" "$A/MacLink.swift" "$A/TakeRecorder.swift"
+swiftc -swift-version 5 -o "$OUT" "$HERE/main.swift" "$A/Wire.swift" "$A/MacLink.swift" "$A/TakeRecorder.swift" "$A/Stats.swift"
 exec "$OUT" "$@"

@@ -9,8 +9,8 @@ not for recording real tasks (that is AVPCapture).
 
 WebXR's 25 hand joints have the same order as ARKit's first 25; there is no forearm, so the elbow is left to the IK.
 
-With --app the hands come from AVPCapture instead (room visible, the elbow known) and the page on the Mac shows the robot
-copying the person live.
+With --app the hands come from AVPCapture instead (room visible, the elbow known), the robot is drawn in the person's room in
+the app's capture space, and the page on the Mac shows the robot copying the person live.
 """
 
 from __future__ import annotations
@@ -67,8 +67,9 @@ def to_arkit(joints25: list | None) -> tuple[np.ndarray | None, bool]:
 
 
 class Session:
-    def __init__(self, record: str | None, rx=None):
+    def __init__(self, record: str | None, rx=None, from_app: bool = False):
         self.rx = rx             # receiver.AvpReceiver: AVPCapture's stream instead of the page's
+        self.picture = None
         self.mirror = g1_live.G1Mirror(RT.Geometry(), anchor="head")
         self.mirror.settle()
         self.head: np.ndarray | None = None
@@ -80,7 +81,8 @@ class Session:
         self.resets = 0
         self.seq = 0
         self.file = None
-        if record:
+        self.app_take = record if from_app else None     # AVPCapture's stream goes in a take of its own, with the lossless copy
+        if record and not from_app:
             Path(record).mkdir(parents=True, exist_ok=True)
             self.file = (Path(record) / "avp.tracks.avp").open("wb")
 
@@ -118,11 +120,19 @@ class Session:
     def tick(self):
         """One 20 ms step, from another thread: the physics takes most of that."""
         m = self.mirror
-        if self.rx is not None and "head" in self.rx.latest:
-            self.head = self.rx.latest["head"][1]
-            self.last_input = self.rx.last_heard
-            self.hands = {s: (self.rx.latest[s][1], self.rx.latest[s][2]) if s in self.rx.latest else (None, False)
-                          for s in ("left", "right")}
+        if self.rx is not None:
+            if self.app_take and self.rx.connected():
+                self.rx.start_take(Path(self.app_take))
+                self.app_take = None
+            # The head's own arrival time, not last_heard: hello and status go on after tracking stops.
+            live = self.rx.head_now()
+            if live is not None:
+                self.head = live
+                self.last_input = time.monotonic()
+                self.hands = self.rx.hands_now()
+                if self.picture is None:
+                    self.picture = g1_live.RobotPicture(m)
+                    self.picture.place(live)
         if m.fell():
             self.resets += 1
             m.reset()
@@ -135,13 +145,16 @@ class Session:
 
     async def run(self):
         next_tick = time.perf_counter()
-        next_frame = next_status = 0.0
+        next_frame = next_status = next_picture = 0.0
         while True:
             await asyncio.to_thread(self.tick)
             next_tick += 0.02
             now = time.perf_counter()
             if now > next_tick + 0.2:      # behind by more than a blink: don't sprint to catch up
                 next_tick = now
+            if now >= next_picture and self.rx is not None and self.picture is not None:
+                next_picture = now + 1.0 / FRAME_HZ
+                self.rx.send_robot(self.picture.parents, self.picture.points(), active=any(h[1] for h in self.hands.values()))
             if now >= next_frame and self.clients:
                 next_frame = now + 1.0 / FRAME_HZ
                 await self.broadcast(stream.frame(self.mirror.m, self.mirror.d, self.moving, self.mirror.t))
@@ -207,7 +220,7 @@ def main():
     cert, key = certificate(ips)
     print("Vision Pro: " + "  ".join(f"https://{ip}:{args.port}/" for ip in ips if not ip.startswith("169.254")), flush=True)
     print(f"This Mac:   http://localhost:{args.port + 1}/", flush=True)
-    session = Session(args.record)
+    session = Session(args.record, from_app=args.app)
     app = make_app(session)
     common = {"log_level": "warning", "ws_max_size": 2 * 1024 * 1024}
     tls = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=args.port, ssl_certfile=str(cert), ssl_keyfile=str(key), **common))
@@ -218,7 +231,11 @@ def main():
             from receiver import AvpReceiver
             session.rx = await AvpReceiver(args.app_port).start()
             print(f"AVPCapture: UDP {session.rx.port}", flush=True)
-        await asyncio.gather(tls.serve(), local.serve(), session.run())
+        try:
+            await asyncio.gather(tls.serve(), local.serve(), session.run())
+        finally:
+            if session.rx is not None:
+                session.rx.close()       # closes a take in progress, and tells the headset
     try:
         asyncio.run(serve())
     except KeyboardInterrupt:

@@ -25,6 +25,9 @@ import wire  # noqa: E402
 
 SERVICE = "_avpcapture._udp"
 DEFAULT_PORT = 5444
+STALE_S = 0.25        # a pose older than this is not where the person is now
+RESEND_S = 0.25       # a command the headset hasn't confirmed goes again this often
+STOP_GIVE_UP_S = 30.0
 
 
 def now_ms() -> float:
@@ -34,8 +37,9 @@ def now_ms() -> float:
 class AvpReceiver(asyncio.DatagramProtocol):
     """One headset at a time (the last that said hello). Runs on the caller's event loop."""
 
-    def __init__(self, port: int = DEFAULT_PORT, advertise: bool = True, on_packet=None):
+    def __init__(self, port: int = DEFAULT_PORT, advertise: bool = True, on_packet=None, only_ip: str | None = None):
         self.port = port
+        self.only_ip = only_ip             # listen to this address and no other: anyone on the Wi-Fi can send a hello
         self.advertise = advertise
         self.on_packet = on_packet
         self.transport = None
@@ -44,7 +48,12 @@ class AvpReceiver(asyncio.DatagramProtocol):
         self.status: dict = {}
         self.last_heard = 0.0
         self.source: str | None = None
-        self.latest: dict = {}             # "left"/"right"/"head" -> (t, pose, tracked)
+        self.latest: dict = {}             # "left"/"right"/"head" -> (t, pose, tracked). Can be old: use head_now/hands_now to act on it
+        self.arrived: dict = {}            # the same keys -> time.monotonic() it came in
+        self.status_at = 0.0
+        self.want: dict | None = None      # what the headset should be doing: {"recording": bool, "take": str, "since": monotonic}
+        self.headset_confirmed = False     # the headset said it is recording this take
+        self._resend_task = None
         self.offset_ms: float | None = None
         self.best_rtt = float("inf")
         self.counts = {"hand": 0, "head": 0, "bad": 0, "other_peer": 0}
@@ -67,12 +76,17 @@ class AvpReceiver(asyncio.DatagramProtocol):
                      f'while kill -0 {os.getpid()} 2>/dev/null; do sleep 1; done')
             self._dns_sd = subprocess.Popen(["/bin/sh", "-c", watch], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         self._ping_task = asyncio.create_task(self._pings())
+        self._resend_task = asyncio.create_task(self._resends())
         return self
 
     def close(self):
         self.stop_take()
-        if self._ping_task:
-            self._ping_task.cancel()
+        if self.want and not self.want["recording"] and not self.headset_agrees():
+            for _ in range(3):             # nothing will resend after this: three chances for the last stop
+                self.command({"cmd": "stop"})
+        for task in (self._ping_task, self._resend_task):
+            if task:
+                task.cancel()
         if self._dns_sd:
             self._dns_sd.terminate()
         if self.transport:
@@ -88,14 +102,17 @@ class AvpReceiver(asyncio.DatagramProtocol):
         self._sync = (directory / "avp.sync.jsonl").open("w")
         self.take_packets = 0
         self.take_name = name or directory.name
+        self.headset_confirmed = False
         if command_headset:
-            self.command({"cmd": "start", "take": self.take_name})
+            self.want = {"recording": True, "take": self.take_name, "since": time.monotonic()}
+            self._send_want()
 
     def stop_take(self, command_headset: bool = True) -> dict | None:
         if not self._file:
             return None
         if command_headset:
-            self.command({"cmd": "stop"})
+            self.want = {"recording": False, "take": "", "since": time.monotonic()}
+            self._send_want()
         self._file.close()
         self._sync.close()
         self._file = self._sync = None
@@ -104,12 +121,81 @@ class AvpReceiver(asyncio.DatagramProtocol):
         t = wire.load(directory / "avp.tracks.avp", directory / "avp.sync.jsonl")
         summary = {"source": t.source, "seconds": round(t.duration(), 2), "rates_hz": {k: round(v, 1) for k, v in t.rates().items()},
                    "samples": {k: len(v) for k, v in t.t.items()}, "lost_packets": t.lost, "offset_ms": t.offset_ms,
-                   "headset": self.hello, "best_rtt_ms": None if self.best_rtt == float("inf") else round(self.best_rtt, 2)}
+                   "headset": self.hello, "best_rtt_ms": None if self.best_rtt == float("inf") else round(self.best_rtt, 2),
+                   "headset_recording_confirmed": self.headset_confirmed}
         (directory / "avp.json").write_text(json.dumps(summary, indent=1))
         return summary
 
     def command(self, body: dict):
         self._send(wire.encode(wire.COMMAND, now_ms(), json.dumps(body).encode()))
+
+    # UDP loses packets, and one lost start would leave a take with no lossless copy, one lost stop a headset recording
+    # until its disk fills. So the wish is sent until the headset's status matches it. A start is idempotent there.
+    def headset_agrees(self) -> bool:
+        w = self.want
+        if not w:
+            return True
+        if bool(self.status.get("recording")) != w["recording"]:
+            return False
+        return not w["recording"] or self.status.get("take") == w["take"]
+
+    def _send_want(self):
+        w = self.want
+        if w:
+            self.command({"cmd": "start", "take": w["take"]} if w["recording"] else {"cmd": "stop"})
+
+    def tick_want(self):
+        """One resend decision (the task below, and tests with no clock to wait for)."""
+        w = self.want
+        if not w:
+            return
+        if self.headset_agrees():
+            if w["recording"]:
+                self.headset_confirmed = True
+            else:
+                self.want = None
+            return
+        if not w["recording"] and time.monotonic() - w["since"] > STOP_GIVE_UP_S:
+            print(f"The headset never confirmed the stop in {STOP_GIVE_UP_S:.0f} s: check it is not still recording.", file=sys.stderr)
+            self.want = None
+            return
+        self._send_want()
+
+    async def _resends(self):
+        while True:
+            await asyncio.sleep(RESEND_S)
+            self.tick_want()
+
+    # ---- what to act on: never a pose that stopped coming -----------------------------------------------------------
+    def now_pose(self, key: str, max_age: float = STALE_S):
+        """(t, pose, tracked) if this stream is alive, else None. Hello, status and pong keep `last_heard` fresh after tracking
+        has stopped (headset off, capture space closed), so `last_heard` says nothing about the hands."""
+        got, at = self.latest.get(key), self.arrived.get(key)
+        if got is None or at is None or time.monotonic() - at > max_age:
+            return None
+        return got
+
+    def head_now(self, max_age: float = STALE_S):
+        got = self.now_pose("head", max_age)
+        return got[1] if got and got[2] else None
+
+    def hands_now(self, max_age: float = STALE_S) -> dict:
+        """side -> (joints, seen), the form Mapper and Follower take."""
+        out = {}
+        for s in ("left", "right"):
+            got = self.now_pose(s, max_age)
+            out[s] = (got[1], got[2]) if got else (None, False)
+        return out
+
+    def teleop_switch(self, max_age: float = 2.5) -> bool | None:
+        """The person's own switch in the app. None: the app has gone quiet, so nobody knows. That isn't the person turning it off."""
+        if time.monotonic() - self.status_at >= max_age:
+            return None
+        return bool(self.status.get("teleop"))
+
+    def send_robot(self, parents, points, active: bool = False):
+        """Draw a simulated robot in the person's room, in AVPCapture's capture space. Sim only: it's a picture."""
+        self._send(wire.encode_robot(now_ms(), parents, points, active))
 
     def _send(self, data: bytes):
         if self.transport and self.peer:
@@ -128,6 +214,9 @@ class AvpReceiver(asyncio.DatagramProtocol):
         self.transport = transport
 
     def datagram_received(self, data: bytes, addr):
+        if self.only_ip and addr[0] != self.only_ip:
+            self.counts["other_peer"] += 1
+            return
         p = wire.decode(data)
         if p is None:
             self.counts["bad"] += 1
@@ -147,18 +236,27 @@ class AvpReceiver(asyncio.DatagramProtocol):
             if self._file:
                 self._file.write(len(data).to_bytes(2, "little") + data)
                 self.take_packets += 1
+        now = time.monotonic()
         if p.kind == wire.HAND:
             self.counts["hand"] += 1
             if p.side in (wire.LEFT, wire.RIGHT):
-                _, joints = wire.hand_joints(p)
-                self.latest["left" if p.side == wire.LEFT else "right"] = (p.t, joints, bool(p.tracked))
+                mask, joints = wire.hand_joints(p)
+                key = "left" if p.side == wire.LEFT else "right"
+                self.latest[key] = (p.t, wire.without_guessed_forearm(joints, mask), bool(p.tracked))
+                self.arrived[key] = now
         elif p.kind == wire.HEAD:
             self.counts["head"] += 1
             self.latest["head"] = (p.t, wire.head_pose(p), bool(p.tracked))
+            self.arrived["head"] = now
         elif p.kind == wire.MARKER:
             self.latest[f"marker{p.side}"] = (p.t, wire.head_pose(p), bool(p.tracked))
+            self.arrived[f"marker{p.side}"] = now
         elif p.kind == wire.STATUS:
             self.status = wire.json_body(p)
+            self.status_at = now
+            if self._file:
+                self._file.write(len(data).to_bytes(2, "little") + data)
+            self.tick_want()
         elif p.kind == wire.PONG and len(p.payload) >= 8:
             t0 = wire.struct.unpack_from("<d", p.payload)[0]
             t1 = now_ms()
@@ -177,6 +275,7 @@ class AvpReceiver(asyncio.DatagramProtocol):
         s = self.status
         return (f"{'CONNECTED' if self.connected() else 'waiting  '} {self.peer[0] if self.peer else '-':15s} "
                 f"source={self.source or '-':9s} hands={s.get('hand_hz', 0):>4.0f}/s head={s.get('head_hz', 0):>4.0f}/s "
+                f"seen L{s.get('left_seen', 0):.0%} R{s.get('right_seen', 0):.0%} age={s.get('hand_age_ms', 0):.0f}ms "
                 f"rtt={'-' if self.best_rtt == float('inf') else f'{self.best_rtt:.1f}ms'} packets={self.counts['hand'] + self.counts['head']} bad={self.counts['bad']}")
 
 
@@ -201,6 +300,8 @@ async def _main(args):
         s = rx.stop_take()
         if s:
             print("\n" + json.dumps(s, indent=1))
+            import take_report
+            print(take_report.render(take_report.report(Path(args.record))))
         rx.close()
 
 

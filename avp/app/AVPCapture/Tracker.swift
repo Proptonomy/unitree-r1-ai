@@ -18,10 +18,6 @@ final class Tracker: @unchecked Sendable {
         .forearmWrist, .forearmArm,
     ]
 
-    private let session = ARKitSession()
-    private let hands = HandTrackingProvider()
-    private let world = WorldTrackingProvider()
-    private var markers: ImageTrackingProvider?
     private var seq: UInt32 = 0
     private let seqLock = NSLock()
 
@@ -29,6 +25,8 @@ final class Tracker: @unchecked Sendable {
     var emit: (@Sendable (Data) -> Void)?
     var counted: (@Sendable (Kind) -> Void)?
     var note: (@Sendable (String) -> Void)?
+    /// What the capture space draws and the status reports.
+    let live = LiveView()
 
     static var handTrackingAvailable: Bool { HandTrackingProvider.isSupported }
 
@@ -50,18 +48,24 @@ final class Tracker: @unchecked Sendable {
         }
     }
 
+    /// One open capture space. New session and providers each time, because a stopped data provider can't run again. Returns when
+    /// its task is cancelled (the space closed). Permission denied, or a failed start, returns at once: the next open tries again.
     func run() async {
         guard HandTrackingProvider.isSupported else {
             note?("No hand tracking here (simulator). Streaming SYNTHETIC hands, labelled as such in every packet.")
             await runSynthetic()
             return
         }
+        let session = ARKitSession()
+        let hands = HandTrackingProvider()
+        let world = WorldTrackingProvider()
         let auth = await session.requestAuthorization(for: [.handTracking, .worldSensing])
         if auth[.handTracking] != .allowed {
-            note?("Hand tracking permission denied. Settings → Privacy & Security → Hand Structure & Movements.")
+            note?("Hand tracking permission denied. Settings → Privacy & Security → Hand Structure & Movements. Then close and open the capture space.")
             return
         }
         var providers: [any DataProvider] = [hands, world]
+        var markers: ImageTrackingProvider?
         // Markers are extra: without surroundings permission the hands and head still record.
         if auth[.worldSensing] == .allowed, ImageTrackingProvider.isSupported {
             let images = Self.referenceImages()
@@ -78,24 +82,47 @@ final class Tracker: @unchecked Sendable {
             return
         }
         note?("Tracking")
-        await withTaskGroup(of: Void.self) { group in
-            group.addTask { await self.handLoop() }
-            group.addTask { await self.headLoop() }
-            if self.markers != nil { group.addTask { await self.markerLoop() } }
+        await withTaskCancellationHandler {
+            await withTaskGroup(of: Void.self) { group in
+                group.addTask { await self.handLoop(hands) }
+                group.addTask { await self.headLoop(world) }
+                group.addTask { await self.eventLoop(session) }
+                if let markers { group.addTask { await self.markerLoop(markers) } }
+            }
+        } onCancel: {
+            session.stop()      // ends the anchor and event sequences, so the loops above can return
         }
     }
 
-    private func handLoop() async {
+    /// Permission taken away, a provider stopped or paused: say it where the person can see it.
+    private func eventLoop(_ session: ARKitSession) async {
+        for await event in session.events {
+            if Task.isCancelled { return }
+            switch event {
+            case .authorizationChanged(let type, let status):
+                note?("Permission \(type): \(status)")
+            case .dataProviderStateChanged(_, let state, let error):
+                if let error { note?("Tracking \(state): \(error)") } else if state != .running { note?("Tracking \(state)") }
+            default: break
+            }
+        }
+    }
+
+    private func handLoop(_ hands: HandTrackingProvider) async {
         for await update in hands.anchorUpdates {
             let anchor = update.anchor
             var pose = [Float]()
             pose.reserveCapacity(jointCount * 7)
+            var points = [SIMD3<Float>]()
+            points.reserveCapacity(jointCount)
             var mask: UInt32 = 0
             if let skeleton = anchor.handSkeleton {
                 for (i, name) in Self.joints.enumerated() {
                     let joint = skeleton.joint(name)
                     if joint.isTracked { mask |= 1 << UInt32(i) }
-                    pose += pose7(anchor.originFromAnchorTransform * joint.anchorFromJointTransform)
+                    let m = anchor.originFromAnchorTransform * joint.anchorFromJointTransform
+                    pose += pose7(m)
+                    points.append(SIMD3(m.columns.3.x, m.columns.3.y, m.columns.3.z))
                 }
             } else {
                 pose = [Float](repeating: 0, count: jointCount * 7)
@@ -104,14 +131,14 @@ final class Tracker: @unchecked Sendable {
             withUnsafeBytes(of: mask.littleEndian) { payload.append(contentsOf: $0) }
             payload.append(floatData(pose))
             let side: UInt8 = anchor.chirality == .left ? 0 : 1
-            let tracked: UInt8 = (anchor.isTracked && anchor.handSkeleton != nil) ? 1 : 0
-            emit?(encode(Header(kind: .hand, source: .arkit, side: side, tracked: tracked, seq: nextSeq(), t: update.timestamp), payload: payload))
+            let tracked = anchor.isTracked && anchor.handSkeleton != nil
+            emit?(encode(Header(kind: .hand, source: .arkit, side: side, tracked: tracked ? 1 : 0, seq: nextSeq(), t: update.timestamp), payload: payload))
+            live.hand(side: Int(side), points: points, mask: mask, tracked: tracked, t: update.timestamp, now: CACurrentMediaTime())
             counted?(.hand)
         }
     }
 
-    private func markerLoop() async {
-        guard let markers else { return }
+    private func markerLoop(_ markers: ImageTrackingProvider) async {
         for await update in markers.anchorUpdates {
             let a = update.anchor
             guard let n = UInt8(a.referenceImage.name ?? "") else { continue }
@@ -120,7 +147,7 @@ final class Tracker: @unchecked Sendable {
         }
     }
 
-    private func headLoop() async {
+    private func headLoop(_ world: WorldTrackingProvider) async {
         while !Task.isCancelled {
             let t = CACurrentMediaTime()
             if world.state == .running, let device = world.queryDeviceAnchor(atTimestamp: t) {
@@ -164,6 +191,8 @@ final class Tracker: @unchecked Sendable {
                 withUnsafeBytes(of: UInt32((1 << jointCount) - 1).littleEndian) { payload.append(contentsOf: $0) }
                 payload.append(floatData(pose))
                 emit?(encode(Header(kind: .hand, source: .synthetic, side: side, tracked: 1, seq: nextSeq(), t: t), payload: payload))
+                live.hand(side: Int(side), points: stride(from: 0, to: pose.count, by: 7).map { SIMD3(pose[$0], pose[$0 + 1], pose[$0 + 2]) },
+                          mask: UInt32((1 << jointCount) - 1), tracked: true, t: t, now: t)
                 counted?(.hand)
             }
             emit?(encode(Header(kind: .head, source: .synthetic, tracked: 1, seq: nextSeq(), t: t),

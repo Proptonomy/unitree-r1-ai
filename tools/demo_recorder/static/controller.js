@@ -72,7 +72,9 @@ function avpState(m) {
   if (!m.connected) { el.textContent = "not connected: open AVP Capture on the headset, same Wi-Fi"; return; }
   const fake = m.source && m.source !== "arkit" ? ` · ${esc(m.source.toUpperCase())}, not a person` : "";
   const space = m.space_open ? "" : " · capture space closed, no hands";
-  el.textContent = `hands ${Math.round(m.hand_hz)}/s · head ${Math.round(m.head_hz)}/s · round trip ${m.rtt_ms ?? "?"} ms${m.recording ? " · REC" : ""}${space}${fake}`;
+  const seen = m.left_seen == null ? "" : ` · seen L ${Math.round(m.left_seen * 100)}% R ${Math.round(m.right_seen * 100)}%`;
+  const step = m.out_of_step ? " · NOT IN STEP: the headset hasn't confirmed (retrying)" : "";
+  el.textContent = `hands ${Math.round(m.hand_hz)}/s · head ${Math.round(m.head_hz)}/s${seen} · round trip ${m.rtt_ms ?? "?"} ms${m.recording ? " · REC" : ""}${space}${fake}${step}`;
 }
 
 // ---- takes ----
@@ -116,7 +118,8 @@ async function loadTakes() {
     const poses = Object.entries(t.files).filter(([n]) => n.endsWith(".pose.jsonl"));
     return `<div class="take"><div><b>${esc(t.take)}</b> <span class="tag ${t.outcome || ""}">${t.outcome || "no outcome"}</span></div>
       <div class="muted">${esc(t.task_text)}${t.duration_s ? ` · ${t.duration_s} s` : ""}${t.note ? ` · ${esc(t.note)}` : ""}</div>
-      <div class="mono">${vids.map(([n, b]) => `${esc(n)} ${(b / 1e6).toFixed(1)} MB`).join(" · ") || "no video yet"} · pose: ${poses.length}${t.avp ? ` · Vision Pro ${esc(t.avp.source)}, ${t.avp.seconds} s, ${t.avp.lost_packets} lost` : ""}</div></div>`;
+      <div class="mono">${vids.map(([n, b]) => `${esc(n)} ${(b / 1e6).toFixed(1)} MB`).join(" · ") || "no video yet"} · pose: ${poses.length}${t.avp ? ` · Vision Pro ${esc(t.avp.source)}, ${t.avp.seconds} s, ${t.avp.lost_packets} lost${t.avp.report ? `, ${esc(t.avp.report.verdict)}` : ""}${t.avp.headset_recording_confirmed === false ? ", NO LOSSLESS COPY: the headset never confirmed" : ""}` : ""}</div>
+      ${t.avp?.report ? [...t.avp.report.fails, ...t.avp.report.warnings].map((x) => `<div class="muted">${esc(x)}</div>`).join("") : ""}</div>`;
   }).join("") : `<div class="muted">No takes yet.</div>`;
 }
 

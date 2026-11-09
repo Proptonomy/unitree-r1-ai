@@ -79,7 +79,7 @@ def test_recording_round_trip():
         # the state read back equals the state live, to the file's float32 precision
         task = BY_ID["rubbish_to_bin"]
         mir = Sc.TaskMirror(task, 123)
-        obs = O.Observer(mir.m, task, mir.home)
+        obs = O.Observer(mir.m, mir.task, mir.home)
         pl = B.Player(mir, 123)
         live = []
         rc = R.Recorder(mir, tmp / "again", "scripted")

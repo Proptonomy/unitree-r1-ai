@@ -99,14 +99,23 @@ private func unitVector(_ g: inout RNG) -> V3 {
 }
 
 /// wild: as a person really is: walking and looking about, hands fast and dropping out, and a Reset in the middle, the way the app does it.
-func fuzzCheck(assets: URL, trials: Int, seed: UInt64, facing: Bool, wild: Bool = false, mode: WalkMode = .stay) throws {
+func fuzzCheck(assets: URL, trials: Int, seed: UInt64, facing: Bool, wild: Bool = false, mode: WalkMode = .stay, robot: String = "g1", assist: Bool = false, world: String? = nil, inside: Bool = false) throws {
     var falls = 0, tall = [Double]()
+    let library = AssetLibrary(root: assets)
     for trial in 0..<trials {
         var g = RNG(state: seed &+ UInt64(trial) &* 1000003)
-        let mirror = try makeSim(assets)
-        mirror.setFootFriction(1.2)
+        let mirror: WorldSim
+        if let world {
+            let (sim, info) = try openWorld(library, world: world, robot: robot)
+            let s = info.spawns[trial % info.spawns.count]
+            sim.stand(x: s.x, y: s.y, yaw: s.yaw, floor: s.floor.map { info.floors[$0].z } ?? 0)
+            mirror = sim
+        } else {
+            mirror = try makeSim(assets, robot: robot)
+            mirror.setFootFriction(1.2)
+        }
         mirror.settle()
-        let c = ControlState(copyArms: true, mode: mode, facing: facing)
+        let c = ControlState(copyArms: true, mode: mode, facing: facing, view: inside ? .inside : .behind, assist: assist)
         let walkSpeed = wild ? Double.random(in: 0...1.0, using: &g) : 0
         let turnRate = wild ? Double.random(in: -1.5...1.5, using: &g) : 0
         let pitch = wild ? Double.random(in: -1.3...1.1, using: &g) : 0

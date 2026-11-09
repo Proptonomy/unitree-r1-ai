@@ -23,7 +23,7 @@ final class RobotView {
     /// MuJoCo's world, carried to where the simulation put it.
     let root = Entity()
     private var bodies: [Int: Entity] = [:]
-    private var poses: [Float] = []
+    private(set) var poses: [Float] = []
     private var previous: [Float] = []
     private var seq: UInt64 = 0
     private var shadowFollowers: [(entity: Entity, body: Int, size: Float, lift: Float)] = []

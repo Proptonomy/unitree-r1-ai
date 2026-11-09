@@ -4,6 +4,7 @@ An installed app (bundle id `ai.proptonomy.g1sim`, display name Robot World) wit
 
     avp/native/build_mujoco.sh     # MuJoCo 3.17.0's engine and libccd for xros, xrsimulator and macOS, in ~/.cache/r1ai/avp_native
     avp/native/build.sh            # assets if they're missing, build, sign, install on the headset. Never launches. Refuses if the app is running: INSTALL_ANYWAY=1
+    ROBOT_WORLD_ONLY="a3_301 t32_201" avp/native/build.sh     # a smaller install: the other worlds leave the bundle until a build without it
     avp/native/build.sh check      # compile for visionOS, no signing. `sim`, `signed` too
     avp/native/build.sh report     # fetch Documents from the headset: bench.json, timing.jsonl, mujoco.log, falls/, recordings/, into ~/.cache/r1ai/avp_native/device
 
@@ -46,6 +47,7 @@ The H1s' policies have no true stand: their gait clock keeps stepping in place. 
     g1sim-check tasks <checks.json>               # the task checks against avp/training's fixtures
     g1sim-check world G1Assets <world> <robot> [--task id] [--recordings dir]  # a scripted person does the task, with a live score
     g1sim-check worlds G1Assets [world...]        # every robot at every spawn: stands? tick cost? walks a route?
+    g1sim-check spawns G1Assets [world...] [--robot g1,r1,...]   # stood at a task's spawn with nobody's hands in view: do the task's things stay put, does it stay up?
     g1sim-check session G1Assets <world> <robot> <dir>   # the real-time thread's own controls, through a whole session
     g1sim-check swing|shove|fuzz G1Assets ...     # arms thrown about, pushes, random people with a reset; --robot, --assist, --world
     g1sim-check fall G1Assets <file.avp> [follow] # a fall from the headset's Documents/falls, second by second, with the contacts

@@ -61,6 +61,7 @@ final class WorldSim {
     private var wavedLastTick = false
     private var armEase = 1.0
     private var armsHeld = false
+    private var handSeen = [false, false]
     private var shoveLeft = 0.0
     private var shoveForce = V3.zero
     private var torso = -1
@@ -172,6 +173,34 @@ final class WorldSim {
         armsHeld = false
         lastHand = [nil, nil]
         clearForces()
+        handSeen = [false, false]
+        if worldInfo != nil { putArmsDown() }
+    }
+
+    /// Arms down at its sides from the first tick, in a world, as TaskMirror starts them. The model's zero pose has the forearms out ahead, and a spawn beside a counter is close enough that
+    /// the hands start inside it, among what's on it: a task's things were on the floor before anyone had moved, and crumbs had cleared themselves.
+    private func putArmsDown() {
+        let yaw = robot.yaw(d), Rz = rotz(yaw)
+        let drop = min(0.3, robot.def.geometry.armM * 0.8)
+        let qz = matToQuatWXYZ(Rz)
+        // the wrist's own x along the forearm, pointing down: a quarter turn about y
+        var a = [qz[0], qz[1], qz[2], qz[3]], b: [mjtNum] = [0.70710678, 0, 0.70710678, 0], q = [mjtNum](repeating: 0, count: 4)
+        mju_mulQuat(&q, &a, &b)
+        let wrists = (0..<2).map { s -> (V3, SIMD4<Double>) in
+            (position(shoulderBody[s]) + Rz * V3(0, s == 0 ? 0.05 : -0.05, -drop), SIMD4(q[0], q[1], q[2], q[3]))
+        }
+        let keep = ik.iterations
+        ik.iterations = 60
+        armQ = ik.solve(qpos: d.pointee.qpos, start: armQ, wrists: wrists, elbows: [nil, nil])
+        ik.iterations = keep
+        for s in 0..<2 {
+            for (k, i) in robot.def.armMotors[s].enumerated() { d.pointee.qpos[robot.qadr[i]] = armQ[s][k] }
+            robot.armTarget[s] = armQ[s]
+            wristGoal[s] = wrists[s].0
+        }
+        robot.armActive = true
+        armsHeld = true
+        mj_forward(m, d)
     }
 
     func settle(seconds: Double = 1.0) {
@@ -371,7 +400,14 @@ final class WorldSim {
                 wrists.append((placed(tg.wrist[s]), SIMD4(qw[0], qw[1], qw[2], qw[3])))
                 elbows.append(tg.elbow[s].map(placed))
             }
-            let want = ik.solve(qpos: d.pointee.qpos, start: armQ, wrists: wrists, elbows: elbows)
+            var want = ik.solve(qpos: d.pointee.qpos, start: armQ, wrists: wrists, elbows: elbows)
+            // In a world an arm stays down until its hand has been seen: the mapper's waiting pose has the forearm out ahead, into whatever a spawn is beside.
+            if worldInfo != nil {
+                for s in 0..<2 {
+                    if tg.tracked[s] || waving { handSeen[s] = true }
+                    if !handSeen[s] { want[s] = armQ[s] }
+                }
+            }
             // after standing up again: gently at first, rather than whipping both arms up at full speed on a robot that's only just found its feet
             armEase = min(1, armEase + Humanoid.stepDt / armEaseSeconds)
             let lim = armSpeedLimit * Humanoid.stepDt * armEase

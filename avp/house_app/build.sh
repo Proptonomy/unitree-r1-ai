@@ -21,6 +21,8 @@ ASSET="G1House/Generated/house.g1h"
 [ -f "$HOME/.cache/r1ai/avp_native/lib/xros/libmujoco_engine.a" ] || ../native/build_mujoco.sh
 if [ ! -s "$ASSET" ] || [ ! -s G1House/Generated/Robot/house.mjb ] || [ "${EXPORT:-0}" = "1" ]; then
   R1AI_G1_POLICY=groot "$ROOT/sim/household/.venv/bin/python" export_house.py
+  bake/build.sh
+  "$SWIFTPM/house-bake" "$HOME/.cache/g1house/house_raw.g1h" "$ASSET" --spp "${BAKE_SPP:-4096}"
 fi
 ARGS=(-project G1House.xcodeproj -scheme G1House -configuration Release -derivedDataPath "$OUT")
 case "$MODE" in

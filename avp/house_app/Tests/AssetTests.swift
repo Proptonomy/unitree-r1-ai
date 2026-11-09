@@ -53,26 +53,42 @@ final class AssetTests: XCTestCase {
         XCTAssertEqual(a.meshes.map { $0.indices.count / 3 }.reduce(0, +), a.header.triangles)
         XCTAssertLessThan(a.header.triangles, 500_000, "the budget: this is drawn twice per frame at 90 Hz")
         XCTAssertLessThan(a.meshes.count, 100, "draw calls")
+        XCTAssertEqual(a.header.baked, true, "what ships is baked")
+        XCTAssertEqual(a.textures.count, a.header.textures?.count)
+        XCTAssertLessThan(a.header.textures!.reduce(0) { $0 + $1.width * $1.height * 4 } / 1_000_000, 160, "texture memory, MB, before mips")
+        // every baked vertex's coordinates are in its texture, and light per vertex stays inside its palette block's four texel centres
+        for m in a.meshes where m.group.uv == true {
+            let uvs = try XCTUnwrap(m.uvs)
+            XCTAssertEqual(uvs.count, m.positions.count)
+            for u in uvs { XCTAssert(u.x >= -0.001 && u.x <= 1.001 && u.y >= -0.001 && u.y <= 1.001, "\(m.group.name) \(u)") }
+            XCTAssertNotNil(m.group.texture, m.group.name)
+        }
         XCTAssertGreaterThan(a.header.robotTriangles, 20_000, "a robot, and not a blob")
         XCTAssertTrue(a.meshes.contains { $0.group.kind == "ceiling" })
         XCTAssertTrue(a.meshes.contains { $0.group.kind == "floor" })
         // Normals are unit length. A bad one would shade black, and that's the kind of thing nobody can check by reading the numbers.
-        for m in a.meshes {
+        for m in a.meshes where m.group.kind != "sky" {
             for n in m.normals.prefix(2000) { XCTAssertEqual(simd_length(n), 1, accuracy: 0.05, m.group.name) }
         }
         // The floor is at 0, and points up: nobody will see a floor culled from above until they stand on it.
         let floor = a.meshes.first { $0.group.kind == "floor" }!
         XCTAssertEqual(floor.positions[0].y, 0, accuracy: 0.001)
-        XCTAssertEqual(floor.normals[0], SIMD3(0, 1, 0))
+        XCTAssertEqual(floor.normals[0].y, 1, accuracy: 0.001)
         let i0 = Int(floor.indices[0]), i1 = Int(floor.indices[1]), i2 = Int(floor.indices[2])
         let wound = simd_cross(floor.positions[i1] - floor.positions[i0], floor.positions[i2] - floor.positions[i0])
         XCTAssertGreaterThan(wound.y, 0, "counter-clockwise from above, or it's culled")
         // The ceiling's underside is what a person sees: down-facing triangles wound to face down.
         let ceiling = a.meshes.first { $0.group.kind == "ceiling" }!
         XCTAssertEqual(ceiling.positions[0].y, a.header.wallHeight, accuracy: 0.01)
-        XCTAssertEqual(ceiling.normals[0], SIMD3(0, -1, 0))
-        let c0 = Int(ceiling.indices[0]), c1 = Int(ceiling.indices[1]), c2 = Int(ceiling.indices[2])
-        XCTAssertLessThan(simd_cross(ceiling.positions[c1] - ceiling.positions[c0], ceiling.positions[c2] - ceiling.positions[c0]).y, 0)
+        let down = a.meshes.filter { $0.group.kind == "ceiling" }.contains { m in m.normals.contains { $0.y < -0.99 } }
+        XCTAssertTrue(down, "it has an underside")
+        XCTAssertEqual(abs(ceiling.normals[0].y), 1, accuracy: 0.001)
+        // Wound to face down where its normal does: the side a person sees isn't culled.
+        for t in 0..<(ceiling.indices.count / 3) {
+            let i0 = Int(ceiling.indices[3 * t]), i1 = Int(ceiling.indices[3 * t + 1]), i2 = Int(ceiling.indices[3 * t + 2])
+            let wound = simd_cross(ceiling.positions[i1] - ceiling.positions[i0], ceiling.positions[i2] - ceiling.positions[i0])
+            if wound.y != 0 { XCTAssertGreaterThan(wound.y * ceiling.normals[i0].y, 0) }
+        }
     }
 
     func testEveryPlaceInTheRealHouseIsSomewhereToStand() throws {

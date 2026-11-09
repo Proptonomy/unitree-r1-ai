@@ -8,6 +8,12 @@ struct HouseHeader: Decodable {
         var kind: String
         /// Which body of the physics model it hangs on, for what moves.
         var body: Int?
+        /// Version 2: its vertices carry a texture coordinate too, into this texture. Its light is baked in.
+        var uv: Bool?
+        var texture: Int?
+        var unlit: Bool?
+        var specular: Float?
+        var culling: String?
         var rgba: [Float]
         var roughness: Float
         var metallic: Float
@@ -33,6 +39,11 @@ struct HouseHeader: Decodable {
     var raised: [[Float]]
     var footprint: [Float]
     var start: String
+    /// Version 2: PNGs after the geometry, in this order.
+    struct Texture: Decodable { var name: String; var width: Int; var height: Int; var mips: Bool; var bytes: Int }
+    var textures: [Texture]?
+    var baked: Bool?
+    var probe: Int?
 
     var plan: Plan {
         Plan(footprint: Rect(footprint), walls: walls.map(Rect.init), blockers: blockers.map(Rect.init),
@@ -45,6 +56,7 @@ struct HouseMesh {
     var group: HouseHeader.Group
     var positions: [SIMD3<Float>]
     var normals: [SIMD3<Float>]
+    var uvs: [SIMD2<Float>]? = nil
     var indices: [UInt32]
 }
 
@@ -62,9 +74,11 @@ struct HouseAsset {
         }
     }
 
-    static let version = 1
+    static let version = 2      // reads 1 and 2
     var header: HouseHeader
     var meshes: [HouseMesh]
+    /// PNG bytes, as the header lists them.
+    var textures: [Data] = []
 
     static func load(_ url: URL) throws -> HouseAsset {
         try HouseAsset(data: Data(contentsOf: url, options: .mappedIfSafe))
@@ -76,7 +90,7 @@ struct HouseAsset {
             data.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: at, as: UInt32.self))) }
         }
         let version = u32(4)
-        guard version == Self.version else { throw Failure.wrongVersion(version) }
+        guard version == 1 || version == 2 else { throw Failure.wrongVersion(version) }
         let headerBytes = u32(8)
         guard 12 + headerBytes <= data.count else { throw Failure.truncated }
         header = try JSONDecoder().decode(HouseHeader.self, from: data.subdata(in: data.startIndex + 12..<data.startIndex + 12 + headerBytes))
@@ -84,12 +98,17 @@ struct HouseAsset {
         meshes = []
         meshes.reserveCapacity(header.groups.count)
         for g in header.groups {
-            let bytes = g.vertices * 24 + g.triangles * 12
+            let bytes = g.vertices * (g.uv == true ? 32 : 24) + g.triangles * 12
             guard g.vertices >= 0, g.triangles >= 0, at + bytes <= data.count else { throw Failure.truncated }
             meshes.append(try data.withUnsafeBytes { raw -> HouseMesh in
                 try Self.mesh(g, raw: raw, at: at)
             })
             at += bytes
+        }
+        for t in header.textures ?? [] {
+            guard t.bytes >= 0, at + t.bytes <= data.count else { throw Failure.truncated }
+            textures.append(data.subdata(in: data.startIndex + at..<data.startIndex + at + t.bytes))
+            at += t.bytes
         }
         guard at == data.count else { throw Failure.wrongSize }
     }
@@ -112,13 +131,25 @@ struct HouseAsset {
             normals[i] = n
             if !(p.x.isFinite && p.y.isFinite && p.z.isFinite && n.x.isFinite && n.y.isFinite && n.z.isFinite) { ok = false }
         }
-        let indicesAt = normalsAt + g.vertices * 12
+        var uvs: [SIMD2<Float>]?
+        var indicesAt = normalsAt + g.vertices * 12
+        if g.uv == true {
+            var u = [SIMD2<Float>](repeating: .zero, count: g.vertices)
+            for i in 0..<g.vertices {
+                let o = indicesAt + i * 8
+                let t = SIMD2(raw.loadUnaligned(fromByteOffset: o, as: Float.self), raw.loadUnaligned(fromByteOffset: o + 4, as: Float.self))
+                u[i] = t
+                if !(t.x.isFinite && t.y.isFinite) { ok = false }
+            }
+            uvs = u
+            indicesAt += g.vertices * 8
+        }
         for i in 0..<indices.count {
             let v = UInt32(littleEndian: raw.loadUnaligned(fromByteOffset: indicesAt + i * 4, as: UInt32.self))
             indices[i] = v
             if Int(v) >= g.vertices { ok = false }
         }
         guard ok else { throw Failure.badGeometry(g.name) }
-        return HouseMesh(group: g, positions: positions, normals: normals, indices: indices)
+        return HouseMesh(group: g, positions: positions, normals: normals, uvs: uvs, indices: indices)
     }
 }

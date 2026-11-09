@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import ImageIO
 import RealityKit
 #if canImport(G1HouseLogic)
 @testable import G1HouseLogic
@@ -15,6 +16,8 @@ typealias PlatformColor = NSColor
 /// The house as entities: the code the app runs, and the code the Mac's offscreen preview runs, so a picture from the Mac is of this and not of a stand-in.
 /// The room's light, in one place, tuned by eye on the Mac's preview: passthrough and the headset's displays will read differently.
 enum Look {
+    /// Measured on the Mac's renderer: at 1, an emissive texture shows to the pixel as the same texture unlit.
+    static let bakedEmissive: Float = 1
     static let imageExponent: Float = 1.15
     static let lampLumens: Float = 5200
     static let lampReach: Float = 6.5
@@ -105,6 +108,31 @@ enum HouseBuilder {
         }
     }
 
+    /// A version 2 group: all its diffuse light is in the texture, so the material only has to show it.
+    private static func bakedMaterial(_ g: HouseHeader.Group, _ tex: TextureResource) -> RealityKit.Material {
+        let culling: MaterialParameterTypes.FaceCulling = g.culling == "back" ? .back : .none
+        if g.unlit == true {
+            var m = UnlitMaterial()
+            m.color = .init(tint: .white, texture: .init(tex))
+            m.faceCulling = culling
+            return m
+        }
+        var m = PhysicallyBasedMaterial()
+        if g.metallic > 0.5 {
+            m.baseColor = .init(tint: .white, texture: .init(tex))
+            m.metallic = .init(floatLiteral: 1)
+        } else {
+            m.baseColor = .init(tint: .black)
+            m.metallic = .init(floatLiteral: 0)
+            m.emissiveColor = .init(texture: .init(tex))     // with a colour too, RealityKit ignores the texture
+            m.emissiveIntensity = Look.bakedEmissive
+        }
+        m.roughness = .init(floatLiteral: g.roughness)
+        m.specular = .init(floatLiteral: g.specular ?? 0.5)
+        m.faceCulling = culling
+        return m
+    }
+
     private static func colour(_ c: [Float]) -> PlatformColor {
         PlatformColor(red: CGFloat(c[0]), green: CGFloat(c[1]), blue: CGFloat(c[2]), alpha: 1)
     }
@@ -133,12 +161,28 @@ enum HouseBuilder {
         light.name = "ibl"
         visual.addChild(light)
         var receiver: ImageBasedLightReceiverComponent?
-        if let cg = environmentImage() {
+        let baked = asset.header.baked == true
+        // Baked: a picture of the room from about its middle, for what reflects. Else a warm gradient standing in for one.
+        func decoded(_ i: Int) -> CGImage? {
+            guard i < asset.textures.count, let src = CGImageSourceCreateWithData(asset.textures[i] as CFData, nil) else { return nil }
+            return CGImageSourceCreateImageAtIndex(src, 0, nil)
+        }
+        let probeImage = asset.header.probe.flatMap(decoded)
+        if let cg = probeImage ?? environmentImage() {
             let environment = try await EnvironmentResource(equirectangular: cg, withName: "warm-room")
-            light.components.set(ImageBasedLightComponent(source: .single(environment), intensityExponent: Look.imageExponent))
+            light.components.set(ImageBasedLightComponent(source: .single(environment), intensityExponent: probeImage != nil ? 0 : Look.imageExponent))
             receiver = ImageBasedLightReceiverComponent(imageBasedLight: light)
         }
         var drawCalls = 0
+        var textureResources: [Int: TextureResource] = [:]
+        func resource(_ i: Int) async throws -> TextureResource? {
+            if let known = textureResources[i] { return known }
+            guard let cg = decoded(i) else { return nil }
+            let mips = asset.header.textures?[i].mips ?? true
+            let made = try await TextureResource(image: cg, options: .init(semantic: .color, mipmapsMode: mips ? .allocateAndGenerateAll : .none))
+            textureResources[i] = made
+            return made
+        }
         for m in asset.meshes where keep(m.group) {
             let g = m.group
             var descriptor = MeshDescriptor(name: g.name)
@@ -146,12 +190,21 @@ enum HouseBuilder {
             descriptor.normals = MeshBuffers.Normals(m.normals)
             descriptor.primitives = .triangles(m.indices)
             let material: RealityKit.Material
+            if let i = g.texture, let uvs = m.uvs, let tex = try await resource(i) {
+                // Its light is in the texture. Unlit where nothing shines; otherwise what shows through the black is only what it reflects.
+                descriptor.textureCoordinates = MeshBuffers.TextureCoordinates(uvs.map { SIMD2($0.x, 1 - $0.y) })
+                material = bakedMaterial(g, tex)
+            } else if g.kind == "sky" {
+                var unlit = UnlitMaterial(color: colour(g.rgba))
+                unlit.faceCulling = .none
+                material = unlit
+            } else {
             switch g.kind {
             case "floor", "tile":
                 let tiled = g.kind == "tile"
                 let metres: Float = tiled ? 1.2 : 2.56    // 4 tiles of 30 cm, or 16 planks of 16 cm
                 descriptor.textureCoordinates = MeshBuffers.TextureCoordinates(m.positions.map { SIMD2($0.x / metres, $0.z / metres) })
-                let base: [Float] = tiled ? [0.86, 0.87, 0.87] : [0.70, 0.54, 0.38]
+                let base: [Float] = [g.rgba[0], g.rgba[1], g.rgba[2]]
                 material = try await textured(floorImage(tiled: tiled, base: base), roughness: tiled ? 0.35 : 0.6)
             default:
                 var pbr = PhysicallyBasedMaterial()
@@ -162,13 +215,14 @@ enum HouseBuilder {
                 let alpha = g.rgba.count > 3 ? g.rgba[3] : 1
                 if alpha < 0.99 { pbr.blending = .transparent(opacity: .init(floatLiteral: alpha)) }
                 // CAD furniture comes as open shells: seen from behind, a culled panel would be a hole with the real room in it.
-                pbr.faceCulling = g.kind == "static" || g.kind == "robot" || g.kind == "prop" ? .none : .back
+                pbr.faceCulling = g.kind == "static" || g.kind == "robot" || g.kind == "prop" || g.kind == "glass" ? .none : .back
                 material = pbr
+            }
             }
             let mesh = try await MeshResource(from: [descriptor])
             let entity = ModelEntity(mesh: mesh, materials: [material])
             entity.name = g.name
-            if let receiver { entity.components.set(receiver) }
+            if let receiver, g.kind != "sky" { entity.components.set(receiver) }
             visual.addChild(entity)
             drawCalls += 1
         }
@@ -187,7 +241,7 @@ enum HouseBuilder {
             let source = Entity()
             source.name = "light-\(lamp.room)"
             source.position = at - SIMD3(0, 0.12, 0)
-            source.components.set(PointLightComponent(cgColor: warm, intensity: Look.lampLumens, attenuationRadius: Look.lampReach))
+            if !baked { source.components.set(PointLightComponent(cgColor: warm, intensity: Look.lampLumens, attenuationRadius: Look.lampReach)) }
             visual.addChild(source)
         }
 

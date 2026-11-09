@@ -1,8 +1,8 @@
-"""Copies worlds from ~/.cache/r1ai/avp_worlds into avp/native/G1Assets/worlds, which the app bundles, and is gitignored. Previews stay behind.
+"""What the app carries: worlds from ~/.cache/r1ai/avp_worlds into avp/native/G1Assets/worlds, gitignored, and every world compiled for every robot, from one definition of each (robots.py).
 
-    python3 avp/native/tools/bundle_assets.py [world ...]     default: every world that has a world.json and a physics folder
+    R1AI_G1_POLICY=groot sim/household/.venv/bin/python avp/native/tools/bundle_assets.py [world ...]     default: every world with a world.json
 
-Hard links where it can, so a 100 MB model isn't there twice.
+A generator's own physics/<robot>.mjb stays where it is, for its own checks: the app's are compiled here, when the scene is newer than they are, so a robot's definition is in one place. Hard links where it can.
 """
 
 import json
@@ -11,9 +11,13 @@ import shutil
 import sys
 from pathlib import Path
 
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
 SOURCE = Path.home() / ".cache/r1ai/avp_worlds"
-DEST = Path(__file__).resolve().parents[1] / "G1Assets/worlds"
-SKIP = {"previews", "__pycache__"}
+DEST = HERE.parent / "G1Assets/worlds"
+ROBOTS = HERE.parent / "G1Assets/robots"
+SKIP_DIRS = {"previews", "__pycache__"}
+NOT_GRIPPED = ("crumb", "dirt")
 
 
 def link(src: Path, dst: Path):
@@ -28,25 +32,43 @@ def link(src: Path, dst: Path):
         shutil.copy2(src, dst)
 
 
-def bundle(world: str) -> int:
+def bundle(world: str, robots: list[str]) -> int:
     src = SOURCE / world
-    total = 0
     for p in src.rglob("*"):
         rel = p.relative_to(src)
-        if p.is_file() and not (set(rel.parts) & SKIP) and not p.name.startswith("."):
-            link(p, DEST / world / rel)
-            total += p.stat().st_size
-    return total
+        if not p.is_file() or set(rel.parts) & SKIP_DIRS or p.name.startswith(".") or p.name == "scene.xml" or p.suffix == ".mjb" or (rel.parts[0] == "physics" and p.suffix == ".json"):
+            continue
+        link(p, DEST / world / rel)
+    out = DEST / world / "physics"
+    scene = src / "scene.xml"
+    if scene.exists():
+        info = json.loads((src / "world.json").read_text())
+        stale = [r for r in robots if not (out / f"{r}.mjb").exists() or (out / f"{r}.mjb").stat().st_mtime < max(scene.stat().st_mtime, (ROBOTS / r / "robot.json").stat().st_mtime)]
+        if stale:
+            import mujoco
+            import build_world_physics as B
+            grips = [m for m in info.get("movables", []) if not m.startswith(NOT_GRIPPED)]
+            B.build(world, lambda: mujoco.MjSpec.from_file(str(scene)), stale, grips, out=out, clearance=not (out / "clearance.bin").exists())
+    else:
+        # no scene: a world whose physics were compiled where it was made (the apartment, from the simulator's own builder)
+        for p in (src / "physics").glob("*"):
+            link(p, out / p.name)
+    return sum(p.stat().st_size for p in (DEST / world).rglob("*") if p.is_file())
 
 
 def main():
-    wanted = sys.argv[1:] or [p.name for p in SOURCE.iterdir() if (p / "world.json").exists() and (p / "physics").exists()]
+    robots = sorted(p.name for p in ROBOTS.iterdir() if (p / "robot.json").exists())
+    wanted = sys.argv[1:] or sorted(p.name for p in SOURCE.iterdir() if (p / "world.json").exists() and not p.name.startswith("_"))
     DEST.mkdir(parents=True, exist_ok=True)
-    for w in sorted(wanted):
-        print(f"{w}: {bundle(w) / 1e6:.0f} MB")
-    for gone in [p for p in DEST.iterdir() if p.is_dir() and p.name not in wanted and not (SOURCE / p.name / "world.json").exists()]:
+    total = 0
+    for w in wanted:
+        size = bundle(w, robots)
+        total += size
+        print(f"{w}: {size / 1e6:.0f} MB")
+    for gone in [p for p in DEST.iterdir() if p.is_dir() and not (SOURCE / p.name / "world.json").exists()]:
         shutil.rmtree(gone)
         print(f"{gone.name}: gone from the source, removed")
+    print(f"{len(wanted)} worlds, {len(robots)} robots, {total / 1e6:.0f} MB")
 
 
 if __name__ == "__main__":

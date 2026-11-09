@@ -132,6 +132,8 @@ PARAMS = {
     "tent_ko": (0, (0, 1)),               # tent feed: the IK also keeps the held pillow's up axis (no fight with the wrist)
     "tent_track": (0, (0, 4)),            # tent feed: up to this many extra moves until the pillow itself has gone 10 cm
     "tent_draw": (0.0, (0.0, 0.1)),       # tent feed: the mouth hand also moves this far toward the pillow in each feed
+    "tent_center": (0.0, (0.0, 1.5)),     # tent feed: gain of the mouth hand's move across the bed to keep the mouth over the pillow, at most 3 cm a feed
+    "tent_stop": (0.0, (0.0, 1.0)),       # tent feed: at this cover the mouth hand stops drawing, and two feeds later the feeding ends (0: all tent_pushes)
     "place_flat": (0, (0, 1)),            # the held pillow stays flat and may twist under the hands (_flat_hook)
     "place_clear": (0.06, (0.02, 0.3)),   # m the hands travel above the pillow before coming down on it
     "place_friction": (0, (0, 1)),        # 1: no weld, the hands drag by contact friction alone (needs place_press)
@@ -1931,6 +1933,7 @@ def _stroke_on_tent(sim, result: dict, top_edge):
     mouth_at = np.array([g[0], g[1], pz + P(sim, "tent_mouth_h")])
     sim.reach({ch: mouth_at}, 0.6, waist=True)
     fed = 0.0
+    covered = None      # the feed at which the pillow was covered (tent_stop)
     for k in range(int(P(sim, "tent_pushes"))):
         p = sim.body_pos("pillow1")
         hold = p + near + np.array([0.0, DRAPE_DIR * P(sim, "tent_back"), half[2] + 0.01])
@@ -1958,7 +1961,10 @@ def _stroke_on_tent(sim, result: dict, top_edge):
         Cm = sim.cloth_xyz(ON_CASE)[bags.opening(L.S.case_count)].mean(axis=0)
         sx = -P(sim, "tent_steer") * float(np.clip(sim.body_pos("pillow1")[0] - Cm[0], -0.05, 0.05))
         # draw: a person's two hands mostly move together here, one rarely stays still (Vision Pro takes 2026-11-09, unlabelled)
-        mouth_at = mouth_at + np.array([0.0, DRAPE_DIR * P(sim, "tent_draw"), 0.0])
+        # center: on failing seeds the mouth slid 10-20 cm toward the robot while the pillow stayed (batch 134)
+        draw = 0.0 if covered is not None else P(sim, "tent_draw")
+        mx = P(sim, "tent_center") * float(np.clip(sim.body_pos("pillow1")[0] - Cm[0], -0.03, 0.03))
+        mouth_at = mouth_at + np.array([mx, DRAPE_DIR * draw, 0.0])
         kp = {ch: mouth_at}
         sim.reach({ph: g + np.array([sx, -DRAPE_DIR * 0.10, 0.0]), **kp}, 0.8, waist=True, keep_orient=ko)
         # the pillow, not the hand, has to go 10 cm: passes advanced it 9.3 cm on the second feed, failures 6.0 (batch 108)
@@ -1982,6 +1988,10 @@ def _stroke_on_tent(sim, result: dict, top_edge):
                   mouth=[round(float(v), 3) for v in C[bags.opening(L.S.case_count)].mean(axis=0)],
                   case_hand=[round(float(v), 3) for v in sim.grasp_point(ch)],
                   pillow_hand=[round(float(v), 3) for v in sim.grasp_point(ph)])
+        if P(sim, "tent_stop") and covered is None and cover(sim) >= P(sim, "tent_stop"):
+            covered = k
+        if covered is not None and k >= covered + 2:
+            break
     g = sim.grasp_point(ch)
     sim.reach({ch: np.array([g[0], g[1], sim.body_pos("pillow1")[2] + half[2] + 0.02])}, 0.5, waist=True)
     sim.release(ch)

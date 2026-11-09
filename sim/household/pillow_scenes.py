@@ -133,6 +133,9 @@ PARAMS = {
     "tent_track": (0, (0, 4)),            # tent feed: up to this many extra moves until the pillow itself has gone 10 cm
     "tent_draw": (0.0, (0.0, 0.1)),       # tent feed: the mouth hand also moves this far toward the pillow in each feed
     "tent_center": (0.0, (0.0, 1.5)),     # tent feed: gain of the mouth hand's move across the bed to keep the mouth over the pillow, at most 3 cm a feed
+    "tent_shove": (0, (0, 1)),            # tent feed: no hold, the open hand pushes the pillow's back end, by contact alone
+    "tent_shove_gap": (0.06, (0.0, 0.15)),  # m behind the pillow's end the grasp point starts
+    "tent_shove_z": (0.0, (-0.05, 0.08)),   # m above the pillow's centre height the hand pushes
     "tent_stop": (0.0, (0.0, 1.0)),       # tent feed: at this cover the mouth hand stops drawing, and two feeds later the feeding ends (0: all tent_pushes)
     "place_flat": (0, (0, 1)),            # the held pillow stays flat and may twist under the hands (_flat_hook)
     "place_clear": (0.06, (0.02, 0.3)),   # m the hands travel above the pillow before coming down on it
@@ -1902,6 +1905,50 @@ def _stroke_on_corner_start(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
+def _tent_shove(sim, ch: str, ph: str, mouth_at):
+    """The feed by contact alone: the pillow hand goes behind the pillow's back end and pushes it toward the mouth in
+    10 cm steps, no hold given. Batch 134: every feed that went well had the hand dragging or shoving the pillow
+    between holds, up to 7 cm with the hand behind its end; the tidy holds on failing seeds moved it 5-8 cm a feed."""
+    half = L.S.pillow_half
+    b = mujoco.mj_name2id(sim.m, mujoco.mjtObj.mjOBJ_BODY, "pillow1")
+    def axis():
+        u = sim.d.xmat[b].reshape(3, 3)[:, 1].copy()
+        return u if u[1] * -DRAPE_DIR > 0 else -u
+    back = half[1] + P(sim, "tent_shove_gap")
+    p = sim.body_pos("pillow1")
+    z = p[2] + P(sim, "tent_shove_z")
+    start = p - back * axis()
+    start[2] = z
+    sim.reach_over({ph: start}, 1.0, waist=True, clear=0.06)
+    sim.event("tent shove", pillow=[round(float(v), 3) for v in sim.body_pos("pillow1")],
+              hand=[round(float(v), 3) for v in sim.grasp_point(ph)], target=[round(float(v), 3) for v in start],
+              gap_m=round(sim.hand_gap(ph, "pillow1"), 3))
+    y, fed, covered = float(start[1]), 0.0, None
+    for k in range(int(P(sim, "tent_pushes"))):
+        Cm = sim.cloth_xyz(ON_CASE)[bags.opening(L.S.case_count)].mean(axis=0)
+        p = sim.body_pos("pillow1")
+        u = axis()
+        sx = -P(sim, "tent_steer") * float(np.clip(p[0] - Cm[0], -0.05, 0.05))
+        draw = 0.0 if covered is not None else P(sim, "tent_draw")
+        mouth_at = mouth_at + np.array([0.0, DRAPE_DIR * draw, 0.0])
+        y += -DRAPE_DIR * 0.10
+        goal = np.array([p[0] - back * u[0] + sx, y, z])     # y as commanded: the hand lags 5 cm, re-reading it would lose that
+        sim.reach({ph: goal, ch: mouth_at}, 0.8, waist=True)
+        fed += 0.10
+        C = sim.cloth_xyz(ON_CASE)
+        sim.event("tent fed", fed_m=round(fed, 2), cover=round(float(cover(sim)), 3), inside=round(float(inside(sim)), 3),
+                  pillow=[round(float(v), 3) for v in sim.body_pos("pillow1")],
+                  mouth=[round(float(v), 3) for v in C[bags.opening(L.S.case_count)].mean(axis=0)],
+                  case_hand=[round(float(v), 3) for v in sim.grasp_point(ch)],
+                  pillow_hand=[round(float(v), 3) for v in sim.grasp_point(ph)],
+                  gap_m=round(sim.hand_gap(ph, "pillow1"), 3))
+        if P(sim, "tent_stop") and covered is None and cover(sim) >= P(sim, "tent_stop"):
+            covered = k
+        if covered is not None and k >= covered + 2:
+            break
+    sim.reach({ph: sim.grasp_point(ph) + np.array([0.0, 0.0, 0.14]), ch: mouth_at}, 0.6, waist=True)
+
+
 def _stroke_on_tent(sim, result: dict, top_edge):
     """Start the flat case (start_mode "tent", the user's "fingers under the top layer" and "the other hand slides the
     pillow's end in"): the case hand takes the mouth's top layer (by contact, any edge point) and holds it up just
@@ -1934,7 +1981,9 @@ def _stroke_on_tent(sim, result: dict, top_edge):
     sim.reach({ch: mouth_at}, 0.6, waist=True)
     fed = 0.0
     covered = None      # the feed at which the pillow was covered (tent_stop)
-    for k in range(int(P(sim, "tent_pushes"))):
+    if P(sim, "tent_shove"):
+        _tent_shove(sim, ch, ph, mouth_at)
+    for k in range(0 if P(sim, "tent_shove") else int(P(sim, "tent_pushes"))):
         p = sim.body_pos("pillow1")
         hold = p + near + np.array([0.0, DRAPE_DIR * P(sim, "tent_back"), half[2] + 0.01])
         keep = mouth_at          # the commanded point, not where the hand sagged to (re-reading it sank the mouth

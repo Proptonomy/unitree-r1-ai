@@ -79,6 +79,53 @@ R1_SHELL, R1_DARK = [0.66, 0.67, 0.69, 1], [0.09, 0.09, 0.10, 1]
 R1_DARK_BODIES = ("hip_roll", "ankle_pitch", "ankle_roll", "shoulder_roll", "waist_roll", "wrist_roll")
 
 
+def r1_air_spec() -> mujoco.MjSpec:
+    """The R1 AIR as Unitree describes it (r1_air.xml: R1_AIR.urdf, BSD-3): 20 joints, no waist and no wrists, its own mass, meshes and motor limits.
+    The EDU's walking policy reads and drives a waist and wrist rolls the AIR hasn't got: they're here as joints on weightless bodies that carry nothing, so the policy sees
+    them and nothing it does with them moves the robot. The hand is fixed at the end of the forearm, as on the AIR."""
+    path = R1M.R1_XML.parent / "r1_air.xml"
+    s = mujoco.MjSpec.from_file(str(path))
+    s.meshdir = str(path.parent / "meshes")
+    limits = {a.target.replace("_joint", ""): float(a.ctrlrange[1]) for a in s.actuators}
+    for a in list(s.actuators):
+        s.delete(a)
+    edu = mujoco.MjSpec.from_file(str(R1M.R1_XML))
+    edu_limits = {a.target.replace("_joint", ""): float(a.ctrlrange[1]) for a in edu.actuators if a.ctrlrange[1] > 0}
+    edu_range = {j.name.replace("_joint", ""): list(j.range) for j in edu.joints}
+    for j in s.joints:
+        if j.name != "floating_base_joint":
+            j.actfrclimited = mujoco.mjtLimited.mjLIMITED_FALSE
+    light = dict(mass=1e-3, inertia=[1e-6, 1e-6, 1e-6])
+    roll = s.body("pelvis").add_body(name="waist_roll_link", **light)
+    roll.add_joint(name="waist_roll_joint", axis=[1, 0, 0], range=edu_range["waist_roll"])
+    roll.add_body(name="waist_yaw_link", **light).add_joint(name="waist_yaw_joint", axis=[0, 0, 1], range=edu_range["waist_yaw"])
+    probe = mujoco.MjSpec.from_file(str(path))       # measured on a copy: a spec once compiled keeps its files' faces, and a hull cut then fails on them
+    probe.meshdir = s.meshdir
+    m = probe.compile()
+    d = mujoco.MjData(m)
+    mujoco.mj_forward(m, d)
+    for side in ("left", "right"):
+        elbow = s.body(f"{side}_elbow_link")
+        # the fist: the far end of the forearm mesh, in the elbow's frame
+        b = m.body(f"{side}_elbow_link").id
+        ends = []
+        for g in range(m.ngeom):
+            if m.geom_bodyid[g] == b and m.geom_type[g] == mujoco.mjtGeom.mjGEOM_MESH:
+                i = m.geom_dataid[g]
+                v = m.mesh_vert[m.mesh_vertadr[i]:m.mesh_vertadr[i] + m.mesh_vertnum[i]]
+                w = (d.geom_xmat[g].reshape(3, 3) @ v.T).T + d.geom_xpos[g]
+                ends.append((d.xmat[b].reshape(3, 3).T @ (w - d.xpos[b]).T).T)
+        loc = np.concatenate(ends)
+        tip = loc[loc[:, 0] > loc[:, 0].max() - 0.06].mean(0)
+        elbow.add_body(name=f"{side}_wrist_roll_link", pos=[tip[0] - 0.08, tip[1], tip[2]], **light).add_joint(name=f"{side}_wrist_roll_joint", axis=[1, 0, 0], range=edu_range[f"{side}_wrist_roll"])
+        elbow.add_body(name=f"{side}_wrist_yaw_link", pos=[tip[0] - 0.08, tip[1], tip[2]], **light)
+    for name in R1M.MOTORS:
+        lim = edu_limits[name] if os.environ.get("R1_AIR_EDU_LIMITS") else limits.get(name) or edu_limits[name]     # the env: for comparison only
+        s.add_actuator(name=name, target=name + "_joint", trntype=mujoco.mjtTrn.mjTRN_JOINT, ctrlrange=[-lim, lim], ctrllimited=True)
+    s.option.timestep = 0.002
+    return s
+
+
 def r1_finish(s: mujoco.MjSpec):
     """The model comes in one flat blue-grey with its ankle rods painted red and blue to tell them apart. Retail R1 AIRs ship in a grey base finish; dark joints, feet and fists are a judgement from
     the G1's look until someone holds this against the real one. Only colours: nothing here is physics."""
@@ -101,6 +148,9 @@ def spec(robot: str) -> mujoco.MjSpec:
         s.option.timestep = 0.002
         for side in ("left", "right"):
             s.body(f"{side}_wrist_roll_link").add_body(name=f"{side}_wrist_yaw_link", pos=[R1M.HAND_MOUNT_X, 0, 0], mass=0.001, inertia=[1e-6, 1e-6, 1e-6])
+        r1_finish(s)
+    elif robot == "r1_air":
+        s = r1_air_spec()
         r1_finish(s)
     elif robot == "h1":
         s = h1_spec()
@@ -445,25 +495,41 @@ def run_h1_reference(physics: mujoco.MjModel, definition: dict, t: dict, out: Pa
 
 
 def cut_to_hulls(make) -> mujoco.MjModel:
-    """Compile without visuals and with each collision mesh only its hull, from a function that makes a fresh spec. See export_assets.physics_scene."""
+    """Compile without visuals and with each collision mesh only its hull, from a function that makes a fresh spec. See export_assets.physics_scene.
+    A mesh that refuses (some STL files, on their face normals) stays whole; the rest are still cut."""
     first = make()
     first.compiler.discardvisual = True
     m0 = first.compile()
-    s = make()
-    s.compiler.discardvisual = True
-    for mesh in s.meshes:
-        i = mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_MESH, mesh.name)
-        if i < 0 or m0.mesh_graphadr[i] < 0:
-            continue
-        mesh.uservert = EA.hull_vertices(m0, i).flatten().tolist()
-        mesh.file = ""
-        mesh.scale = [1, 1, 1]
-        mesh.maxhullvert = -1
+
+    def cut(skip: set[str]):
+        s = make()
+        s.compiler.discardvisual = True
+        names = []
+        for mesh in s.meshes:
+            i = mujoco.mj_name2id(m0, mujoco.mjtObj.mjOBJ_MESH, mesh.name)
+            if i < 0 or m0.mesh_graphadr[i] < 0 or mesh.name in skip:
+                continue
+            mesh.uservert = EA.hull_vertices(m0, i).flatten().tolist()
+            mesh.file = ""
+            mesh.scale = [1, 1, 1]
+            mesh.maxhullvert = -1
+            names.append(mesh.name)
+        return s, names
+
+    s, names = cut(set())
     try:
         return s.compile()
-    except ValueError as e:       # a model's own meshes can refuse this (H1's STL files, on face normals). They're small: leave them whole
-        print(f"meshes left whole: {str(e).splitlines()[0]}")
-        return m0
+    except ValueError as e:
+        print(f"cutting all meshes to hulls failed ({str(e).splitlines()[0]}): one at a time")
+    whole = set()
+    for n in names:
+        s, _ = cut(whole | (set(names) - {n}))
+        try:
+            s.compile()
+        except ValueError:
+            whole.add(n)
+    print(f"meshes left whole: {sorted(whole)}")
+    return cut(whole)[0].compile()
 
 
 def layers_of(graph, order) -> tuple[bytes, list]:
@@ -490,25 +556,28 @@ def groot_definition() -> dict:
     }
 
 
-def r1_definition(graph, cfg) -> dict:
+def r1_definition(graph, cfg, robot: str = "r1") -> dict:
     r = cfg["r1"]
     aidx = np.array(r["action_idx"], int)
     def_i, scale_i = np.array(r["default_joint_pos"], float), np.array(r["action_scale"], float)
-    m = spec("r1").compile()
+    m = spec(robot).compile()
     d = mujoco.MjData(m)
     mujoco.mj_kinematics(m, d)
     pos = lambda n: d.xpos[m.body(n).id].copy()     # noqa: E731
     upper = float(np.linalg.norm(pos("left_elbow_link") - pos("left_shoulder_pitch_link")))
     fore = float(np.linalg.norm(pos("left_wrist_yaw_link") - pos("left_elbow_link")))
+    air = robot == "r1_air"
+    arms = [R1M.ARM_L[:4], R1M.ARM_R[:4]] if air else [R1M.ARM_L, R1M.ARM_R]
     pairs = []
     for (a, b), mm in R1M.ANKLE_PAIRS:
         pairs.append({"a": a, "b": b, "m": list(mm)})
     return {
-        "id": "r1", "name": "Unitree R1", "height_m": 1.21,
-        "balance": "simulated", "note": "Physics, with Unitree's own R1 arm-SDK walking policy (firmware 1.0.2.223).",
+        "id": robot, "name": "Unitree R1 AIR" if air else "Unitree R1 EDU", "height_m": 1.23 if air else 1.21, "balance": "simulated",
+        "note": ("The AIR's own body, as Unitree describes it: 26.7 kg, four-joint arms, fixed hands, no waist. It walks on the EDU's arm-SDK policy with the waist it hasn't got "
+                 "held out of the way: the AIR's own firmware policy isn't available to us. Less steady than the EDU because of it: it falls more often walking and turning fast.") if air else "Physics, with Unitree's own R1 arm-SDK walking policy (firmware 1.0.2.223): the EDU, with a waist and wrists.",
         "motors": list(R1M.MOTORS), "kp": (np.array(r["stiffness"], float)[aidx]).tolist(), "kd": (np.array(r["damping"], float)[aidx]).tolist(), "default_q": def_i[aidx].tolist(),
-        "arm_motors": [R1M.ARM_L, R1M.ARM_R], "arm_joint_names": R1_ARM_NAMES,
-        "arm_rest_left": def_i[aidx][R1M.ARM_L].tolist(), "arm_mirror": [1, -1, -1, 1, -1],
+        "arm_motors": arms, "arm_joint_names": R1_ARM_NAMES[:len(arms[0])],
+        "arm_rest_left": def_i[aidx][arms[0]].tolist(), "arm_mirror": [1, -1, -1, 1, -1][:len(arms[0])],
         "override_kp": R1M.OVERRIDE_KP, "override_kd": R1M.OVERRIDE_KD,
         "hand_joints": [], "hand_kp": 0, "hand_kd": 0, "hand_closed_left": [], "hand_mirror_index": 0,
         "geometry": {"shoulder_z": 0.0, "shoulder_x": 0.0, "arm_m": upper + fore, "forearm_m": fore, "pelvis_z": 0.0},      # filled in once it has stood
@@ -593,7 +662,7 @@ def export(robot: str):
         for name, file in (("policy_balance.bin", G1M.GROOT_FILES[0]), ("policy_walk.bin", G1M.GROOT_FILES[1])):
             g = onnx_lite.load(G1M.CACHE / "groot_wbc" / file)
             (out / name).write_bytes(b"".join(g.init[k].astype("<f4").tobytes() for k in GROOT_ORDER))
-    elif robot == "r1":
+    elif robot in ("r1", "r1_air"):
         cfg, main, _ = R1M.load_pack("816")
         tmp = out / ".816.onnx"
         tmp.write_bytes(main)
@@ -601,8 +670,8 @@ def export(robot: str):
         tmp.unlink()
         blob = b"".join(g.init[f"actor.{i}.{k}"].astype("<f4").tobytes() for i in (0, 2, 4, 6) for k in ("weight", "bias"))
         (out / "policy.bin").write_bytes(blob)
-        definition = r1_definition(g, cfg)
-        ref = run_r1_reference(physics, PARITY / "robot_r1")
+        definition = r1_definition(g, cfg, robot)
+        ref = run_r1_reference(physics, PARITY / f"robot_{robot}")
         s = ref["settled"]
         definition["geometry"].update(shoulder_z=s["shoulder_z"], shoulder_x=s["shoulder_x"], pelvis_z=s["pelvis_z"])
         definition.update(place_z=ref["place_z"], fell_z=round(0.57 * s["pelvis_z"], 3), stand_height=s["pelvis_z"], max_crouch=0.0)
@@ -621,7 +690,7 @@ def export(robot: str):
         s = ref["settled"]
         definition["geometry"].update(shoulder_z=s["shoulder_z"], shoulder_x=s["shoulder_x"], pelvis_z=s["pelvis_z"])
         definition.update(fell_z=round(0.57 * s["pelvis_z"], 3), stand_height=s["pelvis_z"])
-    blob, manifest = EA.render_assets(full)
+    blob, manifest = EA.render_assets(full, fine=robot == "r1_air")
     (out / "render.bin").write_bytes(blob)
     (out / "render.json").write_text(json.dumps(manifest))
     (out / "robot.json").write_text(json.dumps(definition, indent=1))
@@ -630,7 +699,7 @@ def export(robot: str):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("robots", nargs="*", default=["g1", "r1", "h1", "h1_2", "t1"])
+    ap.add_argument("robots", nargs="*", default=["g1", "r1", "r1_air", "h1", "h1_2", "t1"])
     args = ap.parse_args()
     for r in args.robots:
         export(r)

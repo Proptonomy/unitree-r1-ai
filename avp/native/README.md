@@ -25,7 +25,8 @@ A robot is `G1Assets/robots/<id>/`: `robot.json` (`RobotDefinition`: joints, gai
 | Robot | Walks by | Locomotion | Licences |
 |---|---|---|---|
 | Unitree G1 | NVIDIA GR00T balance and walk networks | `groot` | model BSD-3, **weights' repo states no licence** |
-| Unitree R1 | the 816 arm-SDK policy | `arm_sdk` | **community-sourced, from the GPU PC; never in git** |
+| Unitree R1 EDU | the 816 arm-SDK policy | `mlp_816` | **community-sourced, from the GPU PC; never in git** |
+| Unitree R1 AIR | the same EDU policy, on the AIR's own body (`r1_air.xml` from Unitree's R1_AIR.urdf: no waist, 4-joint arms, fixed hands, its motor limits); the waist and wrists the policy expects are weightless joints that move nothing. The AIR's own firmware policy isn't available. Less steady: 13 of 100 random-person runs fell, the EDU 0 | `mlp_816` | model BSD-3; policy as the EDU |
 | Unitree H1 | Unitree's rl_gym LSTM, its model cut to rl_gym's joints with the arms added | `lstm_phase` | BSD-3 |
 | Unitree H1-2 | Unitree's rl_gym LSTM | `lstm_phase` | BSD-3 |
 | Booster T1 | Booster's booster_gym network | `mlp_gait` | Apache-2.0 |

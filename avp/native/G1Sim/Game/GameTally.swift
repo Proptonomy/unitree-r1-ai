@@ -109,28 +109,26 @@ final class GameTally: @unchecked Sendable {
             for s in 0..<2 {
                 let now = sim.hands.heldName(s)
                 if let n = now, wasHeld[s] != n { tally.pickups += 1 }
-                if let was = wasHeld[s], now != was {
-                    let p = state.position(was)
-                    if !regions.contains(where: { $0.contains(p) }) { released.append((was, p.z, 1.5)) }
-                }
+                if let was = wasHeld[s], now != was { released.append((was, state.position(was).z, 2.0)) }
                 if let n = now, let (f, tq) = gripLoad(sim, side: s, thing: n) {
                     tally.peakGripN = max(tally.peakGripN, simd_length(f))
                     if GripLimits.over(force: f, torque: tq) { tally.gripOverSeconds += dt / (sim.hands.heldName(1 - s) != nil ? 2 : 1) }    // both hands over: still one second a second
                 }
                 wasHeld[s] = now
             }
-            // a let-go thing that then falls 15 cm, outside every goal, is a drop; picked up again in time, it isn't
+            // A let-go thing is judged once it's come to rest (or after 2 s): 15 cm lower than where it was let go, and not in a goal, is a drop. Into the basket isn't; picked up again, it isn't.
             released = released.compactMap { r in
                 if sim.hands.isHeld(r.name) { return nil }
+                let left = r.left - dt
                 let p = state.position(r.name)
-                if r.z - p.z > 0.15 {
+                let resting = left < 1.7 && state.speed(r.name) < TaskCheck.restSpeed
+                guard resting || left <= 0 else { return (r.name, r.z, left) }
+                if r.z - p.z > 0.15, !regions.contains(where: { $0.contains(p) }) {
                     tally.drops += 1
                     dropAt = p
                     dropCount += 1
-                    return nil
                 }
-                let left = r.left - dt
-                return left > 0 ? (r.name, r.z, left) : nil
+                return nil
             }
         }
         lock.lock()

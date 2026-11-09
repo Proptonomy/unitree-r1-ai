@@ -33,6 +33,8 @@ final class WorldSim {
     private(set) var pushNewtons = 0.0
     private(set) var assistNm = 0.0
     private(set) var assistSeconds = 0.0
+    /// Whether "Help it balance" was on at any tick since the last reset: with it go the assist and the pelvis spring. For a recording's meta["realism"].
+    private(set) var assistWasOn = false
     private(set) var arrived = false
     private(set) var routeRefused = false
     var crouch = true
@@ -165,6 +167,7 @@ final class WorldSim {
         stand(x: spawn?.x ?? 0, y: spawn?.y ?? 0, yaw: spawn?.yaw ?? 0, floor: spawn.flatMap { s in s.floor.flatMap { worldInfo?.floors[$0].z } } ?? 0)
         time = 0
         maxTilt = 0
+        assistWasOn = false
         assistSeconds = 0       // per attempt: a task starts with a reset, and a recording carries this as its own
     }
 
@@ -532,6 +535,7 @@ final class WorldSim {
     /// Real force on the real model: a shove, a person's hand where the robot is, and if it's on, the assist.
     private func applyForces(_ c: ControlState, hands: [HandInput]) {
         clearForces()
+        if c.assist { assistWasOn = true }
         let x = d.pointee.xfrc_applied!
         // what a person is doing to it: walker.anchor's soft spring (house.hold_at) keeps a robot with its hands in the furniture from being shoved out of reach
         // Let go if it's stumbling: 60 N at the pelvis against a robot trying to catch itself is what tips it over (t32_101's laundry: the same reach falls with it, stands without).

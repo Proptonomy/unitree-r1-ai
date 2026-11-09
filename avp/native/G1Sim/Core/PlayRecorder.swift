@@ -48,8 +48,27 @@ final class PlayRecorder {
         meta = ["format": 1, "world": world, "task": task.id, "robot": robot, "model_hash": modelHash, "person": person, "seed": 0, "rate_hz": 50, "nq": nq, "nv": nv,
                 "app_version": "avp/native " + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "check"), "columns": columns, "held_names": heldNames,
                 "task_spec": taskJSON ?? ["id": task.id], "started": f.string(from: started), "note": "Robot World"]
+        // How this differs from training's physics, in its Recorder's own keys (avp/training/scene.py): missing keys read as training's.
+        meta["dyn"] = [String: Any]()
+        meta["grip_reach"] = WorldHands.gripReach
+        meta["grip_soft"] = 0.0
+        meta["tool_hold"] = ["sponge": "weld", "brush": "weld"]
+        if let tc = sim.robot.def.footTimeconst { meta["foot_timeconst"] = tc }
+        self.sim = sim
+        meta["realism"] = realism()
         if let extra { meta["game"] = extra }
         writeMeta(extra: ["finished": false, "success": false, "seconds": 0, "result": ["finished": false]])
+    }
+
+    private weak var sim: WorldSim?
+
+    /// scene.REALISM_ALL's names for what was in force: grip limits, and no spring if the balance help stayed off throughout.
+    private func realism() -> [String] {
+        guard let sim else { return [] }
+        var r: [String] = []
+        if !sim.assistWasOn { r.append("spring_off") }
+        if sim.hands.limits { r.append("grip_limits") }
+        return r
     }
 
     private func writeMeta(extra: [String: Any]) {
@@ -111,6 +130,7 @@ final class PlayRecorder {
     /// extra: the game's view of the attempt at its end, replacing what it gave at the start under meta["game"].
     func finish(success: Bool, seconds: Double, score: Int, falls: Int, assistSeconds: Double, outcome: String, count: TaskCount, extra: [String: Any]? = nil) {
         if let extra { meta["game"] = extra }
+        meta["realism"] = realism()
         flush()
         queue.sync {
             try? framesFile?.close()

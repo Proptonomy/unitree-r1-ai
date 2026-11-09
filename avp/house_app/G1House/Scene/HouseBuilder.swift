@@ -1,0 +1,220 @@
+import CoreGraphics
+import Foundation
+import RealityKit
+#if canImport(G1HouseLogic)
+@testable import G1HouseLogic
+#endif
+#if canImport(UIKit)
+import UIKit
+typealias PlatformColor = UIColor
+#else
+import AppKit
+typealias PlatformColor = NSColor
+#endif
+
+/// The house as entities: the code the app runs, and the code the Mac's offscreen preview runs, so a picture from the Mac is of this and not of a stand-in.
+/// The room's light, in one place, tuned by eye on the Mac's preview: passthrough and the headset's displays will read differently.
+enum Look {
+    static let imageExponent: Float = 1.15
+    static let lampLumens: Float = 5200
+    static let lampReach: Float = 6.5
+    static let specular: Float = 0.25
+}
+
+@MainActor
+enum HouseBuilder {
+    struct Built {
+        /// Moved as one by the rig: it holds everything below.
+        let root: Entity
+        /// What fades. Takes the OpacityComponent.
+        let visual: Entity
+        /// What a pinch lands on: floor, walls, furniture, treads. Named by kind.
+        let targets: Entity
+        var drawCalls: Int
+    }
+
+    /// Warm room light from the ceiling, dimmer bouncing off the floor: without this the house would be lit by an estimate of the person's real room.
+    static func environmentImage(width: Int = 256, height: Int = 128) -> CGImage? {
+        var pixels = [UInt8](repeating: 255, count: width * height * 4)
+        for y in 0..<height {
+            let v = Float(y) / Float(height - 1)     // 0 straight up, 1 straight down
+            let up = (1 - v * 2)
+            // ceiling lamp glow above, walls in the middle, floor bounce below
+            let topGlow = pow(max(0, up), 3) * 1.0
+            let walls: Float = 0.62
+            let floorBounce = pow(max(0, -up), 1.5) * -0.22
+            let level = max(0, min(1, walls + topGlow * 0.38 + floorBounce))
+            for x in 0..<width {
+                let i = (y * width + x) * 4
+                pixels[i] = UInt8(255 * level)
+                pixels[i + 1] = UInt8(255 * level * 0.93)
+                pixels[i + 2] = UInt8(255 * level * 0.84)
+            }
+        }
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        let image = pixels.withUnsafeMutableBytes { raw -> CGImage? in
+            let ctx = CGContext(data: raw.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width * 4, space: space,
+                                bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+            return ctx?.makeImage()
+        }
+        return image
+    }
+
+    /// Planks or tiles, made here: nothing copied from anywhere. One tile of it covers `repeatMetres` of floor.
+    static func floorImage(tiled: Bool, base: [Float], size: Int = 512) -> CGImage? {
+        var pixels = [UInt8](repeating: 255, count: size * size * 4)
+        var seed: UInt32 = 7
+        func random() -> Float {
+            seed = seed &* 1664525 &+ 1013904223
+            return Float(seed >> 8) / Float(1 << 24)
+        }
+        let rows = tiled ? 4 : 16
+        var shade = [Float](repeating: 0, count: rows * 4)
+        for i in shade.indices { shade[i] = random() }
+        for y in 0..<size {
+            let fy = Float(y) / Float(size) * Float(rows)
+            let row = Int(fy)
+            for x in 0..<size {
+                let fx = Float(x) / Float(size)
+                // planks are long: one and a bit per image, shifted row by row. Tiles: a square grid.
+                let shift = tiled ? 0 : Float((row * 7) % 16) / 16
+                let run = tiled ? fx * 4 : (fx + shift).truncatingRemainder(dividingBy: 1)
+                let piece = tiled ? Int(run) % 4 : row % 4
+                let t = run - run.rounded(.down)
+                let u = fy - fy.rounded(.down)
+                var level: Float = tiled ? 1 - 0.03 * shade[row * 4 + piece] : 0.88 + 0.2 * shade[row * 4 + piece]
+                if !tiled {
+                    // grain along the plank
+                    let grain = sin(fx * 90 + shade[row * 4 + piece] * 40) * 0.5 + sin(fx * 271 + Float(row) * 3) * 0.3
+                    level += grain * 0.022
+                }
+                let edge = min(min(t, 1 - t) * Float(size) / (tiled ? 4 : 1), min(u, 1 - u) * Float(size) / Float(rows))
+                if edge < (tiled ? 2.0 : 0.8) { level *= tiled ? 0.8 : 0.78 }
+                let i = (y * size + x) * 4
+                pixels[i] = UInt8(max(0, min(255, 255 * base[0] * level)))
+                pixels[i + 1] = UInt8(max(0, min(255, 255 * base[1] * level)))
+                pixels[i + 2] = UInt8(max(0, min(255, 255 * base[2] * level)))
+            }
+        }
+        let space = CGColorSpace(name: CGColorSpace.sRGB)!
+        return pixels.withUnsafeMutableBytes { raw -> CGImage? in
+            CGContext(data: raw.baseAddress, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4, space: space,
+                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)?.makeImage()
+        }
+    }
+
+    private static func colour(_ c: [Float]) -> PlatformColor {
+        PlatformColor(red: CGFloat(c[0]), green: CGFloat(c[1]), blue: CGFloat(c[2]), alpha: 1)
+    }
+
+    private static func textured(_ image: CGImage?, roughness: Float) async throws -> PhysicallyBasedMaterial {
+        var material = PhysicallyBasedMaterial()
+        material.roughness = .init(floatLiteral: roughness)
+        material.metallic = .init(floatLiteral: 0)
+        material.specular = .init(floatLiteral: Look.specular)
+        guard let image else { return material }
+        let texture = try await TextureResource(image: image, options: .init(semantic: .color))
+        material.baseColor = .init(texture: .init(texture))
+        return material
+    }
+
+    static func build(_ asset: HouseAsset) async throws -> Built {
+        let root = Entity()
+        root.name = "house"
+        let visual = Entity()
+        visual.name = "visual"
+        root.addChild(visual)
+
+        // Light. A single image for everything, and warm lamps for shape: the lamps are what makes one wall differ from the next.
+        let light = Entity()
+        light.name = "ibl"
+        visual.addChild(light)
+        var receiver: ImageBasedLightReceiverComponent?
+        if let cg = environmentImage() {
+            let environment = try await EnvironmentResource(equirectangular: cg, withName: "warm-room")
+            light.components.set(ImageBasedLightComponent(source: .single(environment), intensityExponent: Look.imageExponent))
+            receiver = ImageBasedLightReceiverComponent(imageBasedLight: light)
+        }
+        var drawCalls = 0
+        for m in asset.meshes {
+            let g = m.group
+            var descriptor = MeshDescriptor(name: g.name)
+            descriptor.positions = MeshBuffers.Positions(m.positions)
+            descriptor.normals = MeshBuffers.Normals(m.normals)
+            descriptor.primitives = .triangles(m.indices)
+            let material: RealityKit.Material
+            switch g.kind {
+            case "floor", "tile":
+                let tiled = g.kind == "tile"
+                let metres: Float = tiled ? 1.2 : 2.56    // 4 tiles of 30 cm, or 16 planks of 16 cm
+                descriptor.textureCoordinates = MeshBuffers.TextureCoordinates(m.positions.map { SIMD2($0.x / metres, $0.z / metres) })
+                let base: [Float] = tiled ? [0.86, 0.87, 0.87] : [0.70, 0.54, 0.38]
+                material = try await textured(floorImage(tiled: tiled, base: base), roughness: tiled ? 0.35 : 0.6)
+            default:
+                var pbr = PhysicallyBasedMaterial()
+                pbr.baseColor = .init(tint: colour(g.rgba))
+                pbr.roughness = .init(floatLiteral: max(g.roughness, g.metallic > 0.5 ? 0.25 : 0.55))
+                pbr.metallic = .init(floatLiteral: g.metallic)
+                pbr.specular = .init(floatLiteral: g.kind == "robot" ? 0.5 : Look.specular)
+                let alpha = g.rgba.count > 3 ? g.rgba[3] : 1
+                if alpha < 0.99 { pbr.blending = .transparent(opacity: .init(floatLiteral: alpha)) }
+                // CAD furniture comes as open shells: seen from behind, a culled panel would be a hole with the real room in it.
+                pbr.faceCulling = g.kind == "static" || g.kind == "robot" ? .none : .back
+                material = pbr
+            }
+            let mesh = try await MeshResource(from: [descriptor])
+            let entity = ModelEntity(mesh: mesh, materials: [material])
+            entity.name = g.name
+            if let receiver { entity.components.set(receiver) }
+            visual.addChild(entity)
+            drawCalls += 1
+        }
+
+        // Lamps: a soft disc on the ceiling and the light it gives.
+        let disc = MeshResource.generateCylinder(height: 0.02, radius: 0.14)
+        let glow = UnlitMaterial(color: PlatformColor(red: 1.0, green: 0.92, blue: 0.78, alpha: 1))
+        let warm = CGColor(red: 1.0, green: 0.84, blue: 0.66, alpha: 1)
+        for lamp in asset.header.lamps {
+            let at = Rig.housePoint(planX: lamp.x, planY: lamp.y, height: asset.header.wallHeight - 0.02)
+            let e = ModelEntity(mesh: disc, materials: [glow])
+            e.name = "lamp-\(lamp.room)"
+            e.position = at
+            visual.addChild(e)
+            drawCalls += 1
+            let source = Entity()
+            source.name = "light-\(lamp.room)"
+            source.position = at - SIMD3(0, 0.12, 0)
+            source.components.set(PointLightComponent(cgColor: warm, intensity: Look.lampLumens, attenuationRadius: Look.lampReach))
+            visual.addChild(source)
+        }
+
+        let targets = Entity()
+        targets.name = "targets"
+        root.addChild(targets)
+        addTargets(asset.header, to: targets)
+        return Built(root: root, visual: visual, targets: targets, drawCalls: drawCalls)
+    }
+
+    /// What the eyes' pinch lands on. The walls and furniture are there mainly to stop the look going through to the floor behind them.
+    private static func addTargets(_ h: HouseHeader, to parent: Entity) {
+        func box(_ name: String, x0: Float, x1: Float, y0: Float, y1: Float, low: Float, high: Float) {
+            let e = Entity()
+            e.name = name
+            e.position = SIMD3((x0 + x1) / 2, (low + high) / 2, -(y0 + y1) / 2)
+            let size = SIMD3(max(x1 - x0, 0.02), max(high - low, 0.02), max(y1 - y0, 0.02))
+            e.components.set(CollisionComponent(shapes: [.generateBox(size: size)], isStatic: true))
+            e.components.set(InputTargetComponent())
+            parent.addChild(e)
+        }
+        let f = h.footprint
+        box("floor", x0: f[0], x1: f[1], y0: f[2], y1: f[3], low: -0.02, high: 0)
+        let hole = h.raised.reduce(into: Rect(x0: .infinity, x1: -.infinity, y0: .infinity, y1: -.infinity)) { r, t in
+            r.x0 = min(r.x0, t[0]); r.x1 = max(r.x1, t[1]); r.y0 = min(r.y0, t[2]); r.y1 = max(r.y1, t[3])
+        }
+        box("ceiling", x0: f[0], x1: f[1], y0: f[2], y1: hole.y0, low: h.wallHeight, high: h.wallHeight + 0.02)
+        box("ceiling", x0: f[0], x1: hole.x0, y0: hole.y0, y1: f[3], low: h.wallHeight, high: h.wallHeight + 0.02)
+        for w in h.walls { box("wall", x0: w[0], x1: w[1], y0: w[2], y1: w[3], low: 0, high: h.wallHeight) }
+        for b in h.blockers { box("blocker", x0: b[0], x1: b[1], y0: b[2], y1: b[3], low: 0, high: 1.0) }
+        for t in h.raised { box("tread", x0: t[0], x1: t[1], y0: t[2], y1: t[3], low: 0, high: t[4]) }
+    }
+}

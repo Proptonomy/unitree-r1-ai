@@ -5,6 +5,8 @@ someone passes `--robot` to `r1_teleop.py` by hand.
 
 **Showing guests the G1 sim from the headset: [DEMO.md](DEMO.md).**
 
+**Walking through the simulator's apartment at full size, no Mac: [house_app/](house_app/README.md).**
+
 **Nothing here has run on a real headset yet.** "Fake headset" below means the app's own Swift network and file code compiled for the
 Mac (`app/fake_headset`) over a real socket. Everything that needs ARKit or RealityKit is compiled and signed, and has never run.
 

@@ -7,6 +7,7 @@ avp/native/tools/export_assets.py's recipe, which is what made it 14.5 MB. Grips
 from __future__ import annotations
 
 import hashlib
+import importlib.util
 import json
 import os
 import struct
@@ -31,8 +32,9 @@ import pieces as P  # noqa: E402
 TIMESTEP = 0.002       # as the apartment package
 GROUP_STATIC = 1        # what isn't a person's to see: the visual comes from visual.g1h
 ROBOT_NAMES = "pelvis"
-TOOLS = {"pillow": (0.35, 0.22, 0.06), "sponge": (0.06, 0.04, 0.02), "laundry": (0.13, 0.11, 0.045)}     # house.TOOLS: the same grips, half sizes in m
+TOOLS = {"pillow": (0.35, 0.22, 0.06), "sponge": (0.06, 0.04, 0.02), "laundry": (0.13, 0.11, 0.045), "rubbish0": (0.035, 0.03, 0.03)}     # house.TOOLS and the task library's: half sizes in m
 CRUMB = (0.012, 0.005)
+REST_MOVES_M = 0.05
 DIRT = (0.015, 0.003)
 
 
@@ -46,6 +48,11 @@ class Movable:
     rgba: tuple
     friction: tuple = (1.0, 0.01, 0.001)
     hold: bool = False  # a site marking where it's held: sponge_hold, as manip.grip_tool reads it
+    tool: bool = False  # a hand can grip it: grip constraints in the model
+
+    @property
+    def grippable(self) -> bool:
+        return self.tool or self.name in TOOLS
 
 
 def scene_xml(boxes: list[P.Box], movables: list[Movable]) -> str:
@@ -72,13 +79,20 @@ def scene_xml(boxes: list[P.Box], movables: list[Movable]) -> str:
     return "\n".join(lines)
 
 
+def _training_scene():
+    """avp/training/scene.py, by its file: sim/teleop has a scene.py too, and whichever was imported first would answer to the name."""
+    name = "training_scene"
+    if name not in sys.modules:
+        spec = importlib.util.spec_from_file_location(name, deps.ROOT / "avp/training/scene.py")
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        spec.loader.exec_module(module)
+    return sys.modules[name]
+
+
 def _attach_robot(xml: str, movables: list[Movable]) -> mujoco.MjSpec:
     """avp/training/scene.py's add_robot_and_grips: the same G1, grasp sites, grips and arms through cloth as every other tool."""
-    if str(deps.ROOT / "avp/training") not in sys.path:
-        sys.path.insert(0, str(deps.ROOT / "avp/training"))
-    import scene as Sc
-
-    return Sc.add_robot_and_grips(mujoco.MjSpec.from_string(xml), [t for t in TOOLS if any(m.name == t for m in movables)])
+    return _training_scene().add_robot_and_grips(mujoco.MjSpec.from_string(xml), [m.name for m in movables if m.grippable])
 
 
 def compile_robot(xml: str, movables: list[Movable], out: Path) -> mujoco.MjModel:
@@ -151,7 +165,7 @@ def settle_stations(m: mujoco.MjModel, spawns: list[dict], tasks: list[dict], st
     r = G1M.G1(m, hand_joints=dex5.JOINTS)
     used = {t["spawn"] for t in tasks}
     for s in spawns:
-        if s["id"] not in used:
+        if s["id"] not in used or s.get("chore"):       # the library's stands are measured from its working edges, for its own starting pose
             continue
         backed = 0.0
         while backed <= limit:
@@ -166,6 +180,23 @@ def settle_stations(m: mujoco.MjModel, spawns: list[dict], tasks: list[dict], st
             backed += step
 
 
+def rest_test(m: mujoco.MjModel, names: list[str], seconds: float = 3.0) -> dict:
+    """Every free body left alone, with no robot near it: none should drift, sink or be flung. A thing that does started inside something or on nothing."""
+    d = mujoco.MjData(m)
+    mujoco.mj_forward(m, d)
+    ids = {n: m.body(n).id for n in names}
+    start = {n: d.xpos[i].copy() for n, i in ids.items()}
+    for _ in range(int(seconds / m.opt.timestep)):
+        mujoco.mj_step(m, d)
+    moved = {n: float(np.linalg.norm(d.xpos[i] - start[n])) for n, i in ids.items()}
+    bad = {n: round(v, 3) for n, v in moved.items() if v > REST_MOVES_M}
+    if bad:
+        worst = max(bad, key=bad.get)
+        contact = [mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_GEOM, int(g)) for c in range(d.ncon) for g in (d.contact.geom1[c], d.contact.geom2[c]) if m.geom_bodyid[d.contact.geom1[c]] == ids[worst] or m.geom_bodyid[d.contact.geom2[c]] == ids[worst]]
+        print(f"    {worst} moved {bad[worst]} m: from {np.round(start[worst], 3).tolist()} to {np.round(d.xpos[ids[worst]], 3).tolist()}, on {sorted(set(n for n in contact if n and n != worst))}")
+    return {"bodies": len(names), "worst_m": round(max(moved.values(), default=0.0), 4), "moved": bad}
+
+
 def stand_test(m: mujoco.MjModel, spawn: dict, seconds: float = 10.0) -> dict:
     """The robot at a spawn under its balance policy. Returns whether it stayed up and where, what it touched at the start, and the time per 50 Hz tick."""
     import dex5
@@ -176,7 +207,7 @@ def stand_test(m: mujoco.MjModel, spawn: dict, seconds: float = 10.0) -> dict:
     r.place(d, spawn["x"], spawn["y"], spawn["yaw"])
     d.qpos[r.qadr] = r.default
     mujoco.mj_forward(m, d)
-    touching = touching_at_spawn(m, d, r.pelvis)
+    touching = [] if spawn.get("chore") else touching_at_spawn(m, d, r.pelvis)      # a chore's stand is measured for the task's own starting pose, with the arms in, not this one
     dec = int(round(r.step_dt / m.opt.timestep))
     ticks = int(seconds / r.step_dt)
     spent = []

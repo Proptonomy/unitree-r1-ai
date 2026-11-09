@@ -149,7 +149,7 @@ def reachability(shell: S.Shell, grid: Grid, spawns: list[dict]) -> dict:
     i, j = int((first["x"] - grid.lo[0]) / CELL), int((first["y"] - grid.lo[1]) / CELL)
     main = labels[i, j]
     reach, cut = [], []
-    for s in spawns:
+    for s in [q for q in spawns if not q.get("chore")]:     # a chore's stand is close to its counter by design
         a, b = int((s["x"] - grid.lo[0]) / CELL), int((s["y"] - grid.lo[1]) / CELL)
         (reach if labels[a, b] == main else cut).append(s["id"])
     no_spawn = [r.id for r in shell.rooms if r.label and r.id not in reach + cut]
@@ -250,7 +250,7 @@ def header(shell: S.Shell, furn: F.Furnisher, spawns: list[dict], start: str, bo
     rooms = [{"name": r.id, "x0": round(r.poly.bounds[0], 3), "x1": round(r.poly.bounds[2], 3), "y0": round(r.poly.bounds[1], 3), "y1": round(r.poly.bounds[3], 3)} for r in shell.rooms if r.label]
     return {"note": "A world from a floor plan. Coordinates: metres, x east, y up, z = -north. Plans in MuJoCo's: [x0, x1, y0, y1] with y north.",
             "wallHeight": round(shell.height, 3), "rooms": rooms,
-            "places": [{"id": s["id"], "title": s["label"], "x": s["x"], "y": s["y"], "yaw": s["yaw"]} for s in spawns],
+            "places": [{"id": s["id"], "title": s["label"], "x": s["x"], "y": s["y"], "yaw": s["yaw"]} for s in spawns if not s.get("chore")],
             "lamps": lamps, "walls": shell.wall_rects(), "blockers": blockers, "raised": raised,
             "footprint": [round(x0, 3), round(x1, 3), round(y0, 3), round(y1, 3)], "start": start}
 
@@ -358,7 +358,7 @@ def pinches(shell: S.Shell, grid: Grid, spawns: list[dict], boxes: list[P.Box]) 
     notes = []
     start = cell(spawns[0])
     labels, _ = ndimage.label(grid.clear > ROBOT_R)
-    for s in spawns[1:]:
+    for s in [q for q in spawns[1:] if not q.get("chore")]:
         if labels[cell(s)] == labels[start]:
             continue
         width, at = None, None
@@ -384,6 +384,45 @@ def pinches(shell: S.Shell, grid: Grid, spawns: list[dict], boxes: list[P.Box]) 
             names = list(dict.fromkeys(("wall" if F.structural(P.Box(n, (0, 0, 0), (0, 0, 0))) else n.split("_")[0]) for d, n in near if d < 0.4))[:3]
         notes.append(f"{s['label']}: cut off for the robot's {2 * ROBOT_R:.2f} m width: the widest way there is {width:.2f} m" + (" between " + ", ".join(names) if names else "") + ". A spawn puts it there")
     return notes
+
+
+def plan_match(shell: S.Shell, png: Path, px_per_m: float = 100.0) -> dict | None:
+    """The built walls against the source's own picture of them: Polycam's plan image, at its 100 pixels a metre, in any of four turns, at the best shift. Intersection over union of wall pixels."""
+    if not png.exists():
+        return None
+    from PIL import Image
+    from scipy.signal import fftconvolve
+
+    a = np.asarray(Image.open(png).convert("RGB"), float)
+    mask = np.any([np.linalg.norm(a - np.array(c, float), axis=2) < 26 for c in ((91, 95, 117), (109, 113, 132))], axis=0)
+    mask = ndimage.binary_opening(mask, structure=np.ones((4, 4)))
+    x0, y0, x1, y1 = shell.footprint.bounds
+    xs = np.arange(x0, x1, 1 / px_per_m)
+    ys = np.arange(y0, y1, 1 / px_per_m)
+    X, Y = np.meshgrid(xs, ys[::-1])
+    built = shapely.contains_xy(shell.solid_cut, X.ravel(), Y.ravel()).reshape(X.shape)
+    best = None
+    source = mask.astype(np.float32)
+    for k in range(4):
+        b = np.rot90(built, k)
+        corr = fftconvolve(source[::2, ::2], b[::-1, ::-1][::2, ::2].astype(np.float32), mode="same")
+        cy, cx = np.unravel_index(int(np.argmax(corr)), corr.shape)
+        # corr's peak: where b's middle lands on the picture, at half scale
+        y_off, x_off = 2 * cy - b.shape[0] // 2, 2 * cx - b.shape[1] // 2
+        bestk = None
+        for dy in range(-4, 5, 2):
+            for dx in range(-4, 5, 2):
+                yy, xx = max(y_off + dy, 0), max(x_off + dx, 0)
+                sub = mask[yy:yy + b.shape[0], xx:xx + b.shape[1]]
+                part = b[:sub.shape[0], :sub.shape[1]]
+                inter = float((sub & part).sum())
+                union = float((sub | part).sum()) + float(b.sum() - part.sum())
+                iou = inter / max(union, 1.0)
+                if bestk is None or iou > bestk:
+                    bestk = iou
+        if best is None or bestk > best[0]:
+            best = (bestk, k * 90)
+    return {"wall_iou": round(best[0], 3), "turned_deg": best[1]}
 
 
 def closed_check(shell: S.Shell) -> dict:
@@ -456,7 +495,17 @@ def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bo
     grid = Grid(shell, boxes)
     spawns = choose_spawns(shell, grid)
     movables, tasks, task_notes = T.plan_tasks(shell, furn, grid, spawns)
-    boxes = shell_boxes + furn.boxes + leaves          # the basket's walls came with the chores
+    room_anchors = T.anchors(shell, furn, grid, spawns)
+    tasks, movables, library_notes = T.from_library(room_anchors, tasks, movables, furn, vis)
+    task_notes += library_notes
+    for t in tasks:     # the library's chores name where they start: a place in the world like any other
+        if t.get("stand") and not any(s["id"] == t["id"] for s in spawns):
+            spawns.append({"id": t["id"], "label": t["title"], "x": round(t["stand"]["x"], 3), "y": round(t["stand"]["y"], 3), "yaw": round(t["stand"]["yaw"], 3), "chore": True})
+            t["spawn"] = t["id"]
+    used = {t["spawn"] for t in tasks}
+    rooms_ids = {r.id for r in shell.rooms}
+    spawns[:] = [s for s in spawns if s["id"] in used or s["id"] in rooms_ids or s["label"].startswith(tuple(r.label for r in shell.rooms if r.label))]     # a chore's station nobody uses goes
+    boxes = shell_boxes + furn.boxes + leaves          # the basket's and the bin's walls came with the chores
     T.draw_props(vis, shell, furn, movables)
     reach = reachability(shell, grid, spawns)
     views = preview_views(shell, grid, spawns)
@@ -476,8 +525,8 @@ def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bo
     world = {"format": 1, "id": world_id, "name": source["name"], "kind": source.get("kind", "floorplan"), "scale_check": scale,
              "floors": [{"z": 0.0, "height": round(shell.height, 3)}],
              "rooms": [{"id": r.id, "label": r.label, "kind": r.kind, "polygon": [[round(x, 3), round(y, 3)] for x, y in list(r.poly.exterior.coords)[:-1]], "floor": 0} for r in shell.rooms if r.label],
-             "spawns": spawns, "movables": [m.name for m in movables if m.name in Y.TOOLS], "loose": [m.name for m in movables if m.name not in Y.TOOLS], "tasks": tasks, "anchors": T.anchors(shell, furn, spawns), "notes": notes,
-             "checks": {"walls": closed_check(shell), "reach": reach}, "triangles": hdr["triangles"], "draw_calls": len(hdr["groups"])}
+             "spawns": spawns, "movables": [m.name for m in movables if m.grippable], "loose": [m.name for m in movables if not m.grippable], "tasks": tasks, "anchors": room_anchors, "notes": notes,
+             "checks": {"walls": closed_check(shell), "reach": reach, "plan_match": plan_match(shell, deps.SRC / world_id / "plan.png")}, "triangles": hdr["triangles"], "draw_calls": len(hdr["groups"])}
     if physics:
         m = Y.compile_robot(xml, movables, out / "physics" / "g1.mjb")
         world["checks"]["mjb_mb"] = round((out / "physics/g1.mjb").stat().st_size / 1e6, 1)
@@ -486,6 +535,7 @@ def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bo
         for s in spawns:
             results[s["id"]] = Y.stand_test(m, s, 10.0 if s is spawns[0] else 2.0)
         world["checks"]["stand"] = results
+        world["checks"]["movables_rest"] = Y.rest_test(m, [q.name for q in movables])
         world["checks"]["ngeom"] = int(m.ngeom)
     (out / "world.json").write_text(json.dumps(world, indent=1))
     draw_reach(shell, grid, spawns, out / "previews" / "_reach.png")

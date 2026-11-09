@@ -47,6 +47,7 @@ class Surface:
     z: float
     room: S.Room
     busy: list = field(default_factory=list)       # (x0, x1) along the width that's taken: a sink, a hob, a kettle
+    round: bool = False
 
     def free_span(self, margin: float = 0.04) -> tuple[float, float]:
         """The longest stretch of the width with nothing on it."""
@@ -514,7 +515,7 @@ class Furnisher:
         else:
             height, wood, kind = 0.55, "walnut", "side"
         self.boxes += P.table(vis, f, w, d, height, wood, round_)
-        self.surfaces.append(Surface("table", f, w, d, height, room))
+        self.surfaces.append(Surface("table", f, w, d, height, room, round=round_))
         self.placed.append(Placed("table_" + kind, f, w, d, room, o))
         if kind == "coffee":
             P.books(vis, P.Frame(*f.point((w * 0.15, 0, 0))[:2], f.yaw + 0.3), height, 3, self.seed)

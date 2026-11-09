@@ -7,7 +7,7 @@ import SwiftUI
 @Observable
 final class AppModel {
     /// What's being demonstrated, in the take's meta.json. A take started from the Mac gets the Mac's instead.
-    static let tasks = ["pillowcase off", "pillowcase on", "pillow placement", "other"]
+    static let tasks = ["A feed free", "B feed robot-style", "C move pillow, flat", "C move pillow, turned", "C move pillow, lifted", "D open mouth", "E case off", "setup touches", "other"]
 
     var macConnected = false
     var macName = ""
@@ -24,7 +24,7 @@ final class AppModel {
     var handAgeMs: Double?
     var spaceOpen = false
     var showHands = true
-    var task = UserDefaults.standard.string(forKey: "task") ?? AppModel.tasks[1] {
+    var task = UserDefaults.standard.string(forKey: "task").flatMap { AppModel.tasks.contains($0) ? $0 : nil } ?? AppModel.tasks[2] {
         didSet { UserDefaults.standard.set(task, forKey: "task") }
     }
     var recordingSince: Date?

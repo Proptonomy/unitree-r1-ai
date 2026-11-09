@@ -45,6 +45,8 @@ final class HouseModel {
     var standingHeight: Float = 0
     var note: String?
     var drawCalls = 0
+    /// The numbers behind the status, for when the house doesn't come.
+    var readout = ""
     var space: SpaceController?
 
     var places: [HouseHeader.Place] { asset?.header.places ?? [] }
@@ -59,13 +61,17 @@ final class HouseModel {
 
     func load() async {
         guard asset == nil else { return }
+        DiagLog.shared.say("loading")
         guard let url = Bundle.main.url(forResource: "house", withExtension: "g1h") else {
+            DiagLog.shared.say("house.g1h missing")
             loadError = "house.g1h isn't in this build: run export_house.py, then build again."
             return
         }
         do {
             asset = try await Task.detached(priority: .userInitiated) { try HouseAsset.load(url) }.value
+            DiagLog.shared.say("asset loaded: \(asset?.header.triangles ?? 0) triangles")
         } catch {
+            DiagLog.shared.say("asset failed: \(error)")
             loadError = "Couldn't read the house: \(error)"
         }
     }
@@ -76,6 +82,7 @@ struct HouseSpace: View {
 
     var body: some View {
         RealityView { content, attachments in
+            DiagLog.shared.say("space making, asset \(model.asset == nil ? "NIL" : "ok")")
             guard let asset = model.asset else { return }
             let controller = SpaceController(model: model)
             model.space = controller
@@ -87,6 +94,7 @@ struct HouseSpace: View {
                 controller.attach(built, plan: asset.header.plan, panel: panel)
                 model.drawCalls = built.drawCalls
             } catch {
+                DiagLog.shared.say("build failed: \(error)")
                 model.loadError = "Couldn't build the house: \(error)"
             }
         } attachments: {
@@ -110,10 +118,12 @@ struct HouseSpace: View {
             await model.space?.run()
         }
         .onAppear {
+            DiagLog.shared.say("space appeared")
             model.spaceOpen = true
             model.spaceOpening = false
         }
         .onDisappear {
+            DiagLog.shared.say("space disappeared")
             model.spaceOpen = false
             model.space = nil
             model.opacity = 0
@@ -150,6 +160,9 @@ struct DockPanel: View {
             }
             if let note = model.note {
                 Text(note).font(.callout).foregroundStyle(.orange).multilineTextAlignment(.center)
+            }
+            if model.opacity < 0.99, !model.readout.isEmpty {
+                Text(model.readout).font(.caption2).monospacedDigit().foregroundStyle(.secondary).multilineTextAlignment(.center)
             }
             if model.onLanding {
                 Text("The simulator's stairs stop here: there's no upper floor. Past the walls you're looking at your real room. Your real floor is flat, under your feet.")
@@ -213,6 +226,7 @@ struct WindowView: View {
                     }
                     .tint(model.wantsRoom ? .blue : .red)
                     Text(model.statusText).font(.callout)
+                    Text(model.readout).font(.caption2).monospacedDigit().foregroundStyle(.secondary)
                     Text("Rooms").font(.headline)
                     LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
                         ForEach(model.places) { place in
@@ -227,7 +241,10 @@ struct WindowView: View {
                         Task {
                             model.spaceOpening = true
                             openFailed = false
-                            switch await openSpace(id: HouseModel.spaceID) {
+                            DiagLog.shared.say("Enter pressed")
+                            let result = await openSpace(id: HouseModel.spaceID)
+                            DiagLog.shared.say("openImmersiveSpace: \(result)")
+                            switch result {
                             case .opened: break
                             default:
                                 openFailed = true

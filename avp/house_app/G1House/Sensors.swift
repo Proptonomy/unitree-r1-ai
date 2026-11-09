@@ -26,6 +26,8 @@ final class RoomSensors: @unchecked Sendable {
     private var failed = false
     private var failure: String?
     private var started = false
+    /// For the log.
+    private(set) var providerStates = ""
     private let world = WorldTrackingProvider()
     private let meshes = SceneReconstructionProvider()
     private let planes = PlaneDetectionProvider(alignments: [.horizontal, .vertical])
@@ -36,6 +38,7 @@ final class RoomSensors: @unchecked Sendable {
     }
 
     private func fail(_ why: String) {
+        DiagLog.shared.say("sensors failed: \(why)")
         sync {
             failed = true
             failure = why
@@ -46,6 +49,7 @@ final class RoomSensors: @unchecked Sendable {
     func sample(now: Double) -> Sample {
         let (grid, floors, denied, failed, failure, started) = sync { (grid, Array(floors.values), denied, failed, failure, started) }
         // All three, not just the tracker: a provider that stopped can't warn of anything any more.
+        providerStates = "world \(world.state) mesh \(meshes.state) planes \(planes.state)"
         let running = started && world.state == .running && meshes.state == .running && planes.state == .running
         var head: SIMD3<Float>?, forward: SIMD3<Float>?, tracked = false
         if world.state == .running, let device = world.queryDeviceAnchor(atTimestamp: now) {
@@ -65,6 +69,7 @@ final class RoomSensors: @unchecked Sendable {
         }
         let session = ARKitSession()
         let auth = await session.requestAuthorization(for: [.worldSensing])
+        DiagLog.shared.say("worldSensing: \(String(describing: auth[.worldSensing]))")
         guard auth[.worldSensing] == .allowed else {
             sync { denied = true }
             return
@@ -76,6 +81,7 @@ final class RoomSensors: @unchecked Sendable {
             return
         }
         sync { started = true }
+        DiagLog.shared.say("ARKit session running")
         await withTaskCancellationHandler {
             await withTaskGroup(of: Void.self) { group in
                 group.addTask { await self.meshLoop() }
@@ -91,6 +97,7 @@ final class RoomSensors: @unchecked Sendable {
     private func eventLoop(_ session: ARKitSession) async {
         for await event in session.events {
             if Task.isCancelled { return }
+            DiagLog.shared.say("ARKit event: \(event)")
             switch event {
             case .authorizationChanged(let type, let status):
                 if type == .worldSensing && status != .allowed { sync { denied = true } }

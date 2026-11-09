@@ -6,7 +6,7 @@ positions like this; the scripted player and the policy both do. Names in `state
     arm joints (14), waist (3)
     grasp point of each hand (6), what each hand holds (2: 1 if anything of the task's), how closed each hand has been told to be (2)
     per thing in the task (props that move, `things`): position (3), held (1). Crumbs, not one by one: the share still in the region, where the rest are on average, and how far they spread (8). One by one they're 32 numbers
-        that are different in every attempt and say nothing about what to do next, and a net fits them: wipe_counter's policy, seeing each crumb, stalled in every held-out attempt (0/50) at training L1 0.06, validation 0.17
+        that are different in every attempt and say little about what to do next, and a net fits them: wipe_counter's policy, seeing each crumb, failed every held-out attempt (0/50) at training L1 0.06, validation 0.17, and stalled in the one traced
     the sheet, if there is one: mean position of its vertices, of its nearest row, share off the region (7)
     the target region's centre (3) and half sizes (3)
     t / task seconds (1)

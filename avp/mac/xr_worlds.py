@@ -87,16 +87,30 @@ def _b64(a: np.ndarray) -> str:
 class Layer:
     """One piece of a scene as the page fetches it. The key is a hash of what's in it, so a page's copy can't be stale."""
 
-    def __init__(self, name: str, doc: dict, private: bool = False):
+    def __init__(self, name: str, doc: dict, private: bool = False, textures: list[bytes] | None = None):
         text = json.dumps(doc, separators=(",", ":")).encode()
-        self.key = f"{name}-{hashlib.sha256(text).hexdigest()[:12]}"
+        digest = hashlib.sha256(text)
+        for t in textures or ():
+            digest.update(t)
+        self.key = f"{name}-{digest.hexdigest()[:12]}"
         self.doc = doc
         self.private = private
+        self.textures = textures or []
+        self.smaller: dict[tuple[int, int], bytes] = {}
         self.plain = text
         self.gz = gzip.compress(text, 6)
 
     def summary(self) -> dict:
-        return {"key": self.key, "bytes": len(self.gz), "plain": len(self.plain)}
+        return {"key": self.key, "bytes": len(self.gz), "plain": len(self.plain), "texture_bytes": sum(len(t) for t in self.textures)}
+
+    def texture(self, i: int, factor: int = 1) -> bytes | None:
+        if not 0 <= i < len(self.textures):
+            return None
+        if factor <= 1:
+            return self.textures[i]
+        if (i, factor) not in self.smaller:
+            self.smaller[(i, factor)] = half_png(self.textures[i], factor)
+        return self.smaller[(i, factor)]
 
 
 def encode_mesh(v: np.ndarray, n: np.ndarray, f: np.ndarray) -> dict:
@@ -111,13 +125,13 @@ def encode_mesh(v: np.ndarray, n: np.ndarray, f: np.ndarray) -> dict:
     return out
 
 
-def read_visual(path: Path) -> tuple[dict, list]:
-    """A visual.g1h: its header, and each group's positions, normals and triangles, in MuJoCo's axes (the file has RealityKit's)."""
+def read_visual(path: Path) -> tuple[dict, list, list]:
+    """A visual.g1h, version 1 or 2: its header, each group's positions, normals, uvs and triangles in MuJoCo's axes (the file has RealityKit's), and its textures' PNG bytes."""
     with open(path, "rb") as fh:
         if fh.read(4) != b"G1HS":
             raise ValueError(f"{path}: not a G1HS file")
         version, size = struct.unpack("<II", fh.read(8))
-        if version != 1:
+        if version not in (1, 2):
             raise ValueError(f"{path}: version {version}")
         header = json.loads(fh.read(size))
         groups = []
@@ -125,23 +139,44 @@ def read_visual(path: Path) -> tuple[dict, list]:
             nv, nt = int(g["vertices"]), int(g["triangles"])
             v = np.frombuffer(fh.read(nv * 12), "<f4").reshape(nv, 3)
             n = np.frombuffer(fh.read(nv * 12), "<f4").reshape(nv, 3)
+            uv = np.frombuffer(fh.read(nv * 8), "<f4").reshape(nv, 2) if g.get("uv") else None
             f = np.frombuffer(fh.read(nt * 12), "<u4").reshape(nt, 3)
-            groups.append((g, v, n, f))
-    # RealityKit x, y, z -> MuJoCo x, -z, y. A rotation, so the triangles keep their winding.
-    return header, [(g, np.column_stack([v[:, 0], -v[:, 2], v[:, 1]]), np.column_stack([n[:, 0], -n[:, 2], n[:, 1]]), f) for g, v, n, f in groups]
+            # RealityKit x, y, z -> MuJoCo x, -z, y. A rotation, so the triangles keep their winding.
+            groups.append((g, np.column_stack([v[:, 0], -v[:, 2], v[:, 1]]), np.column_stack([n[:, 0], -n[:, 2], n[:, 1]]), uv, f))
+        textures = [fh.read(int(t["bytes"])) for t in header.get("textures", [])]
+    return header, groups, textures
 
 
 def visual_layer(world: World) -> Layer:
-    """The world's own drawing: each group of its visual.g1h one mesh with its material."""
-    header, groups = read_visual(world.visual)
+    """The world's own drawing: each group of its visual.g1h one mesh with its material. A baked world's light is in its textures, fetched after the shapes (Layer.textures)."""
+    header, groups, textures = read_visual(world.visual)
     geoms, meshes = [], {}
-    for g, v, n, f in groups:
-        if not len(f):
+    for g, v, n, uv, f in groups:
+        if not len(f) or g.get("kind") in ("robot", "prop"):     # those move, and are drawn from the simulation
             continue
-        meshes[g["name"]] = encode_mesh(v, n, f)
-        geoms.append({"type": "mesh", "mesh": g["name"], "body": -1, "pos": [0, 0, 0], "quat": [1, 0, 0, 0], "size": [0, 0, 0], "rgba": g["rgba"], "srgb": True,
-                      "rough": g.get("roughness", 0.8), "metal": g.get("metallic", 0.0), "kind": g.get("kind", "static")})
-    return Layer(f"world-{world.id}", {"geoms": geoms, "meshes": meshes, "lamps": header.get("lamps", []), "height": header.get("wallHeight"), "triangles": header.get("triangles")}, world.private)
+        mesh = encode_mesh(v, n, f)
+        if uv is not None and len(uv):
+            lo, hi = uv.min(axis=0), uv.max(axis=0)
+            scale = np.maximum(hi - lo, 1e-9)
+            mesh["t"] = _b64(np.round((uv - lo) / scale * 65535).astype(np.uint16))
+            mesh["tq"] = [float(lo[0]), float(lo[1]), float(scale[0]), float(scale[1])]
+        meshes[g["name"]] = mesh
+        geoms.append({"type": "mesh", "mesh": g["name"], "body": -1, "pos": [0, 0, 0], "quat": [1, 0, 0, 0], "size": [0, 0, 0], "rgba": g["rgba"], "srgb": True, "rough": g.get("roughness", 0.8), "metal": g.get("metallic", 0.0),
+                      "kind": g.get("kind", "static"), **{k: g[k] for k in ("texture", "unlit", "specular", "culling") if k in g}})
+    doc = {"geoms": geoms, "meshes": meshes, "lamps": header.get("lamps", []), "height": header.get("wallHeight"), "triangles": header.get("triangles"), "baked": bool(header.get("baked")), "sun": header.get("sun"),
+           "probe": header.get("probe"), "probeExponent": header.get("probeExponent", 0), "textures": [{"width": t["width"], "height": t["height"], "bytes": t["bytes"], "name": t["name"]} for t in header.get("textures", [])]}
+    return Layer(f"world-{world.id}", doc, world.private, textures)
+
+
+def half_png(data: bytes, factor: int) -> bytes:
+    """A smaller copy of a texture, for a slow connection."""
+    import io
+    from PIL import Image
+    im = Image.open(io.BytesIO(data))
+    im = im.resize((max(1, im.width // factor), max(1, im.height // factor)), Image.LANCZOS)
+    out = io.BytesIO()
+    im.save(out, "PNG", optimize=False, compress_level=6)
+    return out.getvalue()
 
 
 def scene_layer(name: str, sc: dict, keep_static: bool = True, private: bool = False, srgb: bool = False) -> Layer:

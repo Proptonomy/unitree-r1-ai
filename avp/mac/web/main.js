@@ -6,7 +6,33 @@ import { Panel3D } from "./panel3d.js";
 import { Desktop } from "./desktop.js";
 
 const $ = (id) => document.getElementById(id);
-const SEND_HZ = 45;
+// Poses a second, as the way up allows. 45 of them are 110 KB/s, more than a poor line has, and everything behind them waits. A dropped pose costs nothing; a queue of them is old hands.
+const POSE_RATES = [45, 30, 20, 12, 8, 4];
+let poseLevel = 0, poseChanged = 0, poseCalm = 0;
+function poseQueue(u, now) {
+  if (u > 0.25 && now - poseChanged > 700 && poseLevel < POSE_RATES.length - 1) { poseLevel++; poseChanged = poseCalm = now; }
+  else if (u > 0.08) poseCalm = now;
+  else if (poseLevel && now - poseCalm > 4000 && now - poseChanged > 1500) { poseLevel--; poseChanged = poseCalm = now; }
+}
+const sendHz = () => POSE_RATES[poseLevel];
+// A hand as 16-bit numbers: millimetres, and quaternions over 32767. 470 bytes where JSON took 1200, and nothing Mapper or a recording could miss.
+function packHand(h) {
+  if (!h) return null;
+  const a = new Int16Array(25 * 7);
+  for (let j = 0; j < 25; j++) {
+    for (let k = 0; k < 3; k++) a[j * 7 + k] = Math.max(-32768, Math.min(32767, Math.round(h[j * 7 + k] * 1000)));
+    for (let k = 3; k < 7; k++) a[j * 7 + k] = Math.round(h[j * 7 + k] * 32767);
+  }
+  return btoa(String.fromCharCode(...new Uint8Array(a.buffer)));
+}
+let lastStats = 0;
+function poseMessage(m) {
+  const now = performance.now();
+  const out = { type: "pose", id: clientId, e: stage.epoch, c: +(now / 1000).toFixed(3), head: m.head.map((x) => +x.toFixed(4)), left: packHand(m.left), right: packHand(m.right) };
+  if (m.who) out.who = m.who;
+  if (now - lastStats > 1000) { lastStats = now; out.stats = { ...stats(), hands: (m.left ? 1 : 0) + (m.right ? 1 : 0) }; }
+  return JSON.stringify(out);
+}
 
 const renderer = new THREE.WebGLRenderer({ antialias: true });
 renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
@@ -118,13 +144,15 @@ async function onScene(m) {
   $("loading").hidden = false;
   $("loading").textContent = `Loading ${m.title}…`;
   try {
-    const done = await stage.load(m, (l) => { $("loading").textContent = `Loading ${m.title}: ${l.kind}, ${(l.bytes / 1e6).toFixed(1)} MB`; });
+    const done = await stage.load(m, (l) => { $("loading").textContent = `Loading ${m.title}: ${l.kind}, ${(l.bytes / 1e6).toFixed(1)} MB`; },
+      (n, of) => { $("loading").hidden = n >= of; $("loading").textContent = `Its light and colours: ${n} of ${of}`; });
     if (!done) return;
     stage.place(m.origin);
     sceneReady = true;
     window.__sceneEpoch = m.epoch;
     canEnter();
-    $("loading").hidden = true;
+    $("loading").hidden = stage.texturesDone;
+    if (!stage.texturesDone) $("loading").textContent = "Its light and colours are on their way…";
     $("private").hidden = !m.private;
     $("what").textContent = m.origin?.what || "";
     if (!renderer.xr.isPresenting && !guestView) { camera.position.set(1.4 * (m.origin?.camera ?? 1), 1.45, 0.5); controls.update(); }
@@ -155,14 +183,20 @@ function onMessage(m) {
   }
 }
 
+let frameBase = null;
 function onFrame(fr) {
+  // How long frames are queueing on the way down: arrival less sending, above the least it has been, with no need for the two clocks to agree. The Mac turns this page's pictures down by it.
+  const now = performance.now();
+  const gap = now / 1000 - fr.s;
+  frameBase = frameBase === null ? gap : Math.min(frameBase + 0.00001, gap);
+  const queued = gap - frameBase;
+  if (clientId && now - lastAck > 500) {
+    lastAck = now;
+    sendAck(JSON.stringify({ type: "ack", id: clientId, q: +queued.toFixed(3) }));
+  }
+  poseQueue(fr.u ?? 0, now);
   if (!stage.frame(fr)) return;
   lastFrameS = fr.s;
-  const now = performance.now();
-  if (clientId && now - lastAck > 500) {     // this frame left the Mac at fr.s: when that comes back the Mac knows what this connection can carry
-    lastAck = now;
-    sendAck(JSON.stringify({ type: "ack", id: clientId, s: fr.s }));
-  }
   if (!renderer.xr.isPresenting && !desktop.active) watchPerson(fr);
 }
 
@@ -280,34 +314,57 @@ function xrFrame(time, frame) {
   panel.set(menu, task, statusLine);
   window.__tips = tips;
   panel.update(time, { x: p.x, y: p.y, z: p.z, yaw }, tips, true);
-  if (time - lastSend >= 1000 / SEND_HZ) {
+  if (time - lastSend >= 1000 / sendHz()) {
     lastSend = time;
-    send(JSON.stringify({ type: "pose", id: clientId, head: [p.x, p.y, p.z, o.x, o.y, o.z, o.w], left: hands.left ?? null, right: hands.right ?? null,
-      stats: { ...stats(), hands: Object.keys(hands).length } }));
+    send(poseMessage({ head: [p.x, p.y, p.z, o.x, o.y, o.z, o.w], left: hands.left, right: hands.right }));
   }
 }
 
+// On its own clock, not the drawing's: a laptop that draws 3 pictures a second still has a person, and poses that stop for half a second mean nobody's there.
 let lastTime = 0, lastDesktopSend = 0;
+setInterval(() => { if (desktop.active && !renderer.xr.isPresenting) desktopFrame(performance.now()); }, 25);
 function desktopFrame(time) {
   const dt = Math.min(0.1, Math.max(0, (time - lastTime) / 1000));
+  lastTime = time;
   const m = desktop.update(dt);
   handDots.count = 0;
   let dots = 0;
   for (const j of [m.left, m.right]) for (let i = 0; i < 25 && dots < 50; i++) handDots.setMatrixAt(dots++, mat.makeTranslation(j[i * 7], j[i * 7 + 1], j[i * 7 + 2]));
   handDots.count = dots;
   handDots.instanceMatrix.needsUpdate = true;
-  if (time - lastDesktopSend >= 1000 / SEND_HZ) {
+  if (time - lastDesktopSend >= 1000 / sendHz()) {
     lastDesktopSend = time;
-    send(JSON.stringify({ type: "pose", id: clientId, ...m, stats: stats() }));
+    send(poseMessage(m));
   }
   $("handNow").textContent = desktop.describe();
+  if (shoulderView) overTheShoulder();
 }
+
+// On a laptop you look past the robot's back at nothing its hands are doing, with no depth to go by. So by default the picture comes from over its shoulder. It's only the camera: what's sent is
+// still where "you" are, 1.1 m behind it. V for your own eyes, as in the headset.
+let shoulderView = params.get("eyes") === null;
+const camAt = new THREE.Vector3(), lookAt = new THREE.Vector3(), up = new THREE.Vector3();
+function overTheShoulder() {
+  const p = stage.pelvis;
+  if (!p) return;
+  stage.world.updateMatrixWorld();
+  const yaw = 2 * Math.atan2(p.quaternion.z, p.quaternion.w);
+  const c = Math.cos(yaw), s = Math.sin(yaw);
+  camAt.set(p.position.x - 0.62 * c + 0.28 * s, p.position.y - 0.62 * s - 0.28 * c, 1.42).applyMatrix4(stage.world.matrixWorld);
+  lookAt.set(p.position.x + 0.5 * c, p.position.y + 0.5 * s, 0.86).applyMatrix4(stage.world.matrixWorld);
+  camera.position.lerp(camAt, 0.12);
+  camera.up.copy(up.set(0, 1, 0));
+  camera.lookAt(lookAt);
+}
+addEventListener("keydown", (ev) => {
+  if (!desktop.active) return;
+  if (ev.code === "KeyV" && !ev.repeat) shoulderView = !shoulderView;
+  if (ev.code === "KeyM" && !ev.repeat) $("ui").classList.toggle("small");
+});
 
 renderer.setAnimationLoop((time, frame) => {
   stage.animate();
   xrFrame(time, frame);
-  if (desktop.active && !renderer.xr.isPresenting) desktopFrame(time);
-  lastTime = time;
   renderer.render(scene3, camera);
 });
 

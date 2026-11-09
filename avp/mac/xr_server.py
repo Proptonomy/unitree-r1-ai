@@ -28,6 +28,7 @@ from collections import deque
 from dataclasses import dataclass
 import importlib.util
 import base64
+import gzip
 import json
 import os
 import socket
@@ -59,10 +60,14 @@ THREE = ROOT / "sim/teleop/app/node_modules/three"
 FRAME_HZ = 30
 HOUSE_FRAME_HZ = 20     # a house's frame was 8 KB of JSON; in 16 bits it's 2 or 3
 FRAME_LEVELS = (20, 15, 10, 6, 4, 2)    # pictures a second a page can be turned down to, as its connection allows
-LAG_HIGH, LAG_LOW = 0.35, 0.15          # s from a frame leaving to its acknowledgement coming back: turn down above one, up below the other
+START_LEVEL = 3                         # a new page starts here and climbs if it can: 20 a second for the seconds it takes to notice is 200 KB queued on a slow line
+LAG_HIGH, LAG_LOW = 0.25, 0.08          # s a page's frames have been queueing on the way: turn down above one, up below the other
+SEND_BUFFER = 64 * 1024                 # bytes the kernel may hold for a slow page: at 10 KB/s, more is seconds of old pictures that nothing can take back
 TUNNEL_CHECK_S = 5.0
 STALE_S = 0.5           # hands older than this are not seen now
 NEW_PERSON_S = 3.0      # no poses for this long: the headset came off
+DESKTOP_GONE_S = 60.0   # a laptop's page: nobody takes a headset off
+LOAD_GRACE_S = 45.0     # a page taking in a new world can't send poses meanwhile, and that isn't someone leaving. Until a pose says it has the new scene, or this long
 EVENT_BACKLOG = 2       # frames a page may fall behind before it loses the oldest: old pictures of a robot are worth nothing
 
 
@@ -74,11 +79,25 @@ def demo_recorder_certs():
     return mod.lan_ips, mod.certificate
 
 
-def to_arkit(joints25: list | None) -> tuple[np.ndarray | None, bool]:
-    """WebXR's 25 joints (or null where it lost one) to the 27 Mapper reads. forearmArm stays on the wrist: no forearm."""
-    if joints25 is None or len(joints25) != 25 * 7:
+def to_arkit(joints25: list | str | None) -> tuple[np.ndarray | None, bool]:
+    """WebXR's 25 joints (or null where it lost one) to the 27 Mapper reads. forearmArm stays on the wrist: no forearm. Either a list of numbers,
+    or base64 of 16-bit numbers: millimetres and quaternions over 32767, what a page sends, at 40 % of the size."""
+    if joints25 is None:
         return None, False
-    a = np.array(joints25, float).reshape(25, 7)
+    if isinstance(joints25, str):
+        try:
+            raw = np.frombuffer(base64.b64decode(joints25, validate=True), "<i2")
+        except ValueError:
+            return None, False
+        if len(raw) != 25 * 7:
+            return None, False
+        a = raw.reshape(25, 7).astype(float)
+        a[:, :3] /= 1000.0
+        a[:, 3:] /= 32767.0
+    else:
+        if len(joints25) != 25 * 7:
+            return None, False
+        a = np.array(joints25, float).reshape(25, 7)
     if not np.isfinite(a).all():
         return None, False
     out = np.zeros((27, 7))
@@ -107,7 +126,10 @@ class EventClient:
         self.frames: deque[str] = deque(maxlen=EVENT_BACKLOG)
         self.control: deque[str] = deque()
         self.wake = asyncio.Event()
-        self.level = 0
+        self.level = START_LEVEL
+        self.too_much = -1      # the level found to be more than this line carries
+        self.retry_at = 0.0
+        self.wait = 10.0
         self.next_frame = 0.0
         self.lag = None
         self.acked = 0.0
@@ -140,19 +162,26 @@ class EventClient:
 
     def turn_down(self, now: float):
         if now >= self.next_adjust and self.level < len(FRAME_LEVELS) - 1:
+            # The rate that was too much isn't tried again for a while, and for longer each time: every try leaves a second of old pictures on a slow line.
+            if self.level >= self.too_much or now >= self.retry_at:
+                self.too_much = self.level
+                self.retry_at = now + self.wait
+                self.wait = min(60.0, self.wait * 1.5)
             self.level += 1
             self.next_adjust = now + 0.7
             self.calm_since = now
 
-    def ack(self, sent_at: float, now: float):
-        self.lag = max(0.0, now - sent_at)
+    def ack(self, queued: float, now: float):
+        """queued: how long this page's frames have been waiting on the way, by its own clock: arrival less sent, above the least that has ever been. An acknowledgement's own journey doesn't
+        count: on a slow line it queues behind the poses going up, and read as a slow way down it turned the pictures down for nothing."""
+        self.lag = max(0.0, queued)
         self.acked = now
         if self.lag > LAG_HIGH:
             self.turn_down(now)
             self.calm_since = now
-        elif self.lag < LAG_LOW and self.level and now - self.calm_since > 3.0 and now >= self.next_adjust:
+        elif self.lag < LAG_LOW and self.level and now - self.calm_since > 1.0 and now >= self.next_adjust and (self.level - 1 > self.too_much or now >= self.retry_at):
             self.level -= 1
-            self.next_adjust = now + 1.5
+            self.next_adjust = now + 1.0
             self.calm_since = now
 
     def watch(self, now: float):
@@ -194,6 +223,24 @@ def b64(a: np.ndarray) -> str:
     return base64.b64encode(np.ascontiguousarray(a).tobytes()).decode()
 
 
+class ZippedFiles(StaticFiles):
+    """The page's scripts, gzipped once: three.js alone is 1.3 MB of a slow connection's first minute."""
+
+    def __init__(self, *args, **kw):
+        super().__init__(*args, **kw)
+        self.zipped: dict[str, bytes] = {}
+
+    async def get_response(self, path: str, scope):
+        accept = dict(scope.get("headers") or ()).get(b"accept-encoding", b"")
+        if b"gzip" in accept and path.endswith((".js", ".mjs")):
+            file = Path(self.directory) / path
+            if file.is_file():
+                if path not in self.zipped:
+                    self.zipped[path] = gzip.compress(file.read_bytes(), 6)
+                return Response(self.zipped[path], media_type="text/javascript", headers={"Content-Encoding": "gzip", "Cache-Control": "no-cache"})
+        return await super().get_response(path, scope)
+
+
 class Session:
     """The simulation behind the pages: one world, one robot, perhaps one task, and what they see of it. Everything changes through `want`, picked up at the next tick."""
 
@@ -219,6 +266,11 @@ class Session:
         self.epoch = 0
         self.resets = 0
         self.poses = deque(maxlen=200)      # when they arrived: the rate reaching us
+        self.tick_times: deque[float] = deque(maxlen=500)
+        self.grace_until = 0.0
+        self.pose_from = None
+        self.pose_base = 0.0
+        self.pose_queue = 0.0
         self.headset: dict = {}             # what the page in the headset says it's getting
         self.people = 0
         self.away = False
@@ -240,6 +292,7 @@ class Session:
             self.file = (Path(record) / "avp.tracks.avp").open("wb")
         self._enter(self.world, robot, None)
         self.stage_dirty = False
+        self.grace_until = 0.0
 
     # ---- entering a world ----------------------------------------------------------------------------------------------------------------
 
@@ -254,8 +307,7 @@ class Session:
             return mirror
         if world.id == XW.APARTMENT and robot == "g1" and (task is None or task.get("library")) and not spawn:
             if task is not None:
-                import scene as Sc
-                return Sc.TaskMirror({k: v for k, v in task.items() if k != "library"}, seed, walk=walk)
+                return XT.training_scene().TaskMirror({k: v for k, v in task.items() if k != "library"}, seed, walk=walk)
             g = RT.Geometry()
             mirror = g1_live.G1Mirror(RT.Geometry(human_arm_m=g.robot_arm_m), anchor="head", in_house=True, five_fingers=True, walk=walk)     # one to one: at the robot's own scale a person's hand at their waist leaves its hand 25 cm above a bed
             mirror.settle(3.0)      # the sheet takes its time to drape
@@ -280,6 +332,7 @@ class Session:
         self._make_stage()
         self.loading = ""
         self.stage_dirty = True
+        self.grace_until = time.monotonic() + LOAD_GRACE_S
         print(f"{world.id} / {robot}" + (f" / {task['id']}" if task else "") + f" ready in {time.perf_counter() - t0:.1f} s", flush=True)
 
     def _places(self, world: XW.World, task: dict | None, spawn: str | None):
@@ -320,9 +373,13 @@ class Session:
         if cached is not None:
             return cached
         import mujoco
+        layer = None
         if self.world.visual:
-            layer = XW.visual_layer(self.world)
-        else:
+            try:
+                layer = XW.visual_layer(self.world)
+            except Exception as e:  # noqa: BLE001 - a bad or half-written file: draw what the physics has rather than stop the demo
+                print(XW.LOUD.format(f"{self.world.id}: its visual.g1h won't load ({e}). Drawing what the physics has instead."), flush=True)
+        if layer is None:
             m = self.mirror.m
             d = self.mirror.d
             furnished = self.world.id == XW.APARTMENT and self.task is not None    # a task's physics has no furniture to draw
@@ -406,7 +463,7 @@ class Session:
         d = self.mirror.d
         pos = np.clip(np.round(d.xpos[self.moving] * 1000), -32768, 32767)
         quat = np.round(d.xquat[self.moving] * 32767)
-        f = {"type": "frame", "e": self.epoch, "t": round(self.mirror.t, 3), "s": round(time.monotonic() if now is None else now, 3), "p": b64(pos.astype("<i2")), "q": b64(quat.astype("<i2"))}
+        f = {"type": "frame", "e": self.epoch, "t": round(self.mirror.t, 3), "s": round(time.monotonic() if now is None else now, 3), "p": b64(pos.astype("<i2")), "q": b64(quat.astype("<i2")), "u": round(self.pose_queue, 2)}
         m = self.mirror.m
         if m.nflex:
             cloth = {}
@@ -438,7 +495,8 @@ class Session:
                 "people": self.people, "pages": len(self.clients), "origin": self.origin(), "pose_hz": self.pose_hz(), "headset": self.headset,
                 "holding": m.hands.holding if m.hands else None, "crouch_m": round(g1_live.STAND_HEIGHT - m.height, 3),
                 "scale": round(m.map.g.scale, 3), "walking": bool(m.walker and m.walker.walking), "world": self.world.id, "robot": self.robot, "who": self.who,
-                "loading": self.loading, "error": self.last_error, "task": self.task_snapshot(), "private": self.world.private, "links": [c.report() for c in self.clients]}
+                "loading": self.loading, "error": self.last_error, "task": self.task_snapshot(), "private": self.world.private, "links": [c.report() for c in self.clients],
+                "tick_ms": {"p50": round(float(np.percentile(self.tick_times, 50)) * 1000, 1), "p95": round(float(np.percentile(self.tick_times, 95)) * 1000, 1), "max": round(max(self.tick_times) * 1000, 1)} if self.tick_times else None}
 
     def task_snapshot(self) -> dict | None:
         return self.run_task.snapshot() if self.run_task else None
@@ -457,8 +515,17 @@ class Session:
         self.poses.append(self.last_input)
         self.hands = hands
         self.who = "desktop_stand_in" if m.get("who") == "desktop" else "person"
+        c = m.get("c")
+        if isinstance(c, (int, float)) and c == c:      # the page's clock when it sent this: how long poses are waiting on the way up, told back to it in each frame
+            gap = self.last_input - float(c)
+            if m.get("id") != self.pose_from:           # every page has a clock of its own
+                self.pose_from, self.pose_base = m.get("id"), gap
+            self.pose_base = min(self.pose_base + 0.00001, gap)
+            self.pose_queue = gap - self.pose_base
         if isinstance(m.get("id"), int):
             self.source_client = m["id"]
+        if m.get("e", self.epoch) == self.epoch:     # this page has the scene now: from here on, no poses means it has gone
+            self.grace_until = 0.0
         if isinstance(m.get("stats"), dict):
             self.headset = m["stats"]
         self._record()
@@ -570,8 +637,11 @@ class Session:
                 if self.picture is None:
                     self.picture = g1_live.RobotPicture(m)
                     self.picture.place(live)
-        fresh = self.head is not None and time.monotonic() - self.last_input < STALE_S
-        if self.head is not None and time.monotonic() - self.last_input > NEW_PERSON_S:
+        now = time.monotonic()
+        fresh = self.head is not None and now - self.last_input < STALE_S
+        # Poses stop when a headset comes off. They also stop while a page takes in a new world, and a laptop never has a new person: a tab left alone isn't one.
+        gone_after = NEW_PERSON_S if self.who != "desktop_stand_in" else DESKTOP_GONE_S
+        if self.head is not None and now - self.last_input > gone_after and now >= self.grace_until:
             self.away = True
         elif fresh and self.away:
             self.away = False
@@ -620,18 +690,19 @@ class Session:
                 person = person or json.dumps({**frame, **self.person_part()}, separators=(",", ":"))
                 c.send_frame(person, now, base)
 
-    def ack(self, client_id, sent_at):
-        if not isinstance(client_id, int) or not isinstance(sent_at, (int, float)):
+    def ack(self, client_id, queued):
+        if not isinstance(client_id, int) or not isinstance(queued, (int, float)) or queued != queued:
             return
         for c in self.clients:
             if c.id == client_id:
-                c.ack(sent_at, time.monotonic())
+                c.ack(float(queued), time.monotonic())
 
     async def run(self):
         next_tick = time.perf_counter()
         next_status = next_picture = next_task = next_gate = 0.0
         last_task = None
         while True:
+            began = time.perf_counter()
             try:
                 await asyncio.to_thread(self.tick)
             except Exception:  # noqa: BLE001 - one bad tick must not end a demo: stand the robot up and carry on
@@ -639,6 +710,7 @@ class Session:
                 self.mirror.reset()
             next_tick += 0.02
             now = time.perf_counter()
+            self.tick_times.append(now - began)
             if now > next_tick + 0.2:      # behind by more than a blink: don't sprint to catch up
                 next_tick = now
             if now >= next_picture and self.rx is not None and self.picture is not None:
@@ -693,8 +765,8 @@ def make_app(session: Session) -> FastAPI:
         return HTMLResponse(page, headers={"Cache-Control": "no-store"})
 
     if THREE.exists():
-        app.mount("/three", StaticFiles(directory=THREE), name="three")
-    app.mount("/web", StaticFiles(directory=HERE / "web"), name="web")
+        app.mount("/three", ZippedFiles(directory=THREE), name="three")
+    app.mount("/web", ZippedFiles(directory=HERE / "web"), name="web")
 
     @app.post("/station/{name}")
     def station(name: str):
@@ -736,6 +808,14 @@ def make_app(session: Session) -> FastAPI:
             return Response(got.plain, media_type="application/json", headers=headers)
         return Response(got.gz, media_type="application/json", headers={**headers, "Content-Encoding": "gzip"})
 
+    @app.get("/layer/{key}/texture/{i}")
+    def texture(key: str, i: int, half: int = 1):
+        got = session.layers.get(key)
+        png = got.texture(i, 2 ** max(0, min(2, half - 1))) if got else None
+        if png is None:
+            return Response(status_code=404)
+        return Response(png, media_type="image/png", headers={"Cache-Control": "no-store" if got.private else "public, max-age=86400, immutable"})
+
     @app.get("/events")
     async def events(request: Request):
         client = EventClient(tunnel_of(request.scope))
@@ -767,7 +847,7 @@ def make_app(session: Session) -> FastAPI:
         except ValueError:
             return Response(status_code=400)
         if isinstance(m, dict):
-            session.ack(m.get("id"), m.get("s"))
+            session.ack(m.get("id"), m.get("q"))
         return Response(status_code=204)
 
     @app.websocket("/ws")
@@ -787,7 +867,7 @@ def make_app(session: Session) -> FastAPI:
                 if m.get("type") == "pose" and session.rx is None:
                     session.receive(m)
                 elif m.get("type") == "ack":
-                    session.ack(m.get("id"), m.get("s"))
+                    session.ack(m.get("id"), m.get("q"))
         except (WebSocketDisconnect, RuntimeError):
             pass
         finally:
@@ -797,12 +877,19 @@ def make_app(session: Session) -> FastAPI:
     return app
 
 
-def lan_sockets(ips: list[str], port: int) -> list[socket.socket]:
-    """A listening socket on each of these addresses, so nothing arrives by any other way in: a tunnel pointed at localhost finds nobody there."""
+def listening(ips: list[str], port: int) -> list[socket.socket]:
+    """A listening socket on each of these addresses. For a private world those are the LAN's own, so nothing arrives by any other way in: a tunnel pointed at localhost finds nobody there."""
     out = []
     for ip in ips:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        s.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, SEND_BUFFER)      # what's accepted from here inherits it
+        lowat = getattr(socket, "TCP_NOTSENT_LOWAT", 0x201 if sys.platform == "darwin" else None)
+        if lowat is not None:
+            try:      # and the kernel holds little that hasn't been sent, so old pictures wait where they can still be dropped
+                s.setsockopt(socket.IPPROTO_TCP, lowat, 16 * 1024)
+            except OSError:
+                pass
         s.bind((ip, port))
         s.set_inheritable(True)
         out.append(s)
@@ -850,9 +937,9 @@ def main():
     app = XW.GateMiddleware(make_app(session), gate)
     common = {"log_level": "warning", "ws_max_size": 2 * 1024 * 1024, "timeout_graceful_shutdown": 1}     # /events never ends by itself
     # Bound to the LAN's addresses for a private world, so that a tunnel to localhost finds nothing here. The Mac's own page is on loopback, and Gate turns away anything forwarded.
-    tls_host = "0.0.0.0"
-    tls = uvicorn.Server(uvicorn.Config(app, host=tls_host, port=args.port, ssl_certfile=str(cert), ssl_keyfile=str(key), **common))
+    tls = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=args.port, ssl_certfile=str(cert), ssl_keyfile=str(key), **common))
     local = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=args.port + 1, **common))
+    tls_ips = usable if private else ["0.0.0.0"]
 
     async def serve():
         if args.app:
@@ -860,8 +947,9 @@ def main():
             session.rx = await AvpReceiver(args.app_port).start()
             print(f"AVPCapture: UDP {session.rx.port}", flush=True)
         try:
-            tls_task = tls.serve(sockets=lan_sockets(usable, args.port)) if private and usable else (asyncio.sleep(1e9) if private else tls.serve())
-            await asyncio.gather(tls_task, local.serve(), session.run())
+            # A private world with no network: only this Mac, on loopback.
+            servers = [tls.serve(sockets=listening(tls_ips, args.port))] if tls_ips else []
+            await asyncio.gather(*servers, local.serve(sockets=listening(["127.0.0.1"], args.port + 1)), session.run())
         finally:
             if session.rx is not None:
                 session.rx.close()       # closes a take in progress, and tells the headset

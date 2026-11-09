@@ -118,3 +118,15 @@ def test_merge_puts_the_lossless_copy_with_the_cameras(tmp_path):
     take(src / "tracks.avp", seconds=1.0)
     merge_takes.merge(fetched, data)
     assert (dst / "tracks.avp").stat().st_size == size
+
+
+def test_merge_finds_the_take_of_a_folder_the_app_renumbered(tmp_path):
+    fetched, data = tmp_path / "fetched", tmp_path / "data"
+    src = fetched / "20261109-120000-case_on-2"
+    src.mkdir(parents=True)
+    take(src / "tracks.avp")
+    dst = data / "20261109" / "120000-case_on"
+    dst.mkdir(parents=True)
+    (dst / "meta.json").write_text("{}")
+    assert merge_takes.merge(fetched, data)[0]["merged"] is True
+    assert (dst / "tracks.avp").exists()

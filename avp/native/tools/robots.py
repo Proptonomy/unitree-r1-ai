@@ -47,10 +47,11 @@ def add_floor(spec: mujoco.MjSpec):
     spec.worldbody.add_geom(name="floor", type=mujoco.mjtGeom.mjGEOM_PLANE, size=[50, 50, 0.1], rgba=[0.32, 0.34, 0.36, 1], condim=3, friction=[1.0, 0.005, 0.0001])
 
 
-def add_grasp_sites(spec: mujoco.MjSpec):
-    """Where a pinch closes, in the wrist_yaw_link frame (dex5.GRASP): between the thumb and the first two fingers."""
+def add_grasp_sites(spec: mujoco.MjSpec, robot: str = "g1"):
+    """Where a pinch closes, in the wrist_yaw_link frame: between the thumb and the first two fingers (dex5.GRASP), or in the R1's fist."""
     for side in ("left", "right"):
-        spec.body(f"{side}_wrist_yaw_link").add_site(name=f"{side}_grasp", pos=dex5.GRASP[side].tolist(), size=[0.01, 0.01, 0.01], group=5)
+        pos = dex5.GRASP[side].tolist() if robot != "r1" else [0.07, 0, 0]
+        spec.body(f"{side}_wrist_yaw_link").add_site(name=f"{side}_grasp", pos=pos, size=[0.01, 0.01, 0.01], group=5)
 
 
 SELF_CONTACT = os.environ.get("ROBOT_SELF_CONTACT", "") == "all"
@@ -79,11 +80,14 @@ def spec(robot: str) -> mujoco.MjSpec:
         s = G1M.g1_spec()
         dex5.graft(s, "g1")
     elif robot == "r1":
-        s = R1M.r1_spec(hands=True)
-        dex5.graft(s, "r1")
+        # The R1's own arm ends in a fist, and a grafted hand floats past it: it's shown as it is, and a pinch closes on the fist.
+        s = R1M.r1_spec(hands=False)
+        s.option.timestep = 0.002
+        for side in ("left", "right"):
+            s.body(f"{side}_wrist_roll_link").add_body(name=f"{side}_wrist_yaw_link", pos=[R1M.HAND_MOUNT_X, 0, 0], mass=0.001, inertia=[1e-6, 1e-6, 1e-6])
     else:
         raise SystemExit(f"no robot {robot!r} here")
-    add_grasp_sites(s)
+    add_grasp_sites(s, robot)
     exclude_arm_binding(s)
     return s
 
@@ -150,7 +154,7 @@ def r1_definition(graph, cfg) -> dict:
         "arm_motors": [R1M.ARM_L, R1M.ARM_R], "arm_joint_names": R1_ARM_NAMES,
         "arm_rest_left": def_i[aidx][R1M.ARM_L].tolist(), "arm_mirror": [1, -1, -1, 1, -1],
         "override_kp": R1M.OVERRIDE_KP, "override_kd": R1M.OVERRIDE_KD,
-        "hand_joints": dex5.JOINTS, "hand_kp": G1M.HAND_KP, "hand_kd": G1M.HAND_KD, "hand_closed_left": dex5.CLOSED_L.tolist(), "hand_mirror_index": 1,
+        "hand_joints": [], "hand_kp": 0, "hand_kd": 0, "hand_closed_left": [], "hand_mirror_index": 0,
         "geometry": {"shoulder_z": 0.0, "shoulder_x": 0.0, "arm_m": upper + fore, "forearm_m": fore, "pelvis_z": 0.0},      # filled in once it has stood
         "place_z": 0.0, "fell_z": 0.0, "stand_height": 0.0, "max_crouch": 0.0,
         "walk": {"forward": 0.5, "back": 0.4, "side": 0.4, "turn": 0.8},
@@ -180,7 +184,7 @@ class Recording:
 
 def run_r1_reference(physics: mujoco.MjModel, out: Path) -> dict:
     """Standing, then walking, on Python's R1: the numbers the Swift has to reach, and the heights the mapping needs."""
-    r = R1M.R1(physics, policy="816", hand_joints=dex5.JOINTS)
+    r = R1M.R1(physics, policy="816")
     r.net = Recording(r.net)
     d = mujoco.MjData(physics)
     r.place(d, 0, 0, 0)

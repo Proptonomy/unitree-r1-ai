@@ -233,6 +233,79 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
 }
 
 /// Where a person would stand to reach this: the nearest spot with room for a body, that a route actually gets to: the nearest by air may be through a wall.
+/// Every world with every robot: does it stand at every spawn, what does a tick cost there, and how far does it get walking a route. What the menu can honestly offer.
+func worldsCheck(assets: URL, only: [String]) throws {
+    let library = AssetLibrary(root: assets)
+    let none = HandInput(pose: nil, tracked: false)
+    let head: [Double] = [0, 1.6, 0, 0, 0, 0, 1]
+    print("world            robot  spawns stood  tick mean  p99    walked route(s)                 falls  tasks not self-solving")
+    for info in library.worlds where only.isEmpty || only.contains(info.id) {
+        for def in library.robots where library.model(robot: def.id, world: info.id) != nil {
+            var standing = 0, falls = 0
+            var ticks: [Double] = []
+            var routeNote = ""
+            let (sim, _) = try openWorld(library, world: info.id, robot: def.id)
+            let c = ControlState(copyArms: true, mode: .stay, view: .behind)
+            for s in info.spawns {
+                sim.stand(x: s.x, y: s.y, yaw: s.yaw, floor: s.floor.map { info.floors[$0].z } ?? 0)
+                sim.settle(seconds: 0.5)
+                var ok = true
+                for _ in 0..<100 {
+                    let t0 = Date()
+                    sim.prepareTick(head: head, hands: [none, none], controls: c)
+                    for _ in 0..<sim.substeps { sim.substep() }
+                    sim.finishTick()
+                    ticks.append(Date().timeIntervalSince(t0) * 1000)
+                    if sim.fell { ok = false; break }
+                }
+                if ok { standing += 1 } else { falls += 1 }
+            }
+            // from the first spawn to the furthest other one, through the doors, by itself
+            if let a = info.spawns.first, let b = info.spawns.dropFirst().max(by: { simd_length(V2($0.x - a.x, $0.y - a.y)) < simd_length(V2($1.x - a.x, $1.y - a.y)) }) {
+                sim.stand(x: a.x, y: a.y, yaw: a.yaw, floor: 0)
+                sim.settle(seconds: 0.5)
+                let ctl = ControlState(copyArms: false, mode: .send, view: .behind)
+                sim.prepareTick(head: head, hands: [none, none], controls: ctl)
+                if sim.send(to: V2(b.x, b.y)) {
+                    var t = 0.0
+                    while t < 50 && !sim.arrived && !sim.fell {
+                        sim.prepareTick(head: head, hands: [none, none], controls: ctl)
+                        for _ in 0..<sim.substeps { sim.substep() }
+                        sim.finishTick()
+                        t += Humanoid.stepDt
+                    }
+                    let e = sim.basePosition()
+                    routeNote = sim.fell ? String(format: "FELL at %.0f s", t) : String(format: "%.1f m in %.0f s, %.2f off", simd_length(V2(b.x - a.x, b.y - a.y)), t, simd_length(V2(e.x - b.x, e.y - b.y)))
+                    if sim.fell { falls += 1 }
+                } else {
+                    routeNote = "no route"
+                }
+            }
+            var clean = 0
+            for t in info.tasks {
+                if case .succeeded = solveItself(library, info, def.id, t) {} else { clean += 1 }
+            }
+            ticks.sort()
+            print(String(format: "%-16@ %-6@ %3d/%-3d  %6.2f ms %6.2f  %-30@ %3d    %d/%d", info.id as NSString, def.id as NSString, standing, info.spawns.count, ticks.reduce(0, +) / Double(max(ticks.count, 1)), ticks.isEmpty ? 0 : ticks[Int(Double(ticks.count) * 0.99)], routeNote as NSString, falls, clean, info.tasks.count))
+        }
+    }
+}
+
+private func solveItself(_ library: AssetLibrary, _ info: WorldInfo, _ robot: String, _ t: WorldTask) -> TaskAttempt.Phase {
+    guard let (idle, _) = try? openWorld(library, world: info.id, robot: robot) else { return .abandoned }
+    let s = t.spawn.flatMap { n in info.spawns.first { $0.id == n } } ?? info.spawns[0]
+    idle.stand(x: s.x, y: s.y, yaw: s.yaw)
+    var a = TaskAttempt(task: t)
+    let st = SimTaskState(idle)
+    for _ in 0..<150 {
+        idle.prepareIdleTick()
+        for _ in 0..<idle.substeps { idle.substep() }
+        idle.finishTick()
+        a.step(state: st, fell: idle.fell, dt: Humanoid.stepDt)
+    }
+    return a.phase
+}
+
 private func standingSpot(_ sim: WorldSim, near p: V2) -> V2 {
     let from = V2(sim.basePosition().x, sim.basePosition().y)
     for r in stride(from: 0.45, through: 1.4, by: 0.05) {

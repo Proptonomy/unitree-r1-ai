@@ -89,10 +89,10 @@ def write_clearance(m: mujoco.MjModel, out: Path):
     return True
 
 
-def build(world_id: str, make_world, robots: list[str], grippable: list[str], name: str = "") -> None:
-    folder = WORLDS / world_id / "physics"
+def build(world_id: str, make_world, robots: list[str], grippable: list[str], name: str = "", out: Path | None = None, clearance: bool = True) -> None:
+    folder = out or WORLDS / world_id / "physics"
     folder.mkdir(parents=True, exist_ok=True)
-    first = True
+    first = clearance
     for robot in robots:
         t0 = time.time()
         full, physics = compile_for(make_world, robot, grippable)

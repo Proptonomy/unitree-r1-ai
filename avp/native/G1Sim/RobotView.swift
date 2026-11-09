@@ -26,7 +26,8 @@ final class RobotView {
     private var poses: [Float] = []
     private var previous: [Float] = []
     private var seq: UInt64 = 0
-    private var shadowFollowers: [(entity: Entity, body: Int, size: Float)] = []
+    private var shadowFollowers: [(entity: Entity, body: Int, size: Float, lift: Float)] = []
+    private var shadowLayer = 0
     private var shadowTexture: TextureResource?
     private(set) var triangles = 0
     /// Bodies that moved since the world was loaded and their props: for checks.
@@ -149,24 +150,24 @@ final class RobotView {
         m.blending = .transparent(opacity: .init(scale: opacity, texture: .init(shadowTexture)))
         let e = ModelEntity(mesh: .generatePlane(width: 1, depth: 1), materials: [m])
         e.scale = SIMD3(size, 1, size)
+        shadowLayer += 1
         root.addChild(e)
-        shadowFollowers.append((e, b, size))
+        shadowFollowers.append((e, b, size, 0.002 + 0.001 * Float(shadowLayer)))     // each at its own height, or they flicker through each other
     }
 
-    /// A soft disc.
+    /// A soft disc, grey for how dark, in an opaque image: with alpha in it the premultiplied colour comes back as 1 wherever it isn't 0, and the shadow has a hard edge.
     private static func softDisc(size: Int = 128) -> CGImage {
-        var px = [UInt8](repeating: 0, count: size * size * 4)
+        var px = [UInt8](repeating: 255, count: size * size * 4)
         for y in 0..<size {
             for x in 0..<size {
                 let dx = (Float(x) + 0.5) / Float(size) * 2 - 1, dy = (Float(y) + 0.5) / Float(size) * 2 - 1
                 let r = min(1, (dx * dx + dy * dy).squareRoot())
-                let a = pow(1 - r, 1.6) * (3 - 2 * (1 - r))
-                // the same in colour and alpha: which an opacity map reads isn't documented, and this is right for either
-                let v = UInt8(max(0, min(255, 255 * a * 0.9)))
-                for c in 0..<4 { px[(y * size + x) * 4 + c] = v }
+                let t = 1 - r
+                let v = UInt8(max(0, min(255, 255 * t * t * (3 - 2 * t))))
+                for c in 0..<3 { px[(y * size + x) * 4 + c] = v }
             }
         }
-        let ctx = CGContext(data: &px, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)!
+        let ctx = CGContext(data: &px, width: size, height: size, bitsPerComponent: 8, bytesPerRow: size * 4, space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue)!
         return ctx.makeImage()!
     }
 
@@ -208,7 +209,7 @@ final class RobotView {
         }
         for s in shadowFollowers {
             let (p, _) = at(7 * s.body)
-            s.entity.position = SIMD3(p.x, p.y, 0.003)
+            s.entity.position = SIMD3(p.x, p.y, s.lift)
             // lying flat on MuJoCo's floor, z up: a plane's normal is y. Fainter as it lifts off.
             s.entity.orientation = simd_quatf(angle: .pi / 2, axis: SIMD3(1, 0, 0))
             s.entity.scale = SIMD3(repeating: s.size) * (1 + min(p.z, 1) * 0.35)

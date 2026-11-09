@@ -1,10 +1,11 @@
 """The apartment (sim/household/apartment.py) as a place to drive the G1 from the headset: pull the sheet off the bed, move the pillow,
 wipe crumbs off the kitchen counter, carry laundry to the stairs. Simulation only.
 
-The robot stands at a station and follows your arms one to one, not scaled down to its size, or a person couldn't reach its bed: it doesn't
-walk there, the operator moves it. It can't climb the stairs: its balance policy was trained on flat ground. A pinch near something grips it with a constraint at the hand, which means a pinch always holds:
+The robot starts at a station and follows your arms one to one, not scaled down to its size, or a person couldn't reach its bed. Between
+rooms the operator moves it; within one it walks where you walk (walk.py). It can't climb the stairs and stops short of them: its policies
+were trained on flat ground. A pinch near something grips it with a constraint at the hand, which means a pinch always holds:
 the fingers don't carry the load, as in the household sim's own grips. Cloth and contact are physics. A soft spring at the pelvis keeps the
-robot at its station when furniture pushes it (hold_at), which a real robot wouldn't have.
+robot where it stands when furniture pushes it (hold_at), which a real robot wouldn't have.
 """
 
 from __future__ import annotations
@@ -110,7 +111,7 @@ HOLD_NM_PER_RAD, HOLD_MAX_NM = 60.0, 20.0
 
 
 def hold_at(d, body: int, base: np.ndarray, yaw: float, home: tuple):
-    """A soft spring from the pelvis to the station. Without it the counter shoved the robot 12 cm back at 25 degrees of tilt, out of reach."""
+    """A soft spring from the pelvis to home, where it stands. Without it the counter shoved the robot 12 cm back at 25 degrees of tilt, out of reach."""
     pull = HOLD_N_PER_M * (np.array(home[:2]) - base[:2])
     turn = (home[2] - yaw + np.pi) % (2 * np.pi) - np.pi
     d.xfrc_applied[body, :2] = np.clip(pull, -HOLD_MAX_N, HOLD_MAX_N)

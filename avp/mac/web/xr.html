@@ -194,7 +194,7 @@ function onMessage(m) {
   else if (m.type === "status") {
     showRooms(m.origin);
     const w = m.wrist && m.wrist.left ? `wrist error ${(m.wrist.left.median * 100).toFixed(1)} cm` : "";
-    $("status").textContent = `${m.seen ? "Following your hands" : "Ready"}${w ? " · " + w : ""} · resets ${m.resets} · ${window.__transport}`;
+    $("status").textContent = `${m.walking ? "Walking with you" : m.seen ? "Following your hands" : "Ready"}${w ? " · " + w : ""} · resets ${m.resets} · ${window.__transport}`;
   }
 }
 

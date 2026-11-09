@@ -160,11 +160,14 @@ class Mapper:
         self.last = {}
         self.curls = {}
 
+    def neck(self, head: np.ndarray) -> np.ndarray:
+        """The point the head turns about (robot axes, not anchored): it stays put when the person looks around, and the eyes don't."""
+        return AR2R @ head[:3] + AR2R @ (quat_xyzw_to_mat(head[3:7]) @ np.array([0, -self.g.neck_down_m, self.g.neck_back_m]))
+
     def shoulder_center(self, head: np.ndarray) -> tuple[np.ndarray, float]:
         """The person's shoulder centre (robot axes, not anchored) and heading from the head pose."""
         R = quat_xyzw_to_mat(head[3:7])
-        eye = AR2R @ head[:3]
-        neck = eye + AR2R @ (R @ np.array([0, -self.g.neck_down_m, self.g.neck_back_m]))
+        neck = self.neck(head)
         # looking straight down the forward axis has no heading left; the head's up axis has tipped forward then
         fwd, up = AR2R @ (R @ np.array([0, 0, -1.0])), AR2R @ (R @ np.array([0, 1.0, 0]))
         v = fwd[:2] + up[:2]

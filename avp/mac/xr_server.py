@@ -113,13 +113,13 @@ class SocketClient(EventClient):
 
 
 class Session:
-    def __init__(self, record: str | None, rx=None, from_app: bool = False, in_house: bool = False):
+    def __init__(self, record: str | None, rx=None, from_app: bool = False, in_house: bool = False, walk: bool | None = None):
         self.rx = rx             # receiver.AvpReceiver: AVPCapture's stream instead of the page's
         self.picture = None
         geometry = RT.Geometry()
         if in_house:     # one to one: at the robot's own scale a person's hand at their waist leaves its hand 25 cm above a bed
             geometry = RT.Geometry(human_arm_m=geometry.robot_arm_m)
-        self.mirror = g1_live.G1Mirror(geometry, anchor="head", in_house=in_house, five_fingers=True)
+        self.mirror = g1_live.G1Mirror(geometry, anchor="head", in_house=in_house, five_fingers=True, walk=in_house if walk is None else walk)
         self.mirror.settle(3.0 if in_house else 1.0)     # the sheet takes its time to drape
         self.stations = {}
         self.station = self.wanted = None
@@ -174,7 +174,7 @@ class Session:
                 "wrist": r.get("wrist_error_m"), "seen": bool(self.head is not None and time.monotonic() - self.last_input < STALE_S),
                 "people": self.people, "pages": len(self.clients), "origin": self.origin(), "pose_hz": self.pose_hz(), "headset": self.headset,
                 "holding": self.mirror.hands.holding if self.mirror.hands else None, "crouch_m": round(g1_live.STAND_HEIGHT - self.mirror.height, 3),
-                "scale": round(self.mirror.map.g.scale, 3)}
+                "scale": round(self.mirror.map.g.scale, 3), "walking": bool(self.mirror.walker and self.mirror.walker.walking)}
 
     def receive(self, m: dict):
         """A pose from the page. Anything malformed is dropped: this listens on the network."""
@@ -371,6 +371,8 @@ def main():
     ap.add_argument("--app", action="store_true", help="take the hands from AVPCapture, not the page")
     ap.add_argument("--app-port", type=int, default=5444)
     ap.add_argument("--house", action="store_true", help="in the apartment, with things to clean: the bed, the kitchen, the stairs (avp/mac/house.py)")
+    ap.add_argument("--walk", action=argparse.BooleanOptionalAction, default=None,
+                    help="the robot walks where you walk (avp/mac/walk.py). On in the house, off on the empty floor; --no-walk keeps it at its station")
     args = ap.parse_args()
     lan_ips, certificate = demo_recorder_certs()
     ips = lan_ips()
@@ -381,7 +383,7 @@ def main():
     addresses += [f"https://{ip}:{args.port}/" for ip in headset_addresses(ips)]
     print("Vision Pro: " + ("   or   ".join(addresses) if len(addresses) > 1 else "no network: join the same Wi-Fi as the headset"), flush=True)
     print(f"This Mac:   http://localhost:{args.port + 1}/", flush=True)
-    session = Session(args.record, from_app=args.app, in_house=args.house)
+    session = Session(args.record, from_app=args.app, in_house=args.house, walk=args.walk)
     app = make_app(session)
     common = {"log_level": "warning", "ws_max_size": 2 * 1024 * 1024, "timeout_graceful_shutdown": 1}     # /events never ends by itself
     tls = uvicorn.Server(uvicorn.Config(app, host="0.0.0.0", port=args.port, ssl_certfile=str(cert), ssl_keyfile=str(key), **common))

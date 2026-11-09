@@ -32,6 +32,7 @@ import g1 as G1M  # noqa: E402
 from g1arms import ARM  # noqa: E402
 
 import retarget as RT  # noqa: E402
+import walk as W  # noqa: E402
 import wire  # noqa: E402
 
 ELBOW_OUT = 0.35        # how far out a relaxed elbow hangs, per unit down
@@ -183,7 +184,7 @@ class ArmIK:
 
 class G1Mirror:
     def __init__(self, geometry: RT.Geometry | None = None, anchor: str = "head", crouch: bool = True, size=(960, 720), video: str | None = None,
-                 fps: int = 30, in_house: bool = False, five_fingers: bool = False):
+                 fps: int = 30, in_house: bool = False, five_fingers: bool = False, walk: bool = False):
         self.five = five_fingers
         self.m = build_house(five_fingers) if in_house else build_scene(five_fingers)
         self.home = (0.0, 0.0, 0.0)
@@ -200,6 +201,7 @@ class G1Mirror:
         self.r.place(self.d, *self.home)
         self.d.qpos[self.r.qadr] = self.r.default
         mujoco.mj_forward(self.m, self.d)
+        self.walker = W.Walker(W.Clearance(self.m, self.d)) if walk else None     # the person's walk, in the robot's legs
         self.dec = int(round(self.r.step_dt / self.m.opt.timestep))
         self.arm_q = {s: np.array(self.d.qpos[self.r.qadr[self.r.arms[s]]]) for s in SIDES}
         self.t = 0.0
@@ -245,7 +247,8 @@ class G1Mirror:
         if self.hands is not None:
             self.hands.forget()
             self.d.qpos[:] = self.settled
-        self.r.place(self.d, *self.home)
+        self.r.cmd[:] = 0
+        self.r.place(self.d, *(self.walker.stood_up(self.home, self.t) if self.walker else self.home))
         self.d.qpos[self.r.qadr] = self.r.default
         mujoco.mj_forward(self.m, self.d)
         self.arm_q = {s: np.array(self.d.qpos[self.r.qadr[self.r.arms[s]]]) for s in SIDES}
@@ -261,6 +264,8 @@ class G1Mirror:
 
     def new_person(self):
         """Back where it started, standing straight, with nothing kept from whoever had the headset before."""
+        if self.walker:
+            self.walker.forget()
         self.reset()
         self.map.forget_person()
         self.err.clear()
@@ -273,9 +278,14 @@ class G1Mirror:
             want = STAND_HEIGHT - min(MAX_CROUCH, tg.crouch)
             self.height += float(np.clip(want - self.height, -CROUCH_RATE * self.r.step_dt, CROUCH_RATE * self.r.step_dt))
             self.r.g_height = self.height
+        base = self.d.qpos[self.r.root_q:self.r.root_q + 3].copy()
+        if self.walker:
+            shoulders, heading = self.map.shoulder_center(head)
+            self.r.cmd[:] = self.walker.update(self.map.neck(head), self.map.top_z - shoulders[2] > W.LOW_M, W.wrap(self.map.yaw - self.map.yaw0),
+                                               W.wrap(heading - self.map.yaw0), self.home, base, self.d.qvel[self.r.root_v:self.r.root_v + 2], self.r.yaw(self.d),
+                                               self.r.step_dt)
         # Mapper's frame is the robot's feet at the origin, pelvis at the model's 0.793, facing +x. Carry it to where the
         # robot's base stands and faces now; the arms ride on the pelvis as it crouches or drifts.
-        base = self.d.qpos[self.r.root_q:self.r.root_q + 3].copy()
         Rz = RT.rotz(self.r.yaw(self.d))
         def place(p):
             return base + Rz @ (p - np.array([0, 0, 0.793]))
@@ -297,7 +307,10 @@ class G1Mirror:
         if self.hands is not None:
             import house
             self.hands.update(self.d, tg.closed)
-            house.hold_at(self.d, self.r.pelvis, base, self.r.yaw(self.d), self.home)
+            if self.walker and self.walker.walking:     # a spring tugging at a robot in mid-step: its own feet do this now
+                self.d.xfrc_applied[self.r.pelvis] = 0
+            else:
+                house.hold_at(self.d, self.r.pelvis, base, self.r.yaw(self.d), self.walker.anchor if self.walker else self.home)
         self.r.policy_step(self.d)
         for _ in range(self.dec):
             self.r.apply_pd(self.d)

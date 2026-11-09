@@ -22,6 +22,8 @@ final class SpaceController {
     private var head: SIMD3<Float>?
     private var forward: SIMD3<Float>?
     private var lastPublish: Double = 0
+    private var lastLog: Double = 0
+    private var lastReason: RoomReason = .none
     private var lastHoldPinch: Double = -100
     private var opacitySet: Float = -1
 
@@ -35,6 +37,9 @@ final class SpaceController {
         self.panel = panel
         // Somewhere it can be seen until there's a head to follow, which matters when there never is one: it says why.
         panel?.position = SIMD3(0, 1.2, -0.8)
+        // Nothing else is in view until the room has been looked round, so the panel is, too.
+        follow.drop = 0.08
+        DiagLog.shared.say("house built, \(built.drawCalls) draw calls, panel \(panel == nil ? "MISSING" : "ok")")
         // Hidden until the first frame says otherwise.
         built.visual.components.set(OpacityComponent(opacity: 0))
         built.root.isEnabled = false
@@ -81,6 +86,7 @@ final class SpaceController {
         if now - lastPublish > 0.2 {
             lastPublish = now
             publish(out, sample: sample)
+            logState(out, sample: sample, input: input, now: now)
         }
     }
 
@@ -91,6 +97,8 @@ final class SpaceController {
             rig = Rig.placing(head: head, forward: forward, floorY: floor, on: Rig.housePoint(planX: start.x, planY: start.y), planYaw: start.yaw)
             floorY = floor
             placed = true
+            follow.drop = LazyFollow().drop
+            DiagLog.shared.say("placed: floor \(floor) rig yaw \(rig.yaw) at \(rig.translation)")
         } else if placed && abs(floor - floorY) > 0.02 {
             // ARKit found the floor, or a better one.
             rig = rig.refloored(oldFloor: floorY, newFloor: floor)
@@ -135,6 +143,29 @@ final class SpaceController {
         panel.orientation = simd_quatf(angle: yaw, axis: SIMD3(0, 1, 0)) * simd_quatf(angle: tilt, axis: SIMD3(1, 0, 0))
     }
 
+    /// The numbers behind the decision: on the panel while something's wrong, and in the log.
+    private func logState(_ out: SafetyOutput, sample: RoomSensors.Sample, input: SafetyInput, now: Double) {
+        var line = "opacity \(f(out.opacity)) target \(f(out.target)) \(out.reason) | placed \(placed) dirs \(safety.directionsSeen) area \(f(sample.grid.seenArea)) cells \(sample.grid.seenCells)"
+        if let head = sample.head {
+            let level = SIMD2(head.x, head.z)
+            let clear = input.clearance(level), known = input.knownGround(level)
+            line += " | clear \(f(clear)) known \(f(known)) speed \(f(safety.speed)) head \(f(head.x)),\(f(head.y)),\(f(head.z)) floor \(f(floorY))"
+            model.readout = "clear \(f(clear)) m · ground seen \(Int(known * 100))% · speed \(f(safety.speed)) · head \(f(head.y)) m · floor \(f(floorY)) · shown \(Int(out.opacity * 100))%"
+        } else {
+            line += " | no head"
+            model.readout = "no head pose yet · \(sensors.providerStates)"
+        }
+        line += " | tracked \(sample.tracked) running \(sample.running) \(sensors.providerStates)"
+        // Every 0.2 s while it changes would be a lot of file for a long walk: once a second is enough to read.
+        if now - lastLog > 1 || out.reason != lastReason {
+            lastLog = now
+            lastReason = out.reason
+            DiagLog.shared.say(line)
+        }
+    }
+
+    private func f(_ v: Float) -> String { v.isFinite ? String(format: "%.2f", v) : "\(v)" }
+
     private func publish(_ out: SafetyOutput, sample: RoomSensors.Sample) {
         model.opacity = out.opacity
         model.reason = out.reason
@@ -162,6 +193,7 @@ final class SpaceController {
 
     /// A pinch on something in the house.
     func pinch(on name: String, at worldPoint: SIMD3<Float>) {
+        DiagLog.shared.say("pinch on \(name) at \(worldPoint)")
         guard let head, placed, let plan else { return }
         // The end of a held pinch also ends as a tap: that one's already been spent on Show My Room.
         if CACurrentMediaTime() - lastHoldPinch < 2 { return }

@@ -19,3 +19,6 @@ src/r1ai/_native/
 
 # whole-body control training (tools/wbc): its venv is covered by .venv/ above; checkpoints, videos, ONNX
 tools/wbc/runs/
+
+# the native Vision Pro app (avp/native): nothing from Unitree or NVIDIA goes in git; export_assets.py fills this at build time
+avp/native/G1Assets/

@@ -115,6 +115,26 @@ struct Geometry {
     var scale: Double { robotArmM / humanArmM }
 }
 
+/// The same pose seen in a mirror standing where the robot's forward points: left and right swap, y flips. For a robot facing the person: raise your right hand and the hand on that side rises.
+extension Targets {
+    func mirrored() -> Targets {
+        let flip = V3(1, -1, 1)
+        var out = self
+        for s in 0..<2 {
+            let o = 1 - s
+            out.wrist[s] = wrist[o] * flip
+            let R = wristR[o]
+            let x = R.columns.0 * flip, z = R.columns.2 * flip
+            out.wristR[s] = M3(columns: (x, simd_cross(z, x), z))
+            out.elbow[s] = elbow[o].map { $0 * flip }
+            out.closed[s] = closed[o]
+            out.tracked[s] = tracked[o]
+            out.curls[s] = curls[o]
+        }
+        return out
+    }
+}
+
 struct Targets {
     var wrist: [V3] = [.zero, .zero]
     var wristR: [M3] = [matrix_identity_double3x3, matrix_identity_double3x3]
@@ -142,6 +162,12 @@ final class Mapper {
     func forgetPerson() {
         yaw = nil; topZ = nil
         last = [nil, nil]; lastCurls = [nil, nil]
+    }
+
+    /// The point the head turns about (robot axes): it stays put when the person looks around, and the eyes don't.
+    func neck(_ head: [Double]) -> V3 {
+        let R = quatXYZWToMat(head[3], head[4], head[5], head[6])
+        return AR2R * V3(head[0], head[1], head[2]) + AR2R * (R * V3(0, -g.neckDownM, g.neckBackM))
     }
 
     /// The person's shoulder centre (robot axes, not anchored) and heading from the head pose: px py pz qx qy qz qw.

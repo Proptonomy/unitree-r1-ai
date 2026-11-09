@@ -1,0 +1,176 @@
+import Foundation
+import simd
+
+/// A scripted person, in ARKit's frame: position on the floor and heading over time. Heading 0 looks along -z.
+struct Leg { let seconds: Double; let speed: Double; let turnRate: Double }
+
+private func head(x: Double, z: Double, heading: Double, height: Double = 1.6) -> [Double] {
+    // a rotation about +y by -heading: heading is measured to the person's left of -z... ARKit's y up, so turning left is +y
+    let h = heading / 2
+    return [x, height, z, 0, sin(h), 0, cos(h)]
+}
+
+/// Do its feet slide? What matters is the sole against the floor, not the ankle, which moves as a planted foot rolls heel to toe. So: for every contact between a foot and the floor, the speed
+/// over the floor of the point of the foot at that contact.
+final class FootWatch {
+    let mirror: Mirror
+    let feet: [Int]
+    var floor: Int32
+    var speeds: [Double] = []
+    var slid = 0.0
+    var loaded: [Double] = []       // the same, only while that foot carries at least a third of the robot's weight: standing on it, not lifting off or landing
+    var slidLoaded = 0.0
+
+    init(_ mirror: Mirror) {
+        self.mirror = mirror
+        let names: [String] = ["left_ankle_roll_link", "right_ankle_roll_link"]
+        let model = mirror.m
+        feet = names.map { (n: String) -> Int in Int(mj_name2id(model, Int32(mjOBJ_BODY.rawValue), n)) }
+        floor = mj_name2id(mirror.m, Int32(mjOBJ_GEOM.rawValue), "floor")
+    }
+
+    func sample() {
+        let d = mirror.d, m = mirror.m
+        let dt = m.pointee.opt.timestep
+        for s in 0..<2 {
+            var worst = -1.0
+            var load = 0.0
+            var velocity = [mjtNum](repeating: 0, count: 6)
+            mj_objectVelocity(m, d, Int32(mjOBJ_BODY.rawValue), Int32(feet[s]), &velocity, 0)
+            let omega = V3(velocity[0], velocity[1], velocity[2]), linear = V3(velocity[3], velocity[4], velocity[5])
+            let com = V3(d.pointee.xipos[3 * feet[s]], d.pointee.xipos[3 * feet[s] + 1], d.pointee.xipos[3 * feet[s] + 2])
+            for i in 0..<Int(d.pointee.ncon) {
+                let c = d.pointee.contact[i]
+                let g1 = c.geom.0, g2 = c.geom.1
+                guard g1 == floor || g2 == floor, Int(m.pointee.geom_bodyid[Int(g1 == floor ? g2 : g1)]) == feet[s] else { continue }
+                let r = V3(c.pos.0, c.pos.1, c.pos.2) - com
+                let v = linear + simd_cross(omega, r)
+                let speed = simd_length(SIMD2(v.x, v.y))
+                worst = max(worst, speed)
+                var wrench = [mjtNum](repeating: 0, count: 6)
+                mj_contactForce(m, d, Int32(i), &wrench)
+                load += abs(wrench[0])
+            }
+            if worst >= 0 {
+                speeds.append(worst)
+                slid += worst * dt
+                if load > 115 {         // a third of 35 kg
+                    loaded.append(worst)
+                    slidLoaded += worst * dt
+                }
+            }
+        }
+    }
+}
+
+private func stats(_ v: [Double]) -> String {
+    String(format: "median %.2f p95 %.2f max %.2f", percentile(v, 50), percentile(v, 95), v.max() ?? 0)
+}
+
+/// One person's route through one mode. Prints what a person would notice.
+private func route(assets: URL, name: String, legs: [Leg], controls: ControlState, leads: Bool = true, events: [(Double, (inout ControlState) -> Void)] = []) throws {
+    let mirror = try Mirror(assets: assets)
+    mirror.setFootFriction(Double(ProcessInfo.processInfo.environment["G1_FOOT_FRICTION"] ?? "") ?? 1.2)      // as the app
+    mirror.settle()
+    mirror.walker.leads = leads
+    let watch = FootWatch(mirror)
+    var x = 0.0, z = 0.0, heading = 0.0
+    var c = controls
+    var t = 0.0
+    var ahead = [Double](), gaps = [Double](), tilts = [Double](), walked = 0.0, lastBase = mirror.basePosition(), walkTicks = 0, steps = 0
+    var pending = events
+    let none = HandInput(pose: nil, tracked: false)
+    var fell = false
+    for leg in legs {
+        for _ in 0..<Int(leg.seconds / G1Robot.stepDt) {
+            heading += leg.turnRate * G1Robot.stepDt
+            x += -sin(heading) * leg.speed * G1Robot.stepDt     // forward is -z at heading 0, turning left leads to -x
+            z += -cos(heading) * leg.speed * G1Robot.stepDt
+            var tick = c
+            while let e = pending.first, e.0 <= t {
+                e.1(&tick)
+                c.mode = tick.mode; c.facing = tick.facing
+                pending.removeFirst()
+            }
+            let h = head(x: x, z: z, heading: heading)
+            mirror.prepareTick(head: h, hands: [none, none], controls: tick)
+            for _ in 0..<mirror.substeps {
+                mirror.substep()
+                watch.sample()
+            }
+            mirror.finishTick()
+            t += G1Robot.stepDt
+            let b = mirror.basePosition()
+            walked += simd_length(SIMD2(b.x - lastBase.x, b.y - lastBase.y))
+            lastBase = b
+            if mirror.robot.walkingPolicy { walkTicks += 1 }
+            steps += 1
+            tilts.append(mirror.tilt())
+            if let f = mirror.frame {
+                let p = f.fromARKit(V3(x, 1.6, z))
+                let to = SIMD2(b.x - p.x, b.y - p.y)
+                gaps.append(simd_length(to))
+                let forward = rotz(wrapAngle(heading - f.yaw)) * V3(1, 0, 0)
+                ahead.append(simd_dot(to, SIMD2(forward.x, forward.y)))
+            }
+            if mirror.fell { fell = true; break }
+        }
+        if fell { break }
+    }
+    print("\(name): \(String(format: "%.1f", t)) s, robot walked \(String(format: "%.2f", walked)) m (on the Walk policy \(walkTicks * 100 / max(steps, 1))% of the time), fell \(fell), peak tilt \(String(format: "%.1f", tilts.max() ?? 0)) deg")
+    print("  distance to the person m: \(stats(gaps)); in front of them m: \(stats(ahead)), min \(String(format: "%.2f", ahead.min() ?? 0)), at the end \(String(format: "%.2f", ahead.last ?? 0))")
+    let moving = watch.speeds.filter { $0 > 0.03 }.count * 100 / max(watch.speeds.count, 1)
+    print("  carrying weight, sole speed cm/s: \(stats(watch.loaded.map { $0 * 100 })); slid \(String(format: "%.2f", watch.slidLoaded)) m")
+    print("  sole on the floor, fastest contact point cm/s: \(stats(watch.speeds.map { $0 * 100 })); over 3 cm/s \(moving)% of the time; total slid \(String(format: "%.2f", watch.slid)) m of \(String(format: "%.2f", walked)) walked")
+}
+
+func walkCheck(assets: URL) throws {
+    let stand = Leg(seconds: 2, speed: 0, turnRate: 0)
+    func follow(_ facing: Bool = false) -> ControlState { ControlState(copyArms: false, mode: .follow, facing: facing) }
+    try route(assets: assets, name: "standing, for the slide with no walking", legs: [Leg(seconds: 8, speed: 0, turnRate: 0)], controls: follow())
+    try route(assets: assets, name: "slow walk ahead 3 m", legs: [stand, Leg(seconds: 6, speed: 0.5, turnRate: 0), stand, stand], controls: follow())
+    try route(assets: assets, name: "normal walk 5 m", legs: [stand, Leg(seconds: 5, speed: 1.0, turnRate: 0), stand, stand, stand], controls: follow())
+    try route(assets: assets, name: "turn on the spot 90 deg", legs: [stand, Leg(seconds: 2, speed: 0, turnRate: .pi / 4), stand, stand, stand, stand], controls: follow())
+    try route(assets: assets, name: "walk, turn left, walk, back up", legs: [stand, Leg(seconds: 4, speed: 0.6, turnRate: 0), Leg(seconds: 2, speed: 0.3, turnRate: .pi / 4), Leg(seconds: 4, speed: 0.6, turnRate: 0), stand, Leg(seconds: 3, speed: -0.3, turnRate: 0), stand, stand], controls: follow())
+    var wander = [Leg]()
+    for i in 0..<15 {
+        let speed: Double = 0.5 + 0.1 * Double(i % 4)
+        let turn: Double = i % 2 == 0 ? 0.5 : -0.4
+        let pause: Double = i % 3 == 0 ? 1.0 : 0
+        wander.append(Leg(seconds: 2, speed: speed, turnRate: turn))
+        wander.append(Leg(seconds: 1, speed: 0, turnRate: pause))
+        wander.append(Leg(seconds: 1, speed: 0.3, turnRate: 0))
+    }
+    try route(assets: assets, name: "a room's worth of wandering, 60 s", legs: wander, controls: follow())
+    try route(assets: assets, name: "facing me, walking at it", legs: [stand, stand, Leg(seconds: 4, speed: 0.4, turnRate: 0), stand, stand], controls: follow(true))
+    try route(assets: assets, name: "stay, facing me, walking round it", legs: [stand, Leg(seconds: 10, speed: 0.5, turnRate: -0.5), stand, stand], controls: ControlState(copyArms: false, mode: .stay, facing: true))
+    try route(assets: assets, name: "send it 3 m off to the left", legs: [stand, Leg(seconds: 10, speed: 0, turnRate: 0)], controls: ControlState(copyArms: false, mode: .send),
+              events: [(1.0, { $0.sendTo = V3(-3, 0, -1.1) })])
+    try route(assets: assets, name: "come here, after being sent away", legs: [stand, Leg(seconds: 8, speed: 0, turnRate: 0), Leg(seconds: 8, speed: 0, turnRate: 0)], controls: ControlState(copyArms: false, mode: .send),
+              events: [(1.0, { $0.sendTo = V3(2, 0, -2.5) }), (9.0, { $0.comeHere = true })])
+}
+
+func shoveCheck(assets: URL, newtons: [Double]) throws {
+    let none = HandInput(pose: nil, tracked: false)
+    let h = head(x: 0, z: 0, heading: 0)
+    for n in newtons {
+        var falls = 0, tiltPeak = 0.0
+        let trials = 12
+        for _ in 0..<trials {
+            let mirror = try Mirror(assets: assets)
+            mirror.setFootFriction(1.2)
+            mirror.settle()
+            mirror.shoveNewtons = n
+            var c = ControlState(copyArms: false, mode: .stay)
+            for k in 0..<200 {
+                c.shove = k == 25
+                mirror.prepareTick(head: h, hands: [none, none], controls: c)
+                for _ in 0..<mirror.substeps { mirror.substep() }
+                mirror.finishTick()
+                if mirror.fell { falls += 1; break }
+            }
+            tiltPeak = max(tiltPeak, mirror.maxTilt)
+        }
+        print(String(format: "shove %.0f N for %.2f s: fell %d of %d, peak tilt %.0f deg", n, 0.2, falls, trials, tiltPeak))
+    }
+}

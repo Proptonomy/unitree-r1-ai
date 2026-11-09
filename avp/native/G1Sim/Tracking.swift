@@ -3,7 +3,7 @@ import Foundation
 import QuartzCore
 import simd
 
-/// Head and hands from ARKit, for the simulation thread to read at its own pace. Same joints and order as AVP Capture's Tracker, which has run on this headset.
+/// Head and hands from ARKit, for the simulation thread to read at its own pace, and what ARKit knows of the room. Same joints and order as AVP Capture's Tracker, which has run on this headset.
 final class Tracking: @unchecked Sendable {
     static let joints: [HandSkeleton.JointName] = [
         .wrist,
@@ -14,17 +14,27 @@ final class Tracking: @unchecked Sendable {
         .littleFingerMetacarpal, .littleFingerKnuckle, .littleFingerIntermediateBase, .littleFingerIntermediateTip, .littleFingerTip,
         .forearmWrist, .forearmArm,
     ]
+    /// The real floor can't be further than this from where the space's origin says it is: anything else is a low table.
+    static let floorLimit: Float = 0.3
 
     private let lock = NSLock()
     private var hands: [(pose: HandPose?, tracked: Bool, at: Double)] = [(nil, false, 0), (nil, false, 0)]
     private var lastHead: [Double]?
     private var world: WorldTrackingProvider?
     private var note_ = "Starting tracking…"
-    private(set) var handHz = 0.0
+    private var floor_: Float?
+    /// Each change in the room's mesh, on the main actor.
+    var onMesh: (@MainActor (AnchorUpdate<MeshAnchor>) async -> Void)?
 
     var note: String {
         lock.lock(); defer { lock.unlock() }
         return note_
+    }
+
+    /// The height of the real floor, where ARKit has found one. nil until then, and the space's own y = 0 stands in.
+    var floorY: Float? {
+        lock.lock(); defer { lock.unlock() }
+        return floor_
     }
 
     private func setNote(_ s: String) {
@@ -33,7 +43,7 @@ final class Tracking: @unchecked Sendable {
 
     /// Runs until cancelled. A new session and providers each time, because a stopped provider can't run again.
     func run() async {
-        lock.lock(); lastHead = nil; hands = [(nil, false, 0), (nil, false, 0)]; lock.unlock()
+        lock.lock(); lastHead = nil; floor_ = nil; hands = [(nil, false, 0), (nil, false, 0)]; lock.unlock()
         guard HandTrackingProvider.isSupported, WorldTrackingProvider.isSupported else {
             setNote("No hand tracking here: this is a simulator")
             return
@@ -46,8 +56,22 @@ final class Tracking: @unchecked Sendable {
             setNote("Surroundings permission denied: Settings > Privacy & Security. Without it the robot can't find you.")
             return
         }
+        let handsAllowed = auth[.handTracking] == .allowed
         var providers: [any DataProvider] = [worldProvider]
-        if auth[.handTracking] == .allowed { providers.append(handProvider) } else { setNote("Hand tracking permission denied: the arms won't follow") }
+        if handsAllowed { providers.append(handProvider) } else { setNote("Hand tracking permission denied: the arms won't follow") }
+        // The room is extra: without it the robot still stands and walks, on the space's own floor and in front of everything.
+        var mesh: SceneReconstructionProvider?
+        if SceneReconstructionProvider.isSupported {
+            let p = SceneReconstructionProvider()
+            mesh = p
+            providers.append(p)
+        }
+        var planes: PlaneDetectionProvider?
+        if PlaneDetectionProvider.isSupported {
+            let p = PlaneDetectionProvider(alignments: [.horizontal])
+            planes = p
+            providers.append(p)
+        }
         do {
             try await session.run(providers)
         } catch {
@@ -55,17 +79,37 @@ final class Tracking: @unchecked Sendable {
             return
         }
         lock.lock(); world = worldProvider; lock.unlock()
-        if auth[.handTracking] == .allowed { setNote("Tracking") }
+        if handsAllowed { setNote("Tracking") }
         await withTaskCancellationHandler {
-            if auth[.handTracking] == .allowed {
-                await handLoop(handProvider)
-            } else {
-                while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(200)) }
+            await withTaskGroup(of: Void.self) { group in
+                if handsAllowed { group.addTask { await self.handLoop(handProvider) } }
+                if let mesh { group.addTask { await self.meshLoop(mesh) } }
+                if let planes { group.addTask { await self.planeLoop(planes) } }
+                group.addTask {
+                    while !Task.isCancelled { try? await Task.sleep(for: .milliseconds(500)) }
+                }
             }
         } onCancel: {
             session.stop()
         }
         lock.lock(); world = nil; lock.unlock()
+    }
+
+    private func meshLoop(_ provider: SceneReconstructionProvider) async {
+        for await update in provider.anchorUpdates {
+            if let onMesh { await onMesh(update) }
+        }
+    }
+
+    private func planeLoop(_ provider: PlaneDetectionProvider) async {
+        for await update in provider.anchorUpdates where update.anchor.classification == .floor && update.event != .removed {
+            let y = update.anchor.originFromAnchorTransform.columns.3.y
+            guard abs(y) < Self.floorLimit else { continue }
+            lock.lock()
+            // several pieces of floor: the one nearest the space's own floor is the one under the person
+            if let known = floor_, abs(known) < abs(y), abs(known - y) > 0.05 {} else { floor_ = y }
+            lock.unlock()
+        }
     }
 
     private func handLoop(_ provider: HandTrackingProvider) async {

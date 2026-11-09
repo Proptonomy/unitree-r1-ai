@@ -70,6 +70,21 @@ final class Mirror {
     private(set) var wristGoal: [V3] = [.zero, .zero]
     private(set) var lastTracked = [false, false]
     private(set) var maxTilt = 0.0
+    let walker = Walker()
+    let ahead = 1.1
+    private(set) var frame: RoomFrame?
+    private(set) var frameVersion = 0
+    private var armsHeld = false
+    private var waveLeft = 0.0
+    private var shoveLeft = 0.0
+    private var shoveForce = V3.zero
+    var shoveNewtons = 200.0, shoveSeconds = 0.2      // a visible stagger: 12 of 12 stay up, 22 deg. 300 N fells it 5 times in 12
+    let touchSpringNPerM = 900.0, touchDamperNsPerM = 60.0, touchMaxN = 150.0
+    private var torso = -1
+    private var touchBodies: [(Int, Double)] = []
+    private var lastHand: [V3?] = [nil, nil]
+    private(set) var pushNewtons = 0.0
+    var waving: Bool { waveLeft > 0 }
 
     init(assets: URL, geometry: Geometry = Geometry()) throws {
         let model = try loadMJB(assets.appendingPathComponent("g1.mjb"))
@@ -83,12 +98,28 @@ final class Mirror {
         substeps = Int((G1Robot.stepDt / model.pointee.opt.timestep).rounded())
         wristBody = sideNames.map { Int(mj_name2id(model, Int32(mjOBJ_BODY.rawValue), "\($0)_wrist_yaw_link")) }
         armQ = [[Double]](repeating: [Double](repeating: 0, count: 7), count: 2)
+        torso = Int(mj_name2id(model, Int32(mjOBJ_BODY.rawValue), "torso_link"))
+        // where a hand counts as touching it: round each part's centre of mass, about its size
+        for (name, radius) in [("torso_link", 0.18), ("pelvis", 0.14), ("left_hip_yaw_link", 0.1), ("right_hip_yaw_link", 0.1), ("left_knee_link", 0.09), ("right_knee_link", 0.09),
+                               ("left_shoulder_yaw_link", 0.08), ("right_shoulder_yaw_link", 0.08), ("left_elbow_link", 0.07), ("right_elbow_link", 0.07)] {
+            let b = Int(mj_name2id(model, Int32(mjOBJ_BODY.rawValue), name))
+            if b >= 0 { touchBodies.append((b, radius)) }
+        }
         reset()
     }
 
     deinit {
         mj_deleteData(d)
         mj_deleteModel(m)
+    }
+
+    /// Rubber on a floor, for the app: Menagerie's 0.6 lets a loaded sole skate at up to 11 cm/s at a walk (p95), 1.2 at 7. Twice that is worse again. The rest is the policy's gait.
+    /// Left out of the replays against Python, whose model is Menagerie's. The feet's contact priority means the floor's friction doesn't count.
+    func setFootFriction(_ mu: Double) {
+        for name in ["left_ankle_roll_link", "right_ankle_roll_link"] {
+            let b = mj_name2id(m, Int32(mjOBJ_BODY.rawValue), name)
+            for g in 0..<Int(m.pointee.ngeom) where m.pointee.geom_bodyid[g] == b { m.pointee.geom_friction[3 * g] = mu }
+        }
     }
 
     /// Up again after a fall, or from the start: back to the origin in the default pose, arm targets gone, then settled (settle()).
@@ -103,6 +134,12 @@ final class Mirror {
         map.topZ = nil
         time = 0
         maxTilt = 0
+        frame = nil
+        waveLeft = 0
+        shoveLeft = 0
+        armsHeld = false
+        lastHand = [nil, nil]
+        walker.forget()
     }
 
     func settle(seconds: Double = 1.0) {
@@ -123,43 +160,138 @@ final class Mirror {
 
     /// Stand, nobody driving: the policy's half of a tick.
     func prepareIdleTick() {
+        clearForces()
         robot.policyStep(d)
     }
 
-    /// The person's half of one 20 ms tick: mapper, IK, arm and hand targets, then the policy. head nil holds what the arms were doing.
-    func prepareTick(head: [Double], hands: [HandInput]) {
-        let tg = map.update(head: head, hands: hands, dt: G1Robot.stepDt)
-        if crouch {
-            let want = standHeight - min(maxCrouch, tg.crouch)
+    /// Where it stands in the room: `ahead` metres in front of the person, facing the way they face, so its left is their left (g1_live.RobotPicture).
+    /// ARKit's y = 0 is the floor under the person when the space opened, as the model's z = 0 is.
+    func place(head: [Double]) {
+        let (_, yaw) = map.shoulderCenter(head)
+        let R = rotz(yaw)
+        var feet = AR2R * V3(head[0], head[1], head[2]) + R * V3(ahead, 0, 0)
+        feet.z = 0
+        let base = basePosition()
+        frame = RoomFrame(origin: feet - R * V3(base.x, base.y, 0), yaw: yaw)
+        frameVersion += 1
+        walker.forget()
+    }
+
+    /// The person's half of one 20 ms tick, as g1_live.step: mapper, crouch, walk, IK, arm and hand targets, the forces the person is applying, then the policy.
+    func prepareTick(head: [Double], hands: [HandInput], controls c: ControlState = ControlState(copyArms: true, mode: .off)) {
+        if frame == nil { place(head: head) }
+        let tg0 = map.update(head: head, hands: hands, dt: G1Robot.stepDt)
+        if crouch && c.copyArms {
+            let want = standHeight - min(maxCrouch, tg0.crouch)
             let lim = crouchRate * G1Robot.stepDt
             height += min(max(want - height, -lim), lim)
             robot.height = height
         }
-        // Mapper's frame is the robot's feet at the origin, pelvis at the model's 0.793, facing +x: carried to where the base stands and faces now
         let base = basePosition()
-        let Rz = rotz(robot.yaw(d))
-        func place(_ p: V3) -> V3 { base + Rz * (p - V3(0, 0, 0.793)) }
-        let qz = matToQuatWXYZ(Rz)
-        var wrists = [(V3, SIMD4<Double>)]()
-        var elbows = [V3?]()
-        for s in 0..<2 {
-            let q = matToQuatWXYZ(tg.wristR[s])
-            var a = [qz[0], qz[1], qz[2], qz[3]], b = [q[0], q[1], q[2], q[3]], qw = [mjtNum](repeating: 0, count: 4)
-            mju_mulQuat(&qw, &a, &b)
-            wrists.append((place(tg.wrist[s]), SIMD4(qw[0], qw[1], qw[2], qw[3])))
-            elbows.append(tg.elbow[s].map(place))
+        let yawNow = robot.yaw(d)
+        let (center, headingNow) = map.shoulderCenter(head)
+        let f = frame!
+        let neckM = f.fromARKit(V3(head[0], head[1], head[2]) + AR2R.transpose * (AR2R * quatXYZWToMat(head[3], head[4], head[5], head[6]) * V3(0, -map.g.neckDownM, map.g.neckBackM)))
+        walker.set(mode: c.mode, ahead: ahead)
+        if c.comeHere {
+            let spot = neckM + rotz(wrapAngle(map.yaw! - f.yaw)) * V3(ahead * 0.7, 0, 0)
+            walker.send(to: V2(spot.x, spot.y))
         }
-        let want = ik.solve(qpos: d.pointee.qpos, start: armQ, wrists: wrists, elbows: elbows)
-        let lim = maxJointSpeed * G1Robot.stepDt
-        for s in 0..<2 {
-            for i in 0..<7 { armQ[s][i] += min(max(want[s][i] - armQ[s][i], -lim), lim) }
-            robot.armTarget[s] = armQ[s]
-            robot.handTarget[s] = fiveFingerPose(side: s, closed: tg.closed[s], curls: tg.curls[s])
-            wristGoal[s] = wrists[s].0
+        if let target = c.sendTo {
+            let p = f.fromARKit(target)
+            walker.send(to: V2(p.x, p.y))
         }
-        lastTracked = tg.tracked
-        robot.armActive = true
+        let v = V2(d.pointee.qvel[robot.rootV], d.pointee.qvel[robot.rootV + 1])
+        robot.cmd = walker.update(neck: V2(neckM.x, neckM.y), low: (map.topZ ?? center.z) - center.z > Walker.lowM,
+                                  personYaw: wrapAngle(map.yaw! - f.yaw), heading: wrapAngle(headingNow - f.yaw),
+                                  base: V2(base.x, base.y), velocity: v, yaw: yawNow, dt: G1Robot.stepDt, facing: c.facing)
+
+        if c.wave { waveLeft = 3.0 }
+        let waving = waveLeft > 0
+        if c.copyArms || waving || armsHeld {
+            var tg = c.facing ? tg0.mirrored() : tg0
+            if waving {
+                addWave(&tg)
+                waveLeft -= G1Robot.stepDt
+            }
+            // Mapper's frame is the robot's feet at the origin, pelvis at the model's 0.793, facing +x: carried to where the base stands and faces now
+            let Rz = rotz(yawNow)
+            func place(_ p: V3) -> V3 { base + Rz * (p - V3(0, 0, 0.793)) }
+            let qz = matToQuatWXYZ(Rz)
+            var wrists = [(V3, SIMD4<Double>)]()
+            var elbows = [V3?]()
+            for s in 0..<2 {
+                let q = matToQuatWXYZ(tg.wristR[s])
+                var a = [qz[0], qz[1], qz[2], qz[3]], b = [q[0], q[1], q[2], q[3]], qw = [mjtNum](repeating: 0, count: 4)
+                mju_mulQuat(&qw, &a, &b)
+                wrists.append((place(tg.wrist[s]), SIMD4(qw[0], qw[1], qw[2], qw[3])))
+                elbows.append(tg.elbow[s].map(place))
+            }
+            if c.copyArms || waving {
+                let want = ik.solve(qpos: d.pointee.qpos, start: armQ, wrists: wrists, elbows: elbows)
+                let lim = maxJointSpeed * G1Robot.stepDt
+                for s in 0..<2 {
+                    for i in 0..<7 { armQ[s][i] += min(max(want[s][i] - armQ[s][i], -lim), lim) }
+                    robot.armTarget[s] = armQ[s]
+                    robot.handTarget[s] = fiveFingerPose(side: s, closed: tg.closed[s], curls: tg.curls[s])
+                    wristGoal[s] = wrists[s].0
+                }
+                lastTracked = tg.tracked
+                robot.armActive = true
+                armsHeld = true
+            }
+        }
+        applyForces(c, head: head, neck: neckM, hands: hands)
         robot.policyStep(d)
+    }
+
+    /// A raised right hand, palm forward, swaying from the wrist out, over whatever the person's doing with that arm.
+    private func addWave(_ tg: inout Targets) {
+        let t = 3.0 - waveLeft
+        tg.wrist[1] = V3(0.14, -0.27 + 0.07 * sin(t * 2 * .pi * 1.3), 1.2)
+        tg.wristR[1] = M3(columns: (V3(0, 0, 1), V3(1, 0, 0), V3(0, 1, 0)))
+        tg.elbow[1] = nil
+        tg.closed[1] = 0
+        tg.curls[1] = [Double](repeating: 0, count: 5)
+    }
+
+    private func clearForces() {
+        let x = d.pointee.xfrc_applied!
+        for i in 0..<(6 * Int(m.pointee.nbody)) { x[i] = 0 }
+    }
+
+    /// Real force on the real model: a shove, and a person's hand where the robot is. It stays up or falls by its own balance policy.
+    private func applyForces(_ c: ControlState, head: [Double], neck: V3, hands: [HandInput]) {
+        clearForces()
+        let x = d.pointee.xfrc_applied!
+        if c.shove {
+            shoveLeft = shoveSeconds
+            let a = Double.random(in: 0..<(2 * .pi))
+            shoveForce = V3(shoveNewtons * cos(a), shoveNewtons * sin(a), 0)
+        }
+        if shoveLeft > 0, torso >= 0 {
+            for k in 0..<3 { x[6 * torso + k] += shoveForce[k] }
+            shoveLeft -= G1Robot.stepDt
+        }
+        pushNewtons = 0
+        guard c.touch, let f = frame else { return }
+        for s in 0..<2 {
+            guard hands[s].tracked, let pose = hands[s].pose else { lastHand[s] = nil; continue }
+            let hand = f.fromARKit(pose.position(J.middleKnuckle))
+            let speed = lastHand[s].map { (hand - $0) / G1Robot.stepDt } ?? .zero
+            lastHand[s] = hand
+            for (b, radius) in touchBodies {
+                let at = d.pointee.xipos + 3 * b
+                let away = V3(at[0], at[1], at[2]) - hand
+                let dist = simd_length(away)
+                guard dist < radius else { continue }
+                // a spring for how far in the hand is and what's pushing it: toward where the hand is going if it's moving, or out from the hand
+                let push = simd_length(speed) > 0.15 ? simd_normalize(speed) : unit(away)
+                let force = min(touchMaxN, touchSpringNPerM * (radius - dist) + touchDamperNsPerM * max(simd_dot(speed, push), 0))
+                for k in 0..<3 { x[6 * b + k] += push[k] * force }
+                pushNewtons = max(pushNewtons, force)
+            }
+        }
     }
 
     func substep() {

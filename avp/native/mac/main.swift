@@ -8,6 +8,8 @@ import simd
 ///     g1sim-check replay <assets> <parity dir> <tracks.avp> [--arm m] [--seconds s]     the take through the whole stack, compared to Python's
 ///     g1sim-check timing <assets> [ticks]
 ///     g1sim-check render <assets> <out dir> [tracks.avp t]    what the person would see, by RealityKit's own renderer, with the app's own RobotView
+///     g1sim-check walk <assets>                           a scripted person walking about, through every walking mode: lag, falls, how far stance feet slide
+///     g1sim-check shove <assets> [newtons]                how often it stays up
 ///     g1sim-check loop <assets> <seconds> [tracks.avp]    the app's real-time thread, paced by the clock, standing or replaying a take
 let args = CommandLine.arguments
 func die(_ s: String) -> Never { print(s); exit(1) }
@@ -53,13 +55,15 @@ func checkPolicy(assets: URL, parity: String) throws {
     print("policy: PASS")
 }
 
-func replay(assets: URL, parity: String, tracks: String, arm: Double?, seconds: Double) throws {
+func replay(assets: URL, parity: String, tracks: String, arm: Double?, seconds: Double, walk: Bool) throws {
     let meta = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: "\(parity)/meta.json"))) as! [String: Any]
     var g = Geometry()
     g.humanArmM = arm ?? (meta["human_arm_m"] as! Double)
     let take = try Take(path: tracks)
     let mirror = try Mirror(assets: assets, geometry: g)
     mirror.settle()
+    mirror.walker.leads = false     // as Python: a step in the room is a step of the robot, and no more
+    let controls = ControlState(copyArms: true, mode: walk ? .follow : .off)
     let settled = meta["settled_qpos"] as! [Double]
     var settleDiff = 0.0
     for i in 0..<settled.count { settleDiff = max(settleDiff, abs(settled[i] - mirror.d.pointee.qpos[i])) }
@@ -75,7 +79,7 @@ func replay(assets: URL, parity: String, tracks: String, arm: Double?, seconds: 
     let t0 = Date()
     while mirror.time < duration && !mirror.fell {
         let (head, hands) = take.at(mirror.time)
-        mirror.prepareTick(head: head, hands: hands)
+        mirror.prepareTick(head: head, hands: hands, controls: controls)
         for _ in 0..<mirror.substeps { mirror.substep() }
         mirror.finishTick()
         for s in 0..<2 where mirror.lastTracked[s] {
@@ -118,11 +122,12 @@ func paced(assets: URL, seconds: Double, tracks: String?) throws {
     let mirror = try Mirror(assets: assets)
     let loop = SimLoop(mirror: mirror)
     if let tracks {
+        loop.controls.change { $0.copyArms = true; $0.mode = .off }
         let take = try Take(path: tracks)
         let start = Date()
         loop.input = {
             let (head, hands) = take.at(Date().timeIntervalSince(start))
-            return TickInput(head: head, hands: hands, copyArms: true)
+            return TickInput(head: head, hands: hands)
         }
     }
     loop.start()
@@ -150,18 +155,23 @@ case "version":
 case "policy":
     try checkPolicy(assets: URL(fileURLWithPath: args[2]), parity: args[3])
 case "replay":
-    var arm: Double?, seconds = 0.0
+    var arm: Double?, seconds = 0.0, walk = false
     var i = 5
     while i < args.count {
         if args[i] == "--arm" { arm = Double(args[i + 1]) }
         if args[i] == "--seconds" { seconds = Double(args[i + 1]) ?? 0 }
+        if args[i] == "--walk" { walk = true; i -= 1 }
         i += 2
     }
-    try replay(assets: URL(fileURLWithPath: args[2]), parity: args[3], tracks: args[4], arm: arm, seconds: seconds)
+    try replay(assets: URL(fileURLWithPath: args[2]), parity: args[3], tracks: args[4], arm: arm, seconds: seconds, walk: walk)
 case "timing":
     try timing(assets: URL(fileURLWithPath: args[2]), ticks: args.count > 3 ? Int(args[3]) ?? 1500 : 1500)
 case "loop":
     try paced(assets: URL(fileURLWithPath: args[2]), seconds: Double(args[3]) ?? 10, tracks: args.count > 4 ? args[4] : nil)
+case "walk":
+    try walkCheck(assets: URL(fileURLWithPath: args[2]))
+case "shove":
+    try shoveCheck(assets: URL(fileURLWithPath: args[2]), newtons: args.count > 3 ? args[3].split(separator: ",").compactMap { Double($0) } : [60, 90, 120, 150, 200])
 case "render":
     let at = args.count > 5 ? Double(args[5]) ?? 0 : 0
     let sem = DispatchSemaphore(value: 0)

@@ -154,13 +154,17 @@ def package_mirror(world, robot: str, task: dict | None, seed: int, spawn: str |
     """A TaskMirror on this package's physics. With no task, a person free to do what they like in the world: every movable can be gripped, nothing is scored."""
     import mujoco
     Sc = training_scene()
+    if task and task.get("props") and robot == "g1" and world.path and (world.path / "scene.xml").exists():
+        # A task with its own things and maybe a target that moves per seed: scene.py builds that from the world's scene.xml, and recording.py knows how to find the model again.
+        return Sc.TaskMirror({**task, "world_dir": str(world.path)}, seed, walk=walk)
     path = world.physics(robot)
     if path is None:
         raise FileNotFoundError(f"{world.id} has no physics/{robot}.mjb")
     model = mujoco.MjModel.from_binary_path(str(path))      # a fresh copy each time: grips write the model's eq_data
     stand = stand_at(world, (task or {}).get("spawn") or spawn)
     spec = dict(task) if task else {"id": "free", "title": "Free play", "room": "", "needs": [], "seconds": 1e9, "success": {"type": "all", "of": []}}
-    spec.pop("props", None)
+    for key in ("plan", "moved", "stand"):      # for a model built with the task's things. Here its bodies start where this model has them
+        spec.pop(key, None)
     spec["props"] = []
     home = (stand["x"], stand["y"], stand["yaw"])
     if robot == "r1":

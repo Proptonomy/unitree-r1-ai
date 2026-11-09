@@ -122,6 +122,7 @@ sim/household/.venv/bin/python avp/tests/test_xr_server.py
 sim/household/.venv/bin/python avp/tests/test_walk.py     # --all: every walk in every station, about 15 minutes
 sim/household/.venv/bin/python avp/tests/test_worlds.py   # worlds, tasks, recordings, who may see a private world
 sim/household/.venv/bin/python avp/tests/test_uplink.py   # a poor connection, through a speed-limited proxy
+sim/household/.venv/bin/python avp/tests/test_world_stands.py   # the robot where each task in each world puts it: this Mac's worlds, about 4 minutes
 uv run --no-project --with numpy python avp/mac/receiver.py --record /tmp/t --seconds 5 & avp/app/fake_headset/run.sh 8
 ```
 

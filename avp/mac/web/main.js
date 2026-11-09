@@ -28,8 +28,9 @@ function packHand(h) {
 let lastStats = 0;
 function poseMessage(m) {
   const now = performance.now();
-  const out = { type: "pose", id: clientId, e: stage.epoch, c: +(now / 1000).toFixed(3), head: m.head.map((x) => +x.toFixed(4)), left: packHand(m.left), right: packHand(m.right) };
+  const out = { type: "pose", id: clientId, e: stage.texturesDone ? stage.epoch : -1, c: +(now / 1000).toFixed(3), head: m.head.map((x) => +x.toFixed(4)), left: packHand(m.left), right: packHand(m.right) };
   if (m.who) out.who = m.who;
+  if (m.menu) out.menu = true;
   if (now - lastStats > 1000) { lastStats = now; out.stats = { ...stats(), hands: (m.left ? 1 : 0) + (m.right ? 1 : 0) }; }
   return JSON.stringify(out);
 }
@@ -316,7 +317,7 @@ function xrFrame(time, frame) {
   panel.update(time, { x: p.x, y: p.y, z: p.z, yaw }, tips, true);
   if (time - lastSend >= 1000 / sendHz()) {
     lastSend = time;
-    send(poseMessage({ head: [p.x, p.y, p.z, o.x, o.y, o.z, o.w], left: hands.left, right: hands.right }));
+    send(poseMessage({ head: [p.x, p.y, p.z, o.x, o.y, o.z, o.w], left: hands.left, right: hands.right, menu: panel.looked(p, o) }));
   }
 }
 

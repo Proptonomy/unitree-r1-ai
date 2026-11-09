@@ -178,6 +178,13 @@ def test_menu_and_switching():
         assert now["robot"].key == robot_key and now["world"].key == world_key and now["props"].key != dict(keep)["props"].key
         assert len(now["props"].gz) < 100_000, len(now["props"].gz)
         assert s.manifest()["task"]["goals"], "the page draws where it has to end up"
+        # A target that moves per seed: what's scored and drawn is where it went in this attempt
+        moved = next((t for t in s.tasks.values() if t.get("moved")), None)
+        if moved:
+            s.select({"task": moved["id"]})
+            s.tick()
+            assert s.run_task.task["success"]["region"]["center"] == s.mirror.task["success"]["region"]["center"], "scored where the target isn't"
+            assert s.manifest()["task"]["goals"][0]["center"] == s.mirror.task["success"]["region"]["center"], "drawn where the target isn't"
         assert s.select({"world": "floor", "task": None}) is None
         s.tick()
         assert s.world.id == "floor" and s.task is None and s.run_task is None

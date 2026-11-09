@@ -412,6 +412,26 @@ def test_started_turned():
     assert not X.Session(None, in_house=True, from_app=True).mirror.walker, "--app's picture is placed by heading: it doesn't walk"
 
 
+def test_reading_a_menu():
+    """Turning the head to the menu and keeping it there isn't turning round. A person really turning, the same way, still is."""
+    s = X.Session(None, in_house=True)
+    def stay_turned(menu):
+        p, log = fresh(s, "bedroom", HANDS_UP)
+        p.yaw = np.radians(40)
+        for _ in range(int(6 / DT)):
+            m = p.message(False)
+            if menu:
+                m["menu"] = True
+            p.t += DT
+            s.receive(m)
+            s.tick()
+            log.walk_ticks += bool(np.linalg.norm(s.mirror.r.cmd) >= 0.05)
+        return log.walk_ticks
+    reading, turning = stay_turned(True), stay_turned(False)
+    print(f"head turned 40 degrees for 6 s: {reading} walking ticks reading the menu, {turning} otherwise")
+    assert reading == 0 and turning > 20, (reading, turning)
+
+
 def test_still():
     out = still(None, 15.0)
     assert out["walk_ticks"] == 0, out
@@ -434,6 +454,7 @@ if __name__ == "__main__":
         test_still()
         test_walk()
         test_started_turned()
+        test_reading_a_menu()
         test_fall()
         for row in not_walking():
             assert row["walk_ticks"] == 0 and row["falls"] == 0, row

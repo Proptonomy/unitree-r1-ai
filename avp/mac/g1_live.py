@@ -203,6 +203,7 @@ class G1Mirror:
         self.d.qpos[self.r.qadr] = self.r.default
         mujoco.mj_forward(self.m, self.d)
         self.walker = W.Walker(W.Clearance(self.m, self.d)) if walk else None     # the person's walk, in the robot's legs
+        self.arm_give = 0.0     # rad from where each arm joint is now to its target, if set. 0: no limit, as everything measured so far
         self.dec = int(round(self.r.step_dt / self.m.opt.timestep))
         self.arm_q = {s: np.array(self.d.qpos[self.r.qadr[self.r.arms[s]]]) for s in SIDES}
         self.t = 0.0
@@ -304,6 +305,9 @@ class G1Mirror:
         lim = MAX_JOINT_SPEED * self.r.step_dt
         for s in SIDES:
             self.arm_q[s] = self.arm_q[s] + np.clip(want[s] - self.arm_q[s], -lim, lim)
+            if self.arm_give:     # a blocked arm stops pushing, rather than lever the whole robot over the furniture it's against
+                now = self.d.qpos[self.r.qadr[self.r.arms[s]]]
+                self.arm_q[s] = np.clip(self.arm_q[s], now - self.arm_give, now + self.arm_give)
             for i, q in zip(self.r.arms[s], self.arm_q[s]):
                 self.r.arm_override[i] = float(q)
             self.r.hand_target[s] = five_finger_pose(s, tg.closed[s], tg.curls[s]) if self.five else G1M.hand_pose(s, tg.closed[s])

@@ -222,8 +222,17 @@ class Surface:
         return {"center": [self.center[0], self.center[1], self.z + (above - below) / 2], "half": [self.half[0], self.half[1], (above + below) / 2]}
 
 
-def stand(x: float, y: float, yaw: float, jitter: float = 0.03, yaw_jitter: float = 0.05) -> dict:
-    return {"x": x, "y": y, "yaw": yaw, "jitter": jitter, "yaw_jitter": yaw_jitter}
+def stand(x: float, y: float, yaw: float, jitter=(0.07, 0.03), yaw_jitter: float = 0.15) -> dict:
+    """jitter: along the working edge, and away from it. Wide along it, where there's reach to spare; a few centimetres further away and the far side of the task is out of reach."""
+    return {"x": x, "y": y, "yaw": yaw, "jitter": list(jitter), "yaw_jitter": yaw_jitter}
+
+
+# How much starts vary was a measured choice. At +-3 cm a demonstration replayed blind, whatever the state, passed as often as the policy (72 against 74 %, 90 against 96 %, 54 against 52 %): a pinch reaches 11 cm, so those starts asked for no
+# feedback at all. These are as wide as the arm's reach leaves room for, with the target of a carrying task moving too (`moved`).
+def moved(task: dict, bodies, half) -> dict:
+    """The target moves per seed: these fixed bodies, the region, where to walk and let go, all by one offset in +-half."""
+    task["moved"] = {"bodies": list(bodies), "half": list(half)}
+    return task
 
 
 def wipe_counter(counter: Surface, sink_x: float, sponge_xy, crumb_center, crumb_half, where: dict, *, n: int = 8, fraction: float = 0.75, room: str = "kitchen") -> dict:
@@ -231,7 +240,7 @@ def wipe_counter(counter: Surface, sink_x: float, sponge_xy, crumb_center, crumb
     top = counter.z
     return {"id": "wipe_counter", "title": "Wipe the kitchen counter", "room": room, "spawn": room, "stand": where,
             "needs": ["sponge"], "seconds": 90,
-            "props": [prop("sponge", "box", (0.06, 0.04, 0.02), (*sponge_xy, top + 0.021), mass=0.04, rgba=(0.95, 0.8, 0.2, 1), friction=(1.2, 0.01, 0.001), jitter=(0.02, 0.02), yaw_jitter=0.2, tool=True)]
+            "props": [prop("sponge", "box", (0.06, 0.04, 0.02), (*sponge_xy, top + 0.021), mass=0.04, rgba=(0.95, 0.8, 0.2, 1), friction=(1.2, 0.01, 0.001), jitter=(0.03, 0.03), yaw_jitter=0.4, tool=True)]
             + crumbs("crumb", n, crumb_center, crumb_half, top),
             "success": {"type": "cleared", "bodies": [f"crumb{i}" for i in range(n)], "region": counter.region(), "fraction": fraction},
             "plan": {"kind": "wipe", "forearm": True, "top": top, "edge_x": sink_x, "crumb_center": list(crumb_center), "crumb_half": list(crumb_half), "hand": "right"}}
@@ -240,7 +249,7 @@ def wipe_counter(counter: Surface, sink_x: float, sponge_xy, crumb_center, crumb
 def sweep_crumbs(table: Surface, crumb_center, crumb_half, brush_xy, where: dict, *, n: int = 8, fraction: float = 0.75, room: str = "dining") -> dict:
     """With a hand brush: draw the crumbs off the near edge. On the floor is off the table, and that's all this asks."""
     top = table.z
-    brush = prop("brush", "box", (0.085, 0.035, 0.02), (*brush_xy, top + 0.021), mass=0.08, rgba=(0.55, 0.3, 0.2, 1), friction=(0.8, 0.01, 0.001), jitter=(0.015, 0.015), yaw_jitter=0.1, tool=True)
+    brush = prop("brush", "box", (0.085, 0.035, 0.02), (*brush_xy, top + 0.021), mass=0.08, rgba=(0.55, 0.3, 0.2, 1), friction=(0.8, 0.01, 0.001), jitter=(0.03, 0.025), yaw_jitter=0.2, tool=True)
     brush["hold"] = 0.02
     return {"id": "sweep_crumbs", "title": "Sweep the crumbs off the table", "room": room, "spawn": room, "stand": where, "needs": ["brush"], "seconds": 90,
             "props": [brush] + crumbs("tcrumb", n, crumb_center, crumb_half, top, r=0.016, h=0.006),
@@ -269,13 +278,13 @@ def place_one(task_id: str, title: str, body: dict, source: Surface | None, targ
 
 
 def laundry_to_basket(table: Surface, basket_center, basket_half, rim: float, where: dict, walk_to: dict, *, hand: str = "right", room: str = "bedroom", extra_props=None) -> dict:
-    body = prop("laundry", "box", (0.13, 0.11, 0.045), (table.center[0], table.center[1] - 0.06, table.z + 0.047), mass=0.5, rgba=(0.93, 0.93, 0.97, 1), jitter=(0.03, 0.02), yaw_jitter=0.2, tool=True)
+    body = prop("laundry", "box", (0.13, 0.11, 0.045), (table.center[0], table.center[1] - 0.06, table.z + 0.047), mass=0.5, rgba=(0.93, 0.93, 0.97, 1), jitter=(0.08, 0.05), yaw_jitter=0.4, tool=True)
     region = {"center": [basket_center[0], basket_center[1], rim / 2 + 0.02], "half": [basket_half[0], basket_half[1], rim / 2 + 0.02]}
     return place_one("laundry_to_basket", "Put the laundry in the basket", body, table, region, where, drop_z=rim + 0.3, hand=hand, walk_to=walk_to, room=room, extra_props=extra_props)
 
 
 def pillow_on_bed(table: Surface, bed: Surface, where: dict, walk_to: dict, release_xy, *, hand: str = "left", room: str = "bedroom", extra_props=None) -> dict:
-    body = prop("pillow", "box", (0.35, 0.22, 0.06), (table.center[0], table.center[1], table.z + 0.062), mass=0.6, rgba=(0.95, 0.95, 0.98, 1), jitter=(0.03, 0.03), yaw_jitter=0.05, tool=True)
+    body = prop("pillow", "box", (0.35, 0.22, 0.06), (table.center[0], table.center[1], table.z + 0.062), mass=0.6, rgba=(0.95, 0.95, 0.98, 1), jitter=(0.08, 0.06), yaw_jitter=0.2, tool=True)
     region = {"center": [bed.center[0], bed.center[1], bed.z + 0.1], "half": [bed.half[0], bed.half[1], 0.15]}
     t = place_one("pillow_on_bed", "Put the pillow on the bed", body, table, region, where, drop_z=bed.z + 0.28, hand=hand, walk_to=walk_to, room=room, extra_props=extra_props, release_xy=release_xy)
     t["plan"]["lift_z"] = bed.z + 0.4       # it hangs from one edge, about 20 cm below the hand: it has to go over the foot of the bed
@@ -283,7 +292,7 @@ def pillow_on_bed(table: Surface, bed: Surface, where: dict, walk_to: dict, rele
 
 
 def rubbish_to_bin(surface: Surface, xy, bin_center, bin_half, rim: float, where: dict, walk_to: dict, *, hand: str = "left", room: str = "kitchen", extra_props=None, release_xy=None) -> dict:
-    body = prop("rubbish0", "box", (0.035, 0.03, 0.03), (xy[0], xy[1], surface.z + 0.031), mass=0.05, rgba=(0.8, 0.8, 0.72, 1), jitter=(0.03, 0.03), yaw_jitter=0.5, tool=True)
+    body = prop("rubbish0", "box", (0.035, 0.03, 0.03), (xy[0], xy[1], surface.z + 0.031), mass=0.05, rgba=(0.8, 0.8, 0.72, 1), jitter=(0.08, 0.05), yaw_jitter=1.0, tool=True)
     region = {"center": [bin_center[0], bin_center[1], rim / 2], "half": [bin_half[0], bin_half[1], rim / 2 + 0.01]}
     bin_prop = open_box("bin", bin_center, bin_half, rim)
     return place_one("rubbish_to_bin", "Take the rubbish to the bin", body, surface, region, where, drop_z=rim + 0.14, hand=hand, walk_to=walk_to, room=room, extra_props=[bin_prop] + (extra_props or []), release_xy=release_xy)
@@ -291,7 +300,7 @@ def rubbish_to_bin(surface: Surface, xy, bin_center, bin_half, rim: float, where
 
 def tidy_to_shelf(table: Surface, shelf: Surface, starts, slots, where: dict, *, hand: str = "left", room: str = "dining", fraction: float = 1.0, extra_props=None) -> dict:
     """Things off the table onto a shelf, one at a time, each to its own place."""
-    items = [prop(f"item{i}", "cylinder", (0.038, 0.03), (x, y, table.z + 0.031), mass=0.2, rgba=(0.3 + 0.2 * i, 0.5, 0.75 - 0.2 * i, 1), jitter=(0.02, 0.02), tool=True) for i, (x, y) in enumerate(starts)]
+    items = [prop(f"item{i}", "cylinder", (0.038, 0.03), (x, y, table.z + 0.031), mass=0.2, rgba=(0.3 + 0.2 * i, 0.5, 0.75 - 0.2 * i, 1), jitter=(0.035, 0.04), tool=True) for i, (x, y) in enumerate(starts)]
     region = shelf.region(above=0.2)
     return {"id": "tidy_to_shelf", "title": "Tidy the things onto the shelf", "room": room, "spawn": room, "stand": where, "needs": [p["name"] for p in items], "seconds": 90,
             "props": items + (extra_props or []),
@@ -473,12 +482,12 @@ def synthetic_tasks(sheet_vertices: int = 11 * 12) -> list[dict]:
     # Reach, measured by IK from a standing base (avp/training/README.md): the grasp point goes about 0.40 m ahead of the base, from 0.1 m across the body to 0.35 m out to
     # its own side, at any height from 0.75 to 1.05 m. So the robot stands 0.18 m from a working edge: a station further back has it reaching with nothing left.
     tasks = [
-        wipe_counter(counter, 5.6, (5.33, 6.46), (5.49, 6.48), (0.07, 0.05), stand(5.31, 6.27, UP)),
+        wipe_counter(counter, 5.6, (5.33, 6.46), (5.49, 6.48), (0.07, 0.05), stand(5.31, 6.27, UP, jitter=(0.03, 0.03))),
         sweep_crumbs(table, (7.02, 4.43), (0.1, 0.05), (6.82, 4.44), stand(6.8, 4.22, UP)),
         strip_sheet(bed, sheet_vertices, stand(1.7, 4.7, UP), 2.75),
-        laundry_to_basket(ltable, (2.4, 4.45), (0.25, 0.18), 0.34, stand(2.95, 3.63, UP), [{"x": 2.3, "y": 3.6, "yaw": UP}, {"x": 2.3, "y": 4.1, "yaw": UP}], extra_props=[fixed_top("laundry_table", ltable)]),
+        moved(laundry_to_basket(ltable, (2.4, 4.45), (0.25, 0.18), 0.34, stand(2.95, 3.63, UP), [{"x": 2.3, "y": 3.6, "yaw": UP}, {"x": 2.3, "y": 4.1, "yaw": UP}], extra_props=[fixed_top("laundry_table", ltable)]), ["basket"], (0.1, 0.06)),
         pillow_on_bed(ptable, bed, stand(0.62, 3.92, UP), [{"x": 1.7, "y": 3.9, "yaw": UP}, {"x": 1.7, "y": 4.62, "yaw": UP}], (1.75, 5.02), hand="right", extra_props=[fixed_top("pillow_table", ptable)]),
-        rubbish_to_bin(counter, (4.96, 6.52), (4.7, 5.85), (0.16, 0.16), 0.5, stand(5.1, 6.27, UP), {"x": 5.1, "y": 5.72, "yaw": UP}, release_xy=(4.74, 5.85)),
+        moved(rubbish_to_bin(counter, (4.96, 6.52), (4.7, 5.85), (0.16, 0.16), 0.5, stand(5.1, 6.27, UP), {"x": 5.1, "y": 5.72, "yaw": UP}, release_xy=(4.74, 5.85)), ["bin"], (0.07, 0.1)),
         # two things: one hand reaches 0.4 m across, at most, standing still. Things, then the riser, within that
         tidy_to_shelf(table, shelf, [(6.9, 4.45), (6.76, 4.47)], [(6.5, 4.45), (6.6, 4.47)], stand(6.6, 4.2, UP), hand="right", extra_props=[fixed_top("shelf", shelf)]),
     ]

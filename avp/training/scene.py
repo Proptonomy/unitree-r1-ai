@@ -33,7 +33,9 @@ import tasks as T  # noqa: E402
 SIDES = ("left", "right")
 BUILTIN = {"pillow", "sponge", "laundry"}       # apartment.py and house.py make these; a task moves them
 LOOSE_PREFIXES = ("crumb", "tcrumb", "rubbish", "item")
-CLEAR_OF_HAND = 0.25    # m from a wrist
+# a pinch takes what's this close to the point between the fingers, from that point to the thing's surface. house.py's is 0.11, about the size of the hand: with that a hand hovering 11 cm off takes hold, and a demonstration replayed blind
+# passed as often as a trained policy, the hand being near enough whatever it did. 0.06 asks for the hand to be at the thing.
+GRIP_REACH = float(os.environ.get("R1AI_GRIP_REACH", "0.06"))
 # the grip's time constant, s. 0.02 stiff: a weld with no give turns tracking errors into forces no hand makes (docs/g1-whole-body-control.md, batch 129: 0.2 s cut them 3-5 times and the placements still worked)
 GRIP_SOFT = float(os.environ.get("R1AI_GRIP_SOFT", "0.2"))
 ONE_TO_ONE = dict(human_arm_m=RT.Geometry.robot_arm_m)       # as xr_server's --house: at the robot's own scale a person's hand at their waist leaves its hand 25 cm above a bed
@@ -121,6 +123,7 @@ def build_model(task: dict) -> mujoco.MjModel:
 
 
 _cache: dict = {}
+_BODY_HOME: dict = {}       # where a moved body started, before any task moved it in this process
 
 
 def build_world_model(task: dict) -> mujoco.MjModel:
@@ -167,25 +170,17 @@ class TaskHands(house.Hands):
         self.sizes = tools if tools is not None else {}
         self.tool = {t: mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, t) for t in self.sizes}
         self.holding = {"left": None, "right": None}
-        # A thing in the hand mustn't collide with the hand: the weld holds it where the fingers close on it, the fingers push against the weld, and letting go fires it across
-        # the room (measured: 0.8 m). A held thing keeps colliding with the world. It goes back to normal once it's clear of the hand.
+        # A thing a hand can grip doesn't collide with the arms and hands. Held, the fingers pushed against the weld and letting go fired it across the room (measured: 0.8 m). Reached for, the hand's hull,
+        # bigger than a real hand's fingers round a cup, knocked it 1-3 m. So the hand goes round it, which is what fingers do and a hull can't; it still collides with the world and the robot's body.
         self.geoms = {t: np.flatnonzero(m.geom_bodyid == b) for t, b in self.tool.items()}
-        self.normal = {t: m.geom_contype[g].copy() for t, g in self.geoms.items()}
-        for t, g in self.geoms.items():
-            m.geom_contype[g] = self.normal[t]
-        self.falling: dict[str, float] = {}
+        for g in self.geoms.values():
+            m.geom_contype[g] = 2      # out of the arms' mask (contype 8, conaffinity 9), in the world's (conaffinity 1)
         self.wrist = {s: m.body(f"{s}_wrist_yaw_link").id for s in ("left", "right")}
         # how much the assumed grip is asked to do: the gap it closes when it takes hold, the force and torque it then carries. Dex5's rating palm down is about 35 N, the wrist motor's 5 N m
         self.grip_gap = 0.0
         self.peak_n = 0.0
         self.peak_nm = 0.0
         self.eq = {(s, t): mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_EQUALITY, f"grip_{s}_{t}") for s in ("left", "right") for t in self.tool}
-
-    def forget(self):
-        super().forget()
-        for t, g in self.geoms.items():
-            self.m.geom_contype[g] = self.normal[t]
-        self.falling = {}
 
     def update(self, d, closed: dict):
         for side, held in self.holding.items():
@@ -195,21 +190,7 @@ class TaskHands(house.Hands):
                     self.peak_n = max(self.peak_n, float(np.linalg.norm(d.efc_force[rows[:3]])))
                 if len(rows) >= 6:
                     self.peak_nm = max(self.peak_nm, float(np.linalg.norm(d.efc_force[rows[3:6]])))
-        before = dict(self.holding)
         super().update(d, closed)
-        for side, was in before.items():
-            now = self.holding[side]
-            if now in self.geoms and now != was:
-                self.m.geom_contype[self.geoms[now]] = 2      # out of the hand's mask (robot geoms: contype 8, conaffinity 9, or 1, 1) and in the world's (conaffinity 1)
-                self.falling.pop(now, None)
-            if was in self.geoms and now != was:
-                self.falling[was] = float(d.time)
-        for t, since in list(self.falling.items()):
-            p = d.xpos[self.tool[t]]
-            far = min(float(np.linalg.norm(p - d.xpos[w])) for w in self.wrist.values())
-            if far > CLEAR_OF_HAND or d.time - since > 1.5:
-                self.m.geom_contype[self.geoms[t]] = self.normal[t]
-                del self.falling[t]
 
     def _grip(self, d, side: str) -> str | None:
         at = d.site_xpos[self.pinch.site[side]]
@@ -221,7 +202,7 @@ class TaskHands(house.Hands):
                 gaps.append((float(np.linalg.norm(np.maximum(np.abs(inside) - np.array(self.sizes[t]), 0.0))), t))
         if gaps:
             gap, tool = min(gaps)
-            if gap < house.GRIP_REACH:
+            if gap < GRIP_REACH:
                 self.grip_gap = max(self.grip_gap, gap)
                 manip.grip_tool(self.m, d, tool, side, soft=GRIP_SOFT)
                 return tool
@@ -239,8 +220,9 @@ class TaskMirror(L.G1Mirror):
     def __init__(self, task: dict, seed: int, video: str | None = None, walk: bool = True, size=(960, 720), start_noise: float = 1.0, model: tuple | None = None, home: tuple | None = None):
         """model: (MjModel, hash) already built, e.g. a world package's physics/<robot>.mjb. home: (x, y, yaw) where a task has no `stand` of its own, as a world.json task with a spawn."""
         model, self.model_hash = model or model_for(task)
-        self.task, self.seed = task, seed
+        self.seed = seed
         self.rng = np.random.default_rng(seed)
+        self.task = task = self._move_target(task, model, start_noise)
         keep_build, keep_hands = L.build_house, house.Hands
         L.build_house = lambda five=False: model
         tools = tools_of(task) if task.get("props") else package_tools(model)
@@ -250,8 +232,11 @@ class TaskMirror(L.G1Mirror):
         finally:
             L.build_house, house.Hands = keep_build, keep_hands
         st = task.get("stand") or {"x": home[0], "y": home[1], "yaw": home[2]}
-        j = float(st.get("jitter", 0.0)) * start_noise
-        self.home = (st["x"] + self.rng.uniform(-j, j), st["y"] + self.rng.uniform(-j, j), st["yaw"] + self.rng.uniform(-1, 1) * float(st.get("yaw_jitter", 0.0)) * start_noise)
+        j = st.get("jitter", 0.0)
+        ja, jb = (j, j) if isinstance(j, (int, float)) else j        # along the working edge, away from it
+        ja, jb = self.rng.uniform(-ja, ja) * start_noise, self.rng.uniform(-jb, jb) * start_noise
+        c, s_ = np.cos(st["yaw"]), np.sin(st["yaw"])
+        self.home = (st["x"] + s_ * ja + c * jb, st["y"] - c * ja + s_ * jb, st["yaw"] + self.rng.uniform(-1, 1) * float(st.get("yaw_jitter", 0.0)) * start_noise)
         self.r.place(self.d, *self.home)
         self.d.qpos[self.r.qadr] = self.r.default
         self.starts = self._place_props(start_noise)
@@ -260,6 +245,29 @@ class TaskMirror(L.G1Mirror):
         self.last_targets = None
         self.map.update = self._capture(self.map.update)
         self.settle(3.0 if task.get("cloth") else 1.0)
+
+    def _move_target(self, task: dict, m: mujoco.MjModel, noise: float) -> dict:
+        """A task whose target moves per seed: its fixed bodies moved in the model (shared in this process, so set every time, before Walker reads the colliders), its numbers in a copy of the task."""
+        spec = task.get("moved")
+        if not spec:
+            return task
+        import json as _json
+        dx, dy = (self.rng.uniform(-h, h) * noise for h in spec["half"])
+        out = _json.loads(_json.dumps(task))
+        out["moved"]["offset"] = [float(dx), float(dy)]
+        by = {p["name"]: p for p in task["props"]}
+        for name in spec["bodies"]:
+            b = m.body(name).id
+            home = by[name]["pos"][:2] if name in by else _BODY_HOME.setdefault((id(m), name), m.body_pos[b][:2].copy().tolist())
+            m.body_pos[b][:2] = (home[0] + dx, home[1] + dy)
+        out["success"]["region"]["center"][0] += dx
+        out["success"]["region"]["center"][1] += dy
+        pl = out["plan"]
+        pl["release_xy"] = [pl["release_xy"][0] + dx, pl["release_xy"][1] + dy]
+        for w in pl["walk_to"] if isinstance(pl["walk_to"], list) else [pl["walk_to"]]:
+            w["x"] += dx
+            w["y"] += dy
+        return out
 
     def _arms_at_rest(self):
         """Arms down at the sides from the first tick. The model's zero pose has the forearms out ahead, over a counter 18 cm away, and a hand that starts there has nowhere to go but through it."""

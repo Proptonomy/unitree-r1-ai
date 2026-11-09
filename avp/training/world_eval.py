@@ -2,8 +2,8 @@
 
     sim/household/.venv/bin/python avp/training/world_eval.py --policies <dir with <task>.pt> [--worlds all] [--seeds 9000:9020] --out <dir>
 
-A policy's state has its own size for its own task, so the task comes along: its generic props are moved onto a real counter (rubbish_to_bin), or onto a free patch of a real floor (laundry_to_basket), by one rotation and
-translation. What's new is the world around them: walls, what's near, a different floor plan under the same few props. This doesn't test a policy on a different task, or on a counter it hasn't seen the like of.
+By default the chores a world placed itself with tasks.for_room: the same bodies in the same state vector, laid out on that world's own counters, tables and beds, from anchors the plan gave. So a policy meets a different layout of the same task.
+--transplant instead moves a synthetic task in whole, by one rotation and translation: what's new then is only what's around it.
 Prints world ids only; those and the numbers stay on this machine (avp/worlds/FORMAT.md).
 """
 
@@ -49,6 +49,22 @@ def clear_for(task: dict, world_dir: Path) -> bool:
         if p["fixed"]:
             pts.append((p["pos"][0], p["pos"][1], math.hypot(p["half"][0], p["half"][1])))
     return all(cl.at(np.array(q[:2])) >= q[2] for q in pts)
+
+
+def library_chores(names: list[str]) -> dict:
+    """world id -> {task id: task}: the library's chores a world package placed itself (avp/worlds/chores.py calling tasks.for_room), on its own counters, tables and beds."""
+    out = {}
+    for w in names:
+        d = WORLDS / w
+        if not (d / "world.json").exists() or not (d / "scene.xml").exists():
+            continue
+        meta = json.loads((d / "world.json").read_text())
+        if meta.get("kind") == "synthetic":
+            continue
+        got = {t["id"]: {**t, "world_dir": str(d)} for t in meta.get("tasks", []) if t.get("plan") and t.get("stand")}
+        if got:
+            out[w] = got
+    return out
 
 
 def worlds_for(names: list[str]) -> dict:
@@ -136,10 +152,14 @@ def main():
     ap.add_argument("--who", default="policy,scripted")
     ap.add_argument("--workers", type=int, default=6)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--tasks", default="all")
+    ap.add_argument("--transplant", action="store_true", help="the synthetic tasks moved in whole, not the chores the world placed itself")
     a = ap.parse_args()
     import collect as C
     names = sorted(p.parent.name for p in WORLDS.glob("*/world.json")) if a.worlds == "all" else a.worlds.split(",")
-    chosen = worlds_for(names)
+    chosen = worlds_for(names) if a.transplant else library_chores(names)
+    if a.tasks != "all":
+        chosen = {w: {t: v for t, v in ts.items() if t in a.tasks.split(",")} for w, ts in chosen.items()}
     jobs = []
     for w, ts in chosen.items():
         print(w, "takes", sorted(ts) or "nothing", flush=True)

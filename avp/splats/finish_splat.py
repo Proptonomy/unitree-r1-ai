@@ -75,6 +75,8 @@ def main() -> None:
     ap.add_argument("--cap", type=int, default=1_500_000)
     ap.add_argument("--min-opacity", type=float, default=0.02)
     ap.add_argument("--max-sigma", type=float, default=1.5, help="metres: anything wider is a fog that blocks the view when walked through")
+    ap.add_argument("--flat-floor", action="store_true", help="no bend: the source's floor is already flat at z = 0 (a photogrammetry mesh, prep_eyeful.py)")
+    ap.add_argument("--crop", type=float, default=None, help="metres: drop splats further than this outside the scan's points in x, y, or above its ceiling")
     a = ap.parse_args()
 
     g, _ = read_gaussians(a.input)
@@ -85,12 +87,19 @@ def main() -> None:
     print(f"{n0} splats: {int((opacity < a.min_opacity).sum())} nearly clear, {int((sigmas.max(1) > a.max_sigma).sum())} wider than {a.max_sigma} m")
     g, opacity, sigmas = g[ok], opacity[ok], sigmas[ok]
 
-    print("before the bend:")
+    if a.crop is not None:
+        P, _ = read_points(a.scan / "robot/points.ply")
+        lo, hi = np.percentile(P, 0.2, axis=0) - a.crop, np.percentile(P, 99.8, axis=0) + a.crop
+        inside = (g["x"] > lo[0]) & (g["x"] < hi[0]) & (g["y"] > lo[1]) & (g["y"] < hi[1]) & (g["z"] > lo[2]) & (g["z"] < hi[2])
+        print(f"{int((~inside).sum())} splats more than {a.crop} m outside the scan's points")
+        g, opacity, sigmas = g[inside], opacity[inside], sigmas[inside]
+    print("before the bend:" if not a.flat_floor else "floor (no bend):")
     floor_report(g)
-    fm = FloorMap(a.scan)
-    g["z"] -= fm.at(g["x"], g["y"])
-    print("after the bend:")
-    floor_report(g)
+    if not a.flat_floor:
+        fm = FloorMap(a.scan)
+        g["z"] -= fm.at(g["x"], g["y"])
+        print("after the bend:")
+        floor_report(g)
 
     if len(g) > a.cap:
         # what a splat adds to the picture: its opacity times its visible area, the two largest axes

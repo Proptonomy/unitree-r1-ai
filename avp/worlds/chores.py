@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import math
+import sys
 
 import deps
 
@@ -19,6 +20,9 @@ import shell as S  # noqa: E402
 
 CRUMBS = 10
 DIRT = 8
+STAND_GAP = 0.18         # m from a working edge: what the task library's reach was measured at (avp/training/README.md)
+WALK_TO_GAP = 0.5        # m from what's carried to
+STAND_CLEAR = 0.1        # m of floor round a chore's stand, as avp/training/world_eval.py asks
 BASKET_CLEAR = 0.85     # m from any spawn: the robot's forearms and the basket's half width
 ROBOT_REACH_EDGE = 0.32     # m in from a counter's front edge: the G1's arm, 0.39 m from a shoulder that can't lean over much
 
@@ -121,51 +125,171 @@ def plan_tasks(shell: S.Shell, furn: F.Furnisher, grid, spawns: list[dict]) -> t
     return movables, tasks, notes
 
 
-def anchors(shell: S.Shell, furn: F.Furnisher, spawns: list[dict]) -> dict:
-    """Per room, avp/training/tasks.py for_room's vocabulary: what's where, so a task library can place its own chores. `facing_yaw` is the direction from `stand` to the working edge: plans' counters face any way, not only +y."""
-    def top(s: F.Surface) -> dict:
-        a, b = np.abs(s.frame.R[:2, 0]) * s.width / 2 + np.abs(s.frame.R[:2, 1]) * s.depth / 2
-        return {"center": [round(float(s.frame.t[0]), 3), round(float(s.frame.t[1]), 3), round(float(s.z), 3)], "half": [round(float(a), 3), round(float(b), 3)]}
-
-    def stand_at(s: F.Surface, gap: float = 0.2) -> dict:
+def anchors(shell: S.Shell, furn: F.Furnisher, grid, spawns: list[dict]) -> dict:
+    """Per room, avp/training/tasks.py for_room's vocabulary: what's where, so the task library can place its chores. `facing_yaw` is the direction from `stand` to the working edge; every `half` is (along that edge, away from it)."""
+    def stand_at(s: F.Surface, along: float = 0.0, gap: float = STAND_GAP) -> dict:
         n = s.frame.R[:2, 1]
-        p = s.frame.t[:2] + n * (s.depth / 2 + gap)
+        u = s.frame.R[:2, 0]
+        p = s.frame.t[:2] + u * along + n * (s.depth / 2 + gap)
         return {"x": round(float(p[0]), 3), "y": round(float(p[1]), 3), "yaw": round(float(math.atan2(-n[1], -n[0])), 3)}
 
+    def best_side(s: F.Surface, gap: float = STAND_GAP) -> dict | None:
+        """A table's chairs are round it: whichever side has the most floor. Nothing, if the robot can't stand at any."""
+        best, clear = None, STAND_CLEAR
+        u, n = s.frame.R[:2, 0], s.frame.R[:2, 1]
+        for out, half, along in ((n, s.depth / 2, u), (-n, s.depth / 2, u), (u, s.width / 2, n), (-u, s.width / 2, n)):
+            for slide in (0.0, -0.25, 0.25):
+                p = s.frame.t[:2] + out * (half + gap) + along * slide
+                c = grid.at(float(p[0]), float(p[1]))
+                if c > clear:
+                    clear = c
+                    best = {"x": round(float(p[0]), 3), "y": round(float(p[1]), 3), "yaw": round(float(math.atan2(-out[1], -out[0])), 3)}
+        return best
+
+    def top(s: F.Surface, facing: float) -> dict:
+        ahead = np.array([math.cos(facing), math.sin(facing)])
+        side = np.array([ahead[1], -ahead[0]])
+        half = [abs(s.frame.R[:2, 0] @ d) * s.width / 2 + abs(s.frame.R[:2, 1] @ d) * s.depth / 2 for d in (side, ahead)]
+        return {"center": [round(float(s.frame.t[0]), 3), round(float(s.frame.t[1]), 3), round(float(s.z), 3)], "half": [round(float(v), 3) for v in half]}
+
+    def near(x: float, y: float, dist: float = WALK_TO_GAP) -> dict | None:
+        """A free cell about a reach from a point, facing it."""
+        d = np.abs(np.hypot(grid.X - x, grid.Y - y) - dist)
+        d[grid.clear <= 0.27] = 9
+        i, j = np.unravel_index(int(np.argmin(d)), d.shape)
+        if d[i, j] > 0.2:
+            return None
+        px, py = float(grid.X[i, j]), float(grid.Y[i, j])
+        return {"x": round(px, 3), "y": round(py, 3), "yaw": round(math.atan2(y - py, x - px), 3)}
+
     out: dict[str, dict] = {}
+    basket = getattr(furn, "basket", None)
     for r in shell.rooms:
         if not r.label:
             continue
         here = [s for s in furn.surfaces if s.room is r]
-        counters = sorted([s for s in here if s.kind == "counter"], key=lambda s: -s.width)
-        tables = sorted([s for s in here if s.kind == "table"], key=lambda s: -s.width * s.depth)
-        sides = [s for s in here if s.kind in ("sideboard", "table")]
+        counters = sorted([s for s in here if s.kind == "counter" and s.width >= 0.7], key=lambda s: -s.width)
+        tables = sorted([s for s in here if s.kind == "table" and s.z > 0.6 and not s.round], key=lambda s: -s.width * s.depth)      # a round table's edge isn't where a square library task thinks it is
+        sides = [s for s in here if s.kind in ("sideboard", "table") and s.z > 0.5 and not s.round]
         beds = [s for s in here if s.kind == "bed"]
         a: dict = {"kind": r.kind}
+        counters = [c for c in counters if grid.at(*(c.frame.t[:2] + c.frame.R[:2, 1] * (c.depth / 2 + STAND_GAP))) > STAND_CLEAR or c.width > 1.2]
         main = (counters or tables or beds or sides or [None])[0]
-        if main is not None:
-            a["stand"] = stand_at(main)
-            a["facing_yaw"] = a["stand"]["yaw"]
+        if main is None:
+            s = next((q for q in spawns if q["id"] == r.id), None)
+            if s:
+                a["stand"] = {"x": s["x"], "y": s["y"], "yaw": s["yaw"]}
+            out[r.id] = a
+            continue
+        if counters:
+            # the wiped crumbs go off the far edge of the sink, with the worktop on the robot's left of it. Robot's right is the frame's -x: so what's wiped lies towards +x of the edge
+            c = counters[0]
+            edge = c.busy[0][1] if c.busy and c.width / 2 - c.busy[0][1] >= 0.45 else -c.width / 2
+            a["sink_xy"] = [round(float(v), 3) for v in c.frame.point((edge, 0, 0))[:2]]
+            a["stand"] = stand_at(c, edge + 0.29)
+        else:
+            a["stand"] = best_side(main) or (stand_at(main) if main.kind == "bed" else None)
+            if a["stand"] is None:      # chairs on every side: no chore at this table
+                del a["stand"]
+                out[r.id] = a
+                continue
+        facing = a["stand"]["yaw"]
+        a["facing_yaw"] = facing
         if counters or tables:
-            a["surface"] = top((counters or tables)[0])
-        if counters and counters[0].busy:
-            x0, x1 = counters[0].busy[0]
-            a["sink_xy"] = [round(float(v), 3) for v in counters[0].frame.point(((x0 + x1) / 2, 0, 0))[:2]]
+            a["surface"] = top((counters or tables)[0], facing)
         if beds:
-            a["bed"] = top(beds[0])
-        if sides:
-            a["side"] = top(sides[0])
+            a["bed"] = top(beds[0], facing)
+        others = [s for s in sides if s is not (counters or tables or [None])[0]]
+        if others:
+            a["side"] = top(others[0], facing)
         if len(tables) > 1:
-            a["shelf"] = top(tables[1])
-        at = getattr(furn, "basket", None)
-        if at and at[1] is r:
-            (x, y), _ = at
+            a["shelf"] = top(tables[1], facing)
+        target = None
+        if basket and basket[1] is r:
+            (x, y), _ = basket
             a["basket"] = {"center": [round(x, 3), round(y, 3)], "half": [0.25, 0.18], "rim": 0.34}
-        s = next((q for q in spawns if q["id"] == r.id), None)
-        if s:
-            a["walk_to"] = {"x": s["x"], "y": s["y"], "yaw": s["yaw"]}
+            target = (x, y)
+        elif beds:
+            target = tuple(beds[0].frame.point((0, beds[0].depth / 2 - 0.3, 0))[:2])
+        if counters:
+            bin_at = _basket_place(grid, r, spawns)
+            if bin_at is not None:
+                a["bin"] = {"center": [round(bin_at[0], 3), round(bin_at[1], 3)], "half": [0.16, 0.16], "rim": 0.5}
+                target = bin_at
+        if target is not None:
+            w = near(*target)
+            if w:
+                a["walk_to"] = w
         out[r.id] = a
     return out
+
+
+def _fits(task: dict, a: dict, placed: list[dict]) -> bool:
+    """What the library starts a chore with has to fit where it says, and not be where something else is: one side table is all a bedroom may have, and it would be asked to hold both a pillow and the laundry."""
+    for p in task["props"]:
+        if p["fixed"] or p["kind"] != "box":
+            continue
+        if p["name"] in ("pillow", "laundry") and a.get("side"):
+            hw, hd = a["side"]["half"]
+            if p["half"][0] > hw or p["half"][1] > hd - 0.02:
+                return False
+        for q in placed:
+            if q["name"] == p["name"]:
+                continue
+            reach = np.array(p["half"][:2]) + (np.array(q["half"][:2]) if q["kind"] == "box" else q["half"][0])
+            if (np.abs(np.array(p["pos"][:2]) - np.array(q["pos"][:2])) < reach).all() and abs(p["pos"][2] - q["pos"][2]) < 0.3:
+                return False
+    return True
+
+
+def from_library(anchors_by_room: dict, tasks: list[dict], movables: list[Y.Movable], furn: F.Furnisher, vis) -> tuple[list[dict], list[Y.Movable], list[str]]:
+    """The chores of avp/training/tasks.py where a room's anchors allow them, with their props built into the world. What it can't place stays as chores.py placed it."""
+    root = str(deps.ROOT / "avp/training")
+    if root not in sys.path:
+        sys.path.insert(0, root)
+    import tasks as Library
+
+    notes, got, placed = [], {}, []
+    for room, a in anchors_by_room.items():
+        if not a.get("stand"):
+            continue
+        kind = a["kind"]
+        chosen = {k: v for k, v in a.items() if k != "kind"}
+        try:
+            made, _ = Library.for_room(kind, chosen)
+        except Exception as e:      # noqa: BLE001 - the library's shape can change under us: a world still builds, and says so
+            notes.append(f"the task library refused {room}: {e}")
+            continue
+        for t in made:
+            if t["id"] in got or not _fits(t, a, placed):
+                continue
+            t["room"] = room
+            got[t["id"]] = t
+            placed += [p for p in t["props"] if not p["fixed"]]
+    if not got:
+        return tasks, movables, notes
+    taken_bodies = {n for t in got.values() for n in Library.success_bodies(t["success"])} | {p["name"] for t in got.values() for p in t["props"]}
+    keep_tasks = [t for t in tasks if t["id"] not in got and not (set(Library.success_bodies(t["success"])) & taken_bodies)]
+    keep_moving = [m for m in movables if m.name not in taken_bodies and not (m.name.startswith("crumb") and any(n.startswith("crumb") for n in taken_bodies))]
+    used = {n for t in keep_tasks for n in Library.success_bodies(t["success"])}
+    keep_moving = [m for m in keep_moving if m.name in used or m.grippable and m.name not in taken_bodies]
+    seen = {m.name for m in keep_moving}
+    for t in got.values():
+        for p in t["props"]:
+            if p["name"] in seen:
+                continue
+            seen.add(p["name"])
+            if p["fixed"]:
+                x, y = p["pos"][:2]
+                furn.boxes += [P.Box(f"{p['name']}_{part}", (x + c[0], y + c[1], c[2]), tuple(h), 0.0, "basket") for part, c, h in p.get("parts", [])]
+                fixed = P.mat(vis, "steel" if p["name"] == "bin" else "basket")
+                for part, c, h in p.get("parts", []):
+                    fixed.add(M.box(h, (x + c[0], y + c[1], c[2])))
+                continue
+            shape = p["kind"]
+            size = tuple(p["half"]) if shape == "box" else (p["half"][0], p["half"][1])
+            keep_moving.append(Y.Movable(p["name"], shape, size, tuple(p["pos"]), p["mass"], tuple(p["rgba"]), tuple(p["friction"]), hold=p["name"] == "sponge", tool=bool(p.get("tool"))))
+    return keep_tasks + list(got.values()), keep_moving, notes
 
 
 def _in_room(grid, room: S.Room) -> np.ndarray:
@@ -198,7 +322,11 @@ def _laundry_place(grid, furn: F.Furnisher, room: S.Room, basket) -> tuple[float
         s = min(around, key=lambda q: np.hypot(q.frame.t[0] - basket[0], q.frame.t[1] - basket[1]))
         p = s.frame.point((0, s.depth / 2 - 0.2, s.z))
         return float(p[0]), float(p[1]), float(s.z)
-    return basket[0] + 0.45, basket[1], 0.0
+    # on the floor by the basket, where there's floor
+    dist = np.abs(np.hypot(grid.X - basket[0], grid.Y - basket[1]) - 0.5)
+    dist[grid.clear <= 0.16] = 9
+    i, j = np.unravel_index(int(np.argmin(dist)), dist.shape)
+    return float(grid.X[i, j]), float(grid.Y[i, j]), 0.0
 
 
 def _basket_boxes(f: P.Frame) -> list[P.Box]:

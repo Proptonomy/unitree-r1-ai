@@ -145,7 +145,10 @@ def table(vis: M.Visual, f: Frame, w: float, d: float, height: float, wood: str 
         leg = mat(vis, "black" if wood != "oak" else wood)
         leg.add(f.m(M.cylinder(0.04, 0.01, height - t, 16)))
         leg.add(f.m(M.moved(M.cylinder(1.0, 0, 0.018, 28), scale=(min(w, d) * 0.3, min(w, d) * 0.3, 1))))
-        return [Box("table_top", tuple(f.point((0, 0, height - t / 2))), (w * 0.38, d * 0.38, t / 2), f.yaw, "table"), Box("table_leg", tuple(f.point((0, 0, (height - t) / 2))), (0.05, 0.05, (height - t) / 2), f.yaw)]
+        # a circle in three boxes: what's on the table near its edge has to stay on it
+        top_z = tuple(f.point((0, 0, height - t / 2)))
+        return [Box("table_top", top_z, (w * 0.46, d * 0.19, t / 2), f.yaw, "table"), Box("table_top", top_z, (w * 0.19, d * 0.46, t / 2), f.yaw, "table"), Box("table_top", top_z, (w * 0.35, d * 0.35, t / 2), f.yaw, "table"),
+                Box("table_leg", tuple(f.point((0, 0, (height - t) / 2))), (0.05, 0.05, (height - t) / 2), f.yaw)]
     top.add(f.m(M.rounded_box((w / 2, d / 2, t / 2), 0.008, 1, (0, 0, height - t / 2))))
     boxes = [Box("table_top", tuple(f.point((0, 0, height - t / 2))), (w / 2, d / 2, t / 2), f.yaw, "table")]
     apron = height - t - 0.05

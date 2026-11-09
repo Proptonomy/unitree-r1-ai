@@ -64,7 +64,7 @@ def draw(vis: M.Visual, shell: S.Shell, options: dict):
     for i, (a0, a1, rgb) in enumerate(BANDS):
         vis.material(f"sky{i}", "sky", [*rgb, 1], 1.0).add(_dome_band(cx, cy, a0, a1, ground_z))
     view = options.get("look", {}).get("outside", "")
-    if view == "fjord_mountains":       # Odda: a narrow valley, steep green mountainsides close by, snow on the tops beyond
+    if view == "fjord_mountains":       # a narrow valley, steep green mountainsides close by, snow on the tops beyond
         vis.material("hills_far", "sky", [0.80, 0.83, 0.86, 1], 1.0).add(_ridge(cx, cy, ground_z, 5, RADIUS, 150.0))
         vis.material("hills_near", "sky", [0.30, 0.42, 0.28, 1], 1.0).add(_ridge(cx, cy, ground_z, 11, RADIUS * 0.45, 70.0))
     else:

@@ -406,6 +406,95 @@ func gateCheck(assets: URL, world: String, robot: String) throws {
     print("gate: PASS")
 }
 
+/// A hotel room as ARKit would report it, through Robot World's frame logic (WorldGate) and G1 House's robot mode (RoomGuard, its floor locked at the first head), side by side.
+/// What a person standing and walking there sees: opacity and why, second by second, and how much of the room's free floor lets a world show at all.
+///     g1sim-check hotel <assets> <world> <robot>
+func hotelCheck(assets: URL, world: String, robot: String) throws {
+    // ARKit's axes: x right, y up, z back. The person starts at the origin facing -z. Boxes: x0 x1, z0 z1, top.
+    let walls: [(Float, Float, Float, Float, Float)] = [(-1.7, -1.6, -2.6, 2.0, 2.5), (1.9, 2.0, -2.6, 2.0, 2.5), (-1.7, 2.0, -2.6, -2.5, 2.5), (-1.7, 2.0, 1.9, 2.0, 2.5)]
+    let furniture: [(String, Float, Float, Float, Float, Float)] = [
+        ("bed", 0.3, 1.9, -1.4, 0.7, 0.55), ("desk", -1.6, -1.05, -2.5, -1.2, 0.75), ("chair", -1.0, -0.6, -1.9, -1.5, 0.9), ("wardrobe", -1.6, -1.0, 0.9, 1.9, 2.1),
+        ("suitcase", 0.3, 0.8, 1.1, 1.5, 0.7), ("nightstand", 0.3, 0.75, -2.5, -1.9, 0.6)]
+    var grid = ObstacleGrid()
+    func box(_ x0: Float, _ x1: Float, _ z0: Float, _ z1: Float, _ top: Float, floorOnly: Bool = false) {
+        var hits = [CellHit]()
+        var x = x0
+        while x <= x1 {
+            var z = z0
+            while z <= z1 {
+                var mask: UInt64 = 0
+                if floorOnly { mask = ObstacleGrid.bit(y: 0.01) ?? 0 } else { for y in stride(from: Float(0.01), through: top, by: 0.05) { mask |= ObstacleGrid.bit(y: y) ?? 0 } }
+                if let i = ObstacleGrid.index(x: x, z: z) { hits.append(CellHit(index: Int32(i), mask: mask)) }
+                z += ObstacleGrid.cell / 2
+            }
+            x += ObstacleGrid.cell / 2
+        }
+        grid.add(hits)
+    }
+    box(-1.6, 1.9, -2.5, 1.9, 0, floorOnly: true)
+    for w in walls { box(w.0, w.1, w.2, w.3, w.4) }
+    for f in furniture { box(f.1, f.2, f.3, f.4, f.5) }
+    let planes = [FloorEstimate.Plane(y: 0, area: 9), FloorEstimate.Plane(y: 0.55, area: 3.2), FloorEstimate.Plane(y: 0.75, area: 0.7)]
+    let low = BodyBand.low(floorY: 0), high = BodyBand.high(head: 1.65)
+    let config = SafetyConfig()
+
+    // Where it can show at all, standing still: the free floor by clearance.
+    var free = 0, full = 0, some = 0
+    var x: Float = -1.55
+    while x < 1.85 {
+        var z: Float = -2.45
+        while z < 1.85 {
+            let p = SIMD2(x, z)
+            let inside = furniture.allSatisfy { !(x >= $0.1 && x <= $0.2 && z >= $0.3 && z <= $0.4) }
+            if inside {
+                free += 1
+                let o = SafetyController.ramp(grid.clearance(at: p, low: low, high: high), start: config.fadeStart, clear: config.clearAt)
+                if o >= 0.99 { full += 1 } else if o > 0.01 { some += 1 }
+            }
+            z += 0.05
+        }
+        x += 0.05
+    }
+    print(String(format: "free floor %.1f m²: the world shows fully on %.0f%%, partly on %.0f%%, not at all on %.0f%% (fade starts %.1f m from anything between %.2f and %.2f m up, gone at %.1f m)",
+                 Float(free) * 0.0025, 100 * Float(full) / Float(free), 100 * Float(some) / Float(free), 100 * Float(free - full - some) / Float(free), config.fadeStart, low, high, config.clearAt))
+
+    // A person: looks around where they stand, then walks the room's free strip and back.
+    let path: [(Double, SIMD2<Float>, Float)] = [(0, SIMD2(-0.3, -0.4), 0), (6, SIMD2(-0.3, -0.4), 6.3), (9, SIMD2(-0.3, 0.6), 0), (12, SIMD2(-0.3, -0.9), 0), (15, SIMD2(1.1, -2.0), 0.8), (18, SIMD2(-0.3, -0.4), 0)]
+    func at(_ t: Double) -> (SIMD2<Float>, Float) {
+        for k in 1..<path.count where t <= path[k].0 {
+            let a = path[k - 1], b = path[k]
+            let u = Float((t - a.0) / (b.0 - a.0))
+            return (a.1 + (b.1 - a.1) * u, a.2 + (b.2 - a.2) * u)
+        }
+        return (path.last!.1, path.last!.2)
+    }
+    var gate = WorldGate()
+    var house = RoomGuard()
+    var shown = 0, houseShown = 0, frames = 0
+    var reasons = [String: Int]()
+    var t = 0.0
+    let dt = 1.0 / 90
+    var lastPrint = -1.0
+    while t < 20 {
+        let (p, yaw) = at(t)
+        let head = SIMD3(p.x, 1.65, p.y), forward = SIMD3(-sin(yaw), 0, -cos(yaw))
+        let r = RoomReading(head: head, forward: forward, tracked: true, running: true, denied: false, failed: false, grid: grid, floors: planes)
+        let f = gate.step(r, wantsRoom: false, watchRoom: true, now: 1000 + t)
+        let h = house.step(r, wantsRoom: false, watchRoom: true, now: 1000 + t)
+        house.lockFloor()
+        frames += 1
+        if f.opacity > 0.9 { shown += 1 }
+        if h.opacity > 0.9 { houseShown += 1 }
+        reasons["\(f.out.reason)", default: 0] += 1
+        if t - lastPrint >= 1 {
+            lastPrint = t
+            print(String(format: "  %4.1f s at (%5.2f, %5.2f): Robot World %.2f %-13@ G1 House %.2f %-13@ floor %.2f/%.2f  %@", t, p.x, p.y, f.opacity, "\(f.out.reason)" as NSString, h.opacity, "\(h.reason)" as NSString, gate.roomGuard.floorY, house.floorY, gate.roomGuard.nearestWords(r) ?? ""))
+        }
+        t += dt
+    }
+    print(String(format: "shown (opacity > 0.9): Robot World %.0f%% of the time, G1 House's robot mode %.0f%%. Reasons in Robot World: %@", 100 * Double(shown) / Double(frames), 100 * Double(houseShown) / Double(frames), reasons.sorted { $0.value > $1.value }.map { "\($0.key) \(100 * $0.value / frames)%" }.joined(separator: ", ")))
+}
+
 /// Nobody's touched anything: does a robot stood at a task's spawn leave the task's things where they were? The robot, its arms and its settling are all it takes to knock them off.
 ///     g1sim-check spawns <assets> [world...] [--robot id]     a person there, hands out of sight, as the app starts
 func spawnsCheck(assets: URL, only: [String], robots: [String]) throws {

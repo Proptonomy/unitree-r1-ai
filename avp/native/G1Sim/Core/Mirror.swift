@@ -22,8 +22,9 @@ let mujocoHandlersInstalled: Void = {
     mju_user_warning = { message in
         if let message { logMuJoCo("warning: " + String(cString: message)) }
     }
-    mju_user_error = { message in
+    mju_user_error = { message in      // must not return: the engine's code after a mju_error assumes it never gets there
         if let message { logMuJoCo("error: " + String(cString: message)) }
+        abort()
     }
 }()
 

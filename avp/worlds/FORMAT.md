@@ -26,7 +26,7 @@ Units are metres. Coordinates are MuJoCo's: z up, floor of the entry level at z 
      "floors": [{"z": 0.0, "height": 2.4}],
      "rooms": [{"id": "kitchen", "label": "Kitchen", "kind": "kitchen | bedroom | bathroom | living | hall | laundry | dining | stairs | other",
                 "polygon": [[x, y], ...], "floor": 0}],
-     "spawns": [{"id": "kitchen", "label": "Kitchen", "x": 0.0, "y": 0.0, "yaw": 0.0}],     # optional per spawn: "chore": true (a task's start), "arms_down": true (start the robot with its arms at its sides, or it knocks the task's things over)
+     "spawns": [{"id": "kitchen", "label": "Kitchen", "x": 0.0, "y": 0.0, "yaw": 0.0}],     # optional per spawn: "chore": true (a task's start), "arms_down": true (start the robot with its arms at its sides, or it knocks the task's things over)     # optional per spawn: "chore": true (a task's start), "arms_down": true (start the robot with its arms at its sides, or it knocks the task's things over)
      "movables": ["pillow", "sponge"],     # what a hand can grip: each has grip constraints in the model
      "loose": ["crumb0", "dirt3"],         # optional: other free bodies, for chores to clear
      "tasks": [Task],

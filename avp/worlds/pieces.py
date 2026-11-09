@@ -14,6 +14,8 @@ import deps
 deps.ready()
 
 import numpy as np  # noqa: E402
+from shapely import affinity  # noqa: E402
+from shapely.geometry import Point, box as sbox  # noqa: E402
 
 import mesh as M  # noqa: E402
 import simlib  # noqa: E402
@@ -275,12 +277,13 @@ def cushion(vis: M.Visual, f: Frame, at, size=0.2, name: str = "cushion_rust", t
     mat(vis, name).add(f.m(M.moved(p, R, at)))
 
 
-def faucet(vis: M.Visual, f: Frame, z: float):
+def faucet(vis: M.Visual, f: Frame, z: float, small: bool = False):
     """A gooseneck: a straight riser and an arc of short pipes over the basin, local +y."""
     c = mat(vis, "chrome")
     c.add(f.m(M.moved(M.cylinder(0.024, 0, 0.05, 14), t=(0, 0, z))))
-    c.add(f.m(M.moved(M.cylinder(0.012, 0, 0.26, 10), t=(0, 0, z + 0.04))))
-    r = 0.075
+    rise = 0.1 if small else 0.26
+    c.add(f.m(M.moved(M.cylinder(0.012, 0, rise, 10), t=(0, 0, z + 0.04))))
+    r = 0.05 if small else 0.075
     for k in range(9):
         a0, a1 = math.pi * k / 9, math.pi * (k + 1) / 9
         p0 = np.array([0, r - r * math.cos(a0), r * math.sin(a0)])
@@ -289,7 +292,7 @@ def faucet(vis: M.Visual, f: Frame, z: float):
         tilt = math.atan2(d[1], d[2])
         co, si = math.cos(tilt), math.sin(tilt)
         R = np.array([[1, 0, 0], [0, co, si], [0, -si, co]])
-        c.add(f.m(M.moved(M.cylinder(0.011, -np.linalg.norm(d) / 2 - 0.002, np.linalg.norm(d) / 2 + 0.002, 8), R, (0, mid[1], z + 0.3 + mid[2]))))
+        c.add(f.m(M.moved(M.cylinder(0.011, -np.linalg.norm(d) / 2 - 0.002, np.linalg.norm(d) / 2 + 0.002, 8), R, (0, mid[1], z + rise + 0.04 + mid[2]))))
     c.add(f.m(M.moved(M.box((0.008, 0.03, 0.006)), t=(0.03, -0.0, z + 0.075))))
 
 
@@ -450,3 +453,96 @@ def monitor(vis: M.Visual, f: Frame, w: float, h: float, z: float):
     steel.add(f.m(M.z_box(0.022, 0.012, z, z + 0.2, 0, -0.06)))
     mat(vis, "black").add(f.m(M.z_box(w / 2, 0.016, z + 0.12, z + 0.12 + h, 0, -0.02)))
     black.add(f.m(M.z_box(w / 2 - 0.006, 0.001, z + 0.126, z + 0.114 + h, 0, -0.003)))
+
+
+def dining_chair(vis: M.Visual, f: Frame, w: float, d: float, wood: str = "oak", seat: str = "") -> list[Box]:
+    """A spindle-back chair: seat, tapered legs, stretchers, back posts, a top rail and spindles. Front towards local +y. SimReady's chair decimated into a shattered seat, so this is generated, like the appliances."""
+    w, d = min(w, 0.48), min(d, 0.5)
+    timber = mat(vis, wood)
+    seat_z, top = 0.45, 0.86
+    hw, hd = w / 2 - 0.015, d / 2 - 0.015
+    timber.add(f.m(M.rounded_box((hw, hd, 0.016), 0.012, 2, (0, 0, seat_z - 0.016))))
+    if seat:
+        mat(vis, seat).add(f.m(M.rounded_box((hw - 0.025, hd - 0.03, 0.018), 0.016, 3, (0, 0.005, seat_z + 0.012))))
+    for sx in (-1, 1):
+        lean = sx * 0.012
+        timber.add(f.m(M.moved(M.cylinder(0.014, 0, seat_z - 0.03, 12, 0.019), t=(sx * (hw - 0.03) + lean, hd - 0.03, 0))))
+        timber.add(f.m(M.moved(M.cylinder(0.014, 0, top - 0.02, 12, 0.012), t=(sx * (hw - 0.03) + lean, -hd + 0.025, 0))))
+    # stretchers: two across, one each side
+    timber.add(f.m(M.z_box(hw - 0.05, 0.007, 0.2, 0.214, 0, hd - 0.03)))
+    timber.add(f.m(M.z_box(hw - 0.05, 0.007, 0.2, 0.214, 0, -hd + 0.025)))
+    for sx in (-1, 1):
+        timber.add(f.m(M.z_box(0.007, hd - 0.05, 0.26, 0.274, sx * (hw - 0.03), 0)))
+    # the back: a curved top rail over spindles
+    timber.add(f.m(M.rounded_box((hw - 0.005, 0.014, 0.032), 0.01, 2, (0, -hd + 0.025, top - 0.03))))
+    for i in range(-3, 4):
+        x = i * (hw - 0.03) / 3.6
+        if i:
+            timber.add(f.m(M.moved(M.cylinder(0.0065, seat_z, top - 0.05, 8), t=(x, -hd + 0.025, 0))))
+    return [Box("chair", tuple(f.point((0, 0, seat_z / 2))), (w / 2, d / 2, seat_z / 2), f.yaw), Box("chair_back", tuple(f.point((0, -hd + 0.025, (seat_z + top) / 2))), (w / 2, 0.025, (top - seat_z) / 2), f.yaw)]
+
+
+def toilet(vis: M.Visual, f: Frame, w: float, d: float) -> list[Box]:
+    """Floor-standing, white, lid down: pedestal, bowl, seat, cistern against the wall behind (-y). SimReady's decimated into something torn."""
+    w, d = min(max(w, 0.34), 0.42), min(max(d, 0.5), 0.72)
+    white = mat(vis, "white_gloss")
+    tank_d = 0.17
+    a, b = w / 2 - 0.005, (d - tank_d) / 2 + 0.02
+    yc = -d / 2 + tank_d + b - 0.04
+    white.add(f.m(M.rounded_box((w / 2 - 0.01, tank_d / 2, 0.19), 0.02, 2, (0, -d / 2 + tank_d / 2, 0.61))))
+    white.add(f.m(M.rounded_box((w / 2 - 0.005, tank_d / 2 + 0.004, 0.012), 0.008, 1, (0, -d / 2 + tank_d / 2, 0.805))))
+    white.add(f.m(M.moved(M.lathe([(0.0, 0.0, 0, -1), (0.62, 0.0, 0, -1), (0.62, 0.0, 1, 0), (0.56, 0.12, 0.95, -0.2), (0.72, 0.26, 0.8, -0.5), (0.98, 0.37, 0.7, -0.5), (1.0, 0.395, 1, 0), (0.0, 0.395, 0, 1)], 36), scale=(a, b, 1.0), t=(0, yc, 0))))
+    white.add(f.m(M.moved(M.lathe([(0.0, 0.397, 0, -1), (0.97, 0.397, 0, -1), (0.99, 0.41, 1, 0.1), (0.94, 0.425, 0.5, 0.9), (0.0, 0.432, 0, 1)], 36), scale=(a, b, 1.0), t=(0, yc, 0))))
+    mat(vis, "chrome").add(f.m(M.moved(M.cylinder(0.022, 0.817, 0.822, 16), t=(0, -d / 2 + tank_d / 2, 0))))
+    return [Box("toilet", tuple(f.point((0, yc, 0.21))), (a, b, 0.21), f.yaw), Box("toilet_tank", tuple(f.point((0, -d / 2 + tank_d / 2, 0.61))), (w / 2, tank_d / 2, 0.2), f.yaw)]
+
+
+def vanity(vis: M.Visual, f: Frame, w: float, d: float, top: float = 0.85) -> list[Box]:
+    """A wash-stand: a cabinet with doors, a white top with a real oval basin sunk in it, a tap behind. SimReady's showed its drain's plumbing through the bowl."""
+    body = top - 0.03
+    mat(vis, "seam").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.04, 0.1, body, 0, -0.01)))
+    mat(vis, "black").add(f.m(M.z_box(w / 2 - 0.02, d / 2 - 0.07, 0, 0.1, 0, -0.02)))
+    _doors(vis, f, w, d / 2 - 0.022, 0.105, body - 0.004, 0.45, body="oak", vertical_handle=False)
+    a, b = min(w * 0.36, 0.27), min(d * 0.32, 0.17)
+    if d < 0.3:        # shallow: a basin on the wall, no cupboard to speak of
+        b = d * 0.3
+    oval = affinity.scale(Point(0, 0).buffer(1.0, 24), a, b, origin=(0, 0))
+    oval = affinity.translate(oval, 0, 0.02)
+    slab = sbox(-w / 2, -d / 2, w / 2, d / 2 + 0.015).difference(oval)
+    white = mat(vis, "white_gloss")
+    white.add(f.m(M.extrude(slab, body, top, top=True, bottom=False)))
+    white.add(f.m(M.moved(M.lathe([(0.0, top - 0.13, 0, 1), (0.55, top - 0.13, 0.05, 1), (0.85, top - 0.1, -0.6, 0.8), (1.0, top - 0.005, -1, 0.1)], 28), scale=(a, b, 1.0), t=(0, 0.02, 0))))
+    mat(vis, "chrome").add(f.m(M.moved(M.cylinder(0.018, 0, 0.004, 14), t=(0, 0.02, top - 0.128))))
+    faucet(vis, Frame(*f.point((0, -d / 2 + 0.05, 0))[:2], f.yaw), top, small=True)
+    return [Box("vanity", tuple(f.point((0, 0, top / 2))), (w / 2, d / 2, top / 2), f.yaw, "vanity")]
+
+
+def kettle(vis: M.Visual, f: Frame, z: float):
+    steel = mat(vis, "steel")
+    mat(vis, "black").add(f.m(M.moved(M.cylinder(0.085, 0, 0.018, 24), t=(0, 0, z))))
+    steel.add(f.m(M.moved(M.lathe([(0.0, 0.018, 0, -1), (0.08, 0.018, 0, -1), (0.08, 0.018, 1, 0.05), (0.066, 0.18, 1, 0.2), (0.05, 0.195, 0.5, 0.9), (0.0, 0.2, 0, 1)], 24), t=(0, 0, z))))
+    mat(vis, "black").add(f.m(M.moved(M.cylinder(0.012, 0.198, 0.215, 10), t=(0, 0, z))))
+    mat(vis, "black").add(f.m(M.z_box(0.012, 0.012, z + 0.05, z + 0.17, 0, -0.1)))
+    mat(vis, "black").add(f.m(M.z_box(0.01, 0.03, z + 0.15, z + 0.17, 0, -0.075)))
+    mat(vis, "black").add(f.m(M.z_box(0.01, 0.03, z + 0.05, z + 0.07, 0, -0.075)))
+    steel.add(f.m(M.z_box(0.012, 0.03, z + 0.16, z + 0.185, 0, 0.078)))
+
+
+def toaster(vis: M.Visual, f: Frame, z: float):
+    mat(vis, "steel").add(f.m(M.rounded_box((0.14, 0.085, 0.09), 0.025, 3, (0, 0, z + 0.092))))
+    for dy in (-0.025, 0.025):
+        mat(vis, "black").add(f.m(M.z_box(0.105, 0.012, z + 0.179, z + 0.1825, 0, dy)))
+    mat(vis, "black").add(f.m(M.z_box(0.012, 0.012, z + 0.09, z + 0.12, 0.14, 0)))
+    mat(vis, "black").add(f.m(M.z_box(0.1, 0.05, z, z + 0.006)))
+
+
+def tv(vis: M.Visual, f: Frame, w: float, z: float, stand: bool) -> float:
+    """A flat screen facing local +y. On a small foot when it stands on something, against the wall otherwise. Returns its height."""
+    h = w * 9 / 16
+    bottom = z + (0.07 if stand else 0.0)
+    mat(vis, "black").add(f.m(M.rounded_box((w / 2, 0.018, h / 2), 0.006, 1, (0, 0, bottom + h / 2))))
+    mat(vis, "black_glass").add(f.m(M.z_box(w / 2 - 0.008, 0.001, bottom + 0.008, bottom + h - 0.008, 0, 0.0185)))
+    if stand:
+        mat(vis, "black").add(f.m(M.z_box(0.035, 0.012, z, bottom + 0.03)))
+        mat(vis, "steel").add(f.m(M.z_box(w * 0.16, 0.09, z, z + 0.008)))
+    return h + (bottom - z)

@@ -66,6 +66,7 @@ class Grid:
     def __init__(self, shell: S.Shell, boxes: list[P.Box]):
         x0, y0, x1, y1 = shell.footprint.bounds
         self.lo = np.array([x0 - 0.2, y0 - 0.2])
+        self.clear_cell = CELL
         self.shape = (int((x1 - x0 + 0.4) / CELL) + 1, int((y1 - y0 + 0.4) / CELL) + 1)
         xs = self.lo[0] + (np.arange(self.shape[0]) + 0.5) * CELL
         ys = self.lo[1] + (np.arange(self.shape[1]) + 0.5) * CELL
@@ -146,7 +147,12 @@ def _main_floor(grid: Grid, labels: np.ndarray) -> int:
     return int(np.argmax(sizes))
 
 
-def reachability(shell: S.Shell, grid: Grid, spawns: list[dict]) -> dict:
+def _room_near(grid: Grid, p, step: float = 0.3) -> bool:
+    near = np.hypot(grid.X - p[0], grid.Y - p[1]) < step
+    return bool((grid.clear[near] >= ROBOT_R).any())
+
+
+def reachability(shell: S.Shell, grid: Grid, spawns: list[dict], boxes: list[P.Box]) -> dict:
     """Where the robot can walk, with its width: which rooms are connected, and each door's verdict."""
     free = grid.clear > ROBOT_R
     labels, count = ndimage.label(free)
@@ -168,12 +174,15 @@ def reachability(shell: S.Shell, grid: Grid, spawns: list[dict]) -> dict:
             d["why"] = "exterior: closed, there's nothing modelled beyond it"
         else:
             sides = [o.centre + s * 0.35 * o.v for s in (-1, 1)]
-            ok = all(grid.at(*p) > ROBOT_R * 0.8 for p in sides)
+            # it can get to the door from both sides: somewhere within a step of each side is wide enough
+            ok = all(_room_near(grid, p) for p in sides)
             mid = grid.at(*o.centre)
             d["clearance_centre_m"] = round(mid, 3)
             d["passable"] = bool(mid >= ROBOT_R and ok)
             if not d["passable"]:
-                d["why"] = "narrower than the robot" if o.width < 2 * ROBOT_R else "furniture or a door leaf in the way"
+                near = sorted((min(F.Furnisher._box_poly(b).distance(Point(*p)) for p in sides + [o.centre]), b.name) for b in boxes if b.c[2] - b.h[2] < ROBOT_TALL and not F.structural(b))
+                names = list(dict.fromkeys(n.split("_")[0] for g, n in near if g < 0.45))
+                d["why"] = "narrower than the robot" if o.width < 2 * ROBOT_R else ("it opens onto the stairs" if any(n.startswith("tread") for n in names) else "in the way: " + ", ".join(names)[:60] or "a wall close by")
         doors.append(d)
     return {"rooms_reachable": reach, "rooms_cut_off": cut, "rooms_without_a_spawn": no_spawn, "doors": doors}
 
@@ -304,7 +313,7 @@ def preview_views(shell: S.Shell, grid: Grid, spawns: list[dict]) -> list[dict]:
         views.append({"name": r.id, "x": x, "y": y, "eye": min(EYE, shell.ceiling_at(x, y) - 0.15), "yaw": yaw, "pitch": -0.12, "fov": 75})
     x0, y0, x1, y1 = shell.footprint.bounds
     span = max(x1 - x0, y1 - y0)
-    views.append({"name": "above", "x": (x0 + x1) / 2, "y": (y0 + y1) / 2, "eye": span * 0.5 / math.tan(math.radians(25)) + 0.5, "yaw": math.pi / 2, "pitch": -math.pi / 2 + 0.001, "fov": 55, "ceiling": False})
+    views.append({"name": "above", "x": (x0 + x1) / 2, "y": (y0 + y1) / 2, "eye": span * 0.5 / math.tan(math.radians(9)) + 0.5, "yaw": math.pi / 2, "pitch": -math.pi / 2 + 0.001, "fov": 20, "ceiling": False})     # a long lens: a wide one shows walls' inner faces leaning outwards, and they read as diagonal corners
     return views
 
 
@@ -502,20 +511,11 @@ def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bo
     boxes = shell_boxes + furn.boxes + leaves
     grid = Grid(shell, boxes)
     spawns = choose_spawns(shell, grid)
-    movables, tasks, task_notes = T.plan_tasks(shell, furn, grid, spawns)
-    room_anchors = T.anchors(shell, furn, grid, spawns)
-    tasks, movables, library_notes = T.from_library(room_anchors, tasks, movables, furn, vis)
-    task_notes += library_notes
-    for t in tasks:     # the library's chores name where they start: a place in the world like any other
-        if t.get("stand") and not any(s["id"] == t["id"] for s in spawns):
-            spawns.append({"id": t["id"], "label": t["title"], "x": round(t["stand"]["x"], 3), "y": round(t["stand"]["y"], 3), "yaw": round(t["stand"]["yaw"], 3), "chore": True})
-            t["spawn"] = t["id"]
-    used = {t["spawn"] for t in tasks}
-    rooms_ids = {r.id for r in shell.rooms}
-    spawns[:] = [s for s in spawns if s["id"] in used or s["id"] in rooms_ids or s["label"].startswith(tuple(r.label for r in shell.rooms if r.label))]     # a chore's station nobody uses goes
-    boxes = shell_boxes + furn.boxes + leaves          # the basket's and the bin's walls came with the chores
-    T.draw_props(vis, shell, furn, movables)
-    reach = reachability(shell, grid, spawns)
+    movables, tasks, task_notes, room_anchors = T.plan_tasks(shell, furn, grid, spawns, vis)
+    boxes = shell_boxes + furn.boxes + leaves          # the chores' tables, basket and bin came with them
+    grid = Grid(shell, boxes)
+    T.draw_props(vis, movables)
+    reach = reachability(shell, grid, spawns, boxes)
     views = preview_views(shell, grid, spawns)
     # where a person starts: a hall if there is one, on the largest floor, not whichever room came first
     main_labels, _ = ndimage.label(grid.clear > ROBOT_R)

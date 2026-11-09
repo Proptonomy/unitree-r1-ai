@@ -32,6 +32,7 @@ final class WorldStage {
             if let light = house.visual.children.first(where: { $0.name == "ibl" }) {
                 view.lightReceiver = ImageBasedLightReceiverComponent(imageBasedLight: light)
             }
+            if !house.probes.isEmpty { view.probeNear = { house.probe(near: $0) } }
             let propsFile = folder.appendingPathComponent("props.g1h")
             if FileManager.default.fileExists(atPath: propsFile.path) {
                 let props = try await Task.detached(priority: .userInitiated) { try HouseAsset.load(propsFile) }.value

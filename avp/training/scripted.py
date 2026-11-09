@@ -11,6 +11,7 @@ import os
 import numpy as np
 
 import dex5
+import g1_live as L
 import person as P
 import retarget as RT
 import scene as Sc
@@ -37,6 +38,7 @@ class Player:
         self.rng = np.random.default_rng(seed + 1000)
         self.person = P.FakePerson(mirror)
         self.tremor, self.dart = tremor, dart
+        self.pace = float(self.rng.uniform(0.85, 1.15))     # some people are quicker: for the whole attempt, not move by move, which only hides from a policy what comes next
         g = mirror.map.g
         self.rest = {s: Sc.rest_wrist(s, g)[0] for s in SIDES}     # wrist, Mapper's frame
         self.body = {s: self.rest[s].copy() for s in SIDES}
@@ -93,19 +95,24 @@ class Player:
                     heading = float(np.arctan2(local[1] - shoulder[1], max(local[0] - shoulder[0], 0.05)))
                     self.R[s] = RT.rotz(heading) @ P.tilt_down(P.PALM_DOWN[s], self.work_tilt)
             target = self.body[s] + self.noise[s] + self.drift[s]
-            hands[s] = (self.person.hand(s, target, self.R[s], self.closed[s], center, Rbody), True)
+            # a forearm, as ARKit tracks most of the time: where a relaxed person's elbow would be. Without one the IK has the arm's free turn to itself. Which works better is
+            # measured per task (wipe 4/12 -> 11/12 with it, strip 11/12 -> 4/12): a real person's forearm will be in the recording whichever
+            sign = 1.0 if s == "left" else -1.0
+            shoulder = np.array([-0.05, sign * 0.13, 1.07])
+            elbow = L.natural_elbow(shoulder, target, np.array([0.0, sign, 0.0]), m.ik.upper, m.ik.fore) if self.task["plan"].get("forearm") else None
+            hands[s] = (self.person.hand(s, target, self.R[s], self.closed[s], center, Rbody, elbow), True)
         return head, hands
 
     # ---- building blocks: each is a generator, one yield a tick --------------------------------------------------------------------------
     def wait(self, seconds: float):
-        for _ in range(max(1, int(seconds * self.rng.uniform(0.85, 1.15) / DT))):
+        for _ in range(max(1, int(seconds / self.pace / DT))):
             yield
 
     def to(self, goals: dict, speed: float = 0.35, tol: float = 0.025, timeout: float = 3.0):
         """Hands to world points, along a smooth path, then until they're there or the patience runs out."""
         starts = {s: (self.world[s].copy() if self.world[s] is not None else self.m.grasp(s)) for s in goals}
         dist = max(float(np.linalg.norm(np.asarray(goals[s]) - starts[s])) for s in goals)
-        n = max(5, int(dist / (speed * self.rng.uniform(0.85, 1.15)) / DT))
+        n = max(5, int(dist / (speed * self.pace) / DT))
         for s in goals:
             if self.world[s] is None:
                 self.integ[s] = np.zeros(3)
@@ -307,28 +314,28 @@ class Player:
         yield from self.pinch([side], False)
 
     def _sweep(self, plan):
-        """The side of the hand as a blade, fingers across the body, palm towards it: drawn back over the near edge, as a person clears crumbs into the other hand."""
+        """A hand brush, drawn back over the near edge in lanes. (A bare hand rakes badly: crumbs go between the fingers and under the palm, 3-5 of 8 in 80 s.)"""
+        side = plan["hand"]
+        name = plan["tool"]
+        yield from self._pick(side, name, into=0.03, above=0.07)
+        over = self.m.grasp(side)[2] - self.pos(name)[2]
+        z_press = plan["top"] + 0.02 + over - 0.016
+        z_lift = z_press + 0.06
         cx, cy = plan["crumb_center"]
         hx, hy = plan["crumb_half"]
-        z_lift, z_rake = plan["top"] + 0.11, plan["top"] + 0.012
-        y_far, y_off = cy + hy + 0.05, plan["edge_y"] - 0.05
-        blade = {"left": np.column_stack([[0, -1.0, 0], [1.0, 0, 0], [0, 0, 1.0]]), "right": np.column_stack([[0, 1.0, 0], [-1.0, 0, 0], [0, 0, 1.0]])}
-        lanes = [(-0.17, "left"), (-0.06, "left"), (0.06, "right"), (0.17, "right")]
+        y_far, y_off = cy + hy + 0.05, plan["edge_y"] + 0.02
+        lanes = np.linspace(cx - hx + 0.03, cx + hx - 0.03, 3)
         for _pass in range(3):
-            for off, hand in lanes:
-                other = "right" if hand == "left" else "left"
-                if self.world[other] is not None:
-                    yield from self.rest_hand(other)
-                x = cx + off * (hx / 0.2) + self.rng.uniform(-0.008, 0.008)
-                yield from self.over(hand, np.array([x, y_far, z_lift]), z_lift, speed=0.4)
-                self.aim[hand] = False
-                self.R[hand] = blade[hand]
-                yield from self.wait(0.25)
-                yield from self.to({hand: np.array([x, y_far, z_rake])}, speed=0.2, tol=0.02, timeout=0.5)
-                self.press[hand] = True
-                yield from self.to({hand: np.array([x, y_off, z_rake])}, speed=0.2, tol=0.04, timeout=0.6)
-                self.press[hand] = False
-                yield from self.to({hand: np.array([x, y_off, z_lift])}, speed=0.3, tol=0.05, timeout=0.4)
+            for x in lanes:
+                x = x + self.rng.uniform(-0.008, 0.008)
+                self.press[side] = False
+                yield from self.to({side: np.array([x, y_far, z_lift])}, speed=0.35, tol=0.04, timeout=1.0)
+                yield from self.to({side: np.array([x, y_far, z_press])}, speed=0.2, tol=0.03, timeout=0.5)
+                self.press[side] = True
+                yield from self.to({side: np.array([x, y_off, z_press])}, speed=0.2, tol=0.03, timeout=0.6)
+                self.press[side] = False
+                yield from self.to({side: np.array([x, y_off, z_lift])}, speed=0.25, tol=0.05, timeout=0.4)
+        yield from self.pinch([side], False)
 
     def _strip(self, plan):
         cx, foot, top = plan["center_x"], plan["foot_y"], plan["top"]

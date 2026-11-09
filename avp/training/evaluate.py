@@ -44,9 +44,11 @@ class PolicyDriver:
 
     def next_input(self):
         if self.ticks % self.O.EVERY == 0:
-            s = self.obs.state(self.m.d, self.m.hands.holding, self.m.t)
+            s = self.obs.state(self.m.d, self.m.hands.holding, self.m.t, self.pi.closed)
             a = self.policy.act(s)
             wrists, closed, crouch, cmd = self.O.targets_from_action(a)
+            for side in closed:         # a pinch is on or off: a net's 0.55 would never close the hand, which reads anything under 0.7 as open
+                closed[side] = 1.0 if closed[side] > 0.5 else 0.0
             cmd = cmd.copy()
             if float(abs(cmd).max()) < 0.04:       # the demonstrations stand still at exactly zero; a net's near-zero is standing too
                 cmd[:] = 0.0

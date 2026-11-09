@@ -230,17 +230,18 @@ def wipe_counter(counter: Surface, sink_x: float, sponge_xy, crumb_center, crumb
             "props": [prop("sponge", "box", (0.06, 0.04, 0.02), (*sponge_xy, top + 0.021), mass=0.04, rgba=(0.95, 0.8, 0.2, 1), friction=(1.2, 0.01, 0.001), jitter=(0.02, 0.02), yaw_jitter=0.2, tool=True)]
             + crumbs("crumb", n, crumb_center, crumb_half, top),
             "success": {"type": "cleared", "bodies": [f"crumb{i}" for i in range(n)], "region": counter.region(), "fraction": fraction},
-            "plan": {"kind": "wipe", "top": top, "edge_x": sink_x, "crumb_center": list(crumb_center), "crumb_half": list(crumb_half), "hand": "right"}}
+            "plan": {"kind": "wipe", "forearm": True, "top": top, "edge_x": sink_x, "crumb_center": list(crumb_center), "crumb_half": list(crumb_half), "hand": "right"}}
 
 
-def sweep_crumbs(table: Surface, crumb_center, crumb_half, where: dict, *, n: int = 8, fraction: float = 0.75, room: str = "dining") -> dict:
-    """No tool: rake the crumbs off the near edge with the fingers. On the floor is off the table, and that's all this asks."""
+def sweep_crumbs(table: Surface, crumb_center, crumb_half, brush_xy, where: dict, *, n: int = 8, fraction: float = 0.75, room: str = "dining") -> dict:
+    """With a hand brush: draw the crumbs off the near edge. On the floor is off the table, and that's all this asks."""
     top = table.z
-    near_y = where["y"] + math.sin(where["yaw"]) * 0  # the near edge is read from the surface; the robot faces it (+y in the apartment)
-    return {"id": "sweep_crumbs", "title": "Sweep the crumbs off the table", "room": room, "spawn": room, "stand": where, "needs": [], "seconds": 90,
-            "props": crumbs("tcrumb", n, crumb_center, crumb_half, top, r=0.016, h=0.006),
+    brush = prop("brush", "box", (0.085, 0.035, 0.02), (*brush_xy, top + 0.021), mass=0.08, rgba=(0.55, 0.3, 0.2, 1), friction=(0.8, 0.01, 0.001), jitter=(0.015, 0.015), yaw_jitter=0.1, tool=True)
+    brush["hold"] = 0.02
+    return {"id": "sweep_crumbs", "title": "Sweep the crumbs off the table", "room": room, "spawn": room, "stand": where, "needs": ["brush"], "seconds": 90,
+            "props": [brush] + crumbs("tcrumb", n, crumb_center, crumb_half, top, r=0.016, h=0.006),
             "success": {"type": "cleared", "bodies": [f"tcrumb{i}" for i in range(n)], "region": table.region(), "fraction": fraction},
-            "plan": {"kind": "sweep", "top": top, "edge_y": table.center[1] - table.half[1], "crumb_center": list(crumb_center), "crumb_half": list(crumb_half), "hand": "right", "near_y": near_y}}
+            "plan": {"kind": "sweep", "forearm": True, "top": top, "edge_y": table.center[1] - table.half[1], "crumb_center": list(crumb_center), "crumb_half": list(crumb_half), "hand": "right", "tool": "brush"}}
 
 
 def strip_sheet(bed: Surface, sheet_vertices: int, where: dict, back_to_y: float, *, fraction: float = 0.9, room: str = "bedroom") -> dict:
@@ -272,7 +273,9 @@ def laundry_to_basket(table: Surface, basket_center, basket_half, rim: float, wh
 def pillow_on_bed(table: Surface, bed: Surface, where: dict, walk_to: dict, release_xy, *, hand: str = "left", room: str = "bedroom", extra_props=None) -> dict:
     body = prop("pillow", "box", (0.35, 0.22, 0.06), (table.center[0], table.center[1], table.z + 0.062), mass=0.6, rgba=(0.95, 0.95, 0.98, 1), jitter=(0.03, 0.03), yaw_jitter=0.05, tool=True)
     region = {"center": [bed.center[0], bed.center[1], bed.z + 0.1], "half": [bed.half[0], bed.half[1], 0.15]}
-    return place_one("pillow_on_bed", "Put the pillow on the bed", body, table, region, where, drop_z=bed.z + 0.28, hand=hand, walk_to=walk_to, room=room, extra_props=extra_props, release_xy=release_xy)
+    t = place_one("pillow_on_bed", "Put the pillow on the bed", body, table, region, where, drop_z=bed.z + 0.28, hand=hand, walk_to=walk_to, room=room, extra_props=extra_props, release_xy=release_xy)
+    t["plan"]["lift_z"] = bed.z + 0.4       # it hangs from one edge, about 20 cm below the hand: it has to go over the foot of the bed
+    return t
 
 
 def rubbish_to_bin(surface: Surface, xy, bin_center, bin_half, rim: float, where: dict, walk_to: dict, *, hand: str = "left", room: str = "kitchen", extra_props=None, release_xy=None) -> dict:
@@ -319,10 +322,10 @@ def for_room(kind: str, anchors: dict) -> tuple[list[dict], str]:
     shelf = Surface(tuple(a["shelf"]["center"]), tuple(a["shelf"]["half"])) if a.get("shelf") else None
     wants = ROOM_TASKS.get(kind, ())
     if "wipe_counter" in wants and s and a.get("sink_x") is not None:
-        c, h = (s.center[0] + 0.05, s.center[1] - s.half[1] + 0.12), (0.22, 0.09)
+        c, h = (s.center[0] + 0.05, s.center[1] - s.half[1] + 0.1), (0.07, 0.05)
         out.append(wipe_counter(s, a["sink_x"], (s.center[0] - 0.2, s.center[1] - s.half[1] + 0.1), c, h, where, room=kind))
     if "sweep_crumbs" in wants and s:
-        out.append(sweep_crumbs(s, (s.center[0], s.center[1] - s.half[1] + 0.15), (0.22, 0.1), where, room=kind))
+        out.append(sweep_crumbs(s, (s.center[0] + 0.1, s.center[1] - s.half[1] + 0.08), (0.12, 0.05), (s.center[0] - 0.15, s.center[1] - s.half[1] + 0.09), where, room=kind))
     if "rubbish_to_bin" in wants and s and a.get("bin") and a.get("walk_to"):
         b = a["bin"]
         out.append(rubbish_to_bin(s, (s.center[0], s.center[1] - s.half[1] + 0.1), b["center"], b["half"], b["rim"], where, a["walk_to"], room=kind))
@@ -366,8 +369,8 @@ def synthetic_tasks(sheet_vertices: int = 11 * 12) -> list[dict]:
     # Reach, measured by IK from a standing base (avp/training/README.md): the grasp point goes about 0.40 m ahead of the base, from 0.1 m across the body to 0.35 m out to
     # its own side, at any height from 0.75 to 1.05 m. So the robot stands 0.18 m from a working edge: a station further back has it reaching with nothing left.
     tasks = [
-        wipe_counter(counter, 5.6, (5.27, 6.47), (5.46, 6.48), (0.1, 0.05), stand(5.31, 6.27, UP)),
-        sweep_crumbs(table, (6.8, 4.42), (0.2, 0.05), stand(6.8, 4.22, UP)),
+        wipe_counter(counter, 5.6, (5.33, 6.46), (5.49, 6.48), (0.07, 0.05), stand(5.31, 6.27, UP)),
+        sweep_crumbs(table, (6.97, 4.43), (0.12, 0.05), (6.72, 4.44), stand(6.8, 4.22, UP)),
         strip_sheet(bed, sheet_vertices, stand(1.7, 4.7, UP), 2.75),
         laundry_to_basket(ltable, (2.4, 4.45), (0.25, 0.18), 0.34, stand(2.95, 3.63, UP), [{"x": 2.3, "y": 3.6, "yaw": UP}, {"x": 2.3, "y": 4.1, "yaw": UP}], extra_props=[fixed_top("laundry_table", ltable)]),
         pillow_on_bed(ptable, bed, stand(0.62, 3.92, UP), [{"x": 1.7, "y": 3.9, "yaw": UP}, {"x": 1.7, "y": 4.62, "yaw": UP}], (1.75, 5.02), hand="right", extra_props=[fixed_top("pillow_table", ptable)]),

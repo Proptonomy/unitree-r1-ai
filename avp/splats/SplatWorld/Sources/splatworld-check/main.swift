@@ -114,11 +114,27 @@ func main() async throws {
             WorldEye(viewport: port, projection: reversedZProjection(fovY: v.fov_y, aspect: Float(w) / Float(h), near: 0.05),
                      viewFromWorld: viewFromWorld(eye: SIMD3(v.eye[0] + off, v.eye[1], v.eye[2]), yaw: v.yaw, pitch: v.pitch), screenSize: SIMD2(w, h))
         }
+        // --rate-map: a foveation map per eye, as the headset hands over. Screen and physical size differ, so the frame is smaller than the eye's screen.
+        var rateMap: MTLRasterizationRateMap?
+        if CommandLine.arguments.contains("--rate-map") {
+            let screen = MTLSize(width: w, height: h, depth: 0)
+            let d = MTLRasterizationRateMapDescriptor()
+            d.screenSize = screen
+            let rates: [Float] = [0.4, 1, 0.4]
+            for i in 0..<2 {
+                let layer = rates.withUnsafeBufferPointer { MTLRasterizationRateLayerDescriptor(sampleCount: MTLSize(width: 3, height: 3, depth: 0), horizontal: $0.baseAddress!, vertical: $0.baseAddress!) }
+                d.setLayer(layer, at: i)
+            }
+            rateMap = device.makeRasterizationRateMap(descriptor: d)
+            print("rate map: physical", rateMap!.physicalSize(layer: 0).width, "x", rateMap!.physicalSize(layer: 0).height, "of", w, "x", h, "screen")
+        }
         func frame(_ opacity: Float) -> (drawn: Bool, nonzero: Double, meanA: Double, sum: UInt64) {
             let c = queue.makeCommandBuffer()!
-            let drawn = renderer.render(eyes: eyes, poses: poses, opacity: opacity, color: color, depth: depth, rateMap: nil, arrayLength: 2, sortTimeout: 2, to: c)
+            let drawn = renderer.render(eyes: eyes, poses: poses, opacity: opacity, color: color, depth: depth, rateMap: rateMap, arrayLength: 2, sortTimeout: 2, to: c)
             c.commit()
             c.waitUntilCompleted()
+            if let e = c.error { print("command buffer error:", e) }
+            if let e = renderer.lastError { print("renderer error:", e) }
             var nz = 0, a = 0
             var sum: UInt64 = 0
             var bytes = [UInt8](repeating: 0, count: 4 * w * h)

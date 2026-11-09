@@ -342,6 +342,8 @@ final class RoomSession {
     private var pendingTask: String?
     private var splatting = false
     private var shownTask: String?
+    private var fadeNow: (multiplier: Float, moveNow: Bool) = (1, false)
+    private var fadedPastMove = false
     private var sim: WorldSim?
 
     /// The real floor as something to look at and pinch, invisible, for Tap to send in Your Room. A world has its own (HouseBuilder's targets).
@@ -482,6 +484,9 @@ final class RoomSession {
             floorY = roomGuard.floorY
             model.safetyReason = out.reason
             let fade = teleport.step(now: now)
+            fadeNow = fade
+            if fade.moveNow { fadedPastMove = true }
+            if !teleport.active { fadedPastMove = false }
             if fade.moveNow, let j = pendingJump {
                 pendingJump = nil
                 loop.controls.change { $0.jump = (j.x, j.y, j.yaw, j.floor) }
@@ -501,7 +506,13 @@ final class RoomSession {
         let (roomFrame, version) = loop.currentFrame
         // Inside, the person's shoulders are on its shoulders and the world's height follows from that. Behind, its floor is theirs.
         let floorOffset: Float = model.viewChoice == .behind ? floorY : 0
-        if let roomFrame, version != appliedVersion || floorOffset != appliedFloor {
+        // In a world the room's frame only changes under a fade, whatever changed it: a Reset, a task, a fall, the view. The robot's already there; the world waits until it's dark.
+        var mayMove = true
+        if inWorld, appliedVersion >= 0, version != appliedVersion {
+            mayMove = fadeNow.moveNow || (fadedPastMove && fadeNow.multiplier < 0.3)
+            if !mayMove { teleport.begin(now: now) }
+        }
+        if mayMove, let roomFrame, version != appliedVersion || floorOffset != appliedFloor {
             appliedVersion = version
             appliedFloor = floorOffset
             stage.view.apply(frame: roomFrame, floorY: floorOffset)
@@ -516,7 +527,11 @@ final class RoomSession {
             let off = opacity <= 0.001 || roomFrame == nil
             if stage.root.isEnabled == off { stage.root.isEnabled = !off }
             if !off, abs(opacity - opacitySet) > 0.002 || (opacity >= 1 && opacitySet < 1) {
-                stage.root.components.set(OpacityComponent(opacity: opacity))
+                if let built = stage.built {
+                    HouseBuilder.fade(built, entity: stage.root, opacity: opacity)      // the sky and meadow go first, or at half opacity they show through the walls
+                } else {
+                    stage.root.components.set(OpacityComponent(opacity: opacity))
+                }
                 opacitySet = opacity
             }
             stage.built?.targets.isEnabled = !off && opacity > 0.25
@@ -731,6 +746,11 @@ struct MenuView: View {
                         }
                         .disabled(!ok)
                     }
+                }
+                if model.currentRobot?.isMime == false {
+                    Toggle("Help it balance", isOn: $m.assist)
+                    Text(model.assist ? "An invisible hand steadies it past 14° of lean, which a real robot doesn't have. Off shows how it really behaves. How long it helped goes in the recording." : "Off: it falls when it would really fall.")
+                        .font(.footnote).foregroundStyle(.secondary)
                 }
                 if model.splatFile != nil {
                     section("Drawing") {

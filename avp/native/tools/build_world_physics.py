@@ -46,6 +46,10 @@ def add_grips(spec: mujoco.MjSpec, movables: list[str]):
 
 def attach(world: mujoco.MjSpec, robot: str) -> mujoco.MjSpec:
     r = RB.spec(robot)
+    # Its own bits, so a thing in its hand can leave its mask and still hit the world (WorldHands.tie): robot and world collide through the world's 1, robot and itself through 8.
+    for g in r.geoms:
+        if g.contype or g.conaffinity:
+            g.contype, g.conaffinity = 8, 9
     world.worldbody.add_frame().attach_body(r.body("pelvis"), "", "")
     # the robot's own option and excludes come with it; world's timestep must be the robot's: the policies were trained at 2 ms
     world.option.timestep = 0.002
@@ -121,8 +125,9 @@ def apartment_spec(cloth: bool) -> mujoco.MjSpec:
     house.ROOMS = ("bedroom", "kitchen", "living", "hall", "bathroom")
     spec = A.build(house.LAYOUT, sheet=cloth, dirt=True, rooms=house.ROOMS, furnish=True)     # dirt: the crumbs come with it, and the rest of it is taken out below
     for b in list(spec.bodies):
-        if b.name.startswith("dirt"):       # free bodies nobody touches: contacts every step for nothing
-            spec.delete(b)
+        if b.name.startswith("dirt"):       # free bodies nobody touches: contacts every step for nothing. Fixed below and out of collisions; deleting one now fails on the furniture's attached meshes
+            for g in b.geoms:
+                g.contype = g.conaffinity = 0
     L = house.LAYOUT
     spec.body("pillow").pos = PILLOW_AT[:2] + [L.mattress_top + 0.08]     # at the far end of the bed: g1_live's spot lets a passing arm knock it into the basket, task done
     spec.body("sponge").pos[0] -= 0.15
@@ -131,7 +136,7 @@ def apartment_spec(cloth: bool) -> mujoco.MjSpec:
         if b.name.startswith("crumb"):
             b.pos[1] -= 0.1
     house._stairs(spec)
-    S._freeze_props(spec, keep=("pillow", "sponge", "laundry", "crumb", "dirt"))
+    S._freeze_props(spec, keep=("pillow", "sponge", "laundry", "crumb"))
     return spec
 
 
@@ -140,7 +145,7 @@ def apartment_package(robots: list[str], cloth: bool):
     import house
     world = WORLDS / "apartment"
     world.mkdir(parents=True, exist_ok=True)
-    src = ROOT / "avp/house_app/G1House/Generated/house.g1h"
+    src = Path.home() / ".cache/g1house/house_raw.g1h"      # version 1, unbaked: Generated/house.g1h is baked now, in another form. bake_worlds.sh bakes what's written here
     if not src.exists():
         raise SystemExit(f"{src}: run avp/house_app/export_house.py first")
     raw = src.read_bytes()
@@ -217,7 +222,7 @@ def apartment_package(robots: list[str], cloth: bool):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("world")
-    ap.add_argument("robots", nargs="*", default=["g1", "r1"])
+    ap.add_argument("robots", nargs="*", default=["g1", "r1", "h1", "h1_2", "t1"])
     ap.add_argument("--cloth", action="store_true", help="apartment: with the sheet, which costs real time")
     args = ap.parse_args()
     if args.world == "apartment":

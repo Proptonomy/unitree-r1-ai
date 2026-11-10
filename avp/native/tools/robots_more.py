@@ -68,8 +68,18 @@ def _hand_body(s: mujoco.MjSpec, parent: str, side: str, tip_back: float):
     elbow = d.xpos[m.body(f"{side}_elbow_link").id]
     far = pts[np.argmax(np.linalg.norm(pts - elbow, axis=1))]
     tip = far - tip_back * (far - elbow) / np.linalg.norm(far - elbow)
-    local = d.xmat[b].reshape(3, 3).T @ (tip - d.xpos[b])
-    s.body(parent).add_body(name=f"{side}_wrist_yaw_link", pos=local.tolist(), mass=0.001, inertia=[1e-6, 1e-6, 1e-6])
+    Rp = d.xmat[b].reshape(3, 3)
+    local = Rp.T @ (tip - d.xpos[b])
+    # Its frame as the G1's wrist_yaw_link has it, which the arm IK and WorldSim.putArmsDown assume: x along the forearm, away from the elbow; z up, or forward if the
+    # forearm hangs straight down (it does on the Lite at zero); y to the left of that.
+    x = (far - elbow) / np.linalg.norm(far - elbow)
+    pref = np.array([0.0, 0.0, 1.0]) if abs(x[2]) < 0.7 else np.array([1.0, 0.0, 0.0])
+    z = pref - np.dot(pref, x) * x
+    z /= np.linalg.norm(z)
+    R = np.stack([x, np.cross(z, x), z], 1)
+    quat = np.zeros(4)
+    mujoco.mju_mat2Quat(quat, (Rp.T @ R).reshape(-1))
+    s.body(parent).add_body(name=f"{side}_wrist_yaw_link", pos=local.tolist(), quat=quat.tolist(), mass=0.001, inertia=[1e-6, 1e-6, 1e-6])
 
 
 def _torque_motors(s: mujoco.MjSpec, motors: list[str], limit: dict[str, float]):
@@ -264,7 +274,10 @@ def bhl_definition(m: mujoco.MjModel) -> dict:
         "foot_timeconst": 0.005,        # g1sim-check walk: slid 6% of the way instead of 16%, no falls either way
         "walk": {"forward": 0.5, "back": 0.4, "side": 0.25, "turn": 1.0},
         "locomotion": {"type": "mlp_velocity", "policy": "policy.bin", "policy_dt": 0.04, "layers": [[256, 45], [128, 256], [128, 128], [12, 128]], "legs": nl, "first_leg": 0,
-                       "action_scale": 0.25, "cmd_lo": [-1.0, -0.5, -1.5], "cmd_hi": [1.0, 0.5, 1.5]},
+                       "action_scale": 0.25,
+                       # training's are x +-1.0, y +-0.5, yaw +-1.5; the app's walker asks for 1 m/s on a route, and at that the 0.8 m robot went over a second in
+                       # (g1sim-check worlds, 5 of 14 routes). The app reads no other limit than these: robot.json's "walk" isn't used by the walker
+                       "cmd_lo": [-0.4, -0.25, -1.0], "cmd_hi": [0.5, 0.25, 1.0]},
         "ankle_pairs": [],
     }
 

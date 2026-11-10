@@ -396,7 +396,8 @@ class Sim:
 
     # ---- arms and hands ---------------------------------------------------------------------------------------
     def reach(self, goals: dict, sec: float = 1.5, waist: bool = False, walk=None, settle: float = 0.3,
-              keep_orient: bool = False, keep_above: float | None = None):
+              keep_orient: bool = False, keep_above: float | None = None, orient: dict | None = None,
+              w_rot: float = 0.3):
         """Move the hands to world points over `sec`.
 
         Closed loop: each policy step the hand's goal moves along a min-jerk path from where the hand is to the
@@ -425,9 +426,12 @@ class Sim:
                         seed[i] += s * (float(own[i]) - seed[i])
                         if s >= 1.0:
                             del seed[i]
-            orient = {side: self.grip_R[side] for side in goals if keep_orient and side in self.grip_R}
-            self.r.arm_override = {**seed, **self.ik.solve(self.d, via, q_arm=seed, waist=waist, orient=orient,
-                                                            iters=12, keep_above=keep_above)}
+            # orient: side -> (axis in the grasp frame, world direction) asked for by the caller (a hand face turned to
+            # push with); a held object's kept axis (keep_orient) wins for its own hand
+            ori = {**(orient or {}), **{side: self.grip_R[side] for side in goals if keep_orient and side in self.grip_R}}
+            ori = {side: v for side, v in ori.items() if side in goals}
+            self.r.arm_override = {**seed, **self.ik.solve(self.d, via, q_arm=seed, waist=waist, orient=ori,
+                                                            w_rot=w_rot, iters=12, keep_above=keep_above)}
             if walk is not None:
                 self.r.cmd = np.asarray(walk, dtype=float)
             self.tick()

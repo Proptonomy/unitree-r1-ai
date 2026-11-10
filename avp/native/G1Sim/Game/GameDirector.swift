@@ -27,6 +27,7 @@ final class GameDirector {
     @ObservationIgnored private var bodies: [String: Int] = [:]
     @ObservationIgnored private var ticking = -1
     @ObservationIgnored private var lastCaptionSpoken = ""
+    @ObservationIgnored private var tutorialWalkFrom: Double?
 
     init(store: GameStore? = GameStore.documents) {
         self.store = store
@@ -35,7 +36,8 @@ final class GameDirector {
 
     var active: Bool { run.map { $0.phase != .over } ?? false || tutorial != nil }
 
-    /// Each world as it opens: the marks go under its root, so the safety's fade covers them.
+    /// Each world as it opens. world: the entity in MuJoCo's frame, WorldStage.view.root (under WorldStage.root, which the safety fades, so the fade covers the marks).
+    /// A robot swapped in place gets a new view: frame() is given it every frame and moves the marks across.
     func attach(world root: Entity, info: WorldInfo?, bodyIndex: (String) -> Int?) {
         marks.attach(to: root)
         marks.loadSounds()
@@ -106,7 +108,8 @@ final class GameDirector {
     }
 
     /// The person's eye in the world's frame (MuJoCo's, z up), for turning the tag towards them. poses: RobotView.poses, 7 floats a body.
-    func frame(_ s: GameSignals, poses: [Float], viewer: SIMD3<Float>?, wantsRoom: Bool, now: Double, dt: Float) -> [GameCommand] {
+    func frame(_ s: GameSignals, poses: [Float], viewer: SIMD3<Float>?, wantsRoom: Bool, now: Double, dt: Float, world: Entity? = nil) -> [GameCommand] {
+        if let world { marks.attach(to: world) }
         signals = s
         marks.update(dt: dt)
         let snap = tally.snapshot
@@ -120,7 +123,27 @@ final class GameDirector {
             }
             if passed != nil || t.step.map({ $0.say }) != caption { afterTutorialStep(now: now) }
             marks.clearPointing()
-            marks.hideTag()
+            // the step over the robot's head, where they're looking
+            if let step = tutorial?.step {
+                let left = Int((tutorial?.timeLeft(now: now) ?? 0).rounded(.up))
+                let hint: String
+                switch step {
+                case .reach: hint = "Hold a hand out"
+                case .pinch: hint = "Thumb to finger"
+                case .walk: hint = String(format: "Walk %.1f m", max(0, Tutorial.walkMetres - (snap.travelled - (tutorialWalkFrom ?? snap.travelled))))
+                case .showRoom: hint = "Show My Room, then back"
+                }
+                if step == .walk, tutorialWalkFrom == nil { tutorialWalkFrom = snap.travelled }
+                if step != .walk { tutorialWalkFrom = nil }
+                // a metre beyond the robot, away from the person, at chest height: never over the robot's head, which inside its body is the person's own
+                let base = snap.base.f
+                var away = viewer.map { SIMD2(base.x - $0.x, base.y - $0.y) } ?? SIMD2<Float>(1, 0)
+                away = simd_length(away) > 0.05 ? simd_normalize(away) : SIMD2(1, 0)
+                marks.showTag(["Tutorial \(step.rawValue + 1)/\(Tutorial.Step.allCases.count): \(step.title)", step == .showRoom ? hint : "\(hint)   \(left)"],
+                              at: SIMD3(base.x + away.x, base.y + away.y, base.z + 0.5), viewer: viewer)
+            } else {
+                marks.hideTag()
+            }
             return []
         }
         guard var r = run else { return [] }

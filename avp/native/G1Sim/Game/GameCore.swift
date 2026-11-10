@@ -107,6 +107,8 @@ struct ChoreTally: Codable, Equatable {
     var drops = 0                   // a thing let go outside every goal region that then fell more than 15 cm
     var gripOverSeconds = 0.0       // seconds a grip carried more than GripLimits
     var peakGripN = 0.0
+    var slips = 0                   // WorldHands let a held thing slip: over its limits 3 ticks running
+    var lostGrips = 0               // slipped so far it was let go
     var assistSeconds = 0.0         // the invisible balance hand, this chore only. A real robot has none
     var pickups = 0
 }
@@ -165,7 +167,7 @@ enum GameScore {
         if time > 0 { lines.append(Line(label: "Time to spare", points: time)) }
         if r.tally.drops == 0 { lines.append(Line(label: "Nothing dropped", points: cleanBonus)) }
         if r.falls == 0 { lines.append(Line(label: "Stayed on its feet", points: cleanBonus)) }
-        if r.tally.gripOverSeconds < 0.5 { lines.append(Line(label: "Steady grip", points: cleanBonus)) }
+        if r.tally.gripOverSeconds < 0.5, r.tally.slips == 0 { lines.append(Line(label: "Steady grip", points: cleanBonus)) }
         if r.tally.assistSeconds < 0.5 { lines.append(Line(label: "No balance help", points: cleanBonus)) }
         return Breakdown(lines: lines)
     }
@@ -486,7 +488,8 @@ struct Tutorial {
         var wantsRoom: Bool         // the player's own Show My Room, read only
     }
 
-    static let stepSeconds = 15.0, holdSeconds = 0.6, walkMetres = 1.0
+    /// minSeconds: no step passes sooner, so its spoken line is heard before the next starts. A minute at most, unless Show My Room waits.
+    static let stepSeconds = 15.0, minSeconds = 4.0, holdSeconds = 0.6, walkMetres = 1.0
     private(set) var step: Step? = .reach
     private(set) var stepStarted: Double
     private(set) var passed: [Step] = []
@@ -518,7 +521,7 @@ struct Tutorial {
             if s.wantsRoom && s.opacity < 0.5 { sawRoom = true }
             ok = sawRoom && !s.wantsRoom && s.opacity > 0.9
         }
-        if ok {
+        if ok, now - stepStarted >= Self.minSeconds {
             passed.append(st)
             advance(now: now)
             return st

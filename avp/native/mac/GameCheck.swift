@@ -11,13 +11,20 @@ import simd
 /// It can't show the headset: not its displays, its passthrough, its sound, the panel (SwiftUI), or the room safety (opacity is held at 1 here).
 ///     g1sim-check game <assets> <out dir> <world> <robot> [--chores a,b,c] [--level 0|1|2] [--recordings dir] [--fps n] [--no-video]
 @MainActor
-func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [String]?, level: ShiftLevel, recordings: URL?, fps: Double, video: Bool) async throws {
+func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [String]?, level: ShiftLevel, recordings: URL?, fps: Double, video: Bool, tutorial: Bool = false) async throws {
     let library = AssetLibrary(root: assets)
     let (sim, info) = try openWorld(library, world: world, robot: robot)
     let reach = library.reach(world: world)
-    guard let shift = ShiftPlanner.shift(world: info, robot: robot, level: level, reach: reach, chores: chores) else { die("no shift: \(world) has too few chores \(robot) can reach, or --chores names one it hasn't") }
-    print("shift \(shift.id): \(shift.chores.map { "\($0.task) \(Int($0.seconds)) s" }.joined(separator: ", "))")
-    print("briefing: \(shift.briefing)")
+    let planned = ShiftPlanner.shift(world: info, robot: robot, level: level, reach: reach, chores: chores)
+    guard tutorial || planned != nil, let shift = planned ?? ShiftPlanner.shift(world: info, robot: robot, level: level, reach: [:], chores: Array(info.tasks.prefix(3).map(\.id))) else {
+        die("no shift: \(world) has too few chores \(robot) can reach, or --chores names one it hasn't")
+    }
+    if tutorial {
+        print("tutorial in \(world); the first apartment is \(GameDirector.tutorialWorld(library.worlds) ?? "none")")
+    } else {
+        print("shift \(shift.id): \(shift.chores.map { "\($0.task) \(Int($0.seconds)) s" }.joined(separator: ", "))")
+        print("briefing: \(shift.briefing)")
+    }
     let store = GameStore(folder: URL(fileURLWithPath: out).appendingPathComponent("progress"))
     let director = GameDirector(store: store)
     director.speechOn = false
@@ -32,9 +39,10 @@ func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [
     let stage = WorldStage()
     try await stage.load(library: library, world: world, robot: robot, sim: sim)
     stage.root.isEnabled = true
+    stage.view.root.isEnabled = true      // the app enables it when it first places the world
     stage.root.orientation = simd_quatf(angle: -.pi / 2, axis: SIMD3(1, 0, 0))
     stage.root.position = .zero
-    director.attach(world: stage.root, info: info) { name in
+    director.attach(world: stage.view.root, info: info) { name in
         let i = Int(mj_name2id(sim.m, Int32(mjOBJ_BODY.rawValue), name))
         return i >= 0 ? i : nil
     }
@@ -129,8 +137,35 @@ func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [
 
     let dt = Humanoid.stepDt
     var now = 0.0
-    director.start(shift, now: now)
-    let limit = shift.totalSeconds + Double(shift.chores.count) * (ShiftRun.betweenSeconds + 5) + ShiftRun.briefingSeconds + 10
+    // The tutorial's person: stands, holds a hand out, pinches, walks 1.5 m, then presses Show My Room and back. The safety's opacity is played by this check
+    // (it fades to 0 and back at 2 a second): on the Mac there's no room and no RoomGuard.
+    var opacity: Float = 1, wantsRoom = false, roomShownAt: Double?
+    var tutorialStep = ""
+    var walkX = 0.0
+    if tutorial {
+        let s0 = info.spawns.first!
+        sim.stand(x: s0.x, y: s0.y, yaw: s0.yaw)
+        sim.settle(seconds: 0.5)
+        director.startTutorial(now: now)
+    } else {
+        director.start(shift, now: now)
+    }
+    func tutorialInput() -> (head: [Double], hands: [HandInput], controls: ControlState) {
+        var c = ControlState(copyArms: true, mode: .follow, view: .inside)
+        c.assist = true
+        let step = director.tutorial?.step
+        if step == .walk { walkX += 0.35 * dt }
+        let head: [Double] = [0, 1.6, -walkX, 0, 0, 0, 1]
+        let none = HandInput(pose: nil, tracked: false)
+        switch step {
+        case .reach?, .pinch?:
+            let hand = spHand(side: 1, wrist: V3(0.18, 1.4, -walkX - 0.5), along: V3(0, 0, -1), pinch: step == .pinch)
+            return (head, [none, hand], c)
+        default:
+            return (head, [none, none], c)
+        }
+    }
+    let limit = tutorial ? 90 : shift.totalSeconds + Double(shift.chores.count) * (ShiftRun.betweenSeconds + 5) + ShiftRun.briefingSeconds + 10
     let frameEvery = max(1, Int((1 / fps / dt).rounded()))
     var tick = 0, frameNo = 0
     var stills: [String: Int] = [:]          // which moments got a still
@@ -143,7 +178,10 @@ func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [
     var wantStill: [(String, Int)] = []      // name, ticks from now
     while now < limit {
         // the person's half, then the physics: SimLoop's order
-        if let a = attempt, a.phase == .running, let p = person, fellAt == nil {
+        if tutorial, fellAt == nil {
+            let (head, hands, controls) = tutorialInput()
+            sim.prepareTick(head: head, hands: hands, controls: controls)
+        } else if let a = attempt, a.phase == .running, let p = person, fellAt == nil {
             let (head, hands, controls) = p.tick()
             recorder?.add(t: a.elapsed, sim: sim, head: head, hands: hands)
             sim.prepareTick(head: head, hands: hands, controls: controls)
@@ -179,9 +217,28 @@ func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [
                 if held || t.needs.isEmpty, let r = t.regions.first { return SIMD3(Float(r.center[0]), Float(r.center[1]), Float(r.center[2])) }
                 let p = state.position(t.needs.first ?? "")
                 return SIMD3(Float(p.x), Float(p.y), Float(p.z))
-            } ?? SIMD3(Float(sim.basePosition().x), Float(sim.basePosition().y), 0.8)
+            } ?? {
+                // nothing to look at: ahead of the robot, as a person standing behind it looks
+                let b = sim.basePosition(), y = sim.robot.yaw(sim.d)
+                return SIMD3(Float(b.x + 1.6 * cos(y)), Float(b.y + 1.6 * sin(y)), 1.0)
+            }()
             let viewer = camera(focus: focus)
-            let cmds = director.frame(GameSignals(stats: stats, tally: director.tally.snapshot.tally, opacity: 1), poses: poses, viewer: viewer, wantsRoom: false, now: now, dt: Float(now - lastFrameAt))
+            if tutorial {
+                // Show My Room, as the player would press it: on, the room fades in; off once it's shown, the world comes back
+                if director.tutorial?.step == .showRoom {
+                    if roomShownAt == nil { roomShownAt = now; wantsRoom = true }
+                    if wantsRoom, opacity <= 0.05, now - roomShownAt! > 1.5 { wantsRoom = false }
+                }
+                opacity = max(0, min(1, opacity + Float(now - lastFrameAt) * (wantsRoom ? -2 : 2)))
+                stage.root.components.set(OpacityComponent(opacity: opacity))
+                let st = director.tutorial?.step.map { "\($0)" } ?? "done"
+                if st != tutorialStep {
+                    print(String(format: "%6.1f s  tutorial: %@  | %@", now, st, director.caption))
+                    wantStill.append(("t\(director.tutorial?.step.map { $0.rawValue + 1 } ?? 5)_\(st)", st == "done" ? 5 : 40))
+                    tutorialStep = st
+                }
+            }
+            let cmds = director.frame(GameSignals(stats: stats, tally: director.tally.snapshot.tally, opacity: opacity), poses: poses, viewer: viewer, wantsRoom: wantsRoom, now: now, dt: Float(now - lastFrameAt), world: stage.view.root)
             lastFrameAt = now
             for c in cmds {
                 switch c {
@@ -227,6 +284,15 @@ func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [
             }
         }
         if director.run?.phase == .over, wantStill.isEmpty { break }
+        if tutorial, director.tutorial == nil, wantStill.isEmpty { break }
+    }
+    if tutorial {
+        let p = store.load()
+        print("\nTUTORIAL \(p.tutorialDone ? "done" : "NOT done") in \(String(format: "%.1f", now)) s; first apartment unlocked: \(p.unlocked(world: GameDirector.tutorialWorld(library.worlds) ?? "", level: .standard, order: ShiftPlanner.apartments(library.worlds).map(\.id)))")
+        if !p.tutorialDone { die("FAIL: the tutorial didn't finish") }
+        if video { print("\(frameNo) video frames in \(framesDir)") }
+        print("stills: \(stills.keys.sorted().joined(separator: ", "))")
+        return
     }
     guard let record = director.run?.record ?? director.lastRecord else { die("FAIL: the shift didn't finish in \(Int(limit)) s") }
     print("\nRESULT \(world) / \(robot) / \(shift.level.title): \(record.results.filter(\.done).count) of \(record.results.count) chores done, \(record.total) points, \(record.stars) stars, \(String(format: "%.1f", record.seconds)) s")
@@ -258,8 +324,9 @@ private func nextUnlocked(_ p: GameProgress, library: AssetLibrary, after world:
 @MainActor
 private func gameCaption(_ d: GameDirector, info: WorldInfo, robot: String, now: Double) -> String {
     let run = d.run
-    let chores = run.map { r in "\(r.results.filter(\.done).count)/\(r.shift.chores.count) done, \(r.total) pts" } ?? ""
-    return "Robot World game · \(info.id) · \(robot) · \(chores) · \(d.caption) · scripted player, Mac offscreen, not the headset"
+    let chores = run.map { r in "\(r.results.filter(\.done).count)/\(r.shift.chores.count) done, \(r.total) pts" } ?? (d.tutorial != nil ? "tutorial" : "")
+    let room = d.tutorial?.step == .showRoom ? " · (the world faded out: on the headset the real room shows here)" : ""
+    return "Robot World game · \(info.id) · \(robot) · \(chores) · \(d.caption)\(room) · scripted player, Mac offscreen, not the headset"
 }
 
 private func writeGameFrame(texture: MTLTexture, caption: String, to path: String) throws {
@@ -352,10 +419,12 @@ func gameLogicCheck() {
     var passedSteps: [Tutorial.Step] = []
     var now = 0.0
     func feed(_ s: Tutorial.Signals, _ secs: Double) { for _ in 0..<Int(secs / 0.1) { now += 0.1; if let x = t.update(s, now: now, dt: 0.1) { passedSteps.append(x) } } }
-    feed(ts(true), 1)
-    feed(ts(true, true), 1)
-    feed(ts(false, false, 0.5), 1)
-    feed(ts(false, false, 1.6), 0.5)
+    feed(ts(true), 2)
+    expect(passedSteps.isEmpty, "a hand seen at once still waits for its line to be said (\(Tutorial.minSeconds) s)")
+    feed(ts(true), 2.5)
+    feed(ts(true, true), 4.5)
+    feed(ts(false, false, 0.5), 2)
+    feed(ts(false, false, 1.6), 3)
     expect(passedSteps == [.reach, .pinch, .walk], "reach, pinch, walk passed on what was seen: \(passedSteps)")
     feed(ts(), 30)
     expect(t.step == .showRoom, "Show My Room isn't skipped by the clock")

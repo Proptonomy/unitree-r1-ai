@@ -24,6 +24,7 @@ final class GameTally: @unchecked Sendable {
     private var attemptElapsed = 0.0
     private var tally = ChoreTally()
     private var assistAtStart = 0.0
+    private var slipsAtStart = 0, lostAtStart = 0
     private var wasHeld: [String?] = [nil, nil]
     private var released: [(name: String, z: Double, left: Double)] = []
     private var lastBase: V2?
@@ -82,6 +83,8 @@ final class GameTally: @unchecked Sendable {
         out["pickups"] = mine.pickups
         out["grip_over_s"] = (mine.gripOverSeconds * 100).rounded() / 100
         out["peak_grip_n"] = (mine.peakGripN * 10).rounded() / 10
+        out["slips"] = mine.slips
+        out["lost_grips"] = mine.lostGrips
         out["assist_s"] = (mine.assistSeconds * 100).rounded() / 100
         return out
     }
@@ -96,7 +99,9 @@ final class GameTally: @unchecked Sendable {
         if let a = running, a.task.id != task || a.elapsed < attemptElapsed {
             task = a.task.id
             tally = ChoreTally()
-            assistAtStart = sim.assistSeconds       // WorldSim.reset() doesn't zero it: it's counted from here
+            assistAtStart = sim.assistSeconds       // from here: WorldSim.reset() zeroes it now, but settling after the reset can add some
+            slipsAtStart = sim.hands.slips
+            lostAtStart = sim.hands.lost
             released = []
             wasHeld = [sim.hands.heldName(0), sim.hands.heldName(1)]
             regions = a.task.regions
@@ -106,6 +111,8 @@ final class GameTally: @unchecked Sendable {
         let state = SimTaskState(sim)
         if running != nil {
             tally.assistSeconds = max(0, sim.assistSeconds - assistAtStart)
+            tally.slips = max(0, sim.hands.slips - slipsAtStart)
+            tally.lostGrips = max(0, sim.hands.lost - lostAtStart)
             for s in 0..<2 {
                 let now = sim.hands.heldName(s)
                 if let n = now, wasHeld[s] != n { tally.pickups += 1 }

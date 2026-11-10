@@ -167,6 +167,8 @@ final class WorldSim {
         if let settledQ, settledQ.count == Int(m.pointee.nq) { for i in 0..<settledQ.count { d.pointee.qpos[i] = settledQ[i] } }
         for e in 0..<Int(m.pointee.neq) { d.pointee.eq_active[e] = m.pointee.eq_active0[e] }
         hands.forget()
+        // and the person as the mapper last saw them: a task's Again started from where the last attempt's hands and heading left off (g1sim-check again)
+        map.forgetPerson()
         let spawn = worldInfo?.spawns.first
         stand(x: spawn?.x ?? 0, y: spawn?.y ?? 0, yaw: spawn?.yaw ?? 0, floor: spawn.flatMap { s in s.floor.flatMap { worldInfo?.floors[$0].z } } ?? 0)
         time = 0

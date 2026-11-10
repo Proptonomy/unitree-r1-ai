@@ -138,7 +138,10 @@ PARAMS = {
     "tent_shove_gap": (0.06, (0.0, 0.15)),  # m behind the pillow's end the grasp point starts
     "tent_shove_z": (0.0, (-0.05, 0.08)),   # m above the pillow's centre height the hand pushes
     "tent_shove_dx": (0.0, (0.0, 0.15)),  # m toward the robot from the pillow's centre line the hand pushes (reach: batch 137 pushed at x 1.45 and the arm stopped 13-18 cm high)
-    "tent_shove_settle": (0.0, (0.0, 1.5)),  # s of a second descent onto the start point before pushing
+    "tent_shove_settle": (0.0, (0.0, 1.5)),
+    "tent_shove_back": (0, (0, 1)),        # tent_shove with the back of the hand turned to the pillow's end (the palm can't
+                                           # face it: 63-68 deg off, or 16-24 cm short; the back: 1-9 deg, 2-10 cm)
+    "tent_shove_w": (0.2, (0.0, 1.0)),     # weight of that turn against the hand's position in the arm IK  # s of a second descent onto the start point before pushing
     "tent_clear": (0.06, (0.0, 0.25)),    # tent: how high the hands pass over: at 0.06 they push the pillow 6-22 cm across the bed before the feed starts (batch 136)
     "tent_park": (0.0, (0.0, 0.3)),       # tent: before the pinch the pillow hand goes this far above the pillow's top (0: stays down): the pinch still shifts the pillow up to 13 cm with tent_clear 0.14 (batch 137)
     "tent_first": (0, (0, 1)),            # tent: tent_draw and tent_stop only in the swap's first tent round (later rounds repeated and lost cover: batch 139)
@@ -1932,9 +1935,17 @@ def _tent_shove(sim, ch: str, ph: str, mouth_at):
     dxr = np.array([-P(sim, "tent_shove_dx"), 0.0, 0.0])
     start = p - back * axis() + dxr
     start[2] = z
-    sim.reach_over({ph: start}, 1.0, waist=True, clear=P(sim, "tent_clear"))
+    # the back of the hand: the fingers curl toward +y in the right hand's grasp frame and -y in the left's (measured),
+    # so its back is -y (right) or +y (left); it faces the push direction, along the bed toward the mouth
+    face = np.array([0.0, -1.0 if ph == "right" else 1.0, 0.0])
+    pdir = np.array([0.0, -DRAPE_DIR, 0.0])
+    ok = {"orient": {ph: (face, pdir)}, "w_rot": P(sim, "tent_shove_w")} if P(sim, "tent_shove_back") else {}
+    sim.reach_over({ph: start}, 1.0, waist=True, clear=P(sim, "tent_clear"), **ok)
     if P(sim, "tent_shove_settle"):
-        sim.reach({ph: start}, P(sim, "tent_shove_settle"), waist=True)
+        sim.reach({ph: start}, P(sim, "tent_shove_settle"), waist=True, **ok)
+    R = sim.d.site_xmat[sim.ik.site[ph]].reshape(3, 3)
+    sim.event("tent shove face", angle_deg=round(float(np.degrees(np.arccos(np.clip(R @ face @ pdir, -1, 1)))), 1),
+              err_m=round(float(np.linalg.norm(sim.grasp_point(ph) - start)), 3))
     sim.event("tent shove", pillow=[round(float(v), 3) for v in sim.body_pos("pillow1")],
               hand=[round(float(v), 3) for v in sim.grasp_point(ph)], target=[round(float(v), 3) for v in start],
               gap_m=round(sim.hand_gap(ph, "pillow1"), 3))
@@ -1948,7 +1959,7 @@ def _tent_shove(sim, ch: str, ph: str, mouth_at):
         mouth_at = mouth_at + np.array([0.0, DRAPE_DIR * draw, 0.0])
         y += -DRAPE_DIR * 0.10
         goal = np.array([p[0] - back * u[0] + sx + dxr[0], y, z])     # y as commanded: the hand lags 5 cm, re-reading it would lose that
-        sim.reach({ph: goal, ch: mouth_at}, 0.8, waist=True)
+        sim.reach({ph: goal, ch: mouth_at}, 0.8, waist=True, **ok)
         fed += 0.10
         C = sim.cloth_xyz(ON_CASE)
         sim.event("tent fed", fed_m=round(fed, 2), cover=round(float(cover(sim)), 3), inside=round(float(inside(sim)), 3),

@@ -14,6 +14,9 @@ final class FlightRecorder {
     private var ring: [Tick] = []
     private var at = 0
 
+    /// When the oldest tick kept was taken.
+    var firstT: Double? { ring.isEmpty ? nil : (ring.count < Self.capacity ? ring[0].t : ring[at].t) }
+
     func clear() {
         ring.removeAll(keepingCapacity: true)
         at = 0

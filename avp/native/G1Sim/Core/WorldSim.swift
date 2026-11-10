@@ -64,6 +64,10 @@ final class WorldSim {
     private var armEase = 1.0
     private var armsHeld = false
     private var handSeen = [false, false]
+    /// Inside, how far apart the person and its body may be before the hands stop going where the person's are in the world.
+    static var handsNearM = 0.15, handsFarM = 0.35
+    /// 0: the hands' targets in the world, 1: on its own body. For checks.
+    private(set) var bodyFrameShare = 1.0
     private var shoveLeft = 0.0
     private var shoveForce = V3.zero
     private var torso = -1
@@ -265,6 +269,13 @@ final class WorldSim {
         lastNeck = nil
     }
 
+    /// A replay's start: the room's frame as it was then. For checks.
+    func setFrame(_ f: RoomFrame) {
+        frame = f
+        frameVersion += 1
+        pendingAnchor = false
+    }
+
     /// After a fall: up again where it is, and everything else as it lies. A task goes on.
     func standAgain() {
         let b = basePosition()
@@ -413,8 +424,20 @@ final class WorldSim {
             let Rp = rotz(personYaw), Rz = rotz(yawNow)
             let robotC = V3(map.g.robotShoulderX, 0, map.g.robotShoulderZ)
             let pelvisZ = robot.def.geometry.pelvisZ
-            let qz = world ? matToQuatWXYZ(Rp) : matToQuatWXYZ(Rz)
-            func placed(_ p: V3) -> V3 { world ? centerM + Rp * (p - robotC) : base + Rz * (p - V3(0, 0, pelvisZ)) }
+            // ...but only while the body's near enough to reach them. Walking, it lags; stuck on furniture, the person walks on: the hands' targets in the world end up
+            // a metre or two off, the arms throw themselves at them, and that's what tipped the headset's H1-2 over (19:11). Further than `nearM`, its own body's frame instead,
+            // all of it by `farM`, so the hands go where the person's are relative to themselves.
+            let shoulders = (position(shoulderBody[0]) + position(shoulderBody[1])) / 2
+            let apart = simd_length(V2(centerM.x - shoulders.x, centerM.y - shoulders.y))
+            let onBody = world ? min(max((apart - Self.handsNearM) / (Self.handsFarM - Self.handsNearM), 0), 1) : 1
+            bodyFrameShare = onBody
+            let qzBody = matToQuatWXYZ(Rz), qzWorld = matToQuatWXYZ(Rp)
+            let qzMix = simd_slerp(simd_quatd(ix: qzWorld[1], iy: qzWorld[2], iz: qzWorld[3], r: qzWorld[0]), simd_quatd(ix: qzBody[1], iy: qzBody[2], iz: qzBody[3], r: qzBody[0]), onBody)
+            let qz = [qzMix.real, qzMix.imag.x, qzMix.imag.y, qzMix.imag.z]
+            func placed(_ p: V3) -> V3 {
+                let inWorld = centerM + Rp * (p - robotC), onItsBody = base + Rz * (p - V3(0, 0, pelvisZ))
+                return inWorld + (onItsBody - inWorld) * onBody
+            }
             var wrists = [(V3, SIMD4<Double>)]()
             var elbows = [V3?]()
             for s in 0..<2 {

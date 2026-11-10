@@ -260,7 +260,17 @@ final class WorldSim {
             let s = (position(shoulderBody[0]) + position(shoulderBody[1])) / 2
             frame = RoomFrame(origin: center - R * s, yaw: yaw)
         case .behind:
-            var feet = AR2R * V3(head[0], head[1], head[2]) + rotz(heading) * V3(ahead, 0, 0)
+            // The person stands `ahead` behind it, unless that's in a wall or outside: then as far back as there's floor clear for them, down to beside it.
+            // A jump to a room's spot by a wall otherwise put them outside, looking in through a window (ux-mac saw it on the Mac).
+            let yawR = robot.yaw(d)
+            var lead = ahead
+            if worldInfo != nil, ahead > 0 {
+                lead = [ahead, 0.8, 0.6, 0.4, 0.25].first { a in
+                    let p = V2(base.x - cos(yawR) * a, base.y - sin(yawR) * a)
+                    return walker.clear.at(p) >= 0.25 && inAnyRoom(p)
+                } ?? 0
+            }
+            var feet = AR2R * V3(head[0], head[1], head[2]) + rotz(heading) * V3(lead, 0, 0)
             feet.z = 0
             frame = RoomFrame(origin: feet - R * V3(base.x, base.y, 0), yaw: yaw)
         }
@@ -276,6 +286,23 @@ final class WorldSim {
         frame = f
         frameVersion += 1
         pendingAnchor = false
+    }
+
+    /// Inside one of the world's rooms, by its outline: the clearance grid alone says the garden is open floor.
+    private func inAnyRoom(_ p: V2) -> Bool {
+        guard let rooms = worldInfo?.rooms, !rooms.isEmpty else { return true }
+        return rooms.contains { r in
+            let poly = r.polygon
+            guard poly.count >= 3 else { return false }
+            var inside = false
+            var j = poly.count - 1
+            for i in 0..<poly.count {
+                let (xi, yi, xj, yj) = (poly[i][0], poly[i][1], poly[j][0], poly[j][1])
+                if (yi > p.y) != (yj > p.y), p.x < (xj - xi) * (p.y - yi) / (yj - yi) + xi { inside.toggle() }
+                j = i
+            }
+            return inside
+        }
     }
 
     /// After a fall: up again where it is, and everything else as it lies. A task goes on.

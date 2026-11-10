@@ -292,3 +292,38 @@ func againCheck(assets: URL, world: String, robot: String, taskID: String, times
                      task.needs.first ?? "", 0, 0, 0))
     }
 }
+
+/// Watching from behind: after standing the robot at each spawn, where does the person end up: on clear floor inside a room, or in a wall or outside?
+///     g1sim-check behind <assets> [world...]
+func behindCheck(assets: URL, only: [String]) throws {
+    let library = AssetLibrary(root: assets)
+    func inside(_ p: V2, _ rooms: [WorldInfo.RoomInfo]) -> Bool {
+        rooms.contains { r in
+            let poly = r.polygon
+            var c = false
+            var j = poly.count - 1
+            for i in 0..<poly.count {
+                if (poly[i][1] > p.y) != (poly[j][1] > p.y), p.x < (poly[j][0] - poly[i][0]) * (p.y - poly[i][1]) / (poly[j][1] - poly[i][1]) + poly[i][0] { c.toggle() }
+                j = i
+            }
+            return c
+        }
+    }
+    var good = 0, total = 0
+    for info in library.worlds where only.isEmpty || only.contains(info.id) {
+        let (sim, _) = try openWorld(library, world: info.id, robot: "g1")
+        var bad: [String] = []
+        for s in info.spawns {
+            sim.stand(x: s.x, y: s.y, yaw: s.yaw, floor: s.floor.map { info.floors[$0].z } ?? 0)
+            let head: [Double] = [0, 1.6, 0, 0, 0, 0, 1]
+            sim.prepareTick(head: head, hands: [HandInput(pose: nil, tracked: false), HandInput(pose: nil, tracked: false)], controls: ControlState(copyArms: false, mode: .stay, view: .behind))
+            guard let f = sim.frame else { continue }
+            let p = f.fromARKit(V3(0, 1.6, 0))
+            let at = V2(p.x, p.y)
+            total += 1
+            if sim.walker.clear.at(at) >= 0.2 && inside(at, info.rooms) { good += 1 } else { bad.append(s.id) }
+        }
+        print("\(info.id): \(info.spawns.count - bad.count) of \(info.spawns.count) put the person on clear floor" + (bad.isEmpty ? "" : "; not: " + bad.joined(separator: ", ")))
+    }
+    print("behind: \(good) of \(total)")
+}

@@ -44,10 +44,11 @@ struct SpacePanel: View {
             }
             if let problem = model.problem { Text(problem).font(.title3.bold()).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             if let note = model.note { Text(note).font(.caption).foregroundStyle(.secondary) }
-            if model.currentRobot?.isMime == false, !model.assist || model.stats.assistSeconds >= 1 {
-                // In view, not under Numbers, once it has helped: how long an invisible hand has held it up, which a real robot wouldn't have had.
-                // At 0 s it read as a warning to someone who'd just walked in.
-                Label(model.assist ? String(format: "Balance help: %.0f s so far", model.stats.assistSeconds) : "Balance help off: as a real robot", systemImage: model.assist ? "hand.raised" : "figure.stand")
+            if model.currentRobot?.isMime == false {
+                // Always in view, not under Numbers: whether an invisible hand that a real robot doesn't have is on, and once it has helped, for how long.
+                // "0 s so far" read as a warning to someone who'd just walked in; "on" doesn't.
+                Label(!model.assist ? "Balance help off: as a real robot" : model.stats.assistSeconds >= 1 ? String(format: "Balance help: %.0f s so far", model.stats.assistSeconds) : "Balance help on",
+                      systemImage: model.assist ? "hand.raised" : "figure.stand")
                     .font(.callout.monospacedDigit()).foregroundStyle(model.assist && model.stats.assistSeconds > 0 ? .orange : .secondary)
             }
             if !model.drawsSplat {

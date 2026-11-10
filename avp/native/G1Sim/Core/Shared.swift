@@ -29,7 +29,13 @@ let mujocoHandlersInstalled: Void = {
 
 func logMuJoCo(_ line: String) {
     NSLog("MuJoCo %@", line)
-    guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }
+    #if os(visionOS)
+    guard let docs = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask).first else { return }       // build.sh report fetches it
+    #else
+    // the Mac's checks: not the person's own Documents
+    let docs = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/r1ai/avp_native")
+    try? FileManager.default.createDirectory(at: docs, withIntermediateDirectories: true)
+    #endif
     let url = docs.appendingPathComponent("mujoco.log")
     let data = Data((line + "\n").utf8)
     if let h = try? FileHandle(forWritingTo: url) {

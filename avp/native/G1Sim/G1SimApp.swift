@@ -413,8 +413,8 @@ final class RoomSession {
             model.safetyDetail = String(format: "Seen %.1f of %.0f m², looked %d of %d ways (or %.0f m² on its own)", area, config.scanArea, directions, config.scanDirections, config.scanEnoughArea)
         case .nearSomething:
             // A hotel room leaves little floor with 0.7 m clear all round: say what, where, and what they can do, rather than nothing.
-            let what = gate.roomGuard.nearestWords(sample.reading).map { "Nearest: \($0)." } ?? ""
-            model.safetyDetail = String(format: "%@ The world shows where nothing real is within %.1f m of you, from %.0f cm above the floor to above your head. Step somewhere more open, or switch off Fade near real objects and watch your step.", what, config.fadeStart, BodyBand.aboveFloor * 100)
+            let what = gate.roomGuard.nearestWords(sample.reading).map { "Nearest: \($0). " } ?? ""
+            model.safetyDetail = what + String(format: "The world hides within %.1f m of anything real: step into open floor, turn the crown down, or switch off Fade near real objects.", config.fadeStart)
         default:
             model.safetyDetail = ""
         }

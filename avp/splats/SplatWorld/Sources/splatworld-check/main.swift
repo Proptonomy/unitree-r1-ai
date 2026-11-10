@@ -85,18 +85,20 @@ func main() async throws {
             let eye = WorldEye(viewport: MTLViewport(originX: 0, originY: 0, width: Double(w), height: Double(h), znear: 0, zfar: 1),
                                projection: reversedZProjection(fovY: v.fov_y, aspect: Float(w) / Float(h), near: 0.05),
                                viewFromWorld: viewFromWorld(eye: SIMD3(v.eye[0], v.eye[1], v.eye[2]), yaw: v.yaw, pitch: v.pitch), screenSize: SIMD2(w, h))
-            // two renders: the first camera change only starts the sort for this view
-            for pass in 0..<2 {
+            // A sort running when the camera moved finishes with the old order, which draws walls see-through. So: tell the sorter the new view, let two whole sorts finish, then draw.
+            let start = renderer.sortCount
+            let deadline = Date().addingTimeInterval(10)
+            while renderer.sortCount < start + 2 && Date() < deadline {
                 let c = queue.makeCommandBuffer()!
-                _ = renderer.render(eyes: [eye], poses: poses, color: color, depth: depth, rateMap: nil, arrayLength: 1, to: c)
+                _ = renderer.render(eyes: [eye], poses: poses, color: color, depth: depth, rateMap: nil, arrayLength: 1, sortTimeout: 0, to: c)
                 c.commit()
                 c.waitUntilCompleted()
-                if pass == 0 {
-                    let seen = renderer.sortCount
-                    let deadline = Date().addingTimeInterval(5)
-                    while renderer.sortCount == seen && Date() < deadline { try await Task.sleep(nanoseconds: 5_000_000) }
-                }
+                try await Task.sleep(nanoseconds: 5_000_000)
             }
+            let c = queue.makeCommandBuffer()!
+            _ = renderer.render(eyes: [eye], poses: poses, color: color, depth: depth, rateMap: nil, arrayLength: 1, to: c)
+            c.commit()
+            c.waitUntilCompleted()
             savePNG(color, out.appendingPathComponent(v.name + ".png"))
             print("wrote", v.name)
         }

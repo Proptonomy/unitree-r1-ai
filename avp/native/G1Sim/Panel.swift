@@ -411,6 +411,7 @@ struct MenuView: View {
                                  })
                     }
                 }
+                DisclosureGroup("About these worlds and robots") { AboutText() }.font(.callout)
                 Text(model.bench).font(.caption2).monospacedDigit().foregroundStyle(.tertiary)
             }
             .padding(32)
@@ -609,5 +610,24 @@ struct GripLine: View {
             .font(compact ? .caption : .callout)
             .lineLimit(1)
         }
+    }
+}
+
+/// What the worlds are and what's invented in them, and whose robots, policies and code these are: short, with the full texts in the app's
+/// G1Assets/LICENSES-assets.txt and each public world's world.json "source".
+struct AboutText: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Robots simulated in MuJoCo, live on this device. Nothing here talks to a real robot.")
+            Text("**The named apartments** are built from company floor plans: walls, doors and rooms to the plan's scale, each room's area checked against the plan's (most within a few per cent; a loft's sloping rooms are off by more). Furniture is generated at each piece's footprint and a typical height. What a plan doesn't show is invented, and each world's notes say what: wall cabinets, a fridge's place, a sink where none is drawn, pictures, heaters, ceilings fitted to the rooms' heights. The office floor is a scan, its cabinets regenerated. These worlds stay on this device.")
+            Text("**The apartment**: the household simulator's flat, with NVIDIA SimReady furniture and appliances (CC-BY-4.0). **Eyeful lounge and playroom**: the Eyeful Tower dataset, Meta Platforms, Inc. (MIT). Xu et al., VR-NeRF: High-Fidelity Virtualized Walkable Spaces, SIGGRAPH Asia 2023.")
+            Text("**Robots**: Unitree G1 and H1 from Google DeepMind's MuJoCo Menagerie and Unitree's Dex5-1 hands (BSD-3-Clause, Unitree); H1-2 and the H1 walking policies from Unitree's unitree_rl_gym (BSD-3-Clause); Booster T1 from MuJoCo Menagerie and Booster's booster_gym policy (Apache-2.0).")
+            Text("**Not settled**: the G1's balance and walking policies are NVIDIA's GR00T, whose repository states no licence; the R1's model and policies come from community sources, under no licence we've seen. Both are for our own devices only.")
+            Text("**Code**: MuJoCo (Apache-2.0, Google DeepMind), libccd (BSD-3-Clause, Daniel Fiser), MetalSplatter (MIT, Sean Cier), spz-swift (MIT, Niantic Labs and Sean Cier). The robots' and the code's full licence texts are in the app, in G1Assets/LICENSES-assets.txt.")
+        }
+        .font(.footnote)
+        .fixedSize(horizontal: false, vertical: true)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(.top, 4)
     }
 }

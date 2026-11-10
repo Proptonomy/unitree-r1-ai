@@ -144,10 +144,12 @@ final class MacDriver {
     /// The SwiftUI views on their own, offscreen, at their whole height: for reading a menu longer than the window.
     private func render(_ what: String, to path: String) {
         guard let model else { return }
-        let view: AnyView = what == "menu" ? AnyView(MenuView().environment(model).frame(width: 760)) : AnyView(SpacePanel().environment(model).frame(width: 410))
+        let view: AnyView = what == "menu" ? AnyView(MenuView().environment(model).frame(width: 760))
+            : what == "about" ? AnyView(AboutText().padding(20).frame(width: 700))
+            : AnyView(SpacePanel().environment(model).frame(width: 410))
         let r = ImageRenderer(content: view.background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark))
         r.scale = 2
-        r.proposedSize = ProposedViewSize(width: what == "menu" ? 760 : 410, height: nil)
+        r.proposedSize = ProposedViewSize(width: what == "menu" ? 760 : what == "about" ? 700 : 410, height: nil)
         guard let cg = r.cgImage, let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil) else { log("render failed"); return }
         CGImageDestinationAddImage(dest, cg, nil)
         CGImageDestinationFinalize(dest)

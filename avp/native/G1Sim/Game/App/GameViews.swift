@@ -31,6 +31,9 @@ struct GameMenu: View {
                 ForEach(robots.filter { !$0.isMime }, id: \.id) { Text($0.name).tag($0.id) }
             }
             .pickerStyle(.menu)
+            if GameProgress.challengeRobots.contains(robot) {
+                Text("Hard mode: a small robot with fists for hands, no crouch, and it falls more easily. Its scores are kept apart.").font(.caption).foregroundStyle(.orange)
+            }
             ForEach(order) { w in
                 let open = p.unlocked(world: w.id, level: .standard, order: ids)
                 VStack(alignment: .leading, spacing: 6) {

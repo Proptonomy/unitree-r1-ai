@@ -1932,6 +1932,16 @@ def _stroke_on_corner_start(sim, result: dict, top_edge):
     _withdraw(sim)
 
 
+def _case_marks(sim) -> dict:
+    """Where the case's parts are along the bed: its open edge's top and bottom layer and its closed end (y means)."""
+    C = sim.cloth_xyz(ON_CASE)
+    op = bags.opening(L.S.case_count)
+    nx = L.S.case_count[0]
+    return {"top_y": round(float(C[op[:nx], 1].mean()), 3), "bot_y": round(float(C[op[nx:], 1].mean()), 3),
+            "closed_y": round(float(C[bags.closed_end(L.S.case_count), 1].mean()), 3),
+            "top_z": round(float(C[op[:nx], 2].mean()), 3), "bot_z": round(float(C[op[nx:], 2].mean()), 3)}
+
+
 def _tent_shove(sim, ch: str, ph: str, mouth_at):
     """The feed by contact alone: the pillow hand goes behind the pillow's back end and pushes it toward the mouth in
     10 cm steps, no hold given. Batch 134: every feed that went well had the hand dragging or shoving the pillow
@@ -1985,7 +1995,7 @@ def _tent_shove(sim, ch: str, ph: str, mouth_at):
                   pillow=[round(float(v), 3) for v in sim.body_pos("pillow1")],
                   mouth=[round(float(v), 3) for v in C[bags.opening(L.S.case_count)].mean(axis=0)],
                   case_hand=[round(float(v), 3) for v in sim.grasp_point(ch)],
-                  pillow_hand=[round(float(v), 3) for v in sim.grasp_point(ph)],
+                  pillow_hand=[round(float(v), 3) for v in sim.grasp_point(ph)], marks=_case_marks(sim),
                   gap_m=round(sim.hand_gap(ph, "pillow1"), 3))
         if P(sim, "tent_shove_deep"):
             if cover(sim) >= 0.85 and bare_end(sim) <= 0.04:
@@ -2101,7 +2111,7 @@ def _stroke_on_tent(sim, result: dict, top_edge):
                   pillow=[round(float(v), 3) for v in sim.body_pos("pillow1")],
                   mouth=[round(float(v), 3) for v in C[bags.opening(L.S.case_count)].mean(axis=0)],
                   case_hand=[round(float(v), 3) for v in sim.grasp_point(ch)],
-                  pillow_hand=[round(float(v), 3) for v in sim.grasp_point(ph)])
+                  pillow_hand=[round(float(v), 3) for v in sim.grasp_point(ph)], marks=_case_marks(sim))
         if stop0 and covered is None and cover(sim) >= stop0:
             covered = k
         if covered is not None and k >= covered + 2:

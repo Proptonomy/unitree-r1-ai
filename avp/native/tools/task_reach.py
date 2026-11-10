@@ -18,7 +18,7 @@ import numpy as np
 
 KEEP = 0.26
 FOOT = 0.25
-HAND = {"g1": 0.25, "r1": 0.16, "r1_air": 0.16, "t1": 0.16, "h1": 0.2, "h1_2": 0.2}     # past the wrist: the site, and the grip's reach
+HAND = {"g1": 0.25, "r1": 0.16, "r1_air": 0.16, "t1": 0.16, "h1": 0.2, "h1_2": 0.2, "x1": 0.09}     # past the wrist: the site, and the grip's reach
 
 
 def reachable(grid: np.ndarray, lo: np.ndarray, cell: float, start) -> np.ndarray:

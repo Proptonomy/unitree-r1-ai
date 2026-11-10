@@ -105,6 +105,7 @@ private func route(assets: URL, name: String, legs: [Leg], controls: ControlStat
             if mirror.robot.walkingPolicy { walkTicks += 1 }
             steps += 1
             tilts.append(mirror.tilt())
+            if ProcessInfo.processInfo.environment["WALK_TRACE"] == name { print(String(format: "TRACE t %.2f cmd %.2f %.2f %.2f tilt %.1f z %.3f", t, mirror.robot.cmd.x, mirror.robot.cmd.y, mirror.robot.cmd.z, mirror.tilt(), mirror.basePosition().z)) }
             if let f = mirror.frame {
                 let p = f.fromARKit(V3(x, 1.6, z))
                 let to = SIMD2(b.x - p.x, b.y - p.y)
@@ -285,6 +286,14 @@ func robotCheck(assets: URL, id: String) throws {
         let net = try LSTMPolicy(contentsOf: policyFile, inputs: inputs, hidden: def.locomotion.lstmHidden ?? 0, layers: def.locomotion.layers ?? [])
         cases.withUnsafeBufferPointer { c in
             for i in 0..<(cases.count / row) {       // in order: it has a memory
+                net.run(c.baseAddress! + i * row, &out)
+                for k in 0..<outputs { worst = max(worst, abs(out[k] - c[i * row + inputs + k])) }
+            }
+        }
+    } else if def.locomotion.type == "x1_dh" {
+        let net = try X1Net(contentsOf: policyFile, frames: def.locomotion.history ?? 66, features: def.locomotion.frame ?? 47)
+        cases.withUnsafeBufferPointer { c in
+            for i in 0..<(cases.count / row) {
                 net.run(c.baseAddress! + i * row, &out)
                 for k in 0..<outputs { worst = max(worst, abs(out[k] - c[i * row + inputs + k])) }
             }

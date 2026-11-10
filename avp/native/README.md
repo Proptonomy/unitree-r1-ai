@@ -41,6 +41,9 @@ A robot is `G1Assets/robots/<id>/`: `robot.json` (`RobotDefinition`: joints, gai
 | Unitree H1 | Unitree's rl_gym LSTM, its model cut to rl_gym's joints with the arms added | `lstm_phase` | BSD-3 |
 | Unitree H1-2 | Unitree's rl_gym LSTM | `lstm_phase` | BSD-3 |
 | Booster T1 | Booster's booster_gym network | `mlp_gait` | Apache-2.0 |
+| AgiBot X1 | AgiBot's deployed legs-only policy (`rl_walk_leg`, agibot_x1_infer) at its own 100 Hz: a 66-frame history through 1-D convolutions. Waist welded, as in training. AgiBot's command limiter in front; a stride finished before it stands, and commands kept to x -0.4..0.6, y ±0.3, yaw ±0.5: both ours, not AgiBot's | `x1_dh` | Mulan PSL v2 |
+
+A robot's `locomotion.policy_dt` runs its policy at its own rate on the substep clock (`Humanoid.applyPD`) instead of once a 50 Hz tick. The X1's policy was trained on 1 ms physics; it runs here on the app's 2 ms.
 
 The H1s' policies have no true stand: their gait clock keeps stepping in place. A robot with no balance policy may only appear as a labelled mime (`MimeLocomotion`, `isMime`); none ships, and that path has never run.
 

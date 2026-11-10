@@ -1,0 +1,122 @@
+import AppKit
+import QuartzCore
+import SwiftUI
+
+/// For checks and screenshots without a person at the keyboard: with ROBOTWORLD_DRIVE=<file> set at launch (`open --env ROBOTWORLD_DRIVE=... \"Robot World.app\"`), the app reads one command per line appended
+/// to that file and does what a person's keys and pointer would. Off otherwise. Writes what it did, and `state`, to <file>.log.
+///     world <id> | robot <id> | task <id|none> | go | menu
+///     hold <w|a|s|d|q|e|c|left|right|up|down> <seconds>     tap <h|x>
+///     point <u> <v>   (0...1 across and down the world view)   pinch <0|1>   reach <metres>   look <dyaw> <dpitch>   dbl
+///     start <task> | stop | reset | tutorial | shift <world> <level 0|1|2> | fold | unfold | view <inside|behind> | walk <follow|stay|send>
+///     render <menu|panel> <png>   state
+@MainActor
+final class MacDriver {
+    static let shared = MacDriver()
+    private var file: URL?
+    private var offset: UInt64 = 0
+    private var holds: [UInt16: Double] = [:]
+    weak var model: AppModel?
+
+    func start(model: AppModel) {
+        guard file == nil, let path = ProcessInfo.processInfo.environment["ROBOTWORLD_DRIVE"] else { return }
+        self.model = model
+        let url = URL(fileURLWithPath: path)
+        if !FileManager.default.fileExists(atPath: path) { FileManager.default.createFile(atPath: path, contents: nil) }
+        offset = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? UInt64) ?? 0
+        file = url
+        log("driver on, \(AppModel.documents.path)")
+        Task { @MainActor in
+            while true {
+                poll()
+                try? await Task.sleep(for: .milliseconds(50))
+            }
+        }
+    }
+
+    private func log(_ s: String) {
+        guard let file else { return }
+        let url = file.appendingPathExtension("log")
+        let line = Data((String(format: "%.2f ", CACurrentMediaTime()) + s + "\n").utf8)
+        if let h = try? FileHandle(forWritingTo: url) { _ = try? h.seekToEnd(); h.write(line); try? h.close() } else { try? line.write(to: url) }
+    }
+
+    private func poll() {
+        let now = CACurrentMediaTime()
+        if let input = RoomJump.shared.input {
+            for (k, until) in holds where now > until { input.keys.remove(k); holds[k] = nil }
+        }
+        guard let file, let h = try? FileHandle(forReadingFrom: file) else { return }
+        defer { try? h.close() }
+        try? h.seek(toOffset: offset)
+        guard let data = try? h.readToEnd(), !data.isEmpty, let text = String(data: data, encoding: .utf8), let lastNL = text.lastIndex(of: "\n") else { return }
+        let complete = text[...lastNL]
+        offset += UInt64(complete.utf8.count)
+        for line in complete.split(separator: "\n") { run(line.split(separator: " ").map(String.init)) }
+    }
+
+    private static let keys: [String: UInt16] = ["w": MacInput.w, "a": MacInput.a, "s": MacInput.s, "d": MacInput.d, "q": MacInput.q, "e": MacInput.e, "c": MacInput.c,
+                                                 "left": MacInput.left, "right": MacInput.right, "up": MacInput.up, "down": MacInput.down]
+
+    private func run(_ a: [String]) {
+        guard let cmd = a.first, let model else { return }
+        let input = RoomJump.shared.input, session = RoomJump.shared.session
+        func num(_ i: Int) -> Double { a.count > i ? Double(a[i]) ?? 0 : 0 }
+        switch cmd {
+        case "world": model.worldID = a[1]; model.taskID = nil; model.viewChoice = a[1] == AssetLibrary.yourRoomID ? .behind : .inside
+        case "robot": model.robotID = a[1]
+        case "task": model.taskID = a[1] == "none" ? nil : a[1]
+        case "go": RoomJump.shared.open(model: model)
+        case "menu": RoomJump.shared.close(model: model)
+        case "hold": if let k = Self.keys[a[1]], let input { input.keys.insert(k); holds[k] = CACurrentMediaTime() + num(2) }
+        case "tap":
+            if a[1] == "h" { session?.person.switchHand() }
+            if a[1] == "x" { session?.person.dropHands(); input?.pointer = nil }
+        case "point": if let input { input.pointer = CGPoint(x: num(1) * input.size.width, y: num(2) * input.size.height) }
+        case "pinch": input?.pinch = num(1) > 0
+        case "reach": session?.person.setReach(num(1))
+        case "look": session?.person.turn(yaw: num(1), pitch: num(2))
+        case "dbl": if let input, let session, let ray = input.ray(fovDeg: session.camera.camera.fieldOfViewInDegrees) { session.tapped(ray: ray, model: model) }
+        case "start": model.send { $0.startTask = a[1] }
+        case "stop": model.send { $0.stopTask = true }
+        case "reset": model.loop?.requestReset()
+        case "tutorial": model.game.begin(.tutorial, now: CACurrentMediaTime())
+        case "shift":
+            if let w = model.worlds.first(where: { $0.id == a[1] }), let level = ShiftLevel.allCases.first(where: { "\($0.rawValue)" == a[2] }),
+               let shift = ShiftPlanner.shift(world: w, robot: model.robotID, level: level, reach: model.library?.reach(world: w.id) ?? [:]) {
+                model.game.begin(.shift(shift), now: CACurrentMediaTime())
+            } else { log("no such shift") }
+        case "fold": model.panelOpen = false
+        case "unfold": model.panelOpen = true
+        case "view": model.viewChoice = a[1] == "inside" ? .inside : .behind
+        case "walk": model.walk = a[1] == "stay" ? .stay : a[1] == "send" ? .send : .follow
+        case "render": render(a[1], to: a[2])
+        case "state": state()
+        default: log("unknown: \(a.joined(separator: " "))")
+        }
+        log("did: \(a.joined(separator: " "))")
+    }
+
+    private func state() {
+        guard let model else { return }
+        let s = model.stats
+        var row: [String: Any] = ["headline": model.headline, "problem": model.problem ?? "", "note": model.note ?? "", "loading": model.loading, "open": model.spaceOpen,
+                                  "task": s.taskID ?? "", "phase": "\(s.taskPhase)", "score": s.taskScore, "elapsed": s.taskElapsed, "counted": s.taskCounted, "needed": s.taskNeeded,
+                                  "holding": s.holding.map { $0 ?? "" }, "fell": s.fell, "falls": s.falls, "walking": s.walking, "seen": s.seen, "wrist_err_cm": s.wristErrorCm,
+                                  "recording": s.recordingFolder ?? "", "status": model.status, "sim_s": s.simTime, "game_active": model.game.active, "bench_done": model.benchDone]
+        if let p = RoomJump.shared.session?.person { row["person"] = [p.x, p.eye, p.z, p.yaw, p.pitch] }
+        if let sim = RoomJump.shared.session?.sim { let b = sim.basePosition(); row["robot"] = [b.x, b.y, b.z] }
+        if let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]), let text = String(data: data, encoding: .utf8) { log("state " + text) }
+    }
+
+    /// The SwiftUI views on their own, offscreen, at their whole height: for reading a menu longer than the window.
+    private func render(_ what: String, to path: String) {
+        guard let model else { return }
+        let view: AnyView = what == "menu" ? AnyView(MenuView().environment(model).frame(width: 760)) : AnyView(SpacePanel().environment(model).frame(width: 410))
+        let r = ImageRenderer(content: view.background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark))
+        r.scale = 2
+        r.proposedSize = ProposedViewSize(width: what == "menu" ? 760 : 410, height: nil)
+        guard let cg = r.cgImage, let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil) else { log("render failed"); return }
+        CGImageDestinationAddImage(dest, cg, nil)
+        CGImageDestinationFinalize(dest)
+    }
+}

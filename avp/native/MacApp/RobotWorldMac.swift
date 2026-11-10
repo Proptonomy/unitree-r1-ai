@@ -10,6 +10,8 @@ struct RobotWorldMacApp: App {
     @State private var model = AppModel()
     @State private var door = RoomJump.shared
 
+    init() { MacHome.ensure() }
+
     var body: some SwiftUI.Scene {
         Window("Robot World", id: "main") {
             Group {
@@ -21,6 +23,7 @@ struct RobotWorldMacApp: App {
             }
             .environment(model)
             .frame(minWidth: 900, minHeight: 620)
+            .onAppear { MacDriver.shared.start(model: model) }
         }
         .defaultSize(width: 1380, height: 860)
     }
@@ -31,6 +34,7 @@ struct RobotWorldMacApp: App {
 final class RoomJump {
     static let shared = RoomJump()
     @ObservationIgnored weak var session: MacSession?
+    @ObservationIgnored weak var input: MacInput?
     /// A new one opens a new world screen, with a new simulation.
     private(set) var generation = 0
 
@@ -112,6 +116,7 @@ struct WorldScreen: View {
         }
         .task {
             RoomJump.shared.session = session
+            RoomJump.shared.input = input
             do {
                 try await session.open(model: model)
             } catch {

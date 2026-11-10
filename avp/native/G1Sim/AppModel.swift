@@ -184,8 +184,10 @@ final class AppModel {
     }
     #else
     /// On a Mac: this project's cache, never ~/Documents, which may sync to iCloud. Worlds from real floor plans, and what's recorded in them, stay on this Mac.
+    /// MacApp runs with its home there (CFFIXED_USER_HOME), so the engine's and the house's own logs land in the same folder.
     nonisolated static var documents: URL {
-        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/r1ai/avp_native/mac_documents")
+        let home = getpwuid(getuid()).map { String(cString: $0.pointee.pw_dir) } ?? NSHomeDirectory()
+        let url = URL(fileURLWithPath: home).appendingPathComponent(".cache/r1ai/avp_native/mac_home/Documents")
         try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
     }

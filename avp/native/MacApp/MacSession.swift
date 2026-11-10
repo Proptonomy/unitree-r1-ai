@@ -20,7 +20,7 @@ final class MacSession {
     let root = Entity()
     /// Where the person's hands are: a ring for the one the pointer moves, a dot for the other.
     private let handMarks: [ModelEntity] = (0..<2).map { _ in
-        let e = ModelEntity(mesh: .generateSphere(radius: 0.022), materials: [UnlitMaterial(color: .white)])
+        let e = ModelEntity(mesh: .generateSphere(radius: 0.012), materials: [UnlitMaterial(color: .white)])
         e.isEnabled = false
         return e
     }
@@ -39,7 +39,6 @@ final class MacSession {
     private var clear: Clearance?
     private var appliedVersion = -1
     private var shownTask: String?
-    private var lastTaskID: String?
     private var lastFrame = CACurrentMediaTime()
     private var inWorld = false
     private var pendingTask: String?
@@ -165,7 +164,8 @@ final class MacSession {
     func tapped(ray: V3, model: AppModel) {
         let q = person.orientation
         let dir = q.act(simd_normalize(ray))
-        let origin = SIMD3<Float>(Float(person.x), Float(person.eye), Float(person.z))
+        let c = person.cameraPosition
+        let origin = SIMD3<Float>(Float(c.x), Float(c.y), Float(c.z))
         let hits = root.scene?.raycast(origin: origin, direction: SIMD3(Float(dir.x), Float(dir.y), Float(dir.z)), length: 40, query: .nearest, relativeTo: nil) ?? []
         if !inWorld || !model.houseOn {
             // Your Room's plain floor: y = 0 where the ray meets it
@@ -224,7 +224,23 @@ final class MacSession {
         lastFrame = now
         // the camera at the person's eyes, the hands where they are
         let q = person.orientation
-        camera.position = SIMD3(Float(person.x), Float(person.eye), Float(person.z))
+        let watching = model.viewChoice == .behind && !(model.tour && inWorld)
+        var back = watching ? 1.1 : 0, up = watching ? 0.3 : 0
+        if back > 0, let scene = root.scene {
+            // not through the wall behind them: stop short of whatever's there
+            let eye = SIMD3<Float>(Float(person.x), Float(person.eye), Float(person.z))
+            let want = person.eyePosition - person.flatForward * back + V3(0, up, 0)
+            let to = SIMD3<Float>(Float(want.x), Float(want.y), Float(want.z))
+            let length = simd_length(to - eye)
+            if let hit = scene.raycast(origin: eye, direction: simd_normalize(to - eye), length: length + 0.2, query: .nearest, relativeTo: nil).first {
+                let k = max(0, Double(hit.distance) - 0.2) / Double(length)
+                back *= k; up *= k
+            }
+        }
+        person.cameraBack = back
+        person.cameraUp = up
+        let c = person.cameraPosition
+        camera.position = SIMD3(Float(c.x), Float(c.y), Float(c.z))
         camera.orientation = simd_quatf(ix: Float(q.imag.x), iy: Float(q.imag.y), iz: Float(q.imag.z), r: Float(q.real))
         camera.camera.near = model.viewChoice == .inside ? 0.16 : 0.05      // inside, its own head would fill the view
         for side in 0..<2 {
@@ -271,9 +287,6 @@ final class MacSession {
                 }
             }
         }
-        if model.stats.taskID != lastTaskID {
-            if model.stats.taskID != nil, model.panelOpen { model.panelOpen = false }
-            lastTaskID = model.stats.taskID
-        }
+        // The headset folds the panel as a task's clock starts, so it isn't in front of the work. Here it's beside the world, so it stays open.
     }
 }

@@ -333,7 +333,8 @@ class Furnisher:
                     self.boxes += P.counter(vis, f, sw, d)
                 if d > 0.3 and sw > 0.3:
                     back = -d / 2 + 0.003
-                    P.mat(vis, "tile_wall").add(f.m(M.z_box(sw / 2, 0.003, COUNTER_TOP, 1.42, 0, back)))
+                    if P.style("splashback", "tile") == "tile":
+                        P.mat(vis, "tile_wall").add(f.m(M.z_box(sw / 2, 0.003, COUNTER_TOP, 1.42, 0, back)))
                     if room.height > 2.3:
                         self._upper(f, sw, d)
                 surface = Surface("counter", f, sw, d, COUNTER_TOP, room)

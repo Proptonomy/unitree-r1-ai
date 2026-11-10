@@ -35,6 +35,7 @@ func makeSim(_ assets: URL, robot: String = "g1", arm: Double? = nil) throws -> 
 func contactFromEnv(_ sim: WorldSim) {
     let env = ProcessInfo.processInfo.environment
     if let near = env["HANDS_NEAR"].flatMap({ Double($0) }) { WorldSim.handsNearM = near; WorldSim.handsFarM = near + 0.2 }     // 99: the old rule, hands always in the world
+    if let k = env["CATCH_TICKS"].flatMap({ Int($0) }) { WorldHands.catchTicks = k }
     if let mu = env["GRIP_MU"].flatMap({ Double($0) }) { sim.setFootFriction(mu) }
     if let tc = env["GRIP_SOLREF"].flatMap({ Double($0) }) {
         for g in 0..<Int(sim.m.pointee.ngeom) { sim.m.pointee.geom_solref[2 * g] = tc }

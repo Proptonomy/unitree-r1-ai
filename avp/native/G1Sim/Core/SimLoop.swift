@@ -35,11 +35,15 @@ struct SimStats {
     var arrived = false
     var routeRefused = false
     var holding: [String?] = [nil, nil]
+    /// Each hand's WorldHands.State: none, near, grabbable, holding, slipping, lost. For the panel to show what a pinch would do.
+    var grip: [String] = ["none", "none"]
     var pacing = ""
     var tier = 0
     // the task
     var taskID: String?
     var taskTitle = ""
+    /// What counts and how far they've got, in words (WorldTask.progressWords): for the task card.
+    var taskProgress = ""
     var taskPhase = TaskAttempt.Phase.running
     var taskScore = 0
     var taskElapsed = 0.0
@@ -513,6 +517,7 @@ final class SimLoop: @unchecked Sendable {
                 last.arrived = mirror.arrived
                 last.routeRefused = mirror.routeRefused
                 last.holding = [mirror.hands.heldName(0), mirror.hands.heldName(1)]
+                last.grip = (0..<2).map { mirror.hands.state(mirror.d, side: $0).rawValue }
                 last.pacing = pacingNow.rawValue
                 last.tier = tier
                 if let a = attempt {
@@ -523,6 +528,7 @@ final class SimLoop: @unchecked Sendable {
                     last.taskElapsed = a.elapsed
                     last.taskSeconds = a.task.seconds
                     last.taskCounted = a.count.counted
+                    last.taskProgress = a.task.progressWords(counted: a.count.counted, needed: a.count.needed)
                     last.taskNeeded = a.count.needed
                     last.taskFalls = a.falls
                 } else {

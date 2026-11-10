@@ -40,7 +40,11 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
     let (sim, info) = try openWorld(library, world: world, robot: robot)
     let task = taskID.flatMap { id in info.tasks.first { $0.id == id } } ?? info.tasks.first
     // A task that solves itself, or starts solved, isn't one. Nobody touching it, its robot at its spawn, 6 s.
-    for t in info.tasks {
+    // WORLD_SEED=n: the task's spawn jittered as reach's runs are (±1 cm, ±0.03 rad), for batches over seeds: one run is one chaotic draw (an IK constant
+    // declared `static var` instead of `let`, same value, moved the G1's rubbish from 17 to 3 of 56). A seeded run skips this left-alone pass (run once
+    // without), and a robot that falls left alone is still tried.
+    let seed = ProcessInfo.processInfo.environment["WORLD_SEED"].flatMap { UInt64($0) }
+    for t in info.tasks where seed == nil {
         let (idle, _) = try openWorld(library, world: world, robot: robot)
         let s = t.spawn.flatMap { n in info.spawns.first { $0.id == n } } ?? info.spawns[0]
         idle.stand(x: s.x, y: s.y, yaw: s.yaw)
@@ -60,7 +64,19 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
     print("\(info.name): \(info.rooms.count) rooms, \(info.spawns.count) spawns, \(info.tasks.count) tasks. \(sim.robot.def.name): \(sim.robot.def.balance). Grippable: \(sim.hands.names)")
     guard let task else { die("no task") }
     let spawn = task.spawn.flatMap { s in info.spawns.first { $0.id == s } } ?? info.spawns[0]
-    sim.stand(x: spawn.x, y: spawn.y, yaw: spawn.yaw)
+    var jitter = (0.0, 0.0, 0.0)
+    if let seed {
+        var z = seed &* 0x9E3779B97F4A7C15
+        func next() -> Double {      // SplitMix64
+            z = z &+ 0x9E3779B97F4A7C15
+            var x = z
+            x = (x ^ (x >> 30)) &* 0xBF58476D1CE4E5B9
+            x = (x ^ (x >> 27)) &* 0x94D049BB133111EB
+            return Double((x ^ (x >> 31)) >> 11) / Double(1 << 53)
+        }
+        jitter = ((next() * 2 - 1) * 0.01, (next() * 2 - 1) * 0.01, (next() * 2 - 1) * 0.03)
+    }
+    sim.stand(x: spawn.x + jitter.0, y: spawn.y + jitter.1, yaw: spawn.yaw + jitter.2)
     sim.settle()
     print(String(format: "task %@: %@, from %@ (%.2f, %.2f)", task.id, task.title, spawn.id, spawn.x, spawn.y))
     print("  the card says: \(task.progressWords(counted: 0, needed: TaskCheck.check(task.success, SimTaskState(sim)).needed))")

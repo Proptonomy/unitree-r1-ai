@@ -8,7 +8,7 @@ import simd
 ///     g1sim-check replay <assets> <parity dir> <tracks.avp> [--arm m] [--seconds s]     the take through the whole stack, compared to Python's
 ///     g1sim-check timing <assets> [ticks]
 ///     g1sim-check render <assets> <out dir> <world> <robot> [--task id] [--scene wave|face] [--at s]    what the app draws, offscreen
-///     g1sim-check world <assets> <world> <robot> [--task id] [--recordings dir] [--seconds s]     the vertical slice: a task from the world's json, a scripted person, the live score, a recording
+///     g1sim-check world <assets> <world> <robot> [--task id] [--recordings dir] [--seconds s]     the vertical slice: a task from the world's json, a scripted person, the live score, a recording; WORLD_SEED=n jitters the spawn, for batches over seeds
 ///     g1sim-check session <assets> <world> <robot> <dir>  the real-time thread through a whole session by its controls: task, teleport, shove, pause, reset
 ///     g1sim-check worlds <assets> [world ...]             every world with every robot: stands at every spawn? tick cost, a walk by itself, tasks that don't solve themselves
 ///     g1sim-check robot <assets> <id> [--arms]            a robot's network against onnxruntime, and a run against Python's, tick by tick; --arms: its second net (the R1 AIR's 831)

@@ -141,7 +141,10 @@ PARAMS = {
     "tent_shove_settle": (0.0, (0.0, 1.5)),
     "tent_shove_back": (0, (0, 1)),        # tent_shove with the back of the hand turned to the pillow's end (the palm can't
                                            # face it: 63-68 deg off, or 16-24 cm short; the back: 1-9 deg, 2-10 cm)
-    "tent_shove_w": (0.2, (0.0, 1.0)),     # weight of that turn against the hand's position in the arm IK  # s of a second descent onto the start point before pushing
+    "tent_shove_w": (0.2, (0.0, 1.0)),     # weight of that turn against the hand's position in the arm IK
+    "tent_shove_late": (0, (0, 1)),        # turn the hand only once it is down behind the pillow (held turned on the way
+                                           # over, it stopped on the pillow's top when the pillow lay deep: batch 143)
+    "tent_shove_pre": (0.0, (0.0, 0.2)),   # m further behind the start the hand comes down, then slides forward to it  # s of a second descent onto the start point before pushing
     "tent_clear": (0.06, (0.0, 0.25)),    # tent: how high the hands pass over: at 0.06 they push the pillow 6-22 cm across the bed before the feed starts (batch 136)
     "tent_park": (0.0, (0.0, 0.3)),       # tent: before the pinch the pillow hand goes this far above the pillow's top (0: stays down): the pinch still shifts the pillow up to 13 cm with tent_clear 0.14 (batch 137)
     "tent_first": (0, (0, 1)),            # tent: tent_draw and tent_stop only in the swap's first tent round (later rounds repeated and lost cover: batch 139)
@@ -1940,7 +1943,12 @@ def _tent_shove(sim, ch: str, ph: str, mouth_at):
     face = np.array([0.0, -1.0 if ph == "right" else 1.0, 0.0])
     pdir = np.array([0.0, -DRAPE_DIR, 0.0])
     ok = {"orient": {ph: (face, pdir)}, "w_rot": P(sim, "tent_shove_w")} if P(sim, "tent_shove_back") else {}
-    sim.reach_over({ph: start}, 1.0, waist=True, clear=P(sim, "tent_clear"), **ok)
+    pre = start - P(sim, "tent_shove_pre") * pdir
+    late = bool(P(sim, "tent_shove_late"))
+    sim.reach_over({ph: pre}, 1.0, waist=True, clear=P(sim, "tent_clear"), **({} if late else ok))
+    if P(sim, "tent_shove_pre") or late:
+        sim.reach({ph: pre}, 0.8, waist=True, **ok)      # turned (if late) where it came down, clear of the pillow
+        sim.reach({ph: start}, 0.6, waist=True, **ok)
     if P(sim, "tent_shove_settle"):
         sim.reach({ph: start}, P(sim, "tent_shove_settle"), waist=True, **ok)
     R = sim.d.site_xmat[sim.ik.site[ph]].reshape(3, 3)

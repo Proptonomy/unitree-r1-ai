@@ -69,6 +69,9 @@ final class AppModel {
     var roomHidesIt = true
     /// The world's house drawn, or not: off, the robot in the real room, in the world's physics.
     var houseOn = true
+    /// game-feel's shifts and tutorial (G1Sim/Game): the game asks for chores, never moves the world or fades anything.
+    let game = GameDirector()
+    var pendingGame: GameStart?
     /// "Turn with the crown": in a world, the Digital Crown sets how much of it surrounds you. On by default; the room shows everywhere whenever the safety says.
     var crown = true
     var immersionStyle: any ImmersionStyle = .mixed
@@ -209,6 +212,9 @@ final class AppModel {
                 log?.write(Data("\n".utf8))
             }
         }
+        let tally = game.tally
+        loop.tap = { sim, a in tally.observe(sim: sim, attempt: a) }
+        loop.recordingExtra = { a, finishing in tally.recordingExtra(attempt: a, finishing: finishing) }
         self.loop = loop
         paused = false
         return loop
@@ -512,13 +518,19 @@ final class RoomSession {
             try await stage.load(library: library, world: worldID, robot: robotID, sim: sim)
             stage.showRobot(!model.tour)
             stage.showHouse(model.houseOn)
+            attachGame(model: model, sim: sim, world: world)
         }
         let loop = model.makeLoop(sim: sim, sensors: inWorld ? sensors : nil)
         self.loop = loop
         self.sim = sim
         loop.start()
+        if let g = model.pendingGame, !splat {
+            model.pendingGame = nil
+            pendingTask = nil
+            model.game.begin(g, now: CACurrentMediaTime())
+        }
         // Not yet: while the world's hidden, looking round the room, a clock would be running on something they can't see.
-        pendingTask = splat ? nil : model.currentTask?.id      // a splat draws no movables, so no tasks
+        if !model.game.active { pendingTask = splat ? nil : model.currentTask?.id }      // a splat draws no movables, so no tasks
         model.loading = false
     }
 
@@ -554,6 +566,7 @@ final class RoomSession {
             model.robotID = robotID
             if model.tour { model.copyArms = false; model.walk = .stay; model.viewChoice = .behind }
             stage.showRobot(!model.tour)
+            attachGame(model: model, sim: fresh, world: world)
             let loop = model.makeLoop(sim: fresh, sensors: inWorld ? sensors : nil)
             self.loop = loop
             sim = fresh
@@ -567,6 +580,13 @@ final class RoomSession {
             let loop = model.makeLoop(sim: old, sensors: inWorld ? sensors : nil)
             self.loop = loop
             loop.start()
+        }
+    }
+
+    private func attachGame(model: AppModel, sim: WorldSim, world: WorldInfo?) {
+        model.game.attach(world: stage.view.root, info: world) { n in
+            let i = Int(mj_name2id(sim.m, Int32(mjOBJ_BODY.rawValue), n))
+            return i >= 0 ? i : nil
         }
     }
 
@@ -770,6 +790,16 @@ final class RoomSession {
                 }
             }
         }
+        if inWorld, !splatting, model.game.active || model.game.lastRecord != nil {
+            let viewer = head.flatMap { h in roomFrame.map { f -> SIMD3<Float> in let p = f.fromARKit(V3(Double(h.x), Double(h.y), Double(h.z))); return SIMD3(Float(p.x), Float(p.y), Float(p.z)) } }
+            for c in model.game.frame(GameSignals(stats: model.stats, tally: model.game.tally.snapshot.tally, opacity: opacity), poses: stage.view.poses, viewer: viewer,
+                                      wantsRoom: model.wantsRoom, now: now, dt: dt, world: stage.view.root) {
+                switch c {
+                case .startTask(let id): loop.controls.change { $0.startTask = id }
+                case .stopTask: loop.controls.change { $0.stopTask = true }
+                }
+            }
+        }
         // a task folds the panel, as its clock starts
         if model.stats.taskID != lastTaskID {
             if model.stats.taskID != nil, model.panelOpen { model.panelOpen = false }
@@ -797,7 +827,12 @@ struct SpacePanel: View {
             if model.loading {
                 HStack { ProgressView(); Text("Building the world…") }
             }
-            if let id = model.stats.taskID {
+            if model.game.active {
+                GameHUD(director: model.game, quit: { if !model.game.quit(now: CACurrentMediaTime()).isEmpty { model.send { $0.stopTask = true } } },
+                        skipStep: { model.game.skipTutorialStep(now: CACurrentMediaTime()) })
+            } else if let rec = model.game.lastRecord {
+                GameResult(record: rec, best: model.game.lastWasBest, again: { model.game.start(rec.shift, now: CACurrentMediaTime()) }, done: { model.game.dismissResult() })
+            } else if let id = model.stats.taskID {
                 TaskCard(id: id).environment(model)
             }
             HStack(spacing: 8) {
@@ -909,6 +944,18 @@ struct SpacePanel: View {
                     }
                     Button("Reset") { model.loop?.requestReset() }
                     Button("Back to the menu", role: .destructive) { Task { await dismissSpace() } }
+                }
+                if model.inWorld, !model.drawsSplat, !model.game.active {
+                    DisclosureGroup("Play a shift") {
+                        GameMenu(director: model.game, worlds: model.worlds.filter { $0.id == model.worldID }, robots: model.robots,
+                                 reach: { model.library?.reach(world: $0) ?? [:] }, built: { model.built($0, in: $1) }, robot: $m.robotID,
+                                 play: { shift in
+                                     if shift.robot != model.robotID { RoomJump.shared.switchRobot(shift.robot, model: model) }
+                                     model.game.begin(.shift(shift), now: CACurrentMediaTime())
+                                 },
+                                 tutorial: { model.game.begin(.tutorial, now: CACurrentMediaTime()) })
+                    }
+                    .font(.callout)
                 }
                 DisclosureGroup("Numbers", isExpanded: $m.showNumbers) {
                     VStack(alignment: .leading, spacing: 4) {
@@ -1100,6 +1147,20 @@ struct MenuView: View {
                         Text(model.useSplat ? "Objects you can pick up aren't drawn in a splat, so there are no tasks this way." : "As meshes, with its tasks.").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
+                if !model.drawsSplat {
+                    section("Shifts") {
+                        GameMenu(director: model.game, worlds: model.worlds, robots: model.robots, reach: { model.library?.reach(world: $0) ?? [:] },
+                                 built: { model.built($0, in: $1) }, robot: $m.robotID,
+                                 play: { shift in
+                                     m.pendingGame = .shift(shift); m.worldID = shift.world; m.robotID = shift.robot; m.taskID = nil; m.viewChoice = .inside
+                                     Task { await reopen() }
+                                 },
+                                 tutorial: {
+                                     m.pendingGame = .tutorial; m.worldID = GameDirector.tutorialWorld(model.worlds) ?? model.worldID; m.taskID = nil; m.viewChoice = .inside
+                                     Task { await reopen() }
+                                 })
+                    }
+                }
                 if let world = model.currentWorld, !world.tasks.isEmpty, !model.drawsSplat {
                     section("Task") {
                         choice(title: "Just walk around", detail: "No clock, no score.", selected: model.taskID == nil) { m.taskID = nil }
@@ -1183,6 +1244,15 @@ struct MenuView: View {
                 try? await Task.sleep(for: .milliseconds(11))
             }
         }
+    }
+
+    /// The space again, for the world and robot just chosen: closed if it's open, then opened.
+    private func reopen() async {
+        if model.spaceOpen {
+            await dismissSpace()
+            try? await Task.sleep(for: .milliseconds(400))
+        }
+        if case .error = await openSpace(id: "room") { model.problem = "The space didn't open. Is another app's space open?" }
     }
 
     @ViewBuilder private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {

@@ -197,7 +197,7 @@ def run_r1_gait_reference(physics: mujoco.MjModel, definition: dict, t: dict, ou
         for i, k in enumerate(keys):
             y = t[f"actor.{k}.weight"] @ y + t[f"actor.{k}.bias"]
             if i < 3:
-                y = np.where(y > 0, y, np.expm1(y)).astype(np.float32)
+                y = np.where(y > 0, y, np.exp(y) - 1).astype(np.float32)      # as MLP.run in Swift: expf - 1, not expm1, or the two part by 1e-8 at once and chaos grows it
         return y
 
     pairs = []
@@ -258,8 +258,8 @@ def run_r1_gait_reference(physics: mujoco.MjModel, definition: dict, t: dict, ou
             for _ in range(10):
                 ctrl = kp * (target - d.qpos[qa]) - kd * d.qvel[va]
                 for a, b, mm, mi in pairs:
-                    kda = kd[a] * mm[0] ** 2 + kd[b] * mm[2] ** 2
-                    kdb = kd[a] * mm[1] ** 2 + kd[b] * mm[3] ** 2
+                    kda = kd[a] * mm[0] * mm[0] + kd[b] * mm[2] * mm[2]       # Humanoid.applyPD's order, left to right: kd * (m * m) rounds differently
+                    kdb = kd[a] * mm[1] * mm[1] + kd[b] * mm[3] * mm[3]
                     dqa, dqb = d.qvel[va[a]], d.qvel[va[b]]
                     ta, tb = kda * (mi[0] * dqa + mi[1] * dqb), kdb * (mi[2] * dqa + mi[3] * dqb)
                     ctrl[a] = kp[a] * (target[a] - d.qpos[qa[a]]) - (mi[0] * ta + mi[2] * tb)

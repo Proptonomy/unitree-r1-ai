@@ -406,6 +406,9 @@ final class WorldSim {
             send(to: V2(p.x, p.y))
         }
         robot.cmd = mode == .off && !goingAlone ? .zero : walkCommand(c, at: at, yawNow: yawNow, v: v, neck: V2(neckM.x, neckM.y), person: personAt, personYaw: personYaw, heading: heading, low: low)
+        // robot.json's own walking limits: the walker's are a G1's (up to 1 m/s on a route), and a locomotion's own command range was the only other bound (robots found it)
+        let w = robot.def.walk
+        robot.cmd = SIMD3(min(max(robot.cmd.x, -w.back), w.forward), min(max(robot.cmd.y, -w.side), w.side), min(max(robot.cmd.z, -w.turn), w.turn))
 
         if c.wave { waveLeft = 3.0 }
         let waving = waveLeft > 0

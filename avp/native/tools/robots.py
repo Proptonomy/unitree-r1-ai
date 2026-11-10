@@ -282,6 +282,24 @@ def run_r1_gait_reference(physics: mujoco.MjModel, definition: dict, t: dict, ou
     return meta
 
 
+FEET = ("left_ankle_roll_link", "right_ankle_roll_link", "left_ankle_link", "right_ankle_link")
+
+
+def apply_foot_timeconst(m: mujoco.MjModel, tc: float | None):
+    """WorldSim.setFootContact, here: the soles' contact time constant, winning the pair's mix. The app sets it at runtime from robot.json's
+    foot_timeconst, so a reference run has to as well, or Swift and numpy differ from the first contact."""
+    if not tc:
+        return
+    for name in FEET:
+        b = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, name)
+        if b < 0:
+            continue
+        for g in range(m.ngeom):
+            if m.geom_bodyid[g] == b:
+                m.geom_solref[g, 0] = tc
+                m.geom_solmix[g] = 1000
+
+
 def r1_finish(s: mujoco.MjSpec):
     """The model comes in one flat blue-grey with its ankle rods painted red and blue to tell them apart. Retail R1 AIRs ship in a grey base finish; dark joints, feet and fists are a judgement from
     the G1's look until someone holds this against the real one. Only colours: nothing here is physics."""
@@ -846,6 +864,7 @@ def export(robot: str):
         blob = b"".join(g.init[f"actor.{i}.{k}"].astype("<f4").tobytes() for i in (0, 2, 4, 6) for k in ("weight", "bias"))
         (out / "policy.bin").write_bytes(blob)
         definition = r1_definition(g, cfg, robot)
+        apply_foot_timeconst(physics, definition.get("foot_timeconst"))
         ref = run_r1_reference(physics, PARITY / f"robot_{robot}")
         s = ref["settled"]
         definition["geometry"].update(shoulder_z=s["shoulder_z"], shoulder_x=s["shoulder_x"], pelvis_z=s["pelvis_z"])
@@ -854,6 +873,7 @@ def export(robot: str):
         definition = t1_definition()
         t = RG.read_tensors(G1M.CACHE / "booster_gym/deploy/models/T1.pt")
         (out / "policy.bin").write_bytes(b"".join(t[f"{k}.{w}"].astype("<f4").tobytes() for k in (0, 2, 4, 6) for w in ("weight", "bias")))
+        apply_foot_timeconst(physics, definition.get("foot_timeconst"))
         ref = run_t1_reference(physics, definition, t, PARITY / "robot_t1")
         s = ref["settled"]
         definition["geometry"].update(shoulder_z=s["shoulder_z"], shoulder_x=s["shoulder_x"], pelvis_z=s["pelvis_z"])
@@ -861,6 +881,7 @@ def export(robot: str):
     elif robot in ("h1", "h1_2"):
         definition = h1_definition() if robot == "h1" else h1_2_definition()
         t = h1_policy(out, robot)
+        apply_foot_timeconst(physics, definition.get("foot_timeconst"))
         ref = run_h1_reference(physics, definition, t, PARITY / f"robot_{robot}")
         s = ref["settled"]
         definition["geometry"].update(shoulder_z=s["shoulder_z"], shoulder_x=s["shoulder_x"], pelvis_z=s["pelvis_z"])

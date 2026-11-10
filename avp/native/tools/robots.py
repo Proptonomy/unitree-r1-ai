@@ -463,6 +463,9 @@ def t1_definition() -> dict:
         "place_z": 0.72, "fell_z": 0.0, "stand_height": 0.0, "max_crouch": 0.0,
         "walk": {"forward": 0.8, "back": 0.4, "side": 0.3, "turn": 0.8},
         "foot_timeconst": 0.005,        # g1sim-check walk: slid 4.7% of the way instead of 11.7%
+        # four arm joints can't turn the hand as a person's turns: at the G1's IK weights the hand's turn and the rest pose held its wrist about 0.30 m out
+        # whatever was asked (ArmIK). Position only: g1sim-check world, chores held 0 of 37 -> 18 of 37, median pinch gap 44 -> 12 cm
+        "ik_rot_w": 0.0, "ik_posture_w": 0.0,
         "locomotion": {"type": "mlp_gait", "policy": "policy.bin", "layers": [[256, 47], [128, 256], [128, 128], [12, 128]], "first_leg": 11, "legs": 12, "gait_frequency": float(cfg["policy"]["gait_frequency"]),
                        "dof_vel_scale": float(cfg["policy"]["normalization"]["dof_vel"]), "action_scale": float(cfg["policy"]["control"]["action_scale"]), "cmd_lo": [-0.8, -0.5, -1.0], "cmd_hi": [1.0, 0.5, 1.0]},
         "ankle_pairs": [],

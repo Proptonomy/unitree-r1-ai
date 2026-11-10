@@ -76,7 +76,7 @@ enum Bench {
             ticksMs.append((now() - start) * 1e3)
             ik += prepared - start
             let p0 = now()
-            mirror.robot.policyStep(mirror.d)       // a spare policy step, timed alone (its action is overwritten on the next)
+            mirror.robot.loco.step(mirror.robot, mirror.d)      // a spare policy step, timed alone (its action is overwritten on the next); the locomotion's own, so a robot stepped on the substep clock (policy_dt) is timed too
             policy += now() - p0
         }
         ticksMs.sort()

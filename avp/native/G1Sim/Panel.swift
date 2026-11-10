@@ -1,0 +1,472 @@
+import QuartzCore
+import RealityKit
+import SwiftUI
+
+struct SpacePanel: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.dismissImmersiveSpace) private var dismissSpace
+
+    var body: some View {
+        @Bindable var m = model
+        if !model.panelOpen {
+            FoldedPanel().environment(model)
+        } else {
+            fullPanel
+        }
+    }
+
+    @ViewBuilder private var fullPanel: some View {
+        @Bindable var m = model
+        VStack(alignment: .leading, spacing: 10) {
+            if model.loading {
+                HStack { ProgressView(); Text("Building the world…") }
+            }
+            if model.game.active {
+                GameHUD(director: model.game, quit: { if !model.game.quit(now: CACurrentMediaTime()).isEmpty { model.send { $0.stopTask = true } } },
+                        skipStep: { model.game.skipTutorialStep(now: CACurrentMediaTime()) })
+            } else if let rec = model.game.lastRecord {
+                GameResult(record: rec, best: model.game.lastWasBest, again: { model.game.start(rec.shift, now: CACurrentMediaTime()) }, done: { model.game.dismissResult() })
+            } else if let id = model.stats.taskID {
+                TaskCard(id: id).environment(model)
+            }
+            HStack(spacing: 8) {
+                Text(model.headline.isEmpty ? "Starting…" : model.headline).font(.callout.weight(.semibold)).lineLimit(2)
+                Spacer(minLength: 8)
+                Button { withAnimation { m.panelOpen.toggle() } } label: {
+                    Image(systemName: model.panelOpen ? "chevron.down" : "chevron.up")
+                }
+                .buttonBorderShape(.circle)
+                .accessibilityLabel(model.panelOpen ? "Fold the panel" : "Open the panel")
+            }
+            if model.inWorld, model.safetyReason != .none, model.opacity < 0.99 {
+                Text(model.headline).font(.title2.bold()).fixedSize(horizontal: false, vertical: true)
+                if !model.safetyDetail.isEmpty { Text(model.safetyDetail).font(.body.monospacedDigit()) }
+            }
+            if let problem = model.problem { Text(problem).font(.title3.bold()).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+            if let note = model.note { Text(note).font(.caption).foregroundStyle(.secondary) }
+            if model.currentRobot?.isMime == false {
+                // Always in view, not under Numbers: how long an invisible hand has held it up, which a real robot wouldn't have had.
+                Label(model.assist ? String(format: "Balance help: %.0f s so far", model.stats.assistSeconds) : "Balance help off: as a real robot", systemImage: model.assist ? "hand.raised" : "figure.stand")
+                    .font(.callout.monospacedDigit()).foregroundStyle(model.assist && model.stats.assistSeconds > 0 ? .orange : .secondary)
+            }
+            if !model.drawsSplat {
+                HStack(spacing: 8) {
+                    Menu {
+                        ForEach(model.robots.filter { model.built($0.id, in: model.worldID) }, id: \.id) { r in
+                            Button(r.name) { RoomJump.shared.switchRobot(r.id, model: model) }
+                        }
+                        if model.inWorld { Button("No robot: just the house") { RoomJump.shared.switchRobot(AppModel.noRobot, model: model) } }
+                    } label: {
+                        Label(model.tour ? "No robot" : (model.currentRobot?.name ?? "Robot"), systemImage: "figure.stand")
+                    }
+                    .disabled(model.loading)
+                    if model.inWorld {
+                        Toggle("House", isOn: Binding(get: { model.houseOn }, set: { RoomJump.shared.setHouse($0, model: model) }))
+                            .toggleStyle(.button)
+                    }
+                }
+                if model.inWorld {
+                    Toggle(isOn: $m.crown) {
+                        Text(model.crown ? String(format: "Turn with the crown%@", model.crownAmount.map { String(format: ": %.0f%%", $0 * 100) } ?? "") : "Turn with the crown")
+                    }
+                    .font(.callout)
+                    if model.crown {
+                        Toggle("Small room", isOn: $m.smallRoom).font(.callout)
+                        if model.smallRoom {
+                            Text("Small room is on: the house only in a portal up to a third, fading from 45 cm of anything real instead of 70. Watch your step.")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                    }
+                }
+                if model.inWorld, !model.houseOn {
+                    Text(model.tour ? "The house is off and there's no robot: only your room." : "House off: the robot in your room. It still bumps into the world's walls, which aren't drawn.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            if model.inWorld {
+                Button(model.wantsRoom ? "Back to the world" : "Show my room") { m.wantsRoom.toggle() }
+                    .buttonStyle(.borderedProminent)
+                    .tint(model.wantsRoom ? .accentColor : .orange)
+            }
+            if model.panelOpen {
+                Picker("You", selection: $m.viewChoice) {
+                    ForEach(ViewChoice.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Picker("Walking", selection: $m.walk) {
+                    ForEach(WalkChoice.allCases) { Text($0.rawValue).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                Toggle("Copy my arms", isOn: $m.copyArms)
+                if model.viewChoice == .behind { Toggle("Face me, like a mirror", isOn: $m.facing) }
+                if model.currentRobot?.isMime == false {
+                    Toggle("I can push it", isOn: $m.touch)
+                    Toggle("Help it balance", isOn: $m.assist)
+                }
+                if model.inWorld {
+                    Toggle("Fade near real objects", isOn: $m.fadeNearRealObjects)
+                    if !model.fadeNearRealObjects { Text("Real objects won't fade the world. Watch your step.").font(.caption).foregroundStyle(.orange) }
+                } else {
+                    Toggle("The real room hides it", isOn: $m.roomHidesIt)
+                }
+                if let world = model.currentWorld, !world.spawns.isEmpty {
+                    Menu("Go to…") {
+                        ForEach(world.spawns.filter { !$0.id.hasPrefix("station_") }) { s in
+                            Button(s.label) { RoomJump.shared.go(s, in: world) }
+                        }
+                    }
+                }
+                if let world = model.currentWorld, !world.tasks.isEmpty, !model.drawsSplat {
+                    Menu(model.stats.taskID == nil ? "Start a task…" : "Another task…") {
+                        ForEach(world.tasks) { t in
+                            Button(t.title) { model.send { $0.startTask = t.id } }
+                        }
+                    }
+                }
+                HStack(spacing: 8) {
+                    Button("Come here") { model.send { $0.comeHere = true } }
+                        .disabled(model.walk == .follow)
+                    Button("Wave") { model.send { $0.wave = true } }
+                    if model.currentRobot?.isMime == false {
+                        Button("Shove") { model.send { $0.shove = true } }
+                    }
+                }
+                HStack(spacing: 8) {
+                    Button(model.paused ? "Resume" : "Pause") {
+                        model.paused.toggle()
+                        model.loop?.setPaused(model.paused)
+                    }
+                    Button("Reset") { model.loop?.requestReset() }
+                    Button("Back to the menu", role: .destructive) { Task { await dismissSpace() } }
+                }
+                if model.inWorld, !model.drawsSplat, !model.game.active {
+                    DisclosureGroup("Play a shift") {
+                        GameMenu(director: model.game, worlds: model.worlds.filter { $0.id == model.worldID }, robots: model.robots,
+                                 reach: { model.library?.reach(world: $0) ?? [:] }, built: { model.built($0, in: $1) }, robot: $m.robotID,
+                                 play: { shift in
+                                     if shift.robot != model.robotID { RoomJump.shared.switchRobot(shift.robot, model: model) }
+                                     model.game.begin(.shift(shift), now: CACurrentMediaTime())
+                                 },
+                                 tutorial: { model.game.begin(.tutorial, now: CACurrentMediaTime()) })
+                    }
+                    .font(.callout)
+                }
+                DisclosureGroup("Numbers", isExpanded: $m.showNumbers) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text(model.status).monospacedDigit()
+                        Text(model.trackingNote).foregroundStyle(.secondary)
+                    }
+                    .font(.caption)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .font(.caption)
+            }
+        }
+        .font(.callout)
+        .padding(18)
+        .frame(width: 380, alignment: .leading)
+        .glassBackgroundEffect()
+    }
+}
+
+/// The panel folded: a pill with the robot, the task's clock and score, Show my room, and a button to open it again.
+struct FoldedPanel: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var m = model
+        HStack(spacing: 10) {
+            Text(model.tour ? "No robot" : (model.currentRobot?.name ?? "Robot")).font(.callout.weight(.semibold)).lineLimit(1)
+            if model.stats.taskID != nil, model.stats.taskPhase == .running {
+                Text(clock(max(0, model.stats.taskSeconds - model.stats.taskElapsed))).font(.callout.monospacedDigit().weight(.bold))
+                Text("\(model.stats.taskScore)").font(.callout.monospacedDigit())
+            } else if model.inWorld, model.safetyReason != .none, model.opacity < 0.99 {
+                Text(model.headline).font(.caption).lineLimit(1).foregroundStyle(.orange)
+            }
+            if model.inWorld {
+                Button(model.wantsRoom ? "World" : "My room") { m.wantsRoom.toggle() }
+                    .tint(model.wantsRoom ? .accentColor : .orange)
+            }
+            Button { withAnimation { m.panelOpen = true } } label: { Image(systemName: "chevron.up") }
+                .buttonBorderShape(.circle)
+                .accessibilityLabel("Open the panel")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .glassBackgroundEffect()
+    }
+
+    private func clock(_ seconds: Double) -> String {
+        let s = Int(seconds.rounded(.up))
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+/// When the panel's out of view: a small Menu in view, and Show my room, since that's safety.
+struct MenuPill: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var m = model
+        HStack(spacing: 10) {
+            Button { RoomJump.shared.recallPanel() } label: { Label("Menu", systemImage: "slider.horizontal.3") }
+            if model.inWorld {
+                Button(model.wantsRoom ? "Back to the world" : "Show my room") { m.wantsRoom.toggle() }
+                    .tint(model.wantsRoom ? .accentColor : .orange)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .glassBackgroundEffect()
+    }
+}
+
+/// A task as it goes: the clock, how far, and at the end what happened.
+struct TaskCard: View {
+    @Environment(AppModel.self) private var model
+    let id: String
+
+    var body: some View {
+        let s = model.stats
+        VStack(alignment: .leading, spacing: 6) {
+            Text(s.taskTitle).font(.headline).lineLimit(2)
+            switch s.taskPhase {
+            case .running:
+                HStack {
+                    Text(clock(max(0, s.taskSeconds - s.taskElapsed))).font(.title.monospacedDigit().weight(.bold))
+                        .foregroundStyle(s.taskSeconds - s.taskElapsed < 15 ? .orange : .primary)
+                    Spacer()
+                    Text("\(s.taskScore)").font(.title.monospacedDigit().weight(.bold))
+                }
+                ProgressView(value: Double(s.taskScore), total: 100)
+                Text("\(s.taskCounted) of \(s.taskNeeded) done").font(.caption).foregroundStyle(.secondary)
+            case .succeeded:
+                Label(String(format: "Done in %@", clock(s.taskElapsed)), systemImage: "checkmark.seal.fill").font(.title2.weight(.bold)).foregroundStyle(.green)
+                finishButtons(s)
+            case .timedOut:
+                Label("Time's up: \(s.taskScore) of 100", systemImage: "clock.fill").font(.title2.weight(.bold)).foregroundStyle(.orange)
+                finishButtons(s)
+            case .abandoned:
+                Text("Stopped").foregroundStyle(.secondary)
+            }
+            if s.taskFalls > 0 { Text("Fell \(s.taskFalls) time\(s.taskFalls == 1 ? "" : "s")").font(.caption).foregroundStyle(.orange) }
+        }
+        .padding(12)
+        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+
+    @ViewBuilder private func finishButtons(_ s: SimStats) -> some View {
+        if s.recordingFolder != nil { Text("Recorded for training.").font(.caption).foregroundStyle(.secondary) }
+        HStack {
+            Button("Again") { model.send { $0.startTask = id } }
+            Button("Stop") { model.send { $0.stopTask = true } }
+        }
+    }
+
+    private func clock(_ seconds: Double) -> String {
+        let s = Int(seconds.rounded(.up))
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+/// Pick a world, a robot, a task.
+struct MenuView: View {
+    @Environment(AppModel.self) private var model
+    @Environment(\.openImmersiveSpace) private var openSpace
+    @Environment(\.dismissImmersiveSpace) private var dismissSpace
+
+    var body: some View {
+        @Bindable var m = model
+        ScrollView {
+            VStack(alignment: .leading, spacing: 18) {
+                Text("Robot World").font(.extraLargeTitle2.bold())
+                if model.loading { Text("Building the world…").font(.title.bold()) }
+                if let problem = model.problem { Text(problem).font(.title2.bold()).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
+                if model.spaceOpen, model.splatSession == nil, model.inWorld, !model.loading, model.safetyReason != .none, model.opacity < 0.99 {
+                    Text(model.headline).font(.title.bold()).fixedSize(horizontal: false, vertical: true)
+                    if !model.safetyDetail.isEmpty { Text(model.safetyDetail).font(.title3.monospacedDigit()) }
+                }
+                if model.splatSession != nil {
+                    Text(model.splatLine).font(.largeTitle.bold()).fixedSize(horizontal: false, vertical: true)
+                    if !model.safetyDetail.isEmpty { Text(model.safetyDetail).font(.title3.monospacedDigit()) }
+                }
+                Text("Simulated robots in places you can walk through. Everything runs on this headset. No real robot is involved.").foregroundStyle(.secondary)
+
+                section("World") {
+                    choice(title: "Your room", detail: "No world around you: the robot stands in your real room.", selected: model.worldID == AssetLibrary.yourRoomID) {
+                        m.worldID = AssetLibrary.yourRoomID
+                        m.taskID = nil
+                        m.viewChoice = .behind
+                        if model.tour { m.robotID = "g1" }
+                    }
+                    ForEach(model.worlds) { w in
+                        choice(title: w.name, detail: "\(w.rooms.count) rooms · \(w.tasks.count) task\(w.tasks.count == 1 ? "" : "s") · hides your real room", selected: model.worldID == w.id) {
+                            m.worldID = w.id
+                            m.taskID = nil
+                            m.viewChoice = .inside
+                        }
+                    }
+                }
+                section("Robot") {
+                    if model.inWorld {
+                        choice(title: "No robot", detail: "A tour of the house: walk it, pinch the floor to jump, Go to a room.", selected: model.tour) { m.robotID = AppModel.noRobot }
+                    }
+                    ForEach(model.robots, id: \.id) { r in
+                        let ok = model.built(r.id, in: model.worldID)
+                        choice(title: r.name + (r.isMime ? "  (mime)" : ""), detail: ok ? r.note : "Not built for this world", selected: model.robotID == r.id) {
+                            if ok { m.robotID = r.id }
+                        }
+                        .disabled(!ok)
+                    }
+                }
+                if model.currentRobot?.isMime == false {
+                    Toggle("Help it balance", isOn: $m.assist)
+                    Text(model.assist ? "An invisible hand steadies it past 14° of lean, and a soft spring holds it where it stands while you work: a real robot has neither. Off shows how it really behaves. How long it helped goes in the recording." : "Off: no hand, no spring. It falls when it would really fall.")
+                        .font(.footnote).foregroundStyle(.secondary)
+                }
+                if model.splatFile != nil {
+                    section("Drawing") {
+                        Toggle("As the real photographs (a splat)", isOn: $m.useSplat)
+                        Text(model.useSplat ? "Objects you can pick up aren't drawn in a splat, so there are no tasks this way." : "As meshes, with its tasks.").font(.footnote).foregroundStyle(.secondary)
+                    }
+                }
+                if !model.drawsSplat {
+                    section("Shifts") {
+                        GameMenu(director: model.game, worlds: model.worlds, robots: model.robots, reach: { model.library?.reach(world: $0) ?? [:] },
+                                 built: { model.built($0, in: $1) }, robot: $m.robotID,
+                                 play: { shift in
+                                     m.pendingGame = .shift(shift); m.worldID = shift.world; m.robotID = shift.robot; m.taskID = nil; m.viewChoice = .inside
+                                     Task { await reopen() }
+                                 },
+                                 tutorial: {
+                                     m.pendingGame = .tutorial; m.worldID = GameDirector.tutorialWorld(model.worlds) ?? model.worldID; m.taskID = nil; m.viewChoice = .inside
+                                     Task { await reopen() }
+                                 })
+                    }
+                }
+                if let world = model.currentWorld, !world.tasks.isEmpty, !model.drawsSplat {
+                    section("Task") {
+                        choice(title: "Just walk around", detail: "No clock, no score.", selected: model.taskID == nil) { m.taskID = nil }
+                        let reach = model.library?.reach(world: world.id) ?? [:]
+                        ForEach(world.tasks) { t in
+                            let why = reach[t.id]?[model.robotID] ?? ""
+                            choice(title: t.title, detail: why.isEmpty ? "\(Int(t.seconds)) seconds" : "\(Int(t.seconds)) seconds. Probably not with this robot: \(why).", selected: model.taskID == t.id) { m.taskID = t.id }
+                        }
+                    }
+                }
+                if model.inWorld {
+                    // G1 House's list, which the safety's behaviour depends on (house-walk)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Before you walk").font(.headline)
+                        Text("A world covers your real room, so:")
+                        Text("• Use one clear room, on one level. No stairs, balcony or open door to a drop nearby.")
+                        Text("• Nobody moving around you, and no pets. The headset's map of your room lags behind things that move.")
+                        Text("• Things under about 25 cm, like cables, low stools and bags, don't fade the world. Clear them first.")
+                        Text("• Walk slowly. The world fades when you come within 0.7 m of something real, move fast or back up, or if tracking is lost. Show my room is always on the panel.")
+                        Text("• Turn the Digital Crown to see less of the world and more of your room. Pressing it takes you out at any time.")
+                    }
+                    .font(.callout)
+                    .padding(12)
+                    .background(.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
+                }
+                Button {
+                    Task {
+                        if model.spaceOpen {
+                            await dismissSpace()
+                            if model.splatSession != nil { model.endSplat() }
+                        } else if model.drawsSplat {
+                            do {
+                                try await model.openSplat()
+                                if case .error = await openSpace(id: "splat", value: model.worldID) {
+                                    model.endSplat()
+                                    model.problem = "The space didn't open. Is another app's space open?"
+                                }
+                            } catch {
+                                model.endSplat()
+                                model.problem = error.localizedDescription
+                            }
+                        } else if case .error = await openSpace(id: "room") {
+                            model.problem = "The space didn't open. Is another app's space open?"
+                        }
+                    }
+                } label: {
+                    Text(model.spaceOpen ? "Close it" : "Go").font(.title2.bold()).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(!model.benchDone || (!model.spaceOpen && !model.built(model.robotID, in: model.worldID)))
+                if let problem = model.problem { Text(problem).foregroundStyle(.red) }
+                if model.spaceOpen { Text(model.status).font(.footnote).monospacedDigit() }
+                if model.splatSession != nil { SpacePanel().environment(model) }
+                Text(model.bench).font(.caption2).monospacedDigit().foregroundStyle(.tertiary)
+            }
+            .padding(32)
+        }
+        .task { await model.runBench() }
+        .task(id: model.splatSession != nil) {
+            guard let session = model.splatSession else { return }
+            await session.sensors.run()
+        }
+        // What RealityKit's update event does for the room space. If this stops, the world goes and the room shows: FreshOpacity.
+        .task(id: model.splatSession != nil) {
+            guard let session = model.splatSession else { return }
+            var ticks = 0
+            var slowFor = 0.0
+            while !Task.isCancelled, model.splatSession === session {
+                session.frame(model: model)
+                ticks += 1
+                if ticks % 15 == 0 { model.refreshStatus() }
+                let (stats, fps) = SplatHost.shared.stats
+                slowFor = stats.loaded && fps > 0 && fps < 40 ? slowFor + 0.011 : 0
+                if stats.failure != nil || slowFor > 10 {
+                    // Back to its meshes, and say why: nothing in this space could.
+                    let why = stats.failure.map { "The photographs couldn't be drawn: \($0)" } ?? String(format: "The photographs ran at %.0f frames a second, so this is the mesh version.", fps)
+                    DiagLog.shared.say(why)
+                    await dismissSpace()
+                    model.endSplat()
+                    model.useSplat = false
+                    model.problem = why
+                    _ = await openSpace(id: "room")
+                    return
+                }
+                if let gone = SplatHost.shared.sinceDrawn(now: ProcessInfo.processInfo.systemUptime), gone > 2 {
+                    // The system closed it, with the Crown or by taking it off: the simulation goes with it.
+                    await dismissSpace()
+                    model.endSplat()
+                    return
+                }
+                try? await Task.sleep(for: .milliseconds(11))
+            }
+        }
+    }
+
+    /// The space again, for the world and robot just chosen: closed if it's open, then opened.
+    private func reopen() async {
+        if model.spaceOpen {
+            await dismissSpace()
+            try? await Task.sleep(for: .milliseconds(400))
+        }
+        if case .error = await openSpace(id: "room") { model.problem = "The space didn't open. Is another app's space open?" }
+    }
+
+    @ViewBuilder private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title).font(.title3.weight(.semibold))
+            content()
+        }
+    }
+
+    private func choice(title: String, detail: String, selected: Bool, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title).font(.body.weight(.medium))
+                    Text(detail).font(.footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer()
+                Image(systemName: selected ? "checkmark.circle.fill" : "circle").foregroundStyle(selected ? Color.accentColor : .secondary)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.bordered)
+        .buttonBorderShape(.roundedRectangle(radius: 14))
+    }
+}

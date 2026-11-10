@@ -59,7 +59,7 @@ class Palette:
         "lamp": ("static", [0.95, 0.92, 0.82, 1], 0.6), "tile_wall": ("static", [0.93, 0.94, 0.94, 1], 0.25), "towel": ("static", [0.76, 0.82, 0.84, 1], 0.95),
         "basket": ("static", [0.75, 0.60, 0.40, 1], 0.9), "art_a": ("static", [0.30, 0.42, 0.52, 1], 0.7), "art_b": ("static", [0.80, 0.62, 0.44, 1], 0.7),
         "book_a": ("static", [0.55, 0.20, 0.18, 1], 0.8), "book_b": ("static", [0.18, 0.28, 0.42, 1], 0.8), "book_c": ("static", [0.80, 0.74, 0.60, 1], 0.8),
-        "radiator": ("static", [0.92, 0.92, 0.90, 1], 0.5), "leather": ("static", [0.36, 0.25, 0.18, 1], 0.55), "tread": ("static", [0.66, 0.50, 0.35, 1], 0.55), "shower_tray": ("static", [0.95, 0.95, 0.96, 1], 0.2),
+        "radiator": ("static", [0.92, 0.92, 0.90, 1], 0.5), "cushion_bed": ("static", [0.45, 0.33, 0.30, 1], 0.95), "leather": ("static", [0.36, 0.25, 0.18, 1], 0.55), "tread": ("static", [0.66, 0.50, 0.35, 1], 0.55), "shower_tray": ("static", [0.95, 0.95, 0.96, 1], 0.2),
     }
     GLASS = ("glass", [0.72, 0.84, 0.90, 0.16], 0.1)
     # what a colour is made of, for the light bake's finishes (avp/house_app/bake/Surface.swift): grain, weave, tile joints
@@ -69,7 +69,7 @@ class Palette:
                "plant": "leaf", "pot": "ceramic", "lamp": "fabric", "tile_wall": "tile", "towel": "fabric", "art_a": "art", "art_b": "art", "book_a": "fabric", "book_b": "fabric", "book_c": "fabric",
                "radiator": "paint", "shower_tray": "ceramic", "kitchen_front": "plastic", "handle": "fabric", "vanity": "wood", "vanity_top": "stone", "bath_tile": "tile", "bedspread": "fabric",
                "bed_frame": "fabric", "chair_seat": "fabric", "chair_frame": "paint", "leather": "fabric", "sink": "metal", "tap": "metal", "heater": "paint", "frame": "wood", "dining_top": "wood", "coffee_top": "wood", "mirror": "paint",
-               "toilet": "ceramic"}
+               "toilet": "ceramic", "cushion_bed": "fabric"}
     METAL = {"steel", "chrome"}
     # parts that a world's look can colour on their own, and what they are without one
     ALIAS = {"kitchen_front": "cabinet", "kitchen_carcass": "seam", "handle": "steel", "sink": "steel", "tap": "chrome", "hob": "black_glass", "bath_tile": "tile_wall",
@@ -139,12 +139,21 @@ def bed(vis: M.Visual, f: Frame, w: float, d: float, seed: int, top: float = 0.5
     if style("headboard", "yes") != "no":
         frame_mat.add(f.m(M.rounded_box((w / 2 + 0.02, 0.03, 0.47), 0.012 if style("bed") != "upholstered" else 0.025, 2, (0, head + 0.02, 0.47))))
     mat(vis, "sheet").add(f.m(M.rounded_box((w / 2 - 0.01, d / 2 - 0.07, 0.1), 0.05, 4, (0, 0.03, base_top + 0.1))))
-    cover.add(f.m(M.moved(M.soft_slab(w, d - 0.54, top - 0.015, 0.06, 0.2, seed), t=(0, 0.26, 0))))
+    hang = 0.32 if style("pillows") == "piled" else 0.2      # a bedspread that falls to near the floor at the sides
+    cover.add(f.m(M.moved(M.soft_slab(w, d - 0.54, top - 0.015, 0.06, hang, seed), t=(0, 0.26, 0))))
     pillows = max(1, int(w // 0.68))
     for i in range(pillows):
         x = (i - (pillows - 1) / 2) * (w / pillows)
         hw = min(w / pillows / 2 - 0.025, 0.36)
         mat(vis, "pillow").add(f.m(M.moved(M.pillow((hw, 0.23, 0.085), 40, 20), M.rz(0.03 * (i - 0.5)), (x, head + 0.3, top + 0.1))))
+    if style("pillows") == "piled":         # the photos' beds: square cushions leaning on the pillows, a folded towel pair at the foot
+        for i in range(pillows):
+            x = (i - (pillows - 1) / 2) * (w / pillows)
+            c, sn = math.cos(1.1), math.sin(1.1)
+            R = np.array([[1, 0, 0], [0, c, -sn], [0, sn, c]])
+            mat(vis, "cushion_bed").add(f.m(M.moved(M.pillow((min(w / pillows / 2 - 0.06, 0.26), 0.26, 0.07), 30, 16), R, (x, head + 0.48, top + 0.2))))
+        for k, dx in enumerate((-0.12, 0.12)):
+            mat(vis, "towel").add(f.m(M.rounded_box((0.16, 0.11, 0.035), 0.03, 2, (dx, d / 2 - 0.45, top + 0.035 + 0.0))))
     if style("throw", "yes") != "no":
         mat(vis, "throw").add(f.m(M.moved(M.soft_slab(w, 0.42, top + 0.05, 0.015, 0.22, seed + 5, (48, 16), 0.05), t=(0, d / 2 - 0.34, 0))))
     return [Box("bed", tuple(f.point((0, 0.03, top / 2))), (w / 2, d / 2 - 0.03, top / 2), f.yaw, "bed"), Box("headboard", tuple(f.point((0, head + 0.02, 0.47))), (w / 2 + 0.02, 0.03, 0.47), f.yaw)]

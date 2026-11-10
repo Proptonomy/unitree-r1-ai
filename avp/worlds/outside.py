@@ -71,6 +71,8 @@ def draw(vis: M.Visual, shell: S.Shell, options: dict):
     else:
         vis.material("hills_far", "sky", [0.58, 0.67, 0.74, 1], 1.0).add(_ridge(cx, cy, ground_z, 5, RADIUS, 75.0))
         vis.material("hills_near", "sky", [0.36, 0.47, 0.42, 1], 1.0).add(_ridge(cx, cy, ground_z, 11, RADIUS * 0.55, 18.0))
+    if options.get("look", {}).get("neighbours"):     # the photos show a neighbour's house and garden close by, before the valley
+        _houses(vis, shell, ground_z, near=True)
     if view == "city":                  # a town street: the houses across it, a few storeys, in the facade colours of the neighbourhood
         _houses(vis, shell, ground_z)
     disc = np.array([[cx + 320 * math.cos(t), cy + 320 * math.sin(t), ground_z] for t in np.linspace(0, 2 * math.pi, 40, endpoint=False)])
@@ -79,17 +81,21 @@ def draw(vis: M.Visual, shell: S.Shell, options: dict):
     vis.material("ground", "sky", [0.47, 0.56, 0.42, 1], 1.0).add((v, np.tile([0, 0, 1.0], (len(v), 1)), f))
 
 
-def _houses(vis: M.Visual, shell: S.Shell, ground_z: float):
+def _houses(vis: M.Visual, shell: S.Shell, ground_z: float, near: bool = False):
     """Blocks round the building at a street's distance: not any real house, only what a window onto a street shows."""
     x0, y0, x1, y1 = shell.footprint.bounds
     rng = np.random.default_rng(4)
     colours = [[0.93, 0.90, 0.80], [0.85, 0.78, 0.62], [0.80, 0.82, 0.80], [0.90, 0.88, 0.85], [0.72, 0.62, 0.52]]
+    if near:        # timber houses in white, cream and ochre, two storeys, a garden's width away, a hedge in front
+        colours = [[0.94, 0.93, 0.90], [0.88, 0.84, 0.72], [0.80, 0.70, 0.52], [0.86, 0.86, 0.84], [0.74, 0.46, 0.36]]
     for side in range(4):
         for k in range(7):
             t = (k + 0.5) / 7
             w = rng.uniform(6, 10)
-            h = rng.uniform(10, 16)
-            dist = rng.uniform(13, 18)
+            h = rng.uniform(6, 8) if near else rng.uniform(10, 16)
+            dist = rng.uniform(9, 13) if near else rng.uniform(13, 18)
+            if near and rng.uniform() < 0.35:       # gaps between the houses: the valley shows through
+                continue
             if side in (0, 1):
                 x = x0 - 10 + t * (x1 - x0 + 20)
                 y = (y1 + dist) if side == 0 else (y0 - dist)
@@ -100,3 +106,10 @@ def _houses(vis: M.Visual, shell: S.Shell, ground_z: float):
                 half = (4.0, w / 2)
             i = int(rng.integers(len(colours)))
             vis.material(f"houses{i}", "sky", colours[i] + [1], 1.0).add(M.box((half[0], half[1], h / 2), (x, y, ground_z + h / 2)))
+            if near:        # a pitched roof and a hedge
+                roof = M.moved(M.box((half[0] + 0.3, half[1] + 0.3, 0.9)), t=(x, y, ground_z + h + 0.9))
+                vis.material("houses_roof", "sky", [0.30, 0.28, 0.27, 1], 1.0).add(roof)
+                hx, hy = (half[0], 0.4) if side in (0, 1) else (0.4, half[1])
+                hedge_y = y - (half[1] + 2.0) * (1 if side == 0 else -1) if side in (0, 1) else y
+                hedge_x = x if side in (0, 1) else x - (half[0] + 2.0) * (1 if side == 2 else -1)
+                vis.material("hedge", "sky", [0.25, 0.36, 0.22, 1], 1.0).add(M.box((hx, hy, 0.8), (hedge_x, hedge_y, ground_z + 0.8)))

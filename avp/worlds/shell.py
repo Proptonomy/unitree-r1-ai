@@ -308,15 +308,17 @@ class Shell:
         self._skirting(vis)
         self._wet_walls(vis)
 
-    def _draw_roof(self, ceil: M.Bucket):
+    def _draw_roof(self, ceil: M.Bucket, within=None, lower: float = 0.0, slopes_only: bool = False):
         """The floor's outline cut along the roof's fold lines: each piece is one plane, its height from the gable. Walls run on above it, where nobody sees them."""
-        whole = self.footprint.buffer(0.06, join_style=2)
+        whole = self.footprint.buffer(0.06, join_style=2) if within is None else within
         x0, y0, x1, y1 = whole.bounds
         roof = self.roof
         flat_half = roof.half_flat
         foot = (roof.top - KNEE) / roof.tan + flat_half
         marks = [-1e3, -foot, -flat_half, flat_half, foot, 1e3]
         for a, b, slope in zip(marks[:-1], marks[1:], (0.0, 1.0, 0.0, -1.0, 0.0)):
+            if slopes_only and slope == 0.0:
+                continue
             t0, t1 = roof.ridge + a, roof.ridge + b
             band = sbox(t0, y0 - 1, t1, y1 + 1) if roof.axis == 0 else sbox(x0 - 1, t0, x1 + 1, t1)
             for piece in M.polygons(whole.intersection(band)):
@@ -324,7 +326,7 @@ class Shell:
                 if not len(v):
                     continue
                 v = v.copy()
-                v[:, 2] = roof.at(v[:, 0], v[:, 1])
+                v[:, 2] = roof.at(v[:, 0], v[:, 1]) - lower
                 # down the slope: the normal leans towards the eaves
                 lean = np.zeros(3)
                 lean[roof.axis] = roof.tan * slope
@@ -415,6 +417,8 @@ class Shell:
             b = vis.material(name, "wall", list(rgb) + ([1.0] if len(rgb) == 3 else []), 0.92)
             b.made_of = "paint"
             b.add(M.extrude(ring, SKIRT_H, r.height - 0.004, top=False))
+            if self.roof:       # under a slope the slope is wall: painted like the walls, as in the photos
+                self._draw_roof(b, within=r.interior.buffer(-0.001), lower=0.003, slopes_only=True)
 
     def _window(self, vis: M.Visual, o: Opening):
         f = P.Frame(o.centre[0], o.centre[1], math.atan2(o.u[1], o.u[0]))

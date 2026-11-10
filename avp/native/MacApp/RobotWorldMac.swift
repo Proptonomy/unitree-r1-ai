@@ -1,0 +1,281 @@
+import AppKit
+import QuartzCore
+import RealityKit
+import SwiftUI
+
+/// Robot World on a Mac: the headset app's worlds, robots, tasks, game, menu and panel, from the same Swift, in a window. The person is the keyboard and
+/// mouse (MacPerson). No room safety and no crown: a Mac has no real room around the world. Simulation only: nothing here talks to a robot.
+@main
+struct RobotWorldMacApp: App {
+    @State private var model = AppModel()
+    @State private var door = RoomJump.shared
+
+    var body: some SwiftUI.Scene {
+        Window("Robot World", id: "main") {
+            Group {
+                if model.spaceOpen {
+                    WorldScreen().id(door.generation)
+                } else {
+                    MenuView().frame(minWidth: 640, idealWidth: 760)
+                }
+            }
+            .environment(model)
+            .frame(minWidth: 900, minHeight: 620)
+        }
+        .defaultSize(width: 1380, height: 860)
+    }
+}
+
+/// What the panel and the menu ask of the open world, as the headset's RoomJump, plus opening and closing it (an immersive space there, this window here).
+@MainActor @Observable
+final class RoomJump {
+    static let shared = RoomJump()
+    @ObservationIgnored weak var session: MacSession?
+    /// A new one opens a new world screen, with a new simulation.
+    private(set) var generation = 0
+
+    func open(model: AppModel) {
+        model.problem = nil
+        generation += 1
+        model.spaceOpen = true
+    }
+    func close(model: AppModel) { model.spaceOpen = false }
+    func reopen(model: AppModel) { open(model: model) }
+    func switchRobot(_ id: String, model: AppModel) { Task { await session?.switchRobot(to: id, model: model) } }
+    func setHouse(_ on: Bool, model: AppModel) { session?.setHouse(on, model: model) }
+    func recallPanel() {}      // the panel is always beside the world here
+    func go(_ s: WorldInfo.Spawn, in world: WorldInfo) {
+        session?.jump(x: s.x, y: s.y, yaw: s.yaw, floor: s.floor.map { world.floors[$0].z } ?? 0)
+    }
+}
+
+/// The keys held and where the pointer is, for the display frame to turn into the person's movement.
+@MainActor
+final class MacInput {
+    var keys = Set<UInt16>()
+    var pointer: CGPoint?
+    var size = CGSize(width: 1, height: 1)
+    var pinch = false
+    var lookDelta = CGSize.zero
+    var monitors: [Any] = []
+
+    static let w: UInt16 = 13, a: UInt16 = 0, s: UInt16 = 1, d: UInt16 = 2, c: UInt16 = 8, h: UInt16 = 4, x: UInt16 = 7, q: UInt16 = 12, e: UInt16 = 14
+    static let left: UInt16 = 123, right: UInt16 = 124, down: UInt16 = 125, up: UInt16 = 126
+    static let held: Set<UInt16> = [w, a, s, d, c, q, e, left, right, down, up]
+
+    /// The pointer's ray in the camera's frame (x right, y up, -z ahead), for a vertical field of view of fovDeg.
+    func ray(fovDeg: Float) -> V3? {
+        guard let p = pointer, size.width > 1, size.height > 1 else { return nil }
+        let t = tan(Double(fovDeg) * .pi / 360)
+        let aspect = size.width / size.height
+        let u = 2 * p.x / size.width - 1, v = 1 - 2 * p.y / size.height
+        return V3(u * t * aspect, v * t, -1)
+    }
+}
+
+struct WorldScreen: View {
+    @Environment(AppModel.self) private var model
+    @State private var session = MacSession()
+    @State private var input = MacInput()
+    @State private var subscription: EventSubscription?
+    @State private var lastStep = CACurrentMediaTime()
+    @State private var showHelp = true
+
+    var body: some View {
+        HStack(spacing: 0) {
+            ZStack(alignment: .topLeading) {
+                world
+                if showHelp { HelpCard(close: { showHelp = false }).padding(14) }
+                else {
+                    Button("Keys") { showHelp = true }.padding(14)
+                }
+                VStack {
+                    Spacer()
+                    HandLine(session: session).padding(.bottom, 12)
+                }
+                .frame(maxWidth: .infinity)
+                .allowsHitTesting(false)
+                if model.loading {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("Building the world…").font(.title3.weight(.semibold))
+                    }
+                    .padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            ScrollView {
+                SpacePanel().environment(model).padding(12)
+            }
+            .frame(width: 410)
+            .background(Color(nsColor: .windowBackgroundColor))
+        }
+        .task {
+            RoomJump.shared.session = session
+            do {
+                try await session.open(model: model)
+            } catch {
+                model.problem = "This world didn't load: \(error.localizedDescription)"
+                model.loading = false
+            }
+        }
+        .task {
+            while !Task.isCancelled {
+                model.refreshStatus()
+                try? await Task.sleep(for: .milliseconds(250))
+            }
+        }
+        .onAppear { installMonitors() }
+        .onDisappear {
+            for m in input.monitors { NSEvent.removeMonitor(m) }
+            input.monitors = []
+            subscription?.cancel()
+            session.close()
+            model.endLoop()
+        }
+    }
+
+    private var world: some View {
+        RealityView { content in
+            content.camera = .virtual
+            content.add(session.root)
+            subscription = content.subscribe(to: SceneEvents.Update.self) { _ in step() }
+        }
+        .background(Color.black)
+        .onGeometryChange(for: CGSize.self) { $0.size } action: { input.size = $0 }
+        .onContinuousHover(coordinateSpace: .local) { phase in
+            switch phase {
+            case .active(let p): input.pointer = p
+            case .ended: break      // the hand stays where it was left
+            }
+        }
+        .gesture(
+            DragGesture(minimumDistance: 0)
+                .onChanged { v in input.pointer = v.location; input.pinch = true }
+                .onEnded { v in input.pointer = v.location; input.pinch = false }
+        )
+        .simultaneousGesture(
+            TapGesture(count: 2).onEnded { goWherePointed() }
+        )
+    }
+
+    /// Each display frame: keys to steps and turns, the pointer to the hand, then the session's own frame.
+    private func step() {
+        let now = CACurrentMediaTime()
+        let dt = min(now - lastStep, 0.1)
+        lastStep = now
+        let k = input.keys, p = session.person
+        var forward = 0.0, right = 0.0, turn = 0.0, tilt = 0.0
+        if k.contains(MacInput.w) { forward += 1 }
+        if k.contains(MacInput.s) { forward -= 1 }
+        if k.contains(MacInput.d) { right += 1 }
+        if k.contains(MacInput.a) { right -= 1 }
+        if k.contains(MacInput.left) || k.contains(MacInput.q) { turn += 1 }
+        if k.contains(MacInput.right) || k.contains(MacInput.e) { turn -= 1 }
+        if k.contains(MacInput.up) { tilt += 1 }
+        if k.contains(MacInput.down) { tilt -= 1 }
+        p.walk(forward: forward, right: right, dt: dt) { a, b in session.mayStep(from: a, to: b) }
+        p.turn(yaw: turn * 1.6 * dt - Double(input.lookDelta.width) * 0.004, pitch: tilt * 1.0 * dt - Double(input.lookDelta.height) * 0.004)
+        input.lookDelta = .zero
+        p.crouch(k.contains(MacInput.c))
+        if let ray = input.ray(fovDeg: session.camera.camera.fieldOfViewInDegrees) {
+            p.point(ray: ray, pinch: input.pinch)
+        } else {
+            p.publish()
+        }
+        session.frame(model: model)
+    }
+
+    /// A double click on the floor: go there, as pinching the floor does on the headset (or send the robot, in Tap to send).
+    private func goWherePointed() {
+        guard let ray = input.ray(fovDeg: session.camera.camera.fieldOfViewInDegrees) else { return }
+        session.tapped(ray: ray, model: model)
+    }
+
+    private func installMonitors() {
+        let input = self.input, session = self.session
+        input.monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { e in
+            // keys belong to the world unless something in the panel is taking text
+            if let r = e.window?.firstResponder, r is NSText { return e }
+            if e.modifierFlags.contains(.command) { return e }
+            let code = e.keyCode
+            if e.type == .keyDown {
+                if MacInput.held.contains(code) { input.keys.insert(code); return nil }
+                if code == MacInput.h, !e.isARepeat { session.person.switchHand(); return nil }
+                if code == MacInput.x, !e.isARepeat { session.person.dropHands(); input.pointer = nil; return nil }
+            } else {
+                if MacInput.held.contains(code) { input.keys.remove(code); return nil }
+                if code == MacInput.h || code == MacInput.x { return nil }
+            }
+            return e
+        } as Any)
+        input.monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDragged, .otherMouseDragged]) { e in
+            input.lookDelta.width += e.deltaX
+            input.lookDelta.height += e.deltaY
+            return e
+        } as Any)
+        input.monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { e in
+            guard input.pointer != nil, let window = e.window, let content = window.contentView else { return e }
+            // only over the world, not over the panel
+            let x = e.locationInWindow.x
+            guard x < content.bounds.width - 410 else { return e }
+            let scale = e.hasPreciseScrollingDeltas ? 0.002 : 0.02
+            session.person.setReach(session.person.reach + Double(e.scrollingDeltaY) * scale)
+            return nil
+        } as Any)
+        // a window that loses focus mid-walk would otherwise walk on
+        input.monitors.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { input.keys = []; input.pinch = false }
+        })
+    }
+}
+
+/// The keys, on the world until closed.
+struct HelpCard: View {
+    let close: () -> Void
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack {
+                Text("You're the person here").font(.headline)
+                Spacer()
+                Button { close() } label: { Image(systemName: "xmark") }.buttonStyle(.borderless)
+            }
+            row("W A S D", "walk")
+            row("Right-drag, or ← → ↑ ↓", "look around")
+            row("Pointer", "your hand: the robot copies it")
+            row("Click and hold", "pinch: pick something up")
+            row("Scroll", "hand nearer or further")
+            row("H", "use the other hand")
+            row("C (hold)", "crouch, to reach low")
+            row("X", "hands down")
+            row("Double-click the floor", "go there")
+        }
+        .font(.callout)
+        .padding(14)
+        .frame(width: 330)
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14))
+    }
+    private func row(_ key: String, _ what: String) -> some View {
+        HStack(alignment: .firstTextBaseline) {
+            Text(key).font(.callout.weight(.semibold)).frame(width: 150, alignment: .leading)
+            Text(what).foregroundStyle(.secondary)
+        }
+    }
+}
+
+/// Which hand the pointer is, how far out, pinching or not.
+struct HandLine: View {
+    let session: MacSession
+    var body: some View {
+        TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+            let p = session.person
+            let hand = p.active == 1 ? "Right hand" : "Left hand"
+            let text = p.wrist(p.active) == nil ? "Move the pointer over the world to raise your hand" :
+                String(format: "%@ · %.0f cm out · %@", hand, p.reach * 100, p.pinching ? "pinching" : "open")
+            Text(text)
+                .font(.callout.weight(.medium).monospacedDigit())
+                .padding(.horizontal, 14).padding(.vertical, 7)
+                .background(.regularMaterial, in: Capsule())
+        }
+    }
+}

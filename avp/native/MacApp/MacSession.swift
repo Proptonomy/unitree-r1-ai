@@ -1,0 +1,279 @@
+import QuartzCore
+import RealityKit
+import simd
+import SwiftUI
+
+/// One open world on the Mac, as RoomSession is on the headset, without ARKit, immersion or the room safety (there's no real room around a Mac to keep
+/// anyone safe in). Each display frame: copy the latest poses, place the world, move the camera to the person's eyes, run the game, fold the panel.
+@MainActor
+final class MacSession {
+    let stage = WorldStage()
+    let person = MacPerson()
+    let camera: PerspectiveCamera = {
+        let c = PerspectiveCamera()
+        c.camera.fieldOfViewInDegrees = 70
+        c.camera.near = 0.05
+        c.camera.far = 120
+        return c
+    }()
+    /// Everything in the person's room: the stage, the camera, the hands.
+    let root = Entity()
+    /// Where the person's hands are: a ring for the one the pointer moves, a dot for the other.
+    private let handMarks: [ModelEntity] = (0..<2).map { _ in
+        let e = ModelEntity(mesh: .generateSphere(radius: 0.022), materials: [UnlitMaterial(color: .white)])
+        e.isEnabled = false
+        return e
+    }
+    /// Your Room on a Mac: there's no real room, so a plain floor stands in for it.
+    private let plainFloor: ModelEntity = {
+        var m = PhysicallyBasedMaterial()
+        m.baseColor = .init(tint: PlatformColor(white: 0.78, alpha: 1))
+        m.roughness = 0.9
+        let e = ModelEntity(mesh: .generatePlane(width: 30, depth: 30), materials: [m])
+        e.isEnabled = false
+        return e
+    }()
+
+    private(set) var loop: SimLoop?
+    private(set) var sim: WorldSim?
+    private var clear: Clearance?
+    private var appliedVersion = -1
+    private var shownTask: String?
+    private var lastTaskID: String?
+    private var lastFrame = CACurrentMediaTime()
+    private var inWorld = false
+    private var pendingTask: String?
+    private var switching = false
+    /// When the world last moved under the person (a jump, a reset, a task's start): the window dips to black for a moment, as the headset fades.
+    private(set) var movedAt = -10.0
+
+    init() {
+        root.addChild(stage.root)
+        root.addChild(camera)
+        for h in handMarks { root.addChild(h) }
+        root.addChild(plainFloor)
+    }
+
+    func open(model: AppModel) async throws {
+        guard let library = model.library else { throw NSError(domain: "RobotWorld", code: 1, userInfo: [NSLocalizedDescriptionKey: "G1Assets is missing from the app"]) }
+        model.loading = true
+        defer { model.loading = false }
+        inWorld = model.inWorld
+        let world = model.currentWorld
+        let worldID = model.worldID, robotID = model.physicsRobot
+        let tour = model.tour
+        if tour { model.copyArms = false; model.walk = .stay; model.viewChoice = .behind; model.touch = false }
+        let clear = worldID == AssetLibrary.yourRoomID ? nil : try? Clearance(data: Data(contentsOf: library.worldFolder(worldID).appendingPathComponent("physics/clearance.bin")))
+        self.clear = clear
+        let sim = try await Task.detached(priority: .userInitiated) { () -> WorldSim in
+            guard let url = library.model(robot: robotID, world: worldID) else {
+                throw NSError(domain: "RobotWorld", code: 2, userInfo: [NSLocalizedDescriptionKey: "\(robotID) hasn't been built for this world"])
+            }
+            let s = try WorldSim(model: url, robotFolder: library.robotFolder(robotID), world: world, clearance: clear)
+            s.setFootFriction(1.2)
+            s.armAccelLimit = WorldSim.gentleArmAccel
+            if tour { s.ahead = 0 }
+            return s
+        }.value
+        try await stage.load(library: library, world: worldID, robot: robotID, sim: sim)
+        stage.showRobot(!tour)
+        stage.showHouse(model.houseOn)
+        plainFloor.isEnabled = !inWorld
+        attachGame(model: model, sim: sim, world: world)
+        person.place(x: 0, z: 0, yaw: 0)
+        let person = self.person
+        let loop = model.makeLoop(sim: sim, input: { person.input() })
+        loop.person = "desktop_stand_in"      // keyboard and mouse, a made-up hand: avp/training/export.py leaves these out
+        self.loop = loop
+        self.sim = sim
+        loop.start()
+        if let g = model.pendingGame {
+            model.pendingGame = nil
+            model.game.begin(g, now: CACurrentMediaTime())
+        }
+        if !model.game.active { pendingTask = model.currentTask?.id }
+    }
+
+    /// Another robot, or none, the world kept: as RoomSession.switchRobot.
+    func switchRobot(to robotID: String, model: AppModel) async {
+        guard let library = model.library, let old = sim, !switching, robotID != model.robotID else { return }
+        switching = true
+        defer { switching = false }
+        let worldID = model.worldID, world = model.currentWorld, clear = self.clear
+        let physics = robotID == AppModel.noRobot ? "g1" : robotID
+        let b = old.basePosition(), yaw = old.robot.yaw(old.d)
+        let floor = world?.floors.map(\.z).filter { $0 <= b.z - 0.3 }.max() ?? 0
+        model.loading = true
+        defer { model.loading = false }
+        model.endLoop()
+        loop = nil
+        do {
+            let fresh = try await Task.detached(priority: .userInitiated) { () -> WorldSim in
+                guard let url = library.model(robot: physics, world: worldID) else {
+                    throw NSError(domain: "RobotWorld", code: 2, userInfo: [NSLocalizedDescriptionKey: "\(physics) hasn't been built for this world"])
+                }
+                let s = try WorldSim(model: url, robotFolder: library.robotFolder(physics), world: world, clearance: clear)
+                s.setFootFriction(1.2)
+                s.armAccelLimit = WorldSim.gentleArmAccel
+                s.stand(x: b.x, y: b.y, yaw: yaw, floor: floor)
+                s.settle(seconds: 0.5)
+                if physics != robotID { s.ahead = 0 }
+                return s
+            }.value
+            try await stage.swapRobot(library: library, world: worldID, robot: physics, sim: fresh)
+            model.robotID = robotID
+            if model.tour { model.copyArms = false; model.walk = .stay; model.viewChoice = .behind; model.touch = false }
+            stage.showRobot(!model.tour)
+            attachGame(model: model, sim: fresh, world: world)
+            let person = self.person
+            let loop = model.makeLoop(sim: fresh, input: { person.input() })
+            loop.person = "desktop_stand_in"      // keyboard and mouse, a made-up hand: avp/training/export.py leaves these out
+            self.loop = loop
+            sim = fresh
+            shownTask = nil
+            appliedVersion = -1
+            loop.start()
+        } catch {
+            model.problem = "Couldn't switch: \(error.localizedDescription)"
+            let person = self.person
+            let loop = model.makeLoop(sim: old, input: { person.input() })
+            self.loop = loop
+            loop.start()
+        }
+    }
+
+    private func attachGame(model: AppModel, sim: WorldSim, world: WorldInfo?) {
+        model.game.attach(world: stage.view.root, info: world) { n in
+            let i = Int(mj_name2id(sim.m, Int32(mjOBJ_BODY.rawValue), n))
+            return i >= 0 ? i : nil
+        }
+    }
+
+    func setHouse(_ on: Bool, model: AppModel) {
+        model.houseOn = on
+        stage.showHouse(on)
+        plainFloor.isEnabled = !on || !inWorld
+        if !on, model.viewChoice == .inside { model.viewChoice = .behind }
+    }
+
+    /// Go to… on the panel: the robot stands there and the world moves so the person is with it.
+    func jump(x: Double, y: Double, yaw: Double?, floor: Double = 0) {
+        loop?.controls.change { $0.jump = (x, y, yaw ?? .nan, floor) }
+    }
+
+    /// A double click: what's under the pointer, as a pinch on the floor is on the headset. In a world, go there (or send the robot, in Tap to send).
+    func tapped(ray: V3, model: AppModel) {
+        let q = person.orientation
+        let dir = q.act(simd_normalize(ray))
+        let origin = SIMD3<Float>(Float(person.x), Float(person.eye), Float(person.z))
+        let hits = root.scene?.raycast(origin: origin, direction: SIMD3(Float(dir.x), Float(dir.y), Float(dir.z)), length: 40, query: .nearest, relativeTo: nil) ?? []
+        if !inWorld || !model.houseOn {
+            // Your Room's plain floor: y = 0 where the ray meets it
+            guard dir.y < -0.01, model.walk == .send else { return }
+            let t = -Double(origin.y) / dir.y
+            model.send { $0.sendTo = V3(Double(origin.x) + dir.x * t, 0, Double(origin.z) + dir.z * t) }
+            return
+        }
+        guard let hit = hits.first else { return }
+        let entity = hit.entity, p = hit.position
+        guard ["floor", "tread", "blocker"].contains(entity.name), let plan = stage.plan, let frame = loop?.currentFrame.frame else {
+            if entity.name == "wall" { model.note = "That's a wall. Double-click the floor." }
+            return
+        }
+        if model.walk == .send {
+            model.send { $0.sendTo = V3(Double(p.x), Double(p.y), Double(p.z)) }
+            return
+        }
+        let target = frame.fromARKit(V3(Double(p.x), Double(p.y), Double(p.z)))
+        let head = frame.fromARKit(person.eyePosition)
+        switch plan.decide(from: SIMD2(Float(head.x), Float(head.y)), target: SIMD2(Float(target.x), Float(target.y))) {
+        case .go(let spot, let height):
+            jump(x: Double(spot.x), y: Double(spot.y), yaw: nil, floor: Double(height))
+            model.note = nil
+        case .refused(let why):
+            switch why {
+            case .outside: model.note = "That's outside."
+            case .throughWall: model.note = "There's a wall in the way."
+            case .wall: model.note = "That's a wall."
+            case .furniture: model.note = "No room to stand there."
+            }
+        }
+    }
+
+    func close() {
+        loop = nil
+        sim = nil
+    }
+
+    /// May the person step from a to b (ARKit's frame)? Not into a wall or furniture: within 12 cm of anything, only away from it.
+    func mayStep(from a: V3, to b: V3) -> Bool {
+        guard inWorld, let clear, let frame = loop?.currentFrame.frame else { return true }
+        func at(_ p: V3) -> Double {
+            let m = frame.fromARKit(V3(p.x, 1.0, p.z))
+            return clear.at(SIMD2(m.x, m.y))
+        }
+        let there = at(b)
+        return there >= 0.12 || there > at(a)
+    }
+
+    /// Each display frame.
+    func frame(model: AppModel) {
+        FrameRate.shared.frame()
+        let now = CACurrentMediaTime()
+        let dt = Float(min(now - lastFrame, 0.1))
+        lastFrame = now
+        // the camera at the person's eyes, the hands where they are
+        let q = person.orientation
+        camera.position = SIMD3(Float(person.x), Float(person.eye), Float(person.z))
+        camera.orientation = simd_quatf(ix: Float(q.imag.x), iy: Float(q.imag.y), iz: Float(q.imag.z), r: Float(q.real))
+        camera.camera.near = model.viewChoice == .inside ? 0.16 : 0.05      // inside, its own head would fill the view
+        for side in 0..<2 {
+            let mark = handMarks[side]
+            if let w = person.wrist(side) {
+                mark.isEnabled = true
+                mark.position = SIMD3(Float(w.x), Float(w.y), Float(w.z))
+                let active = side == person.active
+                mark.scale = SIMD3(repeating: active ? 1 : 0.6)
+                let color: PlatformColor = active && person.pinching ? PlatformColor(red: 0.95, green: 0.55, blue: 0.2, alpha: 1) : PlatformColor(white: 1, alpha: 1)
+                mark.model?.materials = [UnlitMaterial(color: color)]
+            } else {
+                mark.isEnabled = false
+            }
+        }
+        guard let loop, let sim else { return }
+        stage.view.update(from: loop)
+        let running = model.stats.taskPhase == .running ? model.stats.taskID : nil
+        if running != shownTask {
+            shownTask = running
+            stage.showTask(running.flatMap { id in model.currentWorld?.tasks.first { $0.id == id } }, sim: sim)
+        }
+        stage.view.showTaskDots(model.stats.holding.allSatisfy { $0 == nil })
+        let (roomFrame, version) = loop.currentFrame
+        if let roomFrame, version != appliedVersion {
+            if appliedVersion >= 0 { movedAt = now }
+            appliedVersion = version
+            stage.view.apply(frame: roomFrame, floorY: 0)
+        }
+        stage.root.isEnabled = roomFrame != nil
+        model.opacity = 1
+        if let task = pendingTask, roomFrame != nil {
+            pendingTask = nil
+            loop.controls.change { $0.startTask = task }
+        }
+        if inWorld, model.game.active || model.game.lastRecord != nil {
+            let h = person.eyePosition
+            let viewer = roomFrame.map { f -> SIMD3<Float> in let p = f.fromARKit(h); return SIMD3(Float(p.x), Float(p.y), Float(p.z)) }
+            for c in model.game.frame(GameSignals(stats: model.stats, tally: model.game.tally.snapshot.tally, opacity: 1), poses: stage.view.poses, viewer: viewer,
+                                      wantsRoom: false, now: now, dt: dt, world: stage.view.root) {
+                switch c {
+                case .startTask(let id): loop.controls.change { $0.startTask = id }
+                case .stopTask: loop.controls.change { $0.stopTask = true }
+                }
+            }
+        }
+        if model.stats.taskID != lastTaskID {
+            if model.stats.taskID != nil, model.panelOpen { model.panelOpen = false }
+            lastTaskID = model.stats.taskID
+        }
+    }
+}

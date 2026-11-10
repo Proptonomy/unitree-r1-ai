@@ -2,6 +2,10 @@
 
     Writes physics/reach.json, {task: {robot: "" or why not}}. Called by bundle_assets.py.
 
+Where the robot itself has been tried (physics/reach_probe.json, from `g1sim-check reach`: mac/ReachCheck.swift), that overrules the estimate for what's picked up:
+a robot that never got a hand within NEVER_NEAR of the thing in any try can't do the chore, whatever the geometry says; one that got there can, as far as the pick-up goes.
+A result counts only while its stamp (the robot's files and its model in this world, `stamp()`) is the one it was tried with.
+
 The robot can stand wherever a route keeps 26 cm clear (HouseWalker's tightest), from the task's spawn. A hand gets arm + hand + the grip's reach from the shoulder, at the robot's lowest crouch.
 What's to be picked up has to be within that; a region things go into only has to be within it across the floor, since they can be dropped in from above. Dirt on the floor with no tool: its feet have to get there.
 Calibrated on the scripted runs: a G1 pinched a pillow with a site 0.64 m from its shoulder, and the T1's scripted pinch stopped 30 cm short at about 0.56.
@@ -9,6 +13,7 @@ Calibrated on the scripted runs: a G1 pinched a pillow with a site 0.64 m from i
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections import deque
 from pathlib import Path
@@ -17,6 +22,7 @@ import mujoco
 import numpy as np
 
 KEEP = 0.26
+NEVER_NEAR = 0.12   # m: no try came closer than this to the thing, so the robot can't get a hand to it (ScriptedPerson pinches at 8.5 cm)
 FOOT = 0.25
 HAND = {"g1": 0.25, "r1": 0.16, "r1_air": 0.16, "t1": 0.16, "h1": 0.2, "h1_2": 0.2, "x1": 0.09}     # past the wrist: the site, and the grip's reach
 
@@ -104,8 +110,33 @@ def check_task(task: dict, spawn, m, d, grid, lo, cell, arm: float, shoulder_z: 
     return ""
 
 
-def write(world: Path, out: Path, scene: Path, robots: dict[str, dict]) -> dict:
-    """robots: id to robot.json. scene: the world's own model, or a compiled one with a robot in it: where things are before anyone's touched them."""
+def stamp(robot_dir: Path, out: Path, rid: str, tool: str = "") -> str:
+    """What a reach try was made with: the robot's own files (definition, policies, bare model), its model in this world, and the tool that tried it
+    (tool: g1sim-check's own hash, so a change to the app's Swift tries again). Any change makes a try stale."""
+    h = hashlib.sha1(tool.encode())
+    for p in sorted(robot_dir.iterdir()):
+        if p.is_file() and not p.name.startswith(("render", ".")):
+            h.update(p.name.encode())
+            h.update(p.read_bytes())
+    for p in (out / f"{rid}.json", out / f"{rid}.mjb"):
+        if p.exists():
+            h.update(p.read_bytes())
+    return h.hexdigest()[:16]
+
+
+def tried(out: Path, stamps: dict[str, str]) -> dict:
+    """physics/reach_probe.json's results still current: {task: {robot: result}}."""
+    f = out / "reach_probe.json"
+    if not f.exists():
+        return {}
+    probe = json.loads(f.read_text())
+    fresh = {r for r, s in probe.get("robots", {}).items() if stamps.get(r) == s}
+    return {t: {r: v for r, v in rs.items() if r in fresh} for t, rs in probe.get("tasks", {}).items()}
+
+
+def write(world: Path, out: Path, scene: Path, robots: dict[str, dict], stamps: dict[str, str] | None = None) -> dict:
+    """robots: id to robot.json. scene: the world's own model, or a compiled one with a robot in it: where things are before anyone's touched them.
+    stamps: id to stamp(); with them, current tries in physics/reach_probe.json overrule the estimate for what's picked up."""
     clearance = out / "clearance.bin"
     if not clearance.exists():
         return {}
@@ -118,6 +149,7 @@ def write(world: Path, out: Path, scene: Path, robots: dict[str, dict]) -> dict:
     d = mujoco.MjData(m)
     mujoco.mj_forward(m, d)
     spawns = {s["id"]: s for s in info["spawns"]}
+    probe = tried(out, stamps or {})
     result = {}
     for task in info["tasks"]:
         s = spawns.get(task.get("spawn")) or info["spawns"][0]
@@ -125,6 +157,14 @@ def write(world: Path, out: Path, scene: Path, robots: dict[str, dict]) -> dict:
         result[task["id"]] = {}
         for rid, r in robots.items():
             g = r["geometry"]
-            result[task["id"]][rid] = check_task(task, (s["x"], s["y"]), m, d, grid, lo, cell, g["arm_m"] + HAND.get(rid, 0.16), g["shoulder_z"] - r.get("max_crouch", 0.0), floor)
+            args = ((s["x"], s["y"]), m, d, grid, lo, cell, g["arm_m"] + HAND.get(rid, 0.16), g["shoulder_z"] - r.get("max_crouch", 0.0), floor)
+            why = check_task(task, *args)
+            t = probe.get(task["id"], {}).get(rid)
+            if t is not None:
+                if t["passes"] == 0 and t["min_gap_m"] > NEVER_NEAR:
+                    why = f"it couldn't get a hand to the {t['thing']} when tried"
+                elif t["passes"] > 0 and why.startswith(f"it can't reach the {t['thing']}"):
+                    why = check_task({**task, "needs": [n for n in task.get("needs", []) if n != t["thing"]]}, *args)       # it did: the rest of the estimate still stands
+            result[task["id"]][rid] = why
     (out / "reach.json").write_text(json.dumps(result))
     return result

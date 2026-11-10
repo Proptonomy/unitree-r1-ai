@@ -39,8 +39,8 @@ final class WorldSim {
     private(set) var routeRefused = false
     var crouch = true
     var waving: Bool { waveLeft > 0 }
-    /// How far ahead of the person, in Behind.
-    let ahead = 1.1
+    /// How far ahead of the person, in Behind. A tour (no robot shown) sets 0: the person stands where it does, at the spawn, not a metre behind it.
+    var ahead = 1.1
     var shoveNewtons = 200.0, shoveSeconds = 0.2      // a visible stagger: 12 of 12 stay up, 22 deg. 300 N fells it 5 times in 12
     let touchSpringNPerM = 900.0, touchDamperNsPerM = 60.0, touchMaxN = 150.0
     /// An invisible hand on the pelvis past this lean: it's what stops a fall the policy would have lost. Off for recording data that claims to be the robot's own balance: meta.json says how long it worked.

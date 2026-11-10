@@ -83,7 +83,7 @@ def licences() -> str:
         ("H1-2 model and the H1 and H1-2 walking policies: Unitree unitree_rl_gym", "unitree_rl_gym/LICENSE"),
         ("T1 model: MuJoCo Menagerie booster_t1", "mujoco_menagerie/booster_t1/LICENSE"),
         ("T1 walking policy: Booster booster_gym", "booster_gym/LICENSE"),
-        ("AgiBot X1 model, meshes and walking policy (rl_walk_leg.onnx): AgiBot agibot_x1_infer, Mulan PSL v2. Colours changed, waist welded, collision hulls added on the arms",
+        ("AgiBot X1 model, meshes and walking policy (rl_walk_leg.onnx): AgiBot agibot_x1_infer, Mulan PSL v2. Colours changed, waist welded, collision hulls added on the hands, rotor inertia on the arm joints",
          "agibot_x1/agibot_x1_infer/LICENSE.txt"),
     ]
     out = "".join(f"{name}\n\n{text(rel)}\n\n" for name, rel in parts)

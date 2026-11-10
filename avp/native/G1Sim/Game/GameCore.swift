@@ -69,6 +69,14 @@ enum ShiftPlanner {
             .sorted { ($0.kind == "floorplan" ? 0 : 1, $0.rooms.count, $0.id) < ($1.kind == "floorplan" ? 0 : 1, $1.rooms.count, $1.id) }
     }
 
+    /// The apartments this robot can play, in play order: built for it, and with a Standard shift (3 chores task_reach.py thinks it can reach).
+    /// The unlock chain runs over this list, not over every apartment, so whichever robot is picked the first one open has a shift it can earn a star in,
+    /// and an apartment it can't play never stands between it and the next. A star there from any robot still counts, as before.
+    /// reach and built: by world id (the app's AssetLibrary.reach and AppModel.built for this robot).
+    static func playOrder(_ worlds: [WorldInfo], robot: String, reach: (String) -> [String: [String: String]], built: (String) -> Bool) -> [WorldInfo] {
+        apartments(worlds).filter { built($0.id) && shift(world: $0, robot: robot, level: .standard, reach: reach($0.id)) != nil }
+    }
+
     /// The chores a robot is thought able to do here: task_reach.py's estimate says nothing against it.
     static func reachable(_ world: WorldInfo, robot: String, reach: [String: [String: String]]) -> [WorldTask] {
         world.tasks.filter { (reach[$0.id]?[robot] ?? "").isEmpty }
@@ -206,6 +214,7 @@ struct GameProgress: Codable, Equatable {
 
     /// The first apartment is open once the tutorial's done (or skipped); each next one when any shift in the one before got a star.
     /// Within an apartment, a level opens with two stars at the level below, for any robot.
+    /// order: ShiftPlanner.playOrder for the robot being played, so the chain never asks for a star the robot can't earn.
     func unlocked(world: String, level: ShiftLevel, order: [String]) -> Bool {
         guard let i = order.firstIndex(of: world) else { return false }
         if level == .standard {

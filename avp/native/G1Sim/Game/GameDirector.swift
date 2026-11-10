@@ -70,7 +70,11 @@ final class GameDirector {
     }
 
     /// The tutorial's world: the first apartment, with the G1.
-    static func tutorialWorld(_ worlds: [WorldInfo]) -> String? { ShiftPlanner.apartments(worlds).first?.id }
+    nonisolated static func tutorialWorld(_ worlds: [WorldInfo]) -> String? { ShiftPlanner.apartments(worlds).first?.id }
+    /// The same, knowing what the G1 can reach: the first apartment it can play, so the tutorial ends where the first shift is. built: by world id, for the G1.
+    nonisolated static func tutorialWorld(_ worlds: [WorldInfo], reach: (String) -> [String: [String: String]], built: (String) -> Bool) -> String? {
+        ShiftPlanner.playOrder(worlds, robot: "g1", reach: reach, built: built).first?.id ?? tutorialWorld(worlds)
+    }
 
     func startTutorial(now: Double) {
         run = nil

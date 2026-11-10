@@ -388,8 +388,8 @@ class R1:
         tau = kp * (tgt - q) - kd * dq + ff
         for a, b, mm, mi in self.pairs:
             # joint-space stiffness, motor-space damping (BaseDriver.pairPD)
-            kd_a = self.kd[a] * mm[0] ** 2 + self.kd[b] * mm[2] ** 2
-            kd_b = self.kd[a] * mm[1] ** 2 + self.kd[b] * mm[3] ** 2
+            kd_a = self.kd[a] * mm[0] * mm[0] + self.kd[b] * mm[2] * mm[2]       # left to right, as Humanoid.applyPD in avp/native: kd * (m * m) rounds differently
+            kd_b = self.kd[a] * mm[1] * mm[1] + self.kd[b] * mm[3] * mm[3]
             da = mi[0] * dq[a] + mi[1] * dq[b]
             db = mi[2] * dq[a] + mi[3] * dq[b]
             ta, tb = kd_a * da, kd_b * db

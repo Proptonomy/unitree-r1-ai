@@ -202,6 +202,7 @@ struct FoldedPanel: View {
             if model.stats.taskID != nil, model.stats.taskPhase == .running {
                 Text(clock(max(0, model.stats.taskSeconds - model.stats.taskElapsed))).font(.callout.monospacedDigit().weight(.bold))
                 Text("\(model.stats.taskScore)").font(.callout.monospacedDigit())
+                GripLine(grip: model.stats.grip, compact: true)
             } else if model.inWorld, model.safetyReason != .none, model.opacity < 0.99 {
                 Text(model.headline).font(.caption).lineLimit(1).foregroundStyle(.orange)
             }
@@ -252,6 +253,10 @@ struct TaskCard: View {
         let s = model.stats
         VStack(alignment: .leading, spacing: 6) {
             Text(s.taskTitle).font(.headline).lineLimit(2)
+            // what counts and how far: WorldTask.progressWords, e.g. "0 of 6 crumbs off it. Push them off the edge or into the sink; 2 may stay."
+            if !s.taskProgress.isEmpty, s.taskPhase == .running {
+                Text(s.taskProgress).font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            }
             switch s.taskPhase {
             case .running:
                 HStack {
@@ -261,12 +266,13 @@ struct TaskCard: View {
                     Text("\(s.taskScore)").font(.title.monospacedDigit().weight(.bold))
                 }
                 ProgressView(value: Double(s.taskScore), total: 100)
-                Text("\(s.taskCounted) of \(s.taskNeeded) done").font(.caption).foregroundStyle(.secondary)
+                if s.taskProgress.isEmpty { Text("\(s.taskCounted) of \(s.taskNeeded) done").font(.caption).foregroundStyle(.secondary) }
+                GripLine(grip: s.grip)
             case .succeeded:
                 Label(String(format: "Done in %@", clock(s.taskElapsed)), systemImage: "checkmark.seal.fill").font(.title2.weight(.bold)).foregroundStyle(.green)
                 finishButtons(s)
             case .timedOut:
-                Label("Time's up: \(s.taskScore) of 100", systemImage: "clock.fill").font(.title2.weight(.bold)).foregroundStyle(.orange)
+                Label("Time's up: \(s.taskScore) points of 100", systemImage: "clock.fill").font(.title2.weight(.bold)).foregroundStyle(.orange)
                 finishButtons(s)
             case .abandoned:
                 Text("Stopped").foregroundStyle(.secondary)
@@ -573,5 +579,35 @@ extension Font {
         #else
         .largeTitle.bold()
         #endif
+    }
+}
+
+/// Each hand's grip as the simulation sees it (WorldHands.State): what a pinch would do now, or what it's holding. A hand with nothing near says nothing.
+/// "A pinch takes it" answers the commonest question, why a pinch didn't catch: it only catches within 11 cm.
+struct GripLine: View {
+    let grip: [String]
+    var compact = false
+
+    var body: some View {
+        let hands = grip.enumerated().compactMap { i, g -> (String, String, Color, String)? in
+            let side = i == 0 ? "Left" : "Right"
+            switch g {
+            case "near": return compact ? nil : (side, "near something", .secondary, "hand.raised")
+            case "grabbable": return (side, "a pinch takes it", .accentColor, "hand.pinch")
+            case "holding": return (side, "holding", .green, "hand.pinch.fill")
+            case "slipping": return (side, "slipping", .orange, "exclamationmark.triangle.fill")
+            case "lost": return (side, "dropped it", .orange, "arrow.down.circle")
+            default: return nil
+            }
+        }
+        if !hands.isEmpty {
+            HStack(spacing: 12) {
+                ForEach(hands, id: \.0) { h in
+                    Label(compact ? h.1 : "\(h.0): \(h.1)", systemImage: h.3).foregroundStyle(h.2)
+                }
+            }
+            .font(compact ? .caption : .callout)
+            .lineLimit(1)
+        }
     }
 }

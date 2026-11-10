@@ -411,6 +411,40 @@ func gameLogicCheck() {
     q.add(custom)
     expect(!q.unlocked(world: "w2", level: .standard, order: order), "a hand-picked shift unlocks nothing")
 
+    // the play order is per robot: an apartment where it reaches under 3 chores (a3_301's laundry, 2026-11) or that isn't built for it is skipped,
+    // so the tutorial never opens a dead end, and one robot's gap doesn't lock the next apartment for it
+    func flat(_ id: String, rooms: Int, tasks: Int) -> WorldInfo {
+        let t = (0..<tasks).map { #"{"id":"t\#($0)","title":"T\#($0)","room":"r","needs":[],"seconds":60,"success":{"type":"moved_to","bodies":["b"],"region":{"center":[0,0,0],"half":[1,1,1]}}}"# }
+        let room = #"{"id":"r","label":"R","kind":"room","polygon":[]}"#
+        let json = #"{"format":1,"id":"\#(id)","name":"\#(id)","kind":"floorplan","floors":[],"rooms":[\#(Array(repeating: room, count: rooms).joined(separator: ","))],"spawns":[],"movables":[],"tasks":[\#(t.joined(separator: ","))]}"#
+        return try! JSONDecoder().decode(WorldInfo.self, from: Data(json.utf8))
+    }
+    let flats = [flat("small", rooms: 6, tasks: 3), flat("mid", rooms: 8, tasks: 4), flat("big", rooms: 10, tasks: 4), flat("two", rooms: 5, tasks: 2)]
+    let reachJSON: [String: [String: [String: String]]] = ["small": ["t2": ["g1": "it can't reach where it goes", "h1": "it can't reach the laundry"]],
+                                                             "big": ["t0": ["h1": "too high"], "t1": ["h1": "too high"]]]
+    let builtFor: [String: Set<String>] = ["g1": ["small", "mid", "big", "two"], "h1": ["small", "mid", "big", "two"], "t1": ["small", "big", "two"]]
+    func playOrder(_ robot: String) -> [String] {
+        ShiftPlanner.playOrder(flats, robot: robot, reach: { reachJSON[$0] ?? [:] }, built: { builtFor[robot]?.contains($0) ?? false }).map(\.id)
+    }
+    expect(ShiftPlanner.apartments(flats).map(\.id) == ["small", "mid", "big"], "every apartment is still listed: \(ShiftPlanner.apartments(flats).map(\.id))")
+    expect(playOrder("g1") == ["mid", "big"], "G1 skips small (2 of 3 reachable): \(playOrder("g1"))")
+    expect(playOrder("h1") == ["mid"], "H1 skips small and big: \(playOrder("h1"))")
+    expect(playOrder("t1") == ["small", "big"], "T1 reaches all of small, and mid isn't built for it: \(playOrder("t1"))")
+    for robot in ["g1", "h1", "t1"] {
+        let o = playOrder(robot)
+        let first = flats.first { $0.id == o.first }
+        expect(first.flatMap { ShiftPlanner.shift(world: $0, robot: robot, level: .standard, reach: reachJSON[$0.id] ?? [:]) }?.chores.count == 3,
+               "\(robot): the first apartment open after the tutorial has a 3-chore shift it can reach")
+    }
+    var g = GameProgress(); g.tutorialDone = true
+    let gOrder = playOrder("g1")
+    expect(g.unlocked(world: "mid", level: .standard, order: gOrder) && !g.unlocked(world: "big", level: .standard, order: gOrder), "G1: the tutorial opens mid, not big")
+    var mid = rec
+    mid.shift.world = "mid"; mid.shift.robot = "g1"; mid.stars = 1
+    g.add(mid)
+    expect(g.unlocked(world: "big", level: .standard, order: gOrder), "G1: a star in mid opens big, past the apartment it couldn't play")
+    expect(GameDirector.tutorialWorld(flats, reach: { reachJSON[$0] ?? [:] }, built: { builtFor["g1"]!.contains($0) }) == "mid", "the tutorial is in the G1's first playable apartment")
+
     // the tutorial: each step on what was seen; Show My Room waits for the player and needs the room really shown and then the world back
     var t = Tutorial(now: 0)
     func ts(_ hand: Bool = false, _ pinch: Bool = false, _ m: Double = 0, _ op: Float = 1, _ room: Bool = false) -> Tutorial.Signals {

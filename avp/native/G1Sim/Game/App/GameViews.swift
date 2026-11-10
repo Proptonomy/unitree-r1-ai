@@ -15,8 +15,10 @@ struct GameMenu: View {
     let tutorial: () -> Void
 
     var body: some View {
-        let order = ShiftPlanner.apartments(worlds)
+        // the unlock chain runs over the apartments this robot can play, so no robot meets one it can't earn a star in; the others are named below, not dropped
+        let order = ShiftPlanner.playOrder(worlds, robot: robot, reach: reach, built: { built(robot, $0) })
         let ids = order.map(\.id)
+        let notHere = ShiftPlanner.apartments(worlds).filter { !ids.contains($0.id) }
         let p = director.progress
         // the open apartments and the next one to open; the rest only counted, not a wall of locks before anyone has played
         let isOpen = { (id: String) in p.unlocked(world: id, level: .standard, order: ids) }
@@ -81,6 +83,13 @@ struct GameMenu: View {
             }
             if hidden > 0 {
                 Text("\(hidden) more apartment\(hidden == 1 ? "" : "s") open as you earn stars.").font(.callout).foregroundStyle(.secondary)
+            }
+            if !notHere.isEmpty {
+                let why = { (w: WorldInfo) in built(robot, w.id) ? "too few chores it can reach" : "not built for it" }
+                Text(order.isEmpty && notHere.count == 1 ? "No shift here with this robot: \(why(notHere[0]))."
+                     : order.isEmpty ? "No apartment has a shift for this robot: pick another one."
+                     : "Not with this robot: " + notHere.map { "\($0.name) (\(why($0)))" }.joined(separator: ", ") + ".")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
         }
     }

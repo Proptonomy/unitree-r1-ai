@@ -9,7 +9,7 @@ import simd
 ///     hold <w|a|s|d|q|e|c|left|right|up|down> <seconds>     tap <h|x>
 ///     point <u> <v>   (0...1 across and down the world view)   aim <movable> [dz]   pinch <0|1>   reach <metres>   look <dyaw> <dpitch>   dbl
 ///     switch <robot> | start <task> | stop | reset | tutorial | shift <world> <level 0|1|2> | fold | unfold | view <inside|behind> | walk <follow|stay|send>
-///     render <menu|panel> <png>   state
+///     render <menu|game|about|panel> <png>   state
 @MainActor
 final class MacDriver {
     static let shared = MacDriver()
@@ -144,12 +144,19 @@ final class MacDriver {
     /// The SwiftUI views on their own, offscreen, at their whole height: for reading a menu longer than the window.
     private func render(_ what: String, to path: String) {
         guard let model else { return }
+        // game: the menu's "Or play a shift" section alone, as the menu draws it (the whole menu is a ScrollView, which ImageRenderer leaves blank)
+        let game = VStack(alignment: .leading, spacing: 8) {
+            Text("Or play a shift").font(.title3.weight(.semibold))
+            GameMenu(director: model.game, worlds: model.worlds, robots: model.robots, reach: { model.library?.reach(world: $0) ?? [:] },
+                     built: { model.built($0, in: $1) }, robot: .constant(model.robotID), play: { _ in }, tutorial: {})
+        }
         let view: AnyView = what == "menu" ? AnyView(MenuView().environment(model).frame(width: 760))
+            : what == "game" ? AnyView(game.padding(20).frame(width: 760))
             : what == "about" ? AnyView(AboutText().padding(20).frame(width: 700))
             : AnyView(SpacePanel().environment(model).frame(width: 410))
         let r = ImageRenderer(content: view.background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark))
         r.scale = 2
-        r.proposedSize = ProposedViewSize(width: what == "menu" ? 760 : what == "about" ? 700 : 410, height: nil)
+        r.proposedSize = ProposedViewSize(width: what == "menu" || what == "game" ? 760 : what == "about" ? 700 : 410, height: nil)
         guard let cg = r.cgImage, let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil) else { log("render failed"); return }
         CGImageDestinationAddImage(dest, cg, nil)
         CGImageDestinationFinalize(dest)

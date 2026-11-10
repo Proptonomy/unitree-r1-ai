@@ -63,7 +63,7 @@ def _hand_body(s: mujoco.MjSpec, parent: str, side: str, tip_back: float):
     Rp = d.xmat[b].reshape(3, 3)
     local = Rp.T @ (tip - d.xpos[b])
     # Its frame as the G1's wrist_yaw_link has it, which the arm IK and WorldSim.putArmsDown assume: x along the forearm, away from the elbow; z up, or forward if the
-    # forearm hangs straight down; y to the left of that.
+    # forearm hangs straight down (it does on the Lite at zero); y to the left of that.
     x = (far - elbow) / np.linalg.norm(far - elbow)
     pref = np.array([0.0, 0.0, 1.0]) if abs(x[2]) < 0.7 else np.array([1.0, 0.0, 0.0])
     z = pref - np.dot(pref, x) * x
@@ -359,7 +359,7 @@ def x1_pieces(full: mujoco.MjModel, out: Path):
     return definition, step, state, 66 * 47, 10        # every 10th case kept: 3102 inputs each, 1800 steps
 
 
-# robot id -> (full model, its folder) -> definition, numpy policy step, its state, inputs per case, cases kept 1 in n.
+# robot id -> (full model, its folder) -> definition, numpy policy step, its state, inputs per case, cases kept 1 in n. robots_bhl adds the Lite's on import.
 PIECES = {"x1": x1_pieces}
 
 

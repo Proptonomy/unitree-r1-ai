@@ -78,7 +78,7 @@ def licences() -> str:
         f = cache / rel
         return f.read_text() if f.exists() else f"(not in this cache: {rel})\n"
     parts = [
-        ("G1 model and meshes: MuJoCo Menagerie unitree_g1. Dex5-1 hand: Unitree unitree_ros, same licence", "mujoco_menagerie/unitree_g1/LICENSE"),
+        ("G1 model and meshes: MuJoCo Menagerie unitree_g1. Dex5-1 hand and the R1 AIR's model (r1_air_description): Unitree unitree_ros, same licence", "mujoco_menagerie/unitree_g1/LICENSE"),
         ("H1 model: MuJoCo Menagerie unitree_h1", "mujoco_menagerie/unitree_h1/LICENSE"),
         ("H1-2 model and the H1 and H1-2 walking policies: Unitree unitree_rl_gym", "unitree_rl_gym/LICENSE"),
         ("T1 model: MuJoCo Menagerie booster_t1", "mujoco_menagerie/booster_t1/LICENSE"),

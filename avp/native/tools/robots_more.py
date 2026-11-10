@@ -164,9 +164,7 @@ def x1_definition(m: mujoco.MjModel) -> dict:
     nl, na = len(X1_LEGS), len(X1_ARM_NAMES)
     return {
         "id": "x1", "name": "AgiBot X1", "height_m": 1.3, "balance": "simulated",
-        "note": ("Physics, with AgiBot's own X1 walking policy (rl_walk_leg, Mulan PSL v2) at its own 100 Hz, behind AgiBot's own command limiter. It was trained with a rigid "
-                 "upper body: its waist is held still, and copying your arms often throws it over (18 of 24 arm swings, with help to balance on). Ours, not AgiBot's: it finishes a stride before it stands, its speeds are kept "
-                 "well inside training's, and its arm joints have rotor inertia."),
+        "note": "AgiBot's X1, 1.3 m tall. Copying your arms often tips it over, since its walking was trained with a stiff upper body, and any push knocks it down.",
         "motors": motors, "kp": X1_LEG_KP + X1_ARM_KP * 2, "kd": X1_LEG_KD + X1_ARM_KD * 2, "default_q": X1_LEG_DEFAULT + X1_ARM_REST * 2,
         "arm_motors": [list(range(nl, nl + na)), list(range(nl + na, nl + 2 * na))], "arm_joint_names": X1_ARM_NAMES,
         "arm_rest_left": X1_ARM_REST, "arm_mirror": mirror_signs(m, X1_ARM_NAMES),

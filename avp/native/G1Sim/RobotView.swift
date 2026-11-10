@@ -44,6 +44,11 @@ final class RobotView {
     private var worldLight = true
     private var bodyProbe: [Int: ObjectIdentifier] = [:]
     private var litFrames = 0
+    /// Bodies given a new room's light so far: each costs RealityKit a component on every entity of the body.
+    private(set) var relightCount = 0
+    /// The body whose room lights the whole robot: its pelvis.
+    var anchorBody: Int?
+    private var robotBodies = Set<Int>()
 
     /// A robot's meshes, by what its render.json says. bodyIndex: the same robot's bodies in this world's model, which has others in it.
     func load(robot folder: URL, bodyIndex: (String) -> Int?, shiny: Bool = true) async throws {
@@ -78,6 +83,7 @@ final class RobotView {
             body(b).addChild(entity)
             lit[b, default: []].append(entity)
             robotEntities.append(entity)
+            robotBodies.insert(b)
         }
         triangles += manifest.triangles
         root.isEnabled = false
@@ -273,11 +279,16 @@ final class RobotView {
     private func relight() {
         defer { litFrames += 1 }
         guard litFrames % 15 == 0, worldLight, let probeNear else { return }
+        // The robot takes one room's light, by its pelvis, all of it at once: a body per room had it in two lights at every doorway, and on the Mac
+        // that doubled what a frame cost for as long as it walked (g1sim-check frames). The things it handles each take their own.
+        func at(_ b: Int) -> SIMD3<Float> { SIMD3(poses[7 * b], poses[7 * b + 2], -poses[7 * b + 1]) }
+        let robotProbe = anchorBody.flatMap { poses.count > 7 * $0 + 2 ? probeNear(at($0)) : nil }
         for (b, entities) in lit where poses.count > 7 * b + 2 {
-            let probe = probeNear(SIMD3(poses[7 * b], poses[7 * b + 2], -poses[7 * b + 1]))
+            let probe = robotBodies.contains(b) ? (robotProbe ?? probeNear(at(b))) : probeNear(at(b))
             let id = ObjectIdentifier(probe)
             guard bodyProbe[b] != id else { continue }
             bodyProbe[b] = id
+            relightCount += 1
             let receiver = ImageBasedLightReceiverComponent(imageBasedLight: probe)
             for e in entities { e.components.set(receiver) }
         }

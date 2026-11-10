@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 import Metal
 import RealityKit
 import simd
@@ -139,4 +140,72 @@ func crownCheck() {
     expect(!c.progressive, "crown off: stays mixed")
     if !failures.isEmpty { die("FAILED: \(failures.joined(separator: "; "))") }
     print("crown: PASS")
+}
+
+/// What drawing costs while the robot walks, the app's own WorldStage and RobotView per frame (poses, the room's light, shadows) through RealityKit offscreen.
+/// The headset's frame rate halved for 10 s while a G1 walked: this times the Mac's CPU side per frame and the whole frame, with and without each piece. NO_RELIGHT=1, NO_SHADOWS=1.
+///     g1sim-check frames <assets> <world> <robot> [seconds]
+@MainActor
+func framesCheck(assets: URL, world: String, robot: String, seconds: Double) async throws {
+    let library = AssetLibrary(root: assets)
+    let (sim, info) = try openWorld(library, world: world, robot: robot)
+    if let s = info.spawns.first { sim.stand(x: s.x, y: s.y, yaw: s.yaw) }
+    sim.settle()
+    let stage = WorldStage()
+    try await stage.load(library: library, world: world, robot: robot, sim: sim)
+    if ProcessInfo.processInfo.environment["NO_RELIGHT"] != nil { stage.view.probeNear = nil }
+    stage.root.isEnabled = true
+    stage.view.root.isEnabled = true
+    stage.root.orientation = simd_quatf(angle: -.pi / 2, axis: SIMD3(1, 0, 0))
+    let renderer = try RealityRenderer()
+    renderer.entities.append(stage.root)
+    let device = MTLCreateSystemDefaultDevice()!
+    let desc = MTLTextureDescriptor.texture2DDescriptor(pixelFormat: .bgra8Unorm_srgb, width: 1280, height: 960, mipmapped: false)
+    desc.usage = [.renderTarget, .shaderRead]
+    desc.storageMode = .shared
+    let tex = device.makeTexture(descriptor: desc)!
+    let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: tex))
+    let cam = PerspectiveCamera()
+    renderer.entities.append(cam)
+    renderer.activeCamera = cam
+    let head: [Double] = [0, 1.6, 0, 0, 0, 0, 1]
+    let none = HandInput(pose: nil, tracked: false)
+    var c = ControlState(copyArms: false, mode: .stay, view: .behind)
+    // a walk through the rooms: a route to the furthest spawn
+    if let far = info.spawns.max(by: { simd_length(V2($0.x, $0.y) - V2(sim.basePosition().x, sim.basePosition().y)) < simd_length(V2($1.x, $1.y) - V2(sim.basePosition().x, sim.basePosition().y)) }) {
+        c.mode = .send
+        sim.prepareTick(head: head, hands: [none, none], controls: c)       // into Send first: a mode change clears a route
+        for _ in 0..<sim.substeps { sim.substep() }
+        sim.finishTick()
+        print("route to \(far.id): \(sim.send(to: V2(far.x, far.y)) ? "found" : "refused")")
+    }
+    var cpu = [Double](), whole = [Double](), relights = 0
+    let frames = Int(seconds * 90)
+    for f in 0..<frames {
+        if f % 2 == 0 {     // 50 Hz physics under a 90 Hz display, near enough
+            sim.prepareTick(head: head, hands: [none, none], controls: c)
+            for _ in 0..<sim.substeps { sim.substep() }
+            sim.finishTick()
+        }
+        var poses = [Float](repeating: 0, count: 7 * Int(sim.m.pointee.nbody))
+        for b in 0..<Int(sim.m.pointee.nbody) {
+            for k in 0..<3 { poses[7 * b + k] = Float(sim.d.pointee.xpos[3 * b + k]) }
+            for k in 0..<4 { poses[7 * b + 3 + k] = Float(sim.d.pointee.xquat[4 * b + k]) }
+        }
+        let b = sim.basePosition(), yaw = sim.robot.yaw(sim.d)
+        cam.look(at: SIMD3(Float(b.x), 0.8, Float(-b.y)), from: SIMD3(Float(b.x - cos(yaw) * 1.6), 1.5, Float(-(b.y - sin(yaw) * 1.6))), relativeTo: nil)
+        let t0 = CACurrentMediaTime()
+        stage.view.show(poses: poses)
+        let t1 = CACurrentMediaTime()
+        try await withCheckedThrowingContinuation { (k: CheckedContinuation<Void, Error>) in
+            do { try renderer.updateAndRender(deltaTime: 1.0 / 90, cameraOutput: output, onComplete: { _ in k.resume() }) } catch { k.resume(throwing: error) }
+        }
+        let t2 = CACurrentMediaTime()
+        cpu.append((t1 - t0) * 1000)
+        whole.append((t2 - t0) * 1000)
+        relights = stage.view.relightCount
+    }
+    func p(_ v: [Double], _ q: Double) -> Double { v.sorted()[min(v.count - 1, Int(Double(v.count) * q))] }
+    print(String(format: "%@ %@ walking %.1f m: our CPU per frame median %.2f p95 %.2f max %.2f ms; whole frame median %.1f p95 %.1f max %.1f ms; relit %d times",
+                 world, robot, simd_length(V2(sim.basePosition().x, sim.basePosition().y) - V2(info.spawns[0].x, info.spawns[0].y)), p(cpu, 0.5), p(cpu, 0.95), cpu.max() ?? 0, p(whole, 0.5), p(whole, 0.95), whole.max() ?? 0, relights))
 }

@@ -86,6 +86,7 @@ final class WorldStage {
             }
         }
         try await view.load(robot: library.robotFolder(robot), bodyIndex: bodyIndex)
+        view.anchorBody = sim.robot.pelvis
         // What grounds it: a wide soft pool under the body and a tight dark one under each foot.
         await view.addContactShadow(body: sim.robot.pelvis, size: 1.0, opacity: 0.42, robot: true)
         for foot in ["left_ankle_roll_link", "right_ankle_roll_link", "left_ankle_link", "right_ankle_link"] {

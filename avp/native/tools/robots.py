@@ -722,7 +722,7 @@ def groot_definition() -> dict:
     kp, kd, default = G1M.GROOT_KP.tolist(), G1M.GROOT_KD.tolist(), G1M.GROOT_DEFAULT.tolist()
     return {
         "id": "g1", "name": "Unitree G1", "height_m": 1.32,
-        "balance": "simulated", "note": "Unitree's G1, 1.3 m tall, with five-fingered hands. The steadiest all round: it copies your arms and takes a firm push without falling.",
+        "balance": "simulated", "note": "Unitree's G1, 1.3 m tall, with five-fingered hands. It copies your arms and stays up through harder pushes than any other robot here.",
         "motors": motors, "kp": kp, "kd": kd, "default_q": default,
         "arm_motors": [G1M.ARM_L, G1M.ARM_R], "arm_joint_names": ARM_NAMES,
         "arm_rest_left": [-0.4, 0.25, 0.0, 0.3, 0.0, 0.0, 0.0], "arm_mirror": [1, -1, -1, 1, -1, 1, -1],

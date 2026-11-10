@@ -333,10 +333,23 @@ struct HelpCard: View {
 
 /// Which hand the pointer is, how far out, pinching or not.
 struct HandLine: View {
+    @Environment(AppModel.self) private var model
+    @State private var farSince: Double?
+
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.2)) { _ in
             if let session = MacCanvas.shared.session { line(session) }
         }
+    }
+
+    /// The robot's wrist more than 15 cm from where it's asked to be for over a second, the hand still: its arm can't get there.
+    private func outOfReach(_ p: MacPerson) -> Bool {
+        let s = model.stats, side = p.active
+        let far = s.seen[side] && s.wristErrorCm[side] > 15
+        let now = CACurrentMediaTime()
+        if !far { if farSince != nil { DispatchQueue.main.async { farSince = nil } }; return false }
+        if farSince == nil { DispatchQueue.main.async { farSince = now }; return false }
+        return now - (farSince ?? now) > 1.0
     }
 
     private func line(_ session: MacSession) -> some View {
@@ -346,7 +359,8 @@ struct HandLine: View {
             let now = CACurrentMediaTime()
             let text = now - session.blockedAt < 1.2 ? "Something's in the way" :
                 p.wrist(p.active) == nil ? "Move the pointer over the world to raise your hand" :
-                "\(hand) · " + (session.pointing.map { "on the \($0)" } ?? String(format: "%.0f cm out", p.reach * 100)) + (p.pinching ? " · pinching" : " · click and hold to pinch")
+                "\(hand) · " + (session.pointing.map { "on the \($0)" } ?? String(format: "%.0f cm out", p.reach * 100)) +
+                (outOfReach(p) ? " · out of its reach: step closer" : p.pinching ? " · pinching" : " · click and hold to pinch")
             Text(text)
                 .font(.callout.weight(.medium).monospacedDigit())
                 .padding(.horizontal, 14).padding(.vertical, 7)

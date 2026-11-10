@@ -195,7 +195,7 @@ final class ScriptedPerson {
 
 // worldCheck's helpers, the same: they're private to WorldCheck.swift.
 
-private func spHand(side: Int, wrist: V3, along: V3, pinch: Bool) -> HandInput {
+func spHand(side: Int, wrist: V3, along: V3, pinch: Bool) -> HandInput {
     var j = [Double](repeating: 0, count: 27 * 7)
     let across = simd_normalize(simd_cross(along, V3(0, 1, 0))) * (side == 0 ? 1.0 : -1.0)
     func set(_ i: Int, _ p: V3) { j[7 * i] = p.x; j[7 * i + 1] = p.y; j[7 * i + 2] = p.z; j[7 * i + 6] = 1 }

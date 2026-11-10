@@ -141,6 +141,8 @@ PARAMS = {
     "tent_shove_settle": (0.0, (0.0, 1.5)),
     "tent_shove_back": (0, (0, 1)),        # tent_shove with the back of the hand turned to the pillow's end (the palm can't
                                            # face it: 63-68 deg off, or 16-24 cm short; the back: 1-9 deg, 2-10 cm)
+    "tent_shove_edge": (0, (0, 1)),        # with tent_shove_back: the little-finger edge faces the push instead of the back of
+                                           # the hand (fingers run index +z to little -z in both grasp frames, measured)
     "tent_shove_w": (0.2, (0.0, 1.0)),     # weight of that turn against the hand's position in the arm IK
     "tent_shove_late": (0, (0, 1)),        # turn the hand only once it is down behind the pillow (held turned on the way
                                            # over, it stopped on the pillow's top when the pillow lay deep: batch 143)
@@ -1946,6 +1948,8 @@ def _tent_shove(sim, ch: str, ph: str, mouth_at):
     # the back of the hand: the fingers curl toward +y in the right hand's grasp frame and -y in the left's (measured),
     # so its back is -y (right) or +y (left); it faces the push direction, along the bed toward the mouth
     face = np.array([0.0, -1.0 if ph == "right" else 1.0, 0.0])
+    if P(sim, "tent_shove_edge"):
+        face = np.array([0.0, 0.0, -1.0])
     pdir = np.array([0.0, -DRAPE_DIR, 0.0])
     ok = {"orient": {ph: (face, pdir)}, "w_rot": P(sim, "tent_shove_w")} if P(sim, "tent_shove_back") else {}
     pre = start - P(sim, "tent_shove_pre") * pdir

@@ -50,3 +50,26 @@ struct PanelWatch {
         return now - (since ?? now) >= PanelPlace.lostSeconds
     }
 }
+
+/// Inside (Be the robot), when to bring the person back to their robot through a fade: it went off by itself and has arrived, or they've walked
+/// where it can't follow, more than `apartM` from it for `apartSeconds` (G1 House's RobotController). Behind, the robot walking off is the point.
+struct Rejoin {
+    static let apartM = 0.9, apartSeconds = 1.2
+    private var apartSince: Double?
+    private var wasAlone = false
+
+    /// True once, when it's time.
+    mutating func step(inside: Bool, distance: Double, goingAlone: Bool, arrived: Bool, now: Double) -> Bool {
+        defer { wasAlone = goingAlone }
+        guard inside else { apartSince = nil; return false }
+        if wasAlone, !goingAlone, arrived { apartSince = nil; return true }
+        if goingAlone { apartSince = nil; return false }        // on its way: its arrival brings them
+        if distance > Self.apartM {
+            if apartSince == nil { apartSince = now }
+            if now - (apartSince ?? now) >= Self.apartSeconds { apartSince = nil; return true }
+        } else {
+            apartSince = nil
+        }
+        return false
+    }
+}

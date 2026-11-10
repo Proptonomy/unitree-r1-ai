@@ -77,7 +77,7 @@ final class WorldSim {
     private var routeGoal: V2?
     private var routeYaw = 0.0
     private var replans = 0
-    private var goingAlone = false
+    private(set) var goingAlone = false
     private var stayAt: V2?
     private var offset: V2?
     private var anchorYaw = 0.0

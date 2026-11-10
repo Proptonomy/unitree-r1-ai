@@ -166,6 +166,9 @@ final class RoomSession {
     private var loop: SimLoop?
     private var gate = WorldGate()
     private var pendingJump: (x: Double, y: Double, yaw: Double, floor: Double)?
+    private var rejoin = Rejoin()
+    private var pendingRejoin = false
+    private var upperNoted = false
     private var appliedFloor: Float = 0
     private var floorY: Float = 0
     private var opacitySet: Float = -1
@@ -433,6 +436,17 @@ final class RoomSession {
                 pendingJump = nil
                 loop.controls.change { $0.jump = (j.x, j.y, j.yaw, j.floor) }
             }
+            // Be the robot: back with it, through a fade, when it's arrived somewhere by itself or they've walked where it can't follow
+            if !splatting, pendingJump == nil, !pendingRejoin,
+               rejoin.step(inside: model.viewChoice == .inside && model.walk == .follow, distance: model.stats.distanceToPerson, goingAlone: model.stats.goingAlone, arrived: model.stats.arrived, now: now) {
+                pendingRejoin = true
+                gate.beginFade(now: now)
+                DiagLog.shared.say(String(format: "rejoin: %.2f m from it, alone %@", model.stats.distanceToPerson, model.stats.goingAlone ? "yes" : "no"))
+            }
+            if fade.moveNow, pendingRejoin {
+                pendingRejoin = false
+                loop.controls.change { $0.reanchor = true }
+            }
             // The house off, nothing of the world hides the room: the robot shows as in Your Room. The safety still runs, so turning it back on starts from where it is.
             // Small room: the house only ever inside the crown's small portal. Mixed (the room everywhere) shows none of it, so the shorter fade never covers a whole room.
             let small = model.smallRoom && model.crown && !splatting
@@ -460,7 +474,8 @@ final class RoomSession {
         let floorOffset: Float = model.viewChoice == .behind ? floorY : 0
         // In a world the room's frame only changes under a fade, whatever changed it: a Reset, a task, a fall, the view. The robot's already there; the world waits until it's dark.
         let mayMove = !inWorld || gate.mayApply(version: version, now: now)
-        if mayMove, let roomFrame, version != gate.appliedVersion || floorOffset != appliedFloor {
+        // the real floor's estimate moves by a little as the headset sees more: only a change over 2 cm moves the world (G1 House's refloor), the rest would be a world creeping in view
+        if mayMove, let roomFrame, version != gate.appliedVersion || abs(floorOffset - appliedFloor) > 0.02 {
             gate.applied(version: version)
             appliedFloor = floorOffset
             stage.view.apply(frame: roomFrame, floorY: floorOffset)
@@ -485,6 +500,15 @@ final class RoomSession {
                 opacitySet = opacity
             }
             stage.built?.targets.isEnabled = stage.houseShown && !off && opacity > 0.25
+        }
+        // Up the stairs there's no upper floor in a plan: say so, rather than let them wonder where it went (G1 House's DockPanel)
+        if inWorld, let head, let plan = stage.plan, let f = roomFrame {
+            let at = f.fromARKit(V3(Double(head.x), Double(head.y), Double(head.z)))
+            let up = plan.floorHeight(at: SIMD2(Float(at.x), Float(at.y))) > 1.0
+            if up != upperNoted {
+                upperNoted = up
+                model.note = up ? "There's no upper floor in this model: this is as high as it goes." : nil
+            }
         }
         // The panel is a window in the room: put once, off to the side and low, then only where it's dragged. Lost (behind them, or far) for 3 s: the pill, in view.
         if let head, let forward, let panel {

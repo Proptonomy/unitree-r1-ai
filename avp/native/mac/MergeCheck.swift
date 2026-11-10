@@ -237,6 +237,25 @@ func panelCheck() {
     while t < 5 { if w.step(outOfView: true, now: t), shownAt == nil { shownAt = t }; t += 1.0 / 90 }
     expect(shownAt.map { abs($0 - 3) < 0.02 } ?? false, String(format: "out of view: the pill after %.2f s", shownAt ?? -1))
     expect(!w.step(outOfView: false, now: t), "back in view: no pill")
+    // Rejoin: inside, back with the robot when it arrives by itself or when they're 0.9 m from it for 1.2 s
+    var r = Rejoin()
+    var at: Double?
+    t = 0
+    while t < 3 { if r.step(inside: true, distance: 1.2, goingAlone: false, arrived: false, now: t), at == nil { at = t }; t += 1.0 / 90 }
+    expect(at.map { abs($0 - 1.2) < 0.02 } ?? false, String(format: "walked 1.2 m off: back with it after %.2f s", at ?? -1))
+    r = Rejoin()
+    var fired = false
+    for k in 0..<200 { fired = fired || r.step(inside: true, distance: 0.6, goingAlone: false, arrived: false, now: Double(k) / 90) }
+    expect(!fired, "0.6 m off, a lagging walk: left alone")
+    r = Rejoin()
+    fired = false
+    for k in 0..<200 { fired = fired || r.step(inside: true, distance: 3, goingAlone: true, arrived: false, now: Double(k) / 90) }
+    expect(!fired, "while it walks off by itself: not yet")
+    expect(r.step(inside: true, distance: 3, goingAlone: false, arrived: true, now: 3), "and when it arrives: back with it")
+    r = Rejoin()
+    fired = false
+    for k in 0..<300 { fired = fired || r.step(inside: false, distance: 3, goingAlone: false, arrived: false, now: Double(k) / 90) }
+    expect(!fired, "behind it: never")
     if !failures.isEmpty { die("FAILED: \(failures.joined(separator: "; "))") }
     print("panel: PASS")
 }

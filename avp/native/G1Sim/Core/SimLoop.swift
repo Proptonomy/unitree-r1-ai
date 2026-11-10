@@ -33,6 +33,7 @@ struct SimStats {
     var assistSeconds = 0.0
     var waving = false
     var arrived = false
+    var goingAlone = false      // off along a route by itself (Tap to send, Come here)
     var routeRefused = false
     var holding: [String?] = [nil, nil]
     /// Each hand's WorldHands.State: none, near, grabbable, holding, slipping, lost. For the panel to show what a pinch would do.
@@ -515,6 +516,7 @@ final class SimLoop: @unchecked Sendable {
                 last.assistSeconds = mirror.assistSeconds
                 last.waving = mirror.waving
                 last.arrived = mirror.arrived
+                last.goingAlone = mirror.goingAlone
                 last.routeRefused = mirror.routeRefused
                 last.holding = [mirror.hands.heldName(0), mirror.hands.heldName(1)]
                 last.grip = (0..<2).map { mirror.hands.state(mirror.d, side: $0).rawValue }

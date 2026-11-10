@@ -65,8 +65,9 @@ def draw(vis: M.Visual, shell: S.Shell, options: dict):
         vis.material(f"sky{i}", "sky", [*rgb, 1], 1.0).add(_dome_band(cx, cy, a0, a1, ground_z))
     view = options.get("look", {}).get("outside", "")
     if view == "fjord_mountains":       # a narrow valley, steep green mountainsides close by, snow on the tops beyond
-        vis.material("hills_far", "sky", [0.80, 0.83, 0.86, 1], 1.0).add(_ridge(cx, cy, ground_z, 5, RADIUS, 150.0))
-        vis.material("hills_near", "sky", [0.30, 0.42, 0.28, 1], 1.0).add(_ridge(cx, cy, ground_z, 11, RADIUS * 0.45, 70.0))
+        # the far side of the valley, high, and the near slopes low and further off than a window's width: sky above them both, haze between
+        vis.material("hills_far", "sky", [0.62, 0.68, 0.74, 1], 1.0).add(_ridge(cx, cy, ground_z, 5, RADIUS, 135.0))
+        vis.material("hills_near", "sky", [0.33, 0.44, 0.32, 1], 1.0).add(_ridge(cx, cy, ground_z, 11, RADIUS * 0.8, 38.0))
     else:
         vis.material("hills_far", "sky", [0.58, 0.67, 0.74, 1], 1.0).add(_ridge(cx, cy, ground_z, 5, RADIUS, 75.0))
         vis.material("hills_near", "sky", [0.36, 0.47, 0.42, 1], 1.0).add(_ridge(cx, cy, ground_z, 11, RADIUS * 0.55, 18.0))

@@ -64,11 +64,12 @@ class Palette:
     GLASS = ("glass", [0.72, 0.84, 0.90, 0.16], 0.1)
     # what a colour is made of, for the light bake's finishes (avp/house_app/bake/Surface.swift): grain, weave, tile joints
     MADE_OF = {"wall": "paint", "ceiling": "paint", "wet_wall": "paint", "trim": "paint", "door": "paint", "seam": "plastic", "oak": "wood", "walnut": "wood", "birch": "wood", "tread": "wood", "basket": "wood",
-               "white_gloss": "ceramic", "cabinet": "plastic", "worktop": "ceramic", "wood_worktop": "wood", "steel": "metal", "chrome": "metal", "black": "plastic", "black_glass": "plastic", "sheet": "fabric", "sofa": "fabric", "sofa_cushion": "fabric",
+               "white_gloss": "ceramic", "cabinet": "plastic", "worktop": "stone", "wood_worktop": "wood", "steel": "metal", "chrome": "metal", "black": "paint", "black_glass": "gloss", "sheet": "fabric", "sofa": "fabric", "sofa_cushion": "fabric",
                "duvet": "fabric", "duvet_warm": "fabric", "throw": "fabric", "pillow": "fabric", "cushion_rust": "fabric", "cushion_teal": "fabric", "rug": "rug", "rug_dark": "rug", "curtain": "fabric",
-               "plant": "plastic", "pot": "ceramic", "lamp": "fabric", "tile_wall": "tile", "towel": "fabric", "art_a": "art", "art_b": "art", "book_a": "fabric", "book_b": "fabric", "book_c": "fabric",
-               "radiator": "plastic", "shower_tray": "ceramic", "kitchen_front": "plastic", "handle": "fabric", "vanity": "plastic", "vanity_top": "ceramic", "bath_tile": "tile", "bedspread": "fabric",
-               "bed_frame": "fabric", "chair_seat": "fabric", "chair_frame": "metal", "leather": "fabric", "sink": "metal", "tap": "metal", "heater": "plastic", "frame": "plastic", "dining_top": "wood", "coffee_top": "wood", "mirror": "metal"}
+               "plant": "leaf", "pot": "ceramic", "lamp": "fabric", "tile_wall": "tile", "towel": "fabric", "art_a": "art", "art_b": "art", "book_a": "fabric", "book_b": "fabric", "book_c": "fabric",
+               "radiator": "paint", "shower_tray": "ceramic", "kitchen_front": "plastic", "handle": "fabric", "vanity": "wood", "vanity_top": "stone", "bath_tile": "tile", "bedspread": "fabric",
+               "bed_frame": "fabric", "chair_seat": "fabric", "chair_frame": "paint", "leather": "fabric", "sink": "metal", "tap": "metal", "heater": "paint", "frame": "wood", "dining_top": "wood", "coffee_top": "wood", "mirror": "paint",
+               "toilet": "ceramic"}
     METAL = {"steel", "chrome"}
     # parts that a world's look can colour on their own, and what they are without one
     ALIAS = {"kitchen_front": "cabinet", "kitchen_carcass": "seam", "handle": "steel", "sink": "steel", "tap": "chrome", "hob": "black_glass", "bath_tile": "tile_wall",
@@ -237,14 +238,14 @@ def counter(vis: M.Visual, f: Frame, w: float, d: float, height: float = 0.9, th
     mat(vis, "black").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.09, 0, 0.1, 0, -0.04)))
     if doors:
         kitchen = top == "worktop"
-        _doors(vis, f, w, d / 2 - 0.03, 0.105, body - 0.004, 0.5, handle="handle" if kitchen else "steel", body="kitchen_front" if kitchen else "cabinet", vertical_handle=False, leather=kitchen and style("handle") == "leather")
+        _doors(vis, f, w, d / 2 - 0.03, 0.105, body - 0.004, 0.6 if kitchen else 0.5, handle="handle" if kitchen else "steel", body="kitchen_front" if kitchen else "cabinet", vertical_handle=False, leather=kitchen and style("handle") == "leather")
     mat(vis, top).add(f.m(M.z_box(w / 2 + 0.002, d / 2 + overhang / 2, body, height, 0, overhang / 2)))
     return [Box("counter", tuple(f.point((0, 0, height / 2))), (w / 2, d / 2, height / 2), f.yaw, "counter")]
 
 
 def wall_cabinet(vis: M.Visual, f: Frame, w: float, d: float = 0.33, z0: float = 1.45, z1: float = 2.15) -> list[Box]:
     mat(vis, "seam").add(f.m(M.z_box(w / 2 - 0.002, d / 2 - 0.02, z0, z1, 0, -0.02)))
-    _doors(vis, f, w, d / 2 - 0.02, z0 + 0.002, z1 - 0.002, 0.5, handle="handle", body="kitchen_front", vertical_handle=False, leather=style("handle") == "leather")
+    _doors(vis, f, w, d / 2 - 0.02, z0 + 0.002, z1 - 0.002, 0.6, handle="handle", body="kitchen_front", vertical_handle=False, leather=style("handle") == "leather")
     if style("cabinet_light") == "yes":
         mat(vis, "lamp").add(f.m(M.z_box(w / 2 - 0.05, 0.02, z0 - 0.012, z0, 0, d / 2 - 0.06)))
     return [Box("wall_cabinet", tuple(f.point((0, 0, (z0 + z1) / 2))), (w / 2, d / 2, (z1 - z0) / 2), f.yaw)]

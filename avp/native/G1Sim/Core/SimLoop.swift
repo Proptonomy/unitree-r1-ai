@@ -73,6 +73,7 @@ final class SimLoop: @unchecked Sendable {
     /// The task as world.json has it, for the recording.
     var taskJSON: (String) -> Any? = { _ in nil }
     let recorder = FlightRecorder()
+    private var snapshots: [(t: Double, qpos: [Double], qvel: [Double], frame: [Double]?)] = []
     /// Called once per tick on the simulation thread, after the task's step, with the attempt if there is one. Must not block. The game's tally reads here.
     var tap: ((WorldSim, TaskAttempt?) -> Void)?
     /// What a game adds to a recording's meta.json as "game", asked on the simulation thread when an attempt starts (false) and ends (true). nil: nothing.
@@ -257,7 +258,8 @@ final class SimLoop: @unchecked Sendable {
                                          "mode": String(describing: lastControls.mode), "view": String(describing: lastControls.view), "walking": mirror.robot.walkingPolicy,
                                          "command": [mirror.robot.cmd.x, mirror.robot.cmd.y, mirror.robot.cmd.z], "crouch_height": mirror.robot.height,
                                          "wrist_err_cm": [mirror.wristError(0) * 100, mirror.wristError(1) * 100], "tracked": mirror.lastTracked,
-                                         "arm_q": mirror.armQ, "human_arm_m": mirror.map.g.humanArmM, "world": worldID, "robot": robotID, "assist": lastControls.assist]
+                                         "arm_q": mirror.armQ, "human_arm_m": mirror.map.g.humanArmM, "world": worldID, "robot": robotID, "assist": lastControls.assist, "take_t0": recorder.firstT ?? 0,
+                                         "start": recorder.firstT.flatMap { first in snapshots.first { $0.t >= first } }.map { ["t": $0.t, "qpos": $0.qpos, "qvel": $0.qvel, "frame": $0.frame ?? []] as [String: Any] } ?? [:]]
             FlightRecorder.save(take: recorder.encoded(), report: report, in: recordTo, name: "\(Int(Date().timeIntervalSince1970))-\(reason)")
         }
         while true {
@@ -351,6 +353,13 @@ final class SimLoop: @unchecked Sendable {
                 wasCopying = c.copyArms
                 if c.reanchor { mirror.placeHere(head: head) }
                 recorder.add(t: mirror.time, head: head, hands: given.hands)
+                // the whole state every 10 s for the last 70: a fall's record starts its replay from where the robot really was, not a spawn
+                if mirror.time - (snapshots.last?.t ?? -99) >= 10 {
+                    let nq = Int(mirror.m.pointee.nq), nv = Int(mirror.m.pointee.nv)
+                    snapshots.append((mirror.time, (0..<nq).map { mirror.d.pointee.qpos[$0] }, (0..<nv).map { mirror.d.pointee.qvel[$0] },
+                                      mirror.frame.map { [$0.origin.x, $0.origin.y, $0.origin.z, $0.yaw] }))
+                    snapshots.removeAll { mirror.time - $0.t > 70 }
+                }
                 if attempt?.phase == .running { playRecorder?.add(t: attempt?.elapsed ?? 0, sim: mirror, head: head, hands: given.hands) }
                 mirror.prepareTick(head: head, hands: given.hands, controls: c)
                 if mirror.frameVersion != seenVersion {

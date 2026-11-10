@@ -174,14 +174,38 @@ func waveCheck(assets: URL) throws {
 /// A fall the headset recorded, run again here with the app's settings.
 func fallReplay(assets: URL, path: String, follow: Bool) throws {
     let take = try Take(path: path)
-    let mirror = try makeSim(assets)
-    mirror.setFootFriction(1.2)
-    mirror.settle()
-    let c = ControlState(copyArms: true, mode: follow ? .follow : .stay)
+    // its .json says which robot, world, view and controls; without them, the G1 in your room as before
+    let report = (try? JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: path.replacingOccurrences(of: ".avp", with: ".json"))))) as? [String: Any] ?? [:]
+    let robot = report["robot"] as? String ?? "g1", world = report["world"] as? String ?? AssetLibrary.yourRoomID
+    var offset = 0.0
+    let mirror: WorldSim
+    if world != AssetLibrary.yourRoomID {
+        let (sim, info) = try openWorld(AssetLibrary(root: assets), world: world, robot: robot)
+        if let start = report["start"] as? [String: Any], let q = start["qpos"] as? [Double], q.count == Int(sim.m.pointee.nq) {
+            for i in q.indices { sim.d.pointee.qpos[i] = q[i] }
+            if let v = start["qvel"] as? [Double], v.count == Int(sim.m.pointee.nv) { for i in v.indices { sim.d.pointee.qvel[i] = v[i] } }
+            mj_forward(sim.m, sim.d)
+            if let f = start["frame"] as? [Double], f.count == 4 { sim.setFrame(RoomFrame(origin: V3(f[0], f[1], f[2]), yaw: f[3])) }
+            if let t = start["t"] as? Double { offset = t - (report["take_t0"] as? Double ?? t) }
+            print(String(format: "from the robot's own state %.1f s into the take", offset))
+        } else if let s = info.spawns.first {
+            sim.stand(x: s.x, y: s.y, yaw: s.yaw)       // where it really stood isn't in the record: only the person's moves are replayed, from a spawn
+        }
+        mirror = sim
+    } else {
+        mirror = try makeSim(assets, robot: robot)
+        mirror.setFootFriction(1.2)
+    }
+    if offset == 0 { mirror.settle() }
+    var c = ControlState(copyArms: report["copy_arms"] as? Bool ?? true, mode: follow || report["mode"] as? String == "follow" ? .follow : .stay)
+    c.view = report["view"] as? String == "inside" ? .inside : .behind
+    c.assist = report["assist"] as? Bool ?? false
+    print("replaying \(robot) in \(world), view \(c.view), mode \(c.mode), assist \(c.assist)")
     print(String(format: "%.1f s of take", take.duration))
     var nextPrint = 0.0
-    while mirror.time < take.duration && !mirror.fell {
-        let (head, hands) = take.at(mirror.time)
+    let startTime = mirror.time
+    while mirror.time - startTime + offset < take.duration && !mirror.fell {
+        let (head, hands) = take.at(mirror.time - startTime + offset)
         mirror.prepareTick(head: head, hands: hands, controls: c)
         for _ in 0..<mirror.substeps { mirror.substep() }
         mirror.finishTick()

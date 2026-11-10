@@ -305,17 +305,21 @@ struct MenuView: View {
                     Text(model.splatLine).font(.largeTitle.bold()).fixedSize(horizontal: false, vertical: true)
                     if !model.safetyDetail.isEmpty { Text(model.safetyDetail).font(.title3.monospacedDigit()) }
                 }
+                #if os(visionOS)
                 Text("Simulated robots in places you can walk through. Everything runs on this headset. No real robot is involved.").foregroundStyle(.secondary)
+                #else
+                Text("Simulated robots in places you can walk through, on this Mac. No real robot is involved. Pick a world, a robot and a task, then Go.").foregroundStyle(.secondary)
+                #endif
 
-                section("World") {
-                    choice(title: "Your room", detail: "No world around you: the robot stands in your real room.", selected: model.worldID == AssetLibrary.yourRoomID) {
+                section("World", note: Self.worldNote) {
+                    choice(title: "Your room", detail: Self.yourRoomDetail, selected: model.worldID == AssetLibrary.yourRoomID) {
                         m.worldID = AssetLibrary.yourRoomID
                         m.taskID = nil
                         m.viewChoice = .behind
                         if model.tour { m.robotID = "g1" }
                     }
                     ForEach(model.worlds) { w in
-                        choice(title: w.name, detail: "\(w.rooms.count) rooms · \(w.tasks.count) task\(w.tasks.count == 1 ? "" : "s") · hides your real room", selected: model.worldID == w.id) {
+                        choice(title: w.name, detail: "\(w.rooms.count) room\(w.rooms.count == 1 ? "" : "s") · \(w.tasks.count) task\(w.tasks.count == 1 ? "" : "s")", selected: model.worldID == w.id) {
                             m.worldID = w.id
                             m.taskID = nil
                             m.viewChoice = .inside
@@ -345,20 +349,6 @@ struct MenuView: View {
                         Text(model.useSplat ? "Objects you can pick up aren't drawn in a splat, so there are no tasks this way." : "As meshes, with its tasks.").font(.footnote).foregroundStyle(.secondary)
                     }
                 }
-                if !model.drawsSplat {
-                    section("Shifts") {
-                        GameMenu(director: model.game, worlds: model.worlds, robots: model.robots, reach: { model.library?.reach(world: $0) ?? [:] },
-                                 built: { model.built($0, in: $1) }, robot: $m.robotID,
-                                 play: { shift in
-                                     m.pendingGame = .shift(shift); m.worldID = shift.world; m.robotID = shift.robot; m.taskID = nil; m.viewChoice = .inside
-                                     Task { await reopen() }
-                                 },
-                                 tutorial: {
-                                     m.pendingGame = .tutorial; m.worldID = GameDirector.tutorialWorld(model.worlds) ?? model.worldID; m.taskID = nil; m.viewChoice = .inside
-                                     Task { await reopen() }
-                                 })
-                    }
-                }
                 if let world = model.currentWorld, !world.tasks.isEmpty, !model.drawsSplat {
                     section("Task") {
                         choice(title: "Just walk around", detail: "No clock, no score.", selected: model.taskID == nil) { m.taskID = nil }
@@ -369,6 +359,11 @@ struct MenuView: View {
                         }
                     }
                 }
+                #if !os(visionOS)
+                Text("At the keyboard you're the person: W A S D walks, the pointer is your hand, click and hold to pinch. The keys are shown on the world.")
+                    .font(.callout).padding(12).background(.quaternary, in: RoundedRectangle(cornerRadius: 12))
+                #endif
+                #if os(visionOS)
                 if model.inWorld {
                     // G1 House's list, which the safety's behaviour depends on (house-walk)
                     VStack(alignment: .leading, spacing: 6) {
@@ -384,43 +379,35 @@ struct MenuView: View {
                     .padding(12)
                     .background(.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
                 }
-                Button {
-                    #if os(visionOS)
-                    Task {
-                        if model.spaceOpen {
-                            await dismissSpace()
-                            if model.splatSession != nil { model.endSplat() }
-                        } else if model.drawsSplat {
-                            do {
-                                try await model.openSplat()
-                                if case .error = await openSpace(id: "splat", value: model.worldID) {
-                                    model.endSplat()
-                                    model.problem = "The space didn't open. Is another app's space open?"
-                                }
-                            } catch {
-                                model.endSplat()
-                                model.problem = error.localizedDescription
-                            }
-                        } else if case .error = await openSpace(id: "room") {
-                            model.problem = "The space didn't open. Is another app's space open?"
-                        }
-                    }
-                    #else
-                    if model.spaceOpen { RoomJump.shared.close(model: model) } else { RoomJump.shared.open(model: model) }
-                    #endif
-                } label: {
-                    Text(model.spaceOpen ? "Close it" : "Go").font(.title2.bold()).frame(maxWidth: .infinity)
-                }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.large)
-                .disabled(!model.benchDone || (!model.spaceOpen && !model.built(model.robotID, in: model.worldID)))
+                goButton
+                #endif
                 if let problem = model.problem { Text(problem).foregroundStyle(.red) }
                 if model.spaceOpen { Text(model.status).font(.footnote).monospacedDigit() }
                 if model.splatSession != nil { SpacePanel().environment(model) }
+                if !model.drawsSplat {
+                    section("Or play a shift") {
+                        GameMenu(director: model.game, worlds: model.worlds, robots: model.robots, reach: { model.library?.reach(world: $0) ?? [:] },
+                                 built: { model.built($0, in: $1) }, robot: $m.robotID,
+                                 play: { shift in
+                                     m.pendingGame = .shift(shift); m.worldID = shift.world; m.robotID = shift.robot; m.taskID = nil; m.viewChoice = .inside
+                                     Task { await reopen() }
+                                 },
+                                 tutorial: {
+                                     m.pendingGame = .tutorial; m.worldID = GameDirector.tutorialWorld(model.worlds) ?? model.worldID; m.taskID = nil; m.viewChoice = .inside
+                                     Task { await reopen() }
+                                 })
+                    }
+                }
                 Text(model.bench).font(.caption2).monospacedDigit().foregroundStyle(.tertiary)
             }
             .padding(32)
         }
+        #if !os(visionOS)
+        // On a Mac, Go is always in view: the menu is three screens of worlds, robots and tasks
+        .safeAreaInset(edge: .bottom) {
+            goButton.padding(.horizontal, 32).padding(.vertical, 14).background(.bar)
+        }
+        #endif
         .task { await model.runBench() }
         #if os(visionOS)
         .task(id: model.splatSession != nil) {
@@ -461,6 +448,68 @@ struct MenuView: View {
         #endif
     }
 
+    /// What Go opens, said on it, and Go: while the simulation's being timed (a few seconds at launch) it says so rather than sitting greyed out.
+    @ViewBuilder private var goButton: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            if !model.spaceOpen {
+                Text(goSummary).font(.callout).foregroundStyle(.secondary).lineLimit(1)
+            }
+            Button {
+                    #if os(visionOS)
+                    Task {
+                        if model.spaceOpen {
+                            await dismissSpace()
+                            if model.splatSession != nil { model.endSplat() }
+                        } else if model.drawsSplat {
+                            do {
+                                try await model.openSplat()
+                                if case .error = await openSpace(id: "splat", value: model.worldID) {
+                                    model.endSplat()
+                                    model.problem = "The space didn't open. Is another app's space open?"
+                                }
+                            } catch {
+                                model.endSplat()
+                                model.problem = error.localizedDescription
+                            }
+                        } else if case .error = await openSpace(id: "room") {
+                            model.problem = "The space didn't open. Is another app's space open?"
+                        }
+                    }
+                    #else
+                    if model.spaceOpen { RoomJump.shared.close(model: model) } else { RoomJump.shared.open(model: model) }
+                    #endif
+                } label: {
+                    Text(model.spaceOpen ? "Close it" : model.benchDone ? "Go" : "Getting ready…").font(.title2.bold()).frame(maxWidth: .infinity)
+                }
+                .buttonStyle(.borderedProminent)
+                .controlSize(.large)
+                .disabled(!model.benchDone || (!model.spaceOpen && !model.built(model.robotID, in: model.worldID)))
+        }
+    }
+
+    private var goSummary: String {
+        let robot = model.tour ? "No robot" : (model.currentRobot?.name ?? model.robotID)
+        let place = model.inWorld ? (model.currentWorld?.name ?? model.worldID) : "your room"
+        let task = model.currentTask?.title ?? "just walk around"
+        return "\(robot) in \(place) · \(task)"
+    }
+
+    static var yourRoomDetail: String {
+        #if os(visionOS)
+        "No world around you: the robot stands in your real room."
+        #else
+        "No world: the robot on a plain floor (a Mac has no real room to put it in)."
+        #endif
+    }
+
+    static var worldNote: String? {
+        #if os(visionOS)
+        "A world covers your real room."
+        #else
+        nil
+        #endif
+    }
+
     /// The space again, for the world and robot just chosen: closed if it's open, then opened.
     private func reopen() async {
         #if os(visionOS)
@@ -474,9 +523,10 @@ struct MenuView: View {
         #endif
     }
 
-    @ViewBuilder private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
+    @ViewBuilder private func section<Content: View>(_ title: String, note: String? = nil, @ViewBuilder content: () -> Content) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Text(title).font(.title3.weight(.semibold))
+            if let note { Text(note).font(.footnote).foregroundStyle(.secondary) }
             content()
         }
     }

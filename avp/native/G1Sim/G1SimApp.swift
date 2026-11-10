@@ -74,10 +74,19 @@ final class AppModel {
     var immersionStyle: any ImmersionStyle = .mixed
     /// The crown's amount as last read, kept for the next world: a style's initial amount is fixed when the space opens.
     var crownAmount: Double?
+    /// "Small room" (off by default, the owner's call): the crown's portal kept under a third, the house shown only inside it, and the real-object fade from
+    /// 45 cm (gone at 25) instead of 70 (40). A portal that small leaves most of the real room in view around it.
+    var smallRoom = false { didSet { restyle() } }
+    static let smallRoomFade: (start: Float, clear: Float) = (0.45, 0.25)
+    static let smallRoomMax = 1.0 / 3
     private(set) var progressiveStyle = ProgressiveImmersionStyle(immersion: 0.15...1.0, initialAmount: 0.6)
-    func keepCrownAmount() {
-        if let a = crownAmount { progressiveStyle = ProgressiveImmersionStyle(immersion: 0.15...1.0, initialAmount: min(max(a, 0.15), 1)) }
+    private func restyle() {
+        let top = smallRoom ? Self.smallRoomMax : 1.0
+        let amount = min(max(crownAmount ?? (smallRoom ? 0.25 : 0.6), 0.15), top)
+        progressiveStyle = ProgressiveImmersionStyle(immersion: 0.15...top, initialAmount: amount)
+        if immersionStyle is ProgressiveImmersionStyle { immersionStyle = progressiveStyle }      // in the portal now: the new range at once
     }
+    func keepCrownAmount() { restyle() }
     static let noRobot = "none"
     var tour: Bool { robotID == Self.noRobot }
     /// A world with a splat.spz can draw it instead of its meshes.
@@ -394,6 +403,8 @@ final class RoomSession {
     private var shownTask: String?
     private var lastSafetyRow = 0.0
     private var chooser = ImmersionChooser()
+    /// This frame function's own time on the main thread, per second: one of the things that halves the frame rate if it grows.
+    private var frameCPU = (sum: 0.0, n: 0, max: 0.0)
     private var sim: WorldSim?
 
     /// The real floor as something to look at and pinch, invisible, for Tap to send in Your Room. A world has its own (HouseBuilder's targets).
@@ -579,16 +590,23 @@ final class RoomSession {
         var row: [String: Any] = ["kind": "safety", "at": Date().timeIntervalSince1970, "opacity": out.opacity * multiplier, "guard_opacity": out.opacity, "fade": multiplier, "reason": "\(out.reason)",
                                   "scanned": gate.roomGuard.scanned, "seen_m2": area, "directions": directions, "floor_y": gate.roomGuard.floorY, "head": sample.head != nil, "tracked": sample.tracked, "running": sample.running,
                                   "denied": sample.denied, "failed": sample.failed, "failure": sample.failure ?? "", "providers": sensors.providerStates, "frame": loop?.currentFrame.frame != nil, "splat": splatting,
-                                  "style": chooser.progressive ? "progressive" : "mixed", "crown": model.crown, "amount": model.crownAmount ?? -1, "house": model.houseOn, "robot": model.robotID]
+                                  "frame_cpu_ms": frameCPU.n > 0 ? frameCPU.sum / Double(frameCPU.n) : 0, "frame_cpu_max_ms": frameCPU.max, "frame_hz": FrameRate.shared.hz,
+                                  "style": chooser.progressive ? "progressive" : "mixed", "crown": model.crown, "small_room": model.smallRoom, "fade_start": config.fadeStart, "amount": model.crownAmount ?? -1, "house": model.houseOn, "robot": model.robotID]
         if splatting {
             let (s, fps) = SplatHost.shared.stats
             row.merge(["splat_loaded": s.loaded, "splat_failure": s.failure ?? "", "splat_drawn": s.framesDrawn, "splat_room_only": s.framesRoomOnly, "splat_no_head": s.framesNoHead, "splat_count": s.splats,
                        "splat_sort_s": s.lastSortSeconds, "splat_opacity": s.lastOpacity, "splat_fps": fps, "splat_since_drawn": SplatHost.shared.sinceDrawn(now: ProcessInfo.processInfo.systemUptime) ?? -1]) { _, new in new }
         }
         model.logRow(row)
+        frameCPU = (0, 0, 0)
     }
 
     func frame(model: AppModel) {
+        let cpuStart = CACurrentMediaTime()
+        defer {
+            let ms = (CACurrentMediaTime() - cpuStart) * 1000
+            frameCPU.sum += ms; frameCPU.n += 1; frameCPU.max = max(frameCPU.max, ms)
+        }
         FrameRate.shared.frame()
         let now = CACurrentMediaTime()
         let dt = Float(min(now - lastFrame, 0.1))
@@ -611,6 +629,7 @@ final class RoomSession {
             head = sample.head
             forward = sample.forward
             let reading = sample.reading
+            gate.setNearFade(model.smallRoom && model.crown && !splatting ? AppModel.smallRoomFade : nil)
             let fade = gate.step(reading, wantsRoom: model.wantsRoom, watchRoom: model.fadeNearRealObjects, now: now)
             let out = fade.out
             floorY = gate.roomGuard.floorY
@@ -624,7 +643,9 @@ final class RoomSession {
                 loop.controls.change { $0.jump = (j.x, j.y, j.yaw, j.floor) }
             }
             // The house off, nothing of the world hides the room: the robot shows as in Your Room. The safety still runs, so turning it back on starts from where it is.
-            opacity = model.houseOn ? fade.opacity : 1
+            // Small room: the house only ever inside the crown's small portal. Mixed (the room everywhere) shows none of it, so the shorter fade never covers a whole room.
+            let small = model.smallRoom && model.crown && !splatting
+            opacity = !model.houseOn ? 1 : small && !chooser.progressive ? 0 : fade.opacity
             model.opacity = opacity
             let wanted = model.crown && model.houseOn && !model.wantsRoom && !splatting
             let why = !model.crown ? "crown off" : !model.houseOn ? "house off" : model.wantsRoom ? "show my room" : "\(out.reason)"
@@ -668,6 +689,8 @@ final class RoomSession {
                 } else {
                     stage.root.components.set(OpacityComponent(opacity: opacity))
                 }
+                // Fully shown, no OpacityComponent at all: one on the root, even at 1, can send everything under it down RealityKit's blended path
+                if opacity >= 1 { stage.root.components.remove(OpacityComponent.self) }
                 opacitySet = opacity
             }
             stage.built?.targets.isEnabled = stage.houseShown && !off && opacity > 0.25
@@ -745,6 +768,13 @@ struct SpacePanel: View {
                         Text(model.crown ? String(format: "Turn with the crown%@", model.crownAmount.map { String(format: ": %.0f%%", $0 * 100) } ?? "") : "Turn with the crown")
                     }
                     .font(.callout)
+                    if model.crown {
+                        Toggle("Small room", isOn: $m.smallRoom).font(.callout)
+                        if model.smallRoom {
+                            Text("Small room is on: the house only in a portal up to a third, fading from 45 cm of anything real instead of 70. Watch your step.")
+                                .font(.caption).foregroundStyle(.orange)
+                        }
+                    }
                 }
                 if model.inWorld, !model.houseOn {
                     Text(model.tour ? "The house is off and there's no robot: only your room." : "House off: the robot in your room. It still bumps into the world's walls, which aren't drawn.")

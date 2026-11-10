@@ -55,6 +55,7 @@ func renderCheck(assets: URL, out: String, world: String, robot: String, task ta
     if let task { stage.showTask(task, sim: sim) }
     // In MuJoCo's own frame here: the root stays put, the cameras go where a person would stand.
     stage.root.isEnabled = true
+    stage.view.root.isEnabled = true      // the app enables it when it first places the world
     stage.root.orientation = simd_quatf(angle: -.pi / 2, axis: SIMD3(1, 0, 0))       // z up to y up: x, y, z in MuJoCo become x, z, -y for RealityKit
     stage.root.position = .zero
     print(String(format: "loaded in %.1f s, robot %d triangles, world %d triangles, %d draw calls", Date().timeIntervalSince(t0), stage.view.triangles, stage.header?.triangles ?? 0, stage.built?.drawCalls ?? 0))
@@ -133,6 +134,7 @@ func renderCheck(assets: URL, out: String, world: String, robot: String, task ta
             for k in 0..<4 { now[7 * b + 3 + k] = Float(sim.d.pointee.xquat[4 * b + k]) }
         }
         stage.view.show(poses: now)
+        stage.root.transform = .identity        // the app's root carries no turn of its own: the frame is all of it
         stage.view.apply(frame: sim.frame!)
         let q = simd_quatf(ix: Float(pose[3]), iy: Float(pose[4]), iz: Float(pose[5]), r: Float(pose[6]))
         let eye = SIMD3(Float(pose[0]), Float(pose[1]), Float(pose[2]))
@@ -157,7 +159,7 @@ private func plainRoomLight() async throws -> EnvironmentResource {
     return try await EnvironmentResource(equirectangular: ctx.makeImage()!, withName: "plain")
 }
 
-private func write(texture: MTLTexture, to path: String) throws {
+func write(texture: MTLTexture, to path: String) throws {
     let w = texture.width, h = texture.height
     var px = [UInt8](repeating: 0, count: 4 * w * h)
     texture.getBytes(&px, bytesPerRow: 4 * w, from: MTLRegionMake2D(0, 0, w, h), mipmapLevel: 0)

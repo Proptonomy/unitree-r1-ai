@@ -27,11 +27,41 @@ struct WorldGate {
 
     /// A new version of the room's frame. The first is applied at once: nothing's on show yet. After that it waits for the dark, starting a fade if none is under way.
     mutating func mayApply(version: Int, now: Double) -> Bool {
-        guard appliedVersion >= 0, version != appliedVersion else { return true }
+        guard appliedVersion != -1, version != appliedVersion else { return true }
         if last.moveNow || (fadedPastMove && last.multiplier < 0.3) { return true }
         teleport.begin(now: now)
         return false
     }
 
     mutating func applied(version: Int) { appliedVersion = version }
+
+    /// Frames from a new simulation (another robot), numbered afresh: its first waits for a fade like any other change, unless nothing's been shown yet.
+    mutating func newSource() { if appliedVersion != -1 { appliedVersion = Int.min } }
+}
+
+/// Whether the crown's portal (progressive) may be the style, or the room has to show everywhere (mixed). Fails open: anything less than the safety's full
+/// go-ahead, or the person asking for their room, goes to mixed at once; back to progressive only after `holdSeconds` of an unbroken go-ahead.
+/// What a progressive portal shows where the world is see-through (the room, or black) is unknown until a headset says, so it's never asked to.
+struct ImmersionChooser {
+    static let holdSeconds = 2.0
+    private(set) var progressive = false
+    private var clearSince: Double?
+
+    /// guardOpacity: the safety's own opacity, before any teleport fade. wanted: the crown is on, the house shows, the room isn't asked for. Returns a reason when it changes.
+    mutating func step(guardOpacity: Float, wanted: Bool, why: @autoclosure () -> String, now: Double) -> String? {
+        guard wanted, guardOpacity >= 0.999 else {
+            clearSince = nil
+            if progressive {
+                progressive = false
+                return wanted ? "safety: \(why())" : why()
+            }
+            return nil
+        }
+        if clearSince == nil { clearSince = now }
+        if !progressive, now - (clearSince ?? now) >= Self.holdSeconds {
+            progressive = true
+            return "the safety's been clear for \(Self.holdSeconds) s"
+        }
+        return nil
+    }
 }

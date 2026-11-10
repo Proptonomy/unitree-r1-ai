@@ -39,6 +39,7 @@ func videoCheck(assets: URL, out: String, world: String, robot: String, tracks: 
     let stage = WorldStage()
     try await stage.load(library: library, world: world, robot: robot, sim: sim)
     stage.root.isEnabled = true
+    stage.view.root.isEnabled = true      // the app enables it when it first places the world
     stage.root.orientation = simd_quatf(angle: -.pi / 2, axis: SIMD3(1, 0, 0))
     stage.root.position = .zero
     print("\(world) \(robot): robot \(stage.view.triangles) triangles, world \(stage.header?.triangles ?? 0) triangles")

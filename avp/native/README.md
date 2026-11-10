@@ -1,12 +1,23 @@
 # Robot World: simulated robots on the Vision Pro itself
 
-An installed app (bundle id `ai.proptonomy.g1sim`, display name Robot World) with no Mac and no network at runtime: pick a world, a robot and a task, then walk around and work. Simulation only: nothing here talks to a robot. MuJoCo's engine runs in the app from models compiled on the Mac; the app has no compiler.
+An installed app (bundle id `ai.proptonomy.g1sim`, display name Robot World) with no Mac and no network at runtime: pick a world and a robot (or none, for a tour of the house), walk around and work. It replaces G1 House. Simulation only: nothing here talks to a robot. MuJoCo's engine runs in the app from models compiled on the Mac; the app has no compiler.
 
-    avp/native/build_mujoco.sh     # MuJoCo 3.17.0's engine and libccd for xros, xrsimulator and macOS, in ~/.cache/r1ai/avp_native
-    avp/native/build.sh            # assets if they're missing, build, sign, install on the headset. Never launches. Refuses if the app is running: INSTALL_ANYWAY=1
-    ROBOT_WORLD_ONLY="a3_301 t32_201" avp/native/build.sh     # a smaller install: the other worlds leave the bundle until a build without it
-    avp/native/build.sh check      # compile for visionOS, no signing. `sim`, `signed` too
-    avp/native/build.sh report     # fetch Documents from the headset: bench.json, timing.jsonl, mujoco.log, falls/, recordings/, into ~/.cache/r1ai/avp_native/device
+## Installing
+
+The headset paired, unlocked, on the same network as the Mac (or its hotspot), and Robot World closed on it:
+
+    cd ~/Documents/GitHub/unitree-r1-ai
+    TEAM=T47M9TK97G avp/native/build.sh                                        # everything: about 1.1 GB of worlds and robots
+    ROBOT_WORLD_ONLY="a3_301 t32_201" TEAM=T47M9TK97G avp/native/build.sh      # or a smaller first install: two worlds
+
+It rebuilds the bundle from `~/.cache/r1ai/avp_worlds` first, so ask whoever generates worlds that none is being rewritten. It refuses if the app is running (installing kills it; `INSTALL_ANYWAY=1` when you know nobody is in it) and it never launches anything. Afterwards, `avp/native/build.sh report` fetches what the app wrote: `timing.jsonl` (a safety row a second, style switches), `g1house.log`, falls, recordings.
+
+**What to tap first:** Robot World, then a world (Berjaflotvegen 301 or a3_301), robot G1, "Just walk around", Go. Look round the room for a moment while the panel says what it's waiting for. Then:
+
+- **The crown** sets how much of the house surrounds you, a portal ahead to all around ("Turn with the crown", on in a world). Whenever the safety wants the room (something real close, moving fast, tracking lost, Show my room) the app goes to Mixed at once, and comes back to the crown's portal after 2 s of all clear. Off: the house fills the room as before.
+- **Robot menu** on the panel switches the robot in place, the house kept, or No robot for a tour. **House** turns the house off and on: off, the robot in your own room.
+- **Pinch the floor** to jump there through a short fade; **Go to…** for the rooms.
+- **Fade near real objects** is on at every launch. In a small room it may hold the house back almost everywhere: the panel says the nearest thing; step somewhere open, turn the crown down, or switch the fade off and watch your step.
 
 G1Assets/ is gitignored: nothing from Unitree, NVIDIA or Booster, no meshes or weights, and no generated world goes in git. `LICENSES-assets.txt` in the bundle says what each is.
 

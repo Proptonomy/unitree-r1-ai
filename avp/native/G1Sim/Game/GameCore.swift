@@ -215,11 +215,10 @@ struct GameProgress: Codable, Equatable {
         return stars(world: world, level: ShiftLevel(rawValue: level.rawValue - 1)!) >= 2
     }
 
-    /// The R1 AIR, the owner's own robot, is the hard way to play an apartment: small, with fists for hands. It opens with two stars there; every other robot is open with the apartment.
+    /// The R1 AIR, the owner's own robot, is the hard way to play an apartment: small, fists for hands, no crouch, and it falls more. Marked as hard in the menu
+    /// and kept in its own bests (a shift's id has its robot), but never locked: being able to play with your own robot matters more than the unlock.
     static let challengeRobots: Set<String> = ["r1_air"]
-    func robotUnlocked(_ robot: String, world: String) -> Bool {
-        !Self.challengeRobots.contains(robot) || stars(world: world, atLeast: .standard) >= 2
-    }
+    func robotUnlocked(_ robot: String, world: String) -> Bool { true }
 
     func stars(world: String, level: ShiftLevel) -> Int {
         bests.filter { $0.key.hasPrefix(world + "|") && $0.key.hasSuffix("|\(level.rawValue)") }.map(\.value.stars).max() ?? 0

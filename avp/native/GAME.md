@@ -15,7 +15,7 @@ Play a shift in an apartment: 3 to 5 chores in a row with a simulated robot, a c
 
 **Grip limits** are training's (`sim/household` `TaskHands._limit`: 35 N pulled or sideways plus 0.8 of the push, 5 N m), read from the grip weld's `efc_force`. `WorldHands` enforces them (a slip after 3 ticks over, lost after 5 cm or 0.6 rad); the game counts seconds over, slips and lost grips, and Steady grip needs under half a second over and no slip. **A drop** is a thing let go that comes to rest 15 cm lower and not in a goal region.
 
-**Progress.** The tutorial opens the first apartment (real floor plans first, smallest first, worlds with 3 or more chores). A star opens the next apartment. Two stars at a level open the next level there: Against the clock (70% of the time), then Full house (up to 5 chores, 60%). The R1 AIR opens per apartment with two stars. A shift with hand-picked chores keeps its own bests and unlocks nothing.
+**Progress.** The tutorial opens the first apartment (real floor plans first, smallest first, worlds with 3 or more chores). A star opens the next apartment. Two stars at a level open the next level there: Against the clock (70% of the time), then Full house (up to 5 chores, 60%). The R1 AIR is marked as hard mode (fists, no crouch, falls more) with its own bests, and is never locked. A shift with hand-picked chores keeps its own bests and unlocks nothing.
 
 **The tutorial**, in the first apartment: reach (a hand seen), pinch (a hand closed), walk there (the robot moved a metre), Show My Room (the room really shown, then the world back). Each passes on what the simulation and the safety saw; the first three are skipped after 15 s, Show My Room waits.
 

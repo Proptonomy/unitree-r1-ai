@@ -81,7 +81,61 @@ private func fbm(_ x: Float, _ y: Float, _ s: Int32 = 0, octaves: Int = 4) -> Fl
     return sum
 }
 
+/// A tileable detail map: colour relative to its neighbourhood, mean 1. Made from generated photos (text prompts, nothing real) by ~/.cache/g1house/textures/make_detail.py; never in git.
+/// Without them the bake still runs, on its procedural patterns alone.
+struct DetailMap {
+    let w: Int, h: Int
+    let data: [Float]
+
+    init?(url: URL) {
+        guard let raw = try? Data(contentsOf: url), raw.count >= 8 else { return nil }
+        let w = Int(raw.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 0, as: UInt32.self) }), h = Int(raw.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 4, as: UInt32.self) })
+        guard raw.count == 8 + w * h * 12 else { return nil }
+        self.w = w; self.h = h
+        data = raw.withUnsafeBytes { p in (0..<(w * h * 3)).map { p.loadUnaligned(fromByteOffset: 8 + 4 * $0, as: Float.self) } }
+    }
+
+    /// (u, v) in tiles, wrapping; bilinear
+    func at(_ u: Float, _ v: Float) -> SIMD3<Float> {
+        let x = (u - floor(u)) * Float(w) - 0.5, y = (v - floor(v)) * Float(h) - 0.5
+        let x0 = Int(floor(x)), y0 = Int(floor(y)), fx = x - floor(x), fy = y - floor(y)
+        func px(_ i: Int, _ j: Int) -> SIMD3<Float> {
+            let ii = ((i % w) + w) % w, jj = ((j % h) + h) % h, k = 3 * (jj * w + ii)
+            return SIMD3(data[k], data[k + 1], data[k + 2])
+        }
+        return (px(x0, y0) * (1 - fx) + px(x0 + 1, y0) * fx) * (1 - fy) + (px(x0, y0 + 1) * (1 - fx) + px(x0 + 1, y0 + 1) * fx) * fy
+    }
+}
+nonisolated(unsafe) var detailMaps: [String: DetailMap] = [:]
+func loadDetailMaps(_ dir: URL) -> [String] {
+    for name in ["plaster", "fabric", "steel", "stone", "grain", "forest", "rock"] {
+        if let m = DetailMap(url: dir.appendingPathComponent("\(name).bin")) { detailMaps[name] = m }
+    }
+    return detailMaps.keys.sorted()
+}
+/// 1 + strength * (detail - 1), or 1 without the map
+@inline(__always) func detail(_ name: String, _ u: Float, _ v: Float, _ strength: Float = 1) -> SIMD3<Float> {
+    guard let m = detailMaps[name] else { return SIMD3(repeating: 1) }
+    return 1 + (m.at(u, v) - 1) * strength
+}
+
 func albedoNoise(_ x: Float, _ y: Float) -> Float { fbm(x, y, 51, octaves: 5) * 1.35 - 0.1 }
+
+/// How rough a surface is at a point, relative to its finish's own value: worn, waxed or dusty patches, and the photo's own texture. 1 = as the finish says.
+func roughnessBreakup(_ f: Finish, p: SIMD3<Float>, u: Float, v: Float) -> Float {
+    let patch = fbm(u * 1.3 + p.y * 0.7, v * 1.3, 101)
+    switch f.pattern {
+    case .planks:
+        // wear along walking lines is smoother, near walls duller; and the grain's pores rougher
+        let g = detail("grain", p.x / 0.6, p.z / 0.14 * 0.3, 1).x
+        return max(0.4, min(1.9, (0.75 + 0.5 * patch) * (1 + 0.8 * (1 - g))))
+    case .stone: return max(0.5, min(1.8, (0.8 + 0.4 * patch) * (2 - detail("stone", u / 0.55, v / 0.55, 1).x)))
+    case .brushed: return max(0.6, min(1.5, 0.85 + 0.3 * patch))
+    case .grain: return max(0.5, min(1.6, (0.85 + 0.3 * patch) * (1 + 0.6 * (1 - detail("grain", u / 0.45, v / 0.11, 1).x))))
+    case .tiles, .metro: return max(0.6, min(1.5, 0.85 + 0.3 * patch))
+    default: return 1
+    }
+}
 
 /// The colour of a surface at a point on it, linear. (u, v): metres along its long and short sides. p: the world position, so patterns line up across pieces.
 func albedo(_ f: Finish, base: SIMD3<Float>, p: SIMD3<Float>, u: Float, v: Float, density: Float) -> SIMD3<Float> {
@@ -89,18 +143,19 @@ func albedo(_ f: Finish, base: SIMD3<Float>, p: SIMD3<Float>, u: Float, v: Float
     case .plain:
         return base
     case .paint:
-        let t = 1 + 0.018 * (fbm(u * 3, v * 3, 3) - 0.5) + 0.008 * (noise(u * 120, v * 120, 5) - 0.5)
-        return base * t
+        // a roller's patchiness over metres, plaster's fine texture from the photo
+        let t = 1 + 0.018 * (fbm(u * 3, v * 3, 3) - 0.5)
+        return base * t * (detailMaps["plaster"] == nil ? SIMD3(repeating: 1 + 0.008 * (noise(u * 120, v * 120, 5) - 0.5)) : detail("plaster", u / 0.5, v / 0.5, 0.4))
     case .weave:
-        let t = 1 + 0.07 * (noise(u * 90, v * 90, 7) - 0.5) + 0.05 * (fbm(u * 6, v * 6, 8) - 0.5)
-        return base * t
+        let t = 1 + 0.05 * (fbm(u * 6, v * 6, 8) - 0.5)
+        return detailMaps["fabric"] == nil ? base * (t + 0.07 * (noise(u * 90, v * 90, 7) - 0.5)) : base * t * detail("fabric", u / 0.06, v / 0.06, 0.22)
     case .grain:
-        // along the long side
+        // along the long side: the photo's fine grain, over a slower figure
         let g = fbm(u * 2.2, v * 34, 11, octaves: 5)
-        let streak = noise(u * 7, v * 160, 12)
-        let t = 0.78 + 0.46 * g + 0.10 * (streak - 0.5)
-        return SIMD3(base.x * t, base.y * pow(t, 1.08), base.z * pow(t, 1.2))
-    case .planks:
+        let t = detailMaps["grain"] == nil ? 0.78 + 0.46 * g + 0.10 * (noise(u * 7, v * 160, 12) - 0.5) : 0.86 + 0.28 * g
+        let c = SIMD3(base.x * t, base.y * pow(t, 1.08), base.z * pow(t, 1.2))
+        return c * detail("grain", u / 0.45, v / 0.11, 1.1)
+    case .planks:  // (u, v unused: boards follow the world's x so they line up across rooms)
         // boards along x, 14 cm wide, 1.4 to 2.4 m long, each its own piece of tree
         let width: Float = 0.14
         let row = Int32(floor(p.z / width))
@@ -116,13 +171,20 @@ func albedo(_ f: Finish, base: SIMD3<Float>, p: SIMD3<Float>, u: Float, v: Float
         let px = p.x + Float(board) * 13.7 + tone2 * 50, pz = p.z + Float(row) * 3.1
         let g = fbm(px * 1.6, pz * 26, 31, octaves: 5)
         let figure = fbm(px * 0.55 + g * 1.2, pz * 9, 32, octaves: 3)
-        let streak = noise(px * 9, pz * 210, 33)
-        var t = warm * (0.66 + 0.42 * g + 0.34 * (figure - 0.5) + 0.08 * (streak - 0.5))
+        var t: Float
+        var grainColour = SIMD3<Float>(repeating: 1)
+        if detailMaps["grain"] != nil {
+            // each board its own piece of the photo's grain, along it
+            t = warm * (0.8 + 0.24 * g + 0.2 * (figure - 0.5))
+            grainColour = detail("grain", px / 0.6 + tone2 * 7, z / width * 0.3 + tone * 5, 1.25)
+        } else {
+            t = warm * (0.66 + 0.42 * g + 0.34 * (figure - 0.5) + 0.08 * (noise(px * 9, pz * 210, 33) - 0.5))
+        }
         // the gap between boards, a soft dark line about 1.5 mm wide
         let edge = min(min(z, width - z), min(x, length - x))
         let gap = max(0, min(1, edge / max(density * 0.8, 0.0012)))
         t *= 0.58 + 0.42 * gap
-        return SIMD3(base.x * t, base.y * pow(t, 1.12), base.z * pow(t, 1.3))
+        return SIMD3(base.x * t, base.y * pow(t, 1.12), base.z * pow(t, 1.3)) * (grainColour * gap + SIMD3(repeating: 1 - gap))
     case .tiles:
         let size: Float = 0.3
         let ix = Int32(floor(p.x / size)), iz = Int32(floor(p.z / size))
@@ -137,12 +199,14 @@ func albedo(_ f: Finish, base: SIMD3<Float>, p: SIMD3<Float>, u: Float, v: Float
     case .brushed:
         // brushed along the long side: fine streaks, a slightly uneven sheen
         let streak = noise(u * 2.5, v * 520, 91) * 0.6 + noise(u * 9, v * 1400, 92) * 0.4
-        return base * (0.86 + 0.24 * streak + 0.05 * (fbm(u * 4, v * 4, 93) - 0.5))
+        let sheen = 1 + 0.05 * (fbm(u * 4, v * 4, 93) - 0.5)
+        return detailMaps["steel"] == nil ? base * (0.86 + 0.24 * streak) * sheen : base * sheen * detail("steel", u / 0.3, v / 0.3, 1.2)
     case .stone:
         // a composite worktop: fine speckle on a soft cloud
-        let speck = noise(u * 260, v * 260, 95)
         let cloud = fbm(u * 3, v * 3, 96)
         var c = base * (0.93 + 0.12 * cloud)
+        if detailMaps["stone"] != nil { return c * detail("stone", u / 0.55, v / 0.55, 1.0) }
+        let speck = noise(u * 260, v * 260, 95)
         if speck > 0.82 { c *= 0.78 } else if speck < 0.1 { c *= 1.12 }
         return c
     case .leaf:

@@ -14,6 +14,8 @@ struct HouseHeader: Decodable {
         var unlit: Bool?
         var specular: Float?
         var culling: String?
+        /// Version 2: roughness that varies, in the colour texture's layout (half its size), for the finishes whose reflections show.
+        var roughnessTexture: Int?
         var rgba: [Float]
         var roughness: Float
         var metallic: Float

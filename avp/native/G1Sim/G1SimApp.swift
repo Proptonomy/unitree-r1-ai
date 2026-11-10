@@ -490,8 +490,9 @@ final class RoomSession {
         inWorld = model.inWorld
         let world = model.currentWorld
         let worldID = model.worldID, robotID = model.physicsRobot
-        if model.tour {
-            model.copyArms = false; model.walk = .stay; model.viewChoice = .behind
+        let tour = model.tour
+        if tour {
+            model.copyArms = false; model.walk = .stay; model.viewChoice = .behind; model.touch = false
         }
         let sim = try await Task.detached(priority: .userInitiated) { () -> WorldSim in
             guard let url = library.model(robot: robotID, world: worldID) else {
@@ -501,6 +502,7 @@ final class RoomSession {
             let s = try WorldSim(model: url, robotFolder: library.robotFolder(robotID), world: world, clearance: clear)
             s.setFootFriction(1.2)
             s.armAccelLimit = WorldSim.gentleArmAccel
+            if tour { s.ahead = 0 }
             return s
         }.value
         if splat, let file = model.splatFile {
@@ -560,11 +562,12 @@ final class RoomSession {
                 s.armAccelLimit = WorldSim.gentleArmAccel
                 s.stand(x: b.x, y: b.y, yaw: yaw, floor: floor)
                 s.settle(seconds: 0.5)
+                if physics != robotID { s.ahead = 0 }      // no robot: the person stands where it does
                 return s
             }.value
             try await stage.swapRobot(library: library, world: worldID, robot: physics, sim: fresh)
             model.robotID = robotID
-            if model.tour { model.copyArms = false; model.walk = .stay; model.viewChoice = .behind }
+            if model.tour { model.copyArms = false; model.walk = .stay; model.viewChoice = .behind; model.touch = false }
             stage.showRobot(!model.tour)
             attachGame(model: model, sim: fresh, world: world)
             let loop = model.makeLoop(sim: fresh, sensors: inWorld ? sensors : nil)
@@ -1172,8 +1175,19 @@ struct MenuView: View {
                     }
                 }
                 if model.inWorld {
-                    Text("A world covers your real room. Clear a space, stay out of the way of anyone else, and use Show My Room whenever you want to see where you are. Your hands always show.")
-                        .font(.footnote).foregroundStyle(.secondary)
+                    // G1 House's list, which the safety's behaviour depends on (house-walk)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("Before you walk").font(.headline)
+                        Text("A world covers your real room, so:")
+                        Text("• Use one clear room, on one level. No stairs, balcony or open door to a drop nearby.")
+                        Text("• Nobody moving around you, and no pets. The headset's map of your room lags behind things that move.")
+                        Text("• Things under about 25 cm, like cables, low stools and bags, don't fade the world. Clear them first.")
+                        Text("• Walk slowly. The world fades when you come within 0.7 m of something real, move fast or back up, or if tracking is lost. Show my room is always on the panel.")
+                        Text("• Turn the Digital Crown to see less of the world and more of your room. Pressing it takes you out at any time.")
+                    }
+                    .font(.callout)
+                    .padding(12)
+                    .background(.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
                 }
                 Button {
                     Task {

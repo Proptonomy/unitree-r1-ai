@@ -60,7 +60,10 @@ func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [
     let tex = device.makeTexture(descriptor: desc)!
     let output = try RealityRenderer.CameraOutput(.singleProjection(colorTexture: tex))
     let cam = PerspectiveCamera()
-    cam.camera.fieldOfViewInDegrees = 70
+    // GAME_FOV, GAME_LOOK (0 the robot .. 1 the chore's thing): a wider shot, a robot kept mid-frame, for a small robot in a small room
+    let env = ProcessInfo.processInfo.environment
+    cam.camera.fieldOfViewInDegrees = env["GAME_FOV"].flatMap(Float.init) ?? 70
+    let lookShare = env["GAME_LOOK"].flatMap(Float.init)
     cam.camera.near = 0.05
     cam.camera.far = 80
     renderer.entities.append(cam)
@@ -110,7 +113,7 @@ func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [
         // the thing alone would leave the robot under the picture, a small robot most of all: look between the two, so both are in it
         let chest = SIMD3(Float(b.x), Float(b.y), Float(sim.robot.def.geometry.shoulderZ) - 0.2)
         let toward = SIMD3(focus.x, focus.y, max(0.5, focus.z))
-        let l = chest + (toward - chest) * (back < 0.45 ? 0.3 : 0.7)
+        let l = chest + (toward - chest) * (lookShare ?? (back < 0.45 ? 0.3 : 0.7))
         eye = eye.map { $0 + (e - $0) * 0.15 } ?? e
         if !open(eye!) { eye = e }          // easing across a wall would film its inside: cut instead
         look = look.map { $0 + (l - $0) * 0.2 } ?? l

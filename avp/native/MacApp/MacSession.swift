@@ -385,6 +385,8 @@ final class MacSession {
             pendingTask = nil
             loop.controls.change { $0.startTask = task }
         }
+        // The tutorial's last step is pressing Show My Room, and a Mac has no room to show: it would wait for ever. Skipped, as its own Skip would.
+        if model.game.tutorial?.step == .showRoom { model.game.skipTutorialStep(now: now) }
         if inWorld, model.game.active || model.game.lastRecord != nil {
             let h = person.eyePosition
             let viewer = roomFrame.map { f -> SIMD3<Float> in let p = f.fromARKit(h); return SIMD3(Float(p.x), Float(p.y), Float(p.z)) }

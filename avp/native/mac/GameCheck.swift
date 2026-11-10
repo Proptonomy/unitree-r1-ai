@@ -433,5 +433,15 @@ func gameLogicCheck() {
     feed(ts(false, false, 0, 0.1, true), 1)
     feed(ts(false, false, 0, 1, false), 0.5)
     expect(t.done, "room shown, then the world back: done")
+    // at a keyboard (the Mac app): three steps, no Show My Room to wait for, its own words, and still a line's time per step
+    t = Tutorial(now: 0, desktop: true)
+    now = 0; passedSteps = []
+    expect(t.steps == [.reach, .pinch, .walk] && t.number(.walk) == 3, "desktop: reach, pinch, walk, 3 of 3")
+    expect(t.line(.pinch).contains("Click"), "desktop: the pinch step says click: \(t.line(.pinch))")
+    feed(ts(true), 4.5)
+    feed(ts(true, true), 4.5)
+    feed(ts(false, false, 0.5), 2)
+    feed(ts(false, false, 1.6), 3)
+    expect(passedSteps == [.reach, .pinch, .walk] && t.done, "desktop: done after walking, nothing waits on a room: \(passedSteps)")
     if failures.isEmpty { print("game logic: all ok") } else { die("game logic: \(failures.count) failed") }
 }

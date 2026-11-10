@@ -18,8 +18,12 @@ struct GameMenu: View {
         let order = ShiftPlanner.apartments(worlds)
         let ids = order.map(\.id)
         let p = director.progress
+        // the open apartments and the next one to open; the rest only counted, not a wall of locks before anyone has played
+        let isOpen = { (id: String) in p.unlocked(world: id, level: .standard, order: ids) }
+        let nextLocked = order.first { !isOpen($0.id) }?.id
+        let shown = order.filter { isOpen($0.id) || $0.id == nextLocked }
+        let hidden = order.count - shown.count
         VStack(alignment: .leading, spacing: 14) {
-            Text("Shifts").font(.title.bold())
             Text("Do the chores with the robot. Each one you finish is scored by the physics alone, and every attempt is recorded to teach robots.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -34,8 +38,8 @@ struct GameMenu: View {
             if GameProgress.challengeRobots.contains(robot) {
                 Text("Hard mode: a small robot with fists for hands, no crouch, and it falls more easily. Its scores are kept apart.").font(.caption).foregroundStyle(.orange)
             }
-            ForEach(order) { w in
-                let open = p.unlocked(world: w.id, level: .standard, order: ids)
+            ForEach(shown) { w in
+                let open = isOpen(w.id)
                 VStack(alignment: .leading, spacing: 6) {
                     HStack {
                         Image(systemName: open ? "house.fill" : "lock.fill")
@@ -75,6 +79,9 @@ struct GameMenu: View {
                 .padding(10)
                 .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 12))
             }
+            if hidden > 0 {
+                Text("\(hidden) more apartment\(hidden == 1 ? "" : "s") open as you earn stars.").font(.callout).foregroundStyle(.secondary)
+            }
         }
     }
 }
@@ -88,10 +95,10 @@ struct GameHUD: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let t = director.tutorial, let step = t.step {
-                Text("Tutorial · \(step.rawValue + 1) of \(Tutorial.Step.allCases.count): \(step.title)").font(.headline)
-                Text(step.say).font(.title3).fixedSize(horizontal: false, vertical: true)
+                Text("Tutorial · \(t.number(step)) of \(t.steps.count): \(step.title)").font(.headline)
+                Text(t.line(step)).font(.title3).fixedSize(horizontal: false, vertical: true)
                 HStack {
-                    ForEach(Tutorial.Step.allCases, id: \.self) { s in
+                    ForEach(t.steps, id: \.self) { s in
                         Image(systemName: t.passed.contains(s) ? "checkmark.circle.fill" : t.skipped.contains(s) ? "minus.circle" : s == step ? "circle.dotted" : "circle")
                             .foregroundStyle(t.passed.contains(s) ? .green : .secondary)
                     }

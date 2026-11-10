@@ -17,7 +17,10 @@ struct RobotWorldMacApp: App {
             RootView(door: door)
                 .environment(model)
                 .frame(minWidth: 900, minHeight: 620)
-                .onAppear { MacDriver.shared.start(model: model) }
+                .onAppear {
+                    model.game.desktop = true       // the tutorial without Show My Room, in keyboard-and-mouse words
+                    MacDriver.shared.start(model: model)
+                }
         }
         .defaultSize(width: 1380, height: 860)
     }

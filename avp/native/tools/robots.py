@@ -155,7 +155,7 @@ def r1_air_gait_definition(cfg: dict) -> dict:
     arms = [R1M.ARM_L[:4], R1M.ARM_R[:4]]
     return {
         "id": "r1_air", "name": "Unitree R1 AIR", "height_m": 1.23, "balance": "simulated",
-        "note": "The AIR's own body, as Unitree describes it (26.7 kg, four-joint arms, fixed hands, no waist), on the AIR's own walking policy from its firmware: the arm-SDK net that walks with the arms free.",
+        "note": "The R1's simpler version, 1.2 m tall: no waist and fixed hands. It copies your arms well, but a push the R1 EDU shrugs off can tip it over.",
         "motors": motors, "kp": kp, "kd": kd, "default_q": default,
         "arm_motors": arms, "arm_joint_names": R1_ARM_NAMES[:4], "arm_rest_left": [default[i] for i in arms[0]], "arm_mirror": [1, -1, -1, 1],
         "override_kp": R1M.OVERRIDE_KP, "override_kd": R1M.OVERRIDE_KD,
@@ -419,7 +419,7 @@ def t1_definition() -> dict:
     c = cfg["common"]
     return {
         "id": "t1", "name": "Booster T1", "height_m": 1.18, "balance": "simulated",
-        "note": "Physics, with Booster's own T1 walking policy (Apache-2.0).",
+        "note": "Booster Robotics' T1, 1.2 m tall. The steadiest on its feet while it copies your arms, but a push most of the others shrug off knocks it over.",
         "motors": [t1_motor(j) for j in T1_JOINTS], "kp": list(map(float, c["stiffness"])), "kd": list(map(float, c["damping"])), "default_q": list(map(float, c["default_qpos"])),
         "arm_motors": [[2, 3, 4, 5], [6, 7, 8, 9]], "arm_joint_names": T1_ARMS,
         "arm_rest_left": list(map(float, c["default_qpos"][2:6])), "arm_mirror": [1, -1, 1, -1],
@@ -559,7 +559,7 @@ def h1_2_definition() -> dict:
     motors = H12_LEGS + ["torso"] + [f"{side}_{a}" for side in ("left", "right") for a in H12_ARMS]
     return {
         "id": "h1_2", "name": "Unitree H1-2", "height_m": 1.78, "balance": "simulated",
-        "note": "Physics, with Unitree's own H1-2 walking policy (BSD-3), and five-fingered hands. It marks time on the spot: this policy has no standing still.",
+        "note": "The H1's newer version, 1.8 m tall, with wrists and five-fingered hands. Like the H1, it keeps stepping on the spot even when it isn't going anywhere.",
         "motors": motors, "kp": list(map(float, cfg["kps"])) + [300.0] + [80.0] * (2 * n), "kd": list(map(float, cfg["kds"])) + [6.0] + [2.0] * (2 * n), "default_q": list(map(float, cfg["default_angles"])) + [0.0] * (1 + 2 * n),
         "arm_motors": [list(range(legs + 1, legs + 1 + n)), list(range(legs + 1 + n, legs + 1 + 2 * n))], "arm_joint_names": H12_ARMS,
         "arm_rest_left": [-0.4, 0.25, 0.0, 0.3, 0.0, 0.0, 0.0], "arm_mirror": [1, -1, -1, 1, -1, 1, -1],
@@ -588,7 +588,7 @@ def h1_definition() -> dict:
     legs, arm_count = len(H1_LEGS), len(H1_ARMS)
     return {
         "id": "h1", "name": "Unitree H1", "height_m": 1.8, "balance": "simulated",
-        "note": "Physics, with Unitree's own H1 walking policy (BSD-3). It marks time on the spot: this policy has no standing still.",
+        "note": "Unitree's full-size H1, 1.8 m tall, with simple arms and no hands. It copies your arms fine but never stands still: it keeps stepping on the spot.",
         "motors": H1_LEGS + [f"{side}_{n}" for side in ("left", "right") for n in H1_ARMS],
         "kp": list(map(float, cfg["kps"])) + [80.0] * (2 * arm_count), "kd": list(map(float, cfg["kds"])) + [2.0] * (2 * arm_count), "default_q": list(map(float, cfg["default_angles"])) + [0.0] * (2 * arm_count),
         "arm_motors": [list(range(legs, legs + arm_count)), list(range(legs + arm_count, legs + 2 * arm_count))], "arm_joint_names": H1_ARMS,
@@ -722,7 +722,7 @@ def groot_definition() -> dict:
     kp, kd, default = G1M.GROOT_KP.tolist(), G1M.GROOT_KD.tolist(), G1M.GROOT_DEFAULT.tolist()
     return {
         "id": "g1", "name": "Unitree G1", "height_m": 1.32,
-        "balance": "simulated", "note": "Physics, with NVIDIA's GR00T balance and walking policies.",
+        "balance": "simulated", "note": "Unitree's G1, 1.3 m tall, with five-fingered hands. The steadiest all round: it copies your arms and takes a firm push without falling.",
         "motors": motors, "kp": kp, "kd": kd, "default_q": default,
         "arm_motors": [G1M.ARM_L, G1M.ARM_R], "arm_joint_names": ARM_NAMES,
         "arm_rest_left": [-0.4, 0.25, 0.0, 0.3, 0.0, 0.0, 0.0], "arm_mirror": [1, -1, -1, 1, -1, 1, -1],
@@ -754,8 +754,8 @@ def r1_definition(graph, cfg, robot: str = "r1") -> dict:
         pairs.append({"a": a, "b": b, "m": list(mm)})
     return {
         "id": robot, "name": "Unitree R1 AIR" if air else "Unitree R1 EDU", "height_m": 1.23 if air else 1.21, "balance": "simulated",
-        "note": ("The AIR's own body, as Unitree describes it: 26.7 kg, four-joint arms, fixed hands, no waist. It walks on the EDU's arm-SDK policy with the waist it hasn't got "
-                 "held out of the way: the AIR's own firmware policy isn't available to us. Less steady than the EDU because of it: it falls more often walking and turning fast.") if air else "Physics, with Unitree's own R1 arm-SDK walking policy (firmware 1.0.2.223): the EDU, with a waist and wrists.",
+        "note": ("The R1's simpler version, 1.2 m tall: no waist and fixed hands. It walks the R1 EDU's way with the missing waist held still, so it falls more often "
+                 "walking and turning fast.") if air else "Unitree's R1, 1.2 m tall, here with a turning waist and wrists. Steady while it copies your arms and takes a firm push, but it walks slowly.",
         "motors": list(R1M.MOTORS), "kp": (np.array(r["stiffness"], float)[aidx]).tolist(), "kd": (np.array(r["damping"], float)[aidx]).tolist(), "default_q": def_i[aidx].tolist(),
         "arm_motors": arms, "arm_joint_names": R1_ARM_NAMES[:len(arms[0])],
         "arm_rest_left": def_i[aidx][arms[0]].tolist(), "arm_mirror": [1, -1, -1, 1, -1][:len(arms[0])],

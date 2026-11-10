@@ -199,9 +199,21 @@ enum HouseBuilder {
         outdoors.name = "outdoors"
         visual.addChild(outdoors)
         // A probe per room: each part of the house reflects its own room, and what moves can be lit by where it is.
+        // One the bake left black (b11_201's hall, two of b11_101's rooms) would light whatever stands there black, a robot included, on the headset too:
+        // it's left out, and that room takes the nearest lit room's light.
+        func lit(_ cg: CGImage) -> Bool {
+            let w = 16, h = 8
+            var px = [UInt8](repeating: 0, count: w * h * 4)
+            guard let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4, space: CGColorSpaceCreateDeviceRGB(),
+                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return true }
+            ctx.draw(cg, in: CGRect(x: 0, y: 0, width: w, height: h))
+            var sum = 0
+            for i in stride(from: 0, to: px.count, by: 4) { sum += Int(px[i]) + Int(px[i + 1]) + Int(px[i + 2]) }
+            return Double(sum) / Double(w * h * 3) > 4         // of 255: a black picture, not a dim room
+        }
         var probes: [(entity: Entity, at: SIMD3<Float>)] = []
         for (k, p) in (asset.header.probes ?? []).enumerated() {
-            guard let cg = decoded(p.texture) else { continue }
+            guard let cg = decoded(p.texture), lit(cg) else { continue }
             let environment = try await EnvironmentResource(equirectangular: cg, withName: "room-\(k)")
             let e = Entity()
             e.name = "ibl-\(k)"

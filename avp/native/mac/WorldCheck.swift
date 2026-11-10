@@ -131,6 +131,7 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
     var closestGap = Double.infinity, pinchGap = Double.infinity
     var grip = 1
     var descend = 0.0
+    var restSet = false
     let endAt = seconds > 0 ? seconds : task.seconds
     func next(_ note: String) { stage += 1; stageAt = t; phaseNote = note }
     print(String(format: "at the start: base (%.2f, %.2f), the %@ at (%.2f, %.2f, %.2f), %@", sim.basePosition().x, sim.basePosition().y, target, bodyAt.x, bodyAt.y, bodyAt.z, "\(TaskCheck.check(task.success, state))"))
@@ -142,9 +143,11 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
             let y = sim.robot.yaw(sim.d)
             grip = -sin(y) * (bodyAt.x - base2.x) + cos(y) * (bodyAt.y - base2.y) > 0 ? 0 : 1
         }
-        let restAcross = grip == 1 ? 0.2 : -0.2, carryAcross = grip == 1 ? 0.1 : -0.1
+        let side: Double = grip == 1 ? 1 : -1, carryAcross = grip == 1 ? 0.1 : -0.1
+        let r = PersonHands.rest(side), restWant = inFront(r.forward, r.across, r.up)
+        if !restSet { restSet = true; if !PersonHands.ahead { wrist = restWant } }
         if !target.isEmpty, !sim.hands.isHeld(target) { closestGap = min(closestGap, sim.hands.gap(sim.d, side: grip, to: target)) }
-        var want = inFront(0.22, restAcross, 1.3)
+        var want = restWant
         var pointing = simd_normalize(inFront(1, 0, 1.6) - V3(roomX, 1.6, roomZ) + V3(0, 0.1, 0))
         func roomOf(_ p: V3) -> V3 { sim.frame.map { AR2R.transpose * ($0.origin + rotz($0.yaw) * p) } ?? want }
         switch stage {
@@ -264,10 +267,13 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
                 next("letting go")
             }
         default:
-            want = inFront(0.22, restAcross, 1.3)
+            want = restWant
         }
-        wrist += simd_clamp(want - wrist, V3(repeating: -0.012), V3(repeating: 0.012))
-        let idle = scriptedHand(side: 1 - grip, wrist: inFront(0.2, grip == 1 ? -0.22 : 0.22, 1.2), along: pointing, pinch: false), working = scriptedHand(side: grip, wrist: wrist, along: pointing, pinch: closed)
+        let restPoint = PersonHands.restPointing(forward: inFront(1, 0, 0) - V3(roomX, 0, roomZ))
+        if want == restWant, !PersonHands.ahead { pointing = restPoint }
+        wrist += simd_clamp(PersonHands.raise(from: wrist, to: want) - wrist, V3(repeating: -0.012), V3(repeating: 0.012))
+        let i = PersonHands.idle(-side)
+        let idle = scriptedHand(side: 1 - grip, wrist: inFront(i.forward, i.across, i.up), along: PersonHands.ahead ? pointing : restPoint, pinch: false), working = scriptedHand(side: grip, wrist: wrist, along: pointing, pinch: closed)
         let hands = grip == 1 ? [idle, working] : [working, idle]
         let start = Date()
         let head = headPose()

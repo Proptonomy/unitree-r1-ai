@@ -5,6 +5,8 @@ signs). robots.py's spec() and export() hand the X1 here.
         1-D convolution, a velocity estimator and an MLP (agibot_x1_train's ActorCriticDH). The waist is welded, as it is in training (the train repo's model has no waist or arm joints).
 
 It runs on the app's 2 ms physics at its own policy rate: robot.json's locomotion.policy_dt, which Humanoid steps on the substep clock.
+A robot's `<side>_wrist_yaw_link` is built in the G1's frame, which the arm IK and WorldSim.putArmsDown take as the convention: x along the forearm, away from the elbow;
+z up (forward if the forearm hangs straight down at zero); y to the left of that. _hand_body builds it.
 Source, in ~/.cache/r1ai/household: agibot_x1/agibot_x1_infer/src/module/{sim_module/model,control_module/policy}.
 """
 

@@ -386,6 +386,18 @@ func gateCheck(assets: URL, world: String, robot: String) throws {
         let r = run(loop, person, &gate, grid: clear, watch: true, seconds: 2.5, moved: &moved, tooBright: &bright, walk: walkAbout)
         expect(moved > before && r.opacity > 0.99, String(format: "%@: the world moved under a fade (%d), and came back, opacity %.2f", name, moved - before, r.opacity))
     }
+    // A fall, inside: the world must stay where it is while the body goes down, and move (standing up again elsewhere) only under the fade.
+    do {
+        let before = moved, falls = loop.currentStats.falls
+        // shoved where the room is: the clearest way from the robot (a wall leans it, it doesn't fell it)
+        let b = sim.basePosition()
+        let way = (0..<16).map { Double($0) * .pi / 8 }.max { a, c in sim.walker.clear.at(V2(b.x + cos(a) * 0.6, b.y + sin(a) * 0.6)) < sim.walker.clear.at(V2(b.x + cos(c) * 0.6, b.y + sin(c) * 0.6)) }!
+        loop.controls.change { $0.assist = false; $0.shoveWith = V3(900 * cos(way), 900 * sin(way), 0) }
+        let r = run(loop, person, &gate, grid: clear, watch: true, seconds: 6, moved: &moved, tooBright: &bright, walk: { _ in })
+        expect(loop.currentStats.falls > falls, "a 900 N shove inside: it fell (\(loop.currentStats.falls - falls))")
+        expect(moved > before && r.opacity > 0.99, String(format: "after the fall the world moved only under a fade (%d), and came back, opacity %.2f", moved - before, r.opacity))
+        loop.controls.change { $0.assist = true }
+    }
     expect(bright == 0, "the world never moved while it was showing: \(bright) in \(moved) moves")
 
     // What a real room can do to it.

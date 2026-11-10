@@ -46,11 +46,17 @@ final class AppModel {
     /// The world's house drawn, or not: off, the robot in the real room, in the world's physics.
     var houseOn = true
     /// game-feel's shifts and tutorial (G1Sim/Game): the game asks for chores, never moves the world or fades anything.
+    #if os(visionOS)
     let game = GameDirector()
+    #else
+    let game = GameDirector(store: GameStore(folder: AppModel.documents.appendingPathComponent("game")))
+    #endif
     var pendingGame: GameStart?
     /// "Turn with the crown": in a world, the Digital Crown sets how much of it surrounds you. On by default; the room shows everywhere whenever the safety says.
     var crown = true
+    #if os(visionOS)
     var immersionStyle: any ImmersionStyle = .mixed
+    #endif
     /// The crown's amount as last read, kept for the next world: a style's initial amount is fixed when the space opens.
     var crownAmount: Double?
     /// "Small room" (off by default, the owner's call): the crown's portal kept under a third, the house shown only inside it, and the real-object fade from
@@ -58,6 +64,7 @@ final class AppModel {
     var smallRoom = false { didSet { restyle() } }
     static let smallRoomFade: (start: Float, clear: Float) = (0.45, 0.25)
     static let smallRoomMax = 1.0 / 3
+    #if os(visionOS)
     private(set) var progressiveStyle = ProgressiveImmersionStyle(immersion: 0.15...1.0, initialAmount: 0.6)
     private func restyle() {
         let top = smallRoom ? Self.smallRoomMax : 1.0
@@ -66,11 +73,18 @@ final class AppModel {
         if immersionStyle is ProgressiveImmersionStyle { immersionStyle = progressiveStyle }      // in the portal now: the new range at once
     }
     func keepCrownAmount() { restyle() }
+    #else
+    private func restyle() {}       // a Mac has no crown and no immersion
+    #endif
     static let noRobot = "none"
     var tour: Bool { robotID == Self.noRobot }
     /// A world with a splat.spz can draw it instead of its meshes.
     var useSplat = false        // off until a splat world has been seen to work on a headset: the first run drew nothing
+    #if os(visionOS)
     private(set) var splatSession: RoomSession?
+    #else
+    var splatSession: AnyObject? { nil }        // a Mac draws no splats
+    #endif
     /// G1 House's rule: on at every launch, because guests will wear it. It can be switched off, and then the panel says so all the time. Tracking loss and the rest stay on either way.
     var fadeNearRealObjects = true
     var wantsRoom = false
@@ -87,7 +101,9 @@ final class AppModel {
     var opacity: Float = 1
     var stats = SimStats()
 
+    #if os(visionOS)
     let tracking = Tracking()
+    #endif
     private(set) var loop: SimLoop?
     private var timingLog: FileHandle?
     private let logLock = NSLock()
@@ -112,6 +128,7 @@ final class AppModel {
     }
     var drawsSplat: Bool { useSplat && splatFile != nil }
     /// What a splat world is doing, large, in the window: the only place that space can say anything.
+    #if os(visionOS)
     var splatLine: String {
         let (s, fps) = SplatHost.shared.stats
         if let failure = s.failure { return "The photographs failed: \(failure)" }
@@ -120,6 +137,9 @@ final class AppModel {
         if s.framesDrawn == 0 { return "Loaded, but nothing has been drawn yet" }
         return String(format: "Showing the photographs, %.0f frames a second", fps)
     }
+    #else
+    var splatLine: String { "" }
+    #endif
     func built(_ robot: String, in world: String) -> Bool { library?.model(robot: robot == Self.noRobot ? "g1" : robot, world: world) != nil && !(robot == Self.noRobot && world == AssetLibrary.yourRoomID) }
 
     func send(_ change: (inout ControlState) -> Void) {
@@ -147,12 +167,34 @@ final class AppModel {
         benchDone = true
     }
 
-    nonisolated private static var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
+    #if os(visionOS)
+    nonisolated static var documents: URL { FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0] }
+
+    /// The simulation for one open space, its person from the headset: the room's sensors in a world, Tracking in Your Room.
+    func makeLoop(sim: WorldSim, sensors: RoomSensors?) -> SimLoop {
+        let tracking = self.tracking
+        let input: () -> TickInput
+        if let sensors {
+            input = { TickInput(head: sensors.headNow(), hands: sensors.handsNow()) }
+        } else {
+            input = { TickInput(head: tracking.headNow(), hands: tracking.handsNow()) }
+        }
+        let realFloor = !inWorld      // inside a world Tracking doesn't run: its floor is in the safety rows
+        return makeLoop(sim: sim, input: input, floorY: { realFloor ? tracking.floorY.map { Double($0) } : nil })
+    }
+    #else
+    /// On a Mac: this project's cache, never ~/Documents, which may sync to iCloud. Worlds from real floor plans, and what's recorded in them, stay on this Mac.
+    nonisolated static var documents: URL {
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(".cache/r1ai/avp_native/mac_documents")
+        try? FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+    #endif
 
     /// The simulation for one open space. Loaded off the main thread; its own thread starts when the stage has its meshes.
-    func makeLoop(sim: WorldSim, sensors: RoomSensors?) -> SimLoop {
+    /// input: the person, asked once per tick on the simulation thread. floorY: the real floor's height for the timing log, nil where there's none.
+    func makeLoop(sim: WorldSim, input: @escaping () -> TickInput, floorY: @escaping () -> Double? = { nil }) -> SimLoop {
         let loop = SimLoop(mirror: sim)
-        let tracking = self.tracking
         loop.worldID = worldID
         loop.robotID = physicsRobot
         loop.modelHash = library?.modelHash(robot: physicsRobot, world: worldID) ?? ""
@@ -163,11 +205,7 @@ final class AppModel {
         loop.controls.change { [copyArms, mode = walk.mode, view = viewChoice.view, facing, touch, assist] in
             $0.copyArms = copyArms; $0.mode = mode; $0.view = view; $0.facing = facing; $0.touch = touch; $0.assist = assist
         }
-        if let sensors {
-            loop.input = { TickInput(head: sensors.headNow(), hands: sensors.handsNow()) }
-        } else {
-            loop.input = { TickInput(head: tracking.headNow(), hands: tracking.handsNow()) }
-        }
+        loop.input = input
         let url = Self.documents.appendingPathComponent("timing.jsonl")
         if !FileManager.default.fileExists(atPath: url.path) { FileManager.default.createFile(atPath: url.path, contents: nil) }
         let log = try? FileHandle(forWritingTo: url)
@@ -175,13 +213,12 @@ final class AppModel {
         timingLog = log
         let robot = robotID
         let lock = logLock
-        let realFloor = !inWorld      // inside a world Tracking doesn't run: its floor is in the safety rows
         loop.onReport = { s in
             let row: [String: Any] = ["at": Date().timeIntervalSince1970, "world": world, "robot": robot, "sim_s": s.simTime, "realtime": s.realtime, "tick_ms": s.tickComputeMs, "tick_max_ms": s.tickComputeMaxMs,
                                       "prepare_ms": s.prepareMs, "substep_ms": s.substepMs, "late_ticks": s.lateTicks, "dropped_s": s.droppedSeconds, "stalls": s.stalls, "stalled_s": s.stalledSeconds, "arms_stopped": s.armsStopped,
                                       "falls": s.falls, "tilt_deg": s.tiltDeg, "seen": s.seen, "wrist_err_cm": s.wristErrorCm, "thermal": ProcessInfo.processInfo.thermalState.rawValue, "frame_hz": FrameRate.shared.hz,
                                       "walking": s.walking, "walk_speed": s.walkSpeed, "to_person_m": s.distanceToPerson, "push_n": s.pushN, "assist_nm": s.assistNm, "assist_s": s.assistSeconds, "pacing": s.pacing, "tier": s.tier,
-                                      "task": s.taskID ?? "", "score": s.taskScore, "floor_y": realFloor ? (tracking.floorY.map { Double($0) } ?? NSNull()) as Any : NSNull()]
+                                      "task": s.taskID ?? "", "score": s.taskScore, "floor_y": floorY().map { $0 as Any } ?? NSNull()]
             if let data = try? JSONSerialization.data(withJSONObject: row) {
                 lock.lock(); defer { lock.unlock() }
                 log?.write(data)
@@ -196,6 +233,7 @@ final class AppModel {
         return loop
     }
 
+    #if os(visionOS)
     /// The simulation and safety for a splat world, before its space opens: the space's content needs the robot's bodies.
     func openSplat() async throws {
         let session = RoomSession()
@@ -210,6 +248,7 @@ final class AppModel {
         spaceOpen = false
         endLoop()
     }
+    #endif
 
     /// One row in timing.jsonl, from the main thread, beside the simulation's.
     func logRow(_ row: [String: Any]) {
@@ -227,7 +266,9 @@ final class AppModel {
     }
 
     func refreshStatus() {
+        #if os(visionOS)
         trackingNote = tracking.note
+        #endif
         guard let loop else { status = ""; headline = ""; return }
         let s = loop.currentStats
         stats = s

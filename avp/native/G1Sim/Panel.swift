@@ -65,6 +65,7 @@ struct SpacePanel: View {
                             .toggleStyle(.button)
                     }
                 }
+                #if os(visionOS)
                 if model.inWorld {
                     Toggle(isOn: $m.crown) {
                         Text(model.crown ? String(format: "Turn with the crown%@", model.crownAmount.map { String(format: ": %.0f%%", $0 * 100) } ?? "") : "Turn with the crown")
@@ -78,16 +79,19 @@ struct SpacePanel: View {
                         }
                     }
                 }
+                #endif
                 if model.inWorld, !model.houseOn {
                     Text(model.tour ? "The house is off and there's no robot: only your room." : "House off: the robot in your room. It still bumps into the world's walls, which aren't drawn.")
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            #if os(visionOS)
             if model.inWorld {
                 Button(model.wantsRoom ? "Back to the world" : "Show my room") { m.wantsRoom.toggle() }
                     .buttonStyle(.borderedProminent)
                     .tint(model.wantsRoom ? .accentColor : .orange)
             }
+            #endif
             if model.panelOpen {
                 Picker("You", selection: $m.viewChoice) {
                     ForEach(ViewChoice.allCases) { Text($0.rawValue).tag($0) }
@@ -103,12 +107,17 @@ struct SpacePanel: View {
                     Toggle("I can push it", isOn: $m.touch)
                     Toggle("Help it balance", isOn: $m.assist)
                 }
+                #if os(visionOS)
                 if model.inWorld {
                     Toggle("Fade near real objects", isOn: $m.fadeNearRealObjects)
                     if !model.fadeNearRealObjects { Text("Real objects won't fade the world. Watch your step.").font(.caption).foregroundStyle(.orange) }
                 } else {
                     Toggle("The real room hides it", isOn: $m.roomHidesIt)
                 }
+                #else
+                Text("On a Mac: no real room, so no room safety, no crown and no Show my room. Recordings are marked as keyboard and mouse.")
+                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                #endif
                 if let world = model.currentWorld, !world.spawns.isEmpty {
                     Menu("Go to…") {
                         ForEach(world.spawns.filter { !$0.id.hasPrefix("station_") }) { s in
@@ -137,7 +146,13 @@ struct SpacePanel: View {
                         model.loop?.setPaused(model.paused)
                     }
                     Button("Reset") { model.loop?.requestReset() }
-                    Button("Back to the menu", role: .destructive) { Task { await dismissSpace() } }
+                    Button("Back to the menu", role: .destructive) {
+                        #if os(visionOS)
+                        Task { await dismissSpace() }
+                        #else
+                        RoomJump.shared.close(model: model)
+                        #endif
+                    }
                 }
                 if model.inWorld, !model.drawsSplat, !model.game.active {
                     DisclosureGroup("Play a shift") {
@@ -165,7 +180,7 @@ struct SpacePanel: View {
         .font(.callout)
         .padding(18)
         .frame(width: 380, alignment: .leading)
-        .glassBackgroundEffect()
+        .panelGlass()
     }
 }
 
@@ -183,16 +198,18 @@ struct FoldedPanel: View {
             } else if model.inWorld, model.safetyReason != .none, model.opacity < 0.99 {
                 Text(model.headline).font(.caption).lineLimit(1).foregroundStyle(.orange)
             }
+            #if os(visionOS)
             if model.inWorld {
                 Button(model.wantsRoom ? "World" : "My room") { m.wantsRoom.toggle() }
                     .tint(model.wantsRoom ? .accentColor : .orange)
             }
+            #endif
             Button { withAnimation { m.panelOpen = true } } label: { Image(systemName: "chevron.up") }
                 .buttonBorderShape(.circle)
                 .accessibilityLabel("Open the panel")
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
-        .glassBackgroundEffect()
+        .panelGlass()
     }
 
     private func clock(_ seconds: Double) -> String {
@@ -215,7 +232,7 @@ struct MenuPill: View {
             }
         }
         .padding(.horizontal, 14).padding(.vertical, 8)
-        .glassBackgroundEffect()
+        .panelGlass()
     }
 }
 
@@ -277,7 +294,7 @@ struct MenuView: View {
         @Bindable var m = model
         ScrollView {
             VStack(alignment: .leading, spacing: 18) {
-                Text("Robot World").font(.extraLargeTitle2.bold())
+                Text("Robot World").font(.robotWorldTitle)
                 if model.loading { Text("Building the world…").font(.title.bold()) }
                 if let problem = model.problem { Text(problem).font(.title2.bold()).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
                 if model.spaceOpen, model.splatSession == nil, model.inWorld, !model.loading, model.safetyReason != .none, model.opacity < 0.99 {
@@ -368,6 +385,7 @@ struct MenuView: View {
                     .background(.orange.opacity(0.15), in: RoundedRectangle(cornerRadius: 12))
                 }
                 Button {
+                    #if os(visionOS)
                     Task {
                         if model.spaceOpen {
                             await dismissSpace()
@@ -387,6 +405,9 @@ struct MenuView: View {
                             model.problem = "The space didn't open. Is another app's space open?"
                         }
                     }
+                    #else
+                    if model.spaceOpen { RoomJump.shared.close(model: model) } else { RoomJump.shared.open(model: model) }
+                    #endif
                 } label: {
                     Text(model.spaceOpen ? "Close it" : "Go").font(.title2.bold()).frame(maxWidth: .infinity)
                 }
@@ -401,6 +422,7 @@ struct MenuView: View {
             .padding(32)
         }
         .task { await model.runBench() }
+        #if os(visionOS)
         .task(id: model.splatSession != nil) {
             guard let session = model.splatSession else { return }
             await session.sensors.run()
@@ -436,15 +458,20 @@ struct MenuView: View {
                 try? await Task.sleep(for: .milliseconds(11))
             }
         }
+        #endif
     }
 
     /// The space again, for the world and robot just chosen: closed if it's open, then opened.
     private func reopen() async {
+        #if os(visionOS)
         if model.spaceOpen {
             await dismissSpace()
             try? await Task.sleep(for: .milliseconds(400))
         }
         if case .error = await openSpace(id: "room") { model.problem = "The space didn't open. Is another app's space open?" }
+        #else
+        RoomJump.shared.reopen(model: model)
+        #endif
     }
 
     @ViewBuilder private func section<Content: View>(_ title: String, @ViewBuilder content: () -> Content) -> some View {
@@ -468,5 +495,26 @@ struct MenuView: View {
         }
         .buttonStyle(.bordered)
         .buttonBorderShape(.roundedRectangle(radius: 14))
+    }
+}
+
+extension View {
+    /// The panel's background: the headset's glass, a Mac's window material.
+    @ViewBuilder func panelGlass() -> some View {
+        #if os(visionOS)
+        glassBackgroundEffect()
+        #else
+        background(.regularMaterial, in: RoundedRectangle(cornerRadius: 22))
+        #endif
+    }
+}
+
+extension Font {
+    static var robotWorldTitle: Font {
+        #if os(visionOS)
+        .extraLargeTitle2.bold()
+        #else
+        .largeTitle.bold()
+        #endif
     }
 }

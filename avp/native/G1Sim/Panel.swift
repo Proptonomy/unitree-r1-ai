@@ -44,8 +44,9 @@ struct SpacePanel: View {
             }
             if let problem = model.problem { Text(problem).font(.title3.bold()).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             if let note = model.note { Text(note).font(.caption).foregroundStyle(.secondary) }
-            if model.currentRobot?.isMime == false {
-                // Always in view, not under Numbers: how long an invisible hand has held it up, which a real robot wouldn't have had.
+            if model.currentRobot?.isMime == false, !model.assist || model.stats.assistSeconds >= 1 {
+                // In view, not under Numbers, once it has helped: how long an invisible hand has held it up, which a real robot wouldn't have had.
+                // At 0 s it read as a warning to someone who'd just walked in.
                 Label(model.assist ? String(format: "Balance help: %.0f s so far", model.stats.assistSeconds) : "Balance help off: as a real robot", systemImage: model.assist ? "hand.raised" : "figure.stand")
                     .font(.callout.monospacedDigit()).foregroundStyle(model.assist && model.stats.assistSeconds > 0 ? .orange : .secondary)
             }
@@ -80,6 +81,26 @@ struct SpacePanel: View {
                     }
                 }
                 #endif
+                // what there is to do first, then how: it was under six toggles
+                HStack(spacing: 8) {
+                    if let world = model.currentWorld, !world.tasks.isEmpty, !model.drawsSplat {
+                        Menu(model.stats.taskID == nil ? "Start a task…" : "Another task…") {
+                            ForEach(world.tasks) { t in
+                                Button(t.title) { model.send { $0.startTask = t.id } }
+                            }
+                        }
+                        .menuStyle(.button)
+                        .buttonStyle(.borderedProminent)
+                    }
+                    if let world = model.currentWorld, !world.spawns.isEmpty {
+                        Menu("Go to…") {
+                            ForEach(world.spawns.filter { !$0.id.hasPrefix("station_") }) { s in
+                                Button(s.label) { RoomJump.shared.go(s, in: world) }
+                            }
+                        }
+                        .menuStyle(.button)
+                    }
+                }
                 if model.inWorld, !model.houseOn {
                     Text(model.tour ? "The house is off and there's no robot: only your room." : "House off: the robot in your room. It still bumps into the world's walls, which aren't drawn.")
                         .font(.caption).foregroundStyle(.secondary)
@@ -118,23 +139,8 @@ struct SpacePanel: View {
                 Text("On a Mac: no real room, so no room safety, no crown and no Show my room. Recordings are marked as keyboard and mouse.")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 #endif
-                if let world = model.currentWorld, !world.spawns.isEmpty {
-                    Menu("Go to…") {
-                        ForEach(world.spawns.filter { !$0.id.hasPrefix("station_") }) { s in
-                            Button(s.label) { RoomJump.shared.go(s, in: world) }
-                        }
-                    }
-                }
-                if let world = model.currentWorld, !world.tasks.isEmpty, !model.drawsSplat {
-                    Menu(model.stats.taskID == nil ? "Start a task…" : "Another task…") {
-                        ForEach(world.tasks) { t in
-                            Button(t.title) { model.send { $0.startTask = t.id } }
-                        }
-                    }
-                }
                 HStack(spacing: 8) {
-                    Button("Come here") { model.send { $0.comeHere = true } }
-                        .disabled(model.walk == .follow)
+                    if model.walk != .follow { Button("Come here") { model.send { $0.comeHere = true } } }
                     Button("Wave") { model.send { $0.wave = true } }
                     if model.currentRobot?.isMime == false {
                         Button("Shove") { model.send { $0.shove = true } }

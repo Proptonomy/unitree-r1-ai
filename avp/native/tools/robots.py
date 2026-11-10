@@ -318,7 +318,8 @@ def spec(robot: str) -> mujoco.MjSpec:
     elif robot == "x1":
         s = RM.x1_spec()
     elif robot == "bhl":
-        s = RM.bhl_spec()
+        import robots_bhl
+        s = robots_bhl.bhl_spec()
     else:
         raise SystemExit(f"no robot {robot!r} here")
     add_grasp_sites(s, robot)
@@ -871,6 +872,8 @@ def export(robot: str):
         definition["geometry"].update(shoulder_z=s["shoulder_z"], shoulder_x=s["shoulder_x"], pelvis_z=s["pelvis_z"])
         definition.update(fell_z=round(0.57 * s["pelvis_z"], 3), stand_height=s["pelvis_z"])
     elif robot in ("x1", "bhl"):
+        if robot == "bhl":
+            import robots_bhl  # noqa: F401  (adds its pieces to robots_more)
         definition = RM.export_more(robot, physics, full, out, PARITY)
     blob, manifest = EA.render_assets(full, fine=True if robot == "r1_air" else RM.FINE.get(robot, False))
     (out / "render.bin").write_bytes(blob)

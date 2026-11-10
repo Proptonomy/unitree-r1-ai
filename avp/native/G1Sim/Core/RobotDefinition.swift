@@ -41,6 +41,8 @@ struct RobotDefinition: Decodable {
     var footTimeconst: Double?
     var walk: WalkLimits
     var locomotion: LocomotionSpec
+    /// A second net for while a person's arms are copied (or it waves), where `locomotion` drives the arms itself: the R1 AIR's 831 beside its own 830. Nil: one net throughout.
+    var locomotionArms: LocomotionSpec?
     var anklePairs: [AnklePair]
 
     var isMime: Bool { balance != "simulated" }

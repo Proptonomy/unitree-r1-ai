@@ -75,6 +75,7 @@ private func route(assets: URL, name: String, legs: [Leg], controls: ControlStat
     let watch = FootWatch(mirror)
     var x = 0.0, z = 0.0, heading = 0.0
     var c = controls
+    if ProcessInfo.processInfo.environment["WALK_ARMS"] != nil { c.copyArms = true }       // nobody's hands in view: the arms at the mapper's waiting pose, on a two-net robot its arms net
     var t = 0.0
     var ahead = [Double](), gaps = [Double](), tilts = [Double](), walked = 0.0, lastBase = mirror.basePosition(), walkTicks = 0, steps = 0
     var pending = events
@@ -271,27 +272,32 @@ func shoveCheck(assets: URL, newtons: [Double], robot: String = "g1", assist: Bo
 }
 
 /// A robot other than the one everything else was proven on: its network against onnxruntime on recorded inputs, then the same commands as Python's run, tick by tick.
-func robotCheck(assets: URL, id: String) throws {
-    let parity = Foundation.URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".cache/r1ai/avp_native/parity/robot_\(id)")
+/// arms: a robot's second net (`locomotion_arms`, the R1 AIR's 831) against its own reference, parity/robot_<id>_arms. R1AI_PARITY: another parity folder.
+func robotCheck(assets: URL, id: String, arms: Bool = false) throws {
+    let root = ProcessInfo.processInfo.environment["R1AI_PARITY"].map { Foundation.URL(fileURLWithPath: $0) }
+        ?? Foundation.URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(".cache/r1ai/avp_native/parity")
+    let parity = root.appendingPathComponent("robot_\(id)" + (arms ? "_arms" : ""))
     let meta = try JSONSerialization.jsonObject(with: Data(contentsOf: parity.appendingPathComponent("meta.json"))) as! [String: Any]
     let library = AssetLibrary(root: assets)
     let def = try RobotDefinition.load(library.robotFolder(id))
+    guard !arms || def.locomotionArms != nil else { die("\(id) has one net: no --arms") }
+    let spec = arms ? def.locomotionArms! : def.locomotion
     let inputs = meta["inputs"] as! Int, outputs = meta["outputs"] as! Int
     let cases = try readFloats(parity.appendingPathComponent("policy.bin").path)
     let row = inputs + outputs
     var worst: Float = 0
     var out = [Float](repeating: 0, count: outputs)
-    let policyFile = library.robotFolder(id).appendingPathComponent(def.locomotion.policy ?? "")
-    if def.locomotion.type == "lstm_phase" {
-        let net = try LSTMPolicy(contentsOf: policyFile, inputs: inputs, hidden: def.locomotion.lstmHidden ?? 0, layers: def.locomotion.layers ?? [])
+    let policyFile = library.robotFolder(id).appendingPathComponent(spec.policy ?? "")
+    if spec.type == "lstm_phase" {
+        let net = try LSTMPolicy(contentsOf: policyFile, inputs: inputs, hidden: spec.lstmHidden ?? 0, layers: spec.layers ?? [])
         cases.withUnsafeBufferPointer { c in
             for i in 0..<(cases.count / row) {       // in order: it has a memory
                 net.run(c.baseAddress! + i * row, &out)
                 for k in 0..<outputs { worst = max(worst, abs(out[k] - c[i * row + inputs + k])) }
             }
         }
-    } else if def.locomotion.type == "x1_dh" {
-        let net = try X1Net(contentsOf: policyFile, frames: def.locomotion.history ?? 66, features: def.locomotion.frame ?? 47)
+    } else if spec.type == "x1_dh" {
+        let net = try X1Net(contentsOf: policyFile, frames: spec.history ?? 66, features: spec.frame ?? 47)
         cases.withUnsafeBufferPointer { c in
             for i in 0..<(cases.count / row) {
                 net.run(c.baseAddress! + i * row, &out)
@@ -299,7 +305,7 @@ func robotCheck(assets: URL, id: String) throws {
             }
         }
     } else {
-        let net = try MLP(contentsOf: policyFile, shapes: def.locomotion.layers ?? [])
+        let net = try MLP(contentsOf: policyFile, shapes: spec.layers ?? [])
         cases.withUnsafeBufferPointer { c in
             for i in 0..<(cases.count / row) {
                 net.run(c.baseAddress! + i * row, &out)
@@ -307,10 +313,11 @@ func robotCheck(assets: URL, id: String) throws {
             }
         }
     }
-    print("\(id) policy: \(cases.count / row) recorded inputs, max |swift - reference| \(worst)")
+    print("\(id)\(arms ? " arms net" : "") policy: \(cases.count / row) recorded inputs, max |swift - reference| \(worst)")
     if worst > 2e-4 { die("FAIL: over tolerance 2e-4") }
 
     let sim = try makeSim(assets, robot: id)
+    if arms { sim.robot.useArmsNet(true, sim.d, blend: false) }
     let trace = try Data(contentsOf: parity.appendingPathComponent("trace.bin")).withUnsafeBytes { Array($0.bindMemory(to: Double.self)) }
     let width = meta["row"] as! Int
     var at = 0

@@ -445,6 +445,21 @@ final class WorldSim {
             armQ = (0..<2).map { s in robot.def.armMotors[s].map { d.pointee.qpos[robot.qadr[$0]] } }
         }
         wavedLastTick = waving
+        if robot.armsLoco != nil {
+            // a robot with two nets (the R1 AIR): its own drives the arms too, the arms net only while someone's arms are copied or it waves
+            let arms = c.copyArms || waving
+            if arms && !robot.onArmsNet {
+                // its own net had the arms: copy from where they are, gently
+                armQ = (0..<2).map { s in robot.def.armMotors[s].map { d.pointee.qpos[robot.qadr[$0]] } }
+                armV = armQ.map { $0.map { _ in 0 } }
+                armEase = 0
+            }
+            robot.useArmsNet(arms, d)
+            if !arms {
+                robot.armActive = false
+                armsHeld = false
+            }
+        }
         if c.copyArms || waving {
             var tg = c.facing ? tg0.mirrored() : tg0
             if waving {

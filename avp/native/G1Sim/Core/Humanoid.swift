@@ -24,7 +24,19 @@ final class Humanoid {
     let qadr: [Int], vadr: [Int], act: [Int]
     private(set) var handQ: [[Int]] = [], handV: [[Int]] = [], handA: [[Int]] = []
     let rootQ: Int, rootV: Int, pelvis: Int
-    let loco: Locomotion
+    /// The net driving it now: `ownLoco`, or `armsLoco` while arms are copied (`useArmsNet`).
+    private(set) var loco: Locomotion
+    let ownLoco: Locomotion
+    let armsLoco: Locomotion?
+    private(set) var onArmsNet = false
+    /// Across a switch of nets the arms' targets can go from where they were held to the new net's over this many policy steps (`useArmsNet`). 0: at once, as the firmware
+    /// hands over (sim/mujoco-web: a fresh history, nothing blended). Measured (g1sim-check armswitch, 60 switches standing, walking, turning): 0 needs the balance help least,
+    /// 0.5% of the time against 1.4% at 10 steps and 8% at 100; blending the legs too fell 24 of 60 at 50 steps. Never blended: 0.2%.
+    static var switchBlendSteps = 0
+    private var blendFrom: [Double]?
+    private var blendStep = 0
+    /// A policy step since it was placed: before the first, a switch is a choice, with nothing to blend from.
+    private var stepped = false
     var target: [Double]
     var armActive = false
     var armTarget: [[Double]]
@@ -71,15 +83,57 @@ final class Humanoid {
         armOf = map
         policyEvery = definition.locomotion.policyDt.map { max(1, Int(($0 / model.pointee.opt.timestep).rounded())) } ?? 0
         switch definition.locomotion.type {
-        case "groot": loco = try GrootLocomotion(definition, folder)
-        case "mlp_816": loco = try ArmSdkLocomotion(definition, folder)
-        case "lstm_phase": loco = try PhaseLSTMLocomotion(definition, folder)
-        case "mlp_gait": loco = try GaitMLPLocomotion(definition, folder)
-        case "r1_gait": loco = try R1GaitLocomotion(definition, folder)
-        case "x1_dh": loco = try X1Locomotion(definition, folder)
-        case "mime": loco = MimeLocomotion(definition)
+        case "groot": ownLoco = try GrootLocomotion(definition, folder)
+        case "mlp_816": ownLoco = try ArmSdkLocomotion(definition, folder)
+        case "lstm_phase": ownLoco = try PhaseLSTMLocomotion(definition, folder)
+        case "mlp_gait": ownLoco = try GaitMLPLocomotion(definition, folder)
+        case "r1_gait": ownLoco = try R1GaitLocomotion(definition, folder)
+        case "x1_dh": ownLoco = try X1Locomotion(definition, folder)
+        case "mime": ownLoco = MimeLocomotion(definition)
         default: throw NSError(domain: "Humanoid", code: 3, userInfo: [NSLocalizedDescriptionKey: "\(definition.id): no locomotion \(definition.locomotion.type)"])
         }
+        if let arms = definition.locomotionArms {
+            guard arms.type == "r1_gait", arms.policyDt == definition.locomotion.policyDt else {
+                throw NSError(domain: "Humanoid", code: 3, userInfo: [NSLocalizedDescriptionKey: "\(definition.id): an arms net must be r1_gait, at the same rate"])
+            }
+            armsLoco = try R1GaitLocomotion(definition, folder, spec: arms)
+        } else {
+            armsLoco = nil
+        }
+        loco = ownLoco
+    }
+
+    /// The arms net while a person's arms are copied (or it waves), its own otherwise; nothing for a robot with one net. The new net starts with a fresh history from
+    /// where the robot is, its last action zero, as the firmware hands over between 830 and 831; with `switchBlendSteps` the arms' targets go from where they were held.
+    /// blend false: at once, as the parity check runs it.
+    func useArmsNet(_ on: Bool, _ d: UnsafeMutablePointer<mjData>, blend: Bool = true) {
+        guard let armsLoco, on != onArmsNet else { return }
+        onArmsNet = on
+        loco = on ? armsLoco : ownLoco
+        loco.reset()
+        guard blend, stepped, Self.switchBlendSteps > 0 else { blendFrom = nil; return }
+        var from = target      // mid-blend, where the last one had got to
+        for i in 0..<def.motors.count where armOf[i] != nil && blendFrom == nil { from[i] = d.pointee.qpos[qadr[i]] }
+        blendFrom = from
+        blendStep = 0
+    }
+
+    /// One step of whichever net is driving, then the blend after a switch.
+    private func stepLoco(_ d: UnsafeMutablePointer<mjData>) {
+        loco.step(self, d)
+        stepped = true
+        guard let from = blendFrom else { return }
+        blendStep += 1
+        let k = Double(blendStep) / Double(Self.switchBlendSteps)
+        for i in 0..<target.count where armOf[i] != nil { target[i] = from[i] + (target[i] - from[i]) * k }
+        if blendStep >= Self.switchBlendSteps { blendFrom = nil }
+    }
+
+    private func resetLoco() {
+        ownLoco.reset()
+        armsLoco?.reset()
+        blendFrom = nil
+        stepped = false
     }
 
     var walkingPolicy: Bool { loco.walking }
@@ -100,7 +154,7 @@ final class Humanoid {
         }
         target = def.defaultQ
         substepClock = 0
-        loco.reset()
+        resetLoco()
     }
 
     func resetCommands() {
@@ -109,16 +163,16 @@ final class Humanoid {
         cmd = .zero
         handTarget = handTarget.map { [Double](repeating: 0, count: $0.count) }
         substepClock = 0
-        loco.reset()
+        resetLoco()
     }
 
     /// The policy's half of a tick. A robot whose policy keeps its own rate is stepped from `applyPD` instead, on the substep clock.
-    func policyStep(_ d: UnsafeMutablePointer<mjData>) { if policyEvery == 0 { loco.step(self, d) } }
+    func policyStep(_ d: UnsafeMutablePointer<mjData>) { if policyEvery == 0 { stepLoco(d) } }
 
     func applyPD(_ d: UnsafeMutablePointer<mjData>) {
         if def.isMime { return }
         if policyEvery > 0 {
-            if substepClock % policyEvery == 0 { loco.step(self, d) }
+            if substepClock % policyEvery == 0 { stepLoco(d) }
             substepClock += 1
         }
         let qpos = d.pointee.qpos!, qvel = d.pointee.qvel!, ctrl = d.pointee.ctrl!, bias = d.pointee.qfrc_bias!
@@ -371,8 +425,8 @@ final class R1GaitLocomotion: Locomotion {
     private var fresh = true
     private(set) var walking = false
 
-    init(_ d: RobotDefinition, _ folder: URL) throws {
-        let s = d.locomotion
+    init(_ d: RobotDefinition, _ folder: URL, spec: RobotDefinition.LocomotionSpec? = nil) throws {
+        let s = spec ?? d.locomotion
         net = try MLP(contentsOf: folder.appendingPathComponent(s.policy ?? ""), shapes: s.layers ?? [])
         memory = s.memory ?? 10
         perm = s.obsIdx ?? []

@@ -7,13 +7,13 @@ struct RobotDefinition: Decodable {
     struct WalkLimits: Decodable { var forward, back, side, turn: Double }
     struct AnklePair: Decodable { var a, b: Int; var m: [Double] }
     struct LocomotionSpec: Decodable {
-        var type: String        // groot | mlp_816 | lstm_phase | mlp_gait | r1_gait | x1_dh | mime
+        var type: String        // groot | mlp_816 | lstm_phase | mlp_gait | r1_gait | x1_dh | mlp_velocity | mime
         var balance: String?, walk: String?, cmdLo: [Double]?, cmdHi: [Double]?
         var policy: String?, layers: [[Int]]?, memory: Int?, actionIdx: [Int]?, defaultIsaac: [Double]?, scaleIsaac: [Double]?, controlDof: [Int]?, controlAct: [Int]?, cmdScale: [Double]?
         // the R1 firmware's gait scheme (830/831): sim/mujoco-web's R1GaitDriver
         var obsIdx: [Int]?, gaitActIdx: [Int]?, policyMotor: [Int]?, defaultPolicy: [Double]?, velRange: [Double]?, vxLimit: Double?, coupling: Double?, deadband: Double?, acc: [Double]?
         var lstmInputs: Int?, lstmHidden: Int?, phasePeriod: Double?, legs: Int?, angVelScale: Double?, dofPosScale: Double?, dofVelScale: Double?, actionScale: Double?, firstLeg: Int?, gaitFrequency: Double?
-        /// A policy at its own rate rather than the 50 Hz tick: Humanoid steps it on the substep clock (the X1's 100 Hz). Nil: once a tick.
+        /// A policy at its own rate rather than the 50 Hz tick: Humanoid steps it on the substep clock (the X1's 100 Hz, the Berkeley Humanoid Lite's 25 Hz). Nil: once a tick.
         var policyDt: Double?
         // AgiBot's X1 (x1_dh): frames of history, features per frame, gait cycle, and the command under which it stands
         var history: Int?, frame: Int?, cycleTime: Double?, standBelow: Double?

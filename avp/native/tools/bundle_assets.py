@@ -162,6 +162,12 @@ def licences() -> str:
         ("T1 walking policy: Booster booster_gym", "booster_gym/LICENSE"),
         ("AgiBot X1 model, meshes and walking policy (rl_walk_leg.onnx): AgiBot agibot_x1_infer, Mulan PSL v2. Colours changed, waist welded, collision hulls added on the hands, rotor inertia on the arm joints",
          "agibot_x1/agibot_x1_infer/LICENSE.txt"),
+        ("Berkeley Humanoid Lite walking policy (policy_humanoid_legs.onnx): The Berkeley Humanoid Lite Project Developers, https://github.com/HybridRobotics/berkeley-humanoid-lite, MIT",
+         "berkeley_humanoid_lite/Berkeley-Humanoid-Lite/main/LICENCE"),
+        ("Berkeley Humanoid Lite model and meshes: \"Berkeley Humanoid Lite Assets\" by The Berkeley Humanoid Lite Project Developers (Yufeng Chi, Qiayuan Liao, Junfeng Long, "
+         "Xiaoyu Huang, Sophia Shao, Borivoje Nikolic, Zhongyu Li, Koushil Sreenath; Hybrid Robotics, UC Berkeley), https://github.com/HybridRobotics/berkeley-humanoid-lite-assets, "
+         "licensed CC BY-SA 4.0, https://creativecommons.org/licenses/by-sa/4.0/. Changed here: meshes welded at 0.5 mm and decimated, base frame moved to the IMU, collision boxes, "
+         "colours. This adapted model, its meshes and its render files (G1Assets/robots/bhl) are licensed CC BY-SA 4.0 in turn", "berkeley_humanoid_lite/Berkeley-Humanoid-Lite-Assets/main/LICENCE"),
     ]
     out = "".join(f"{name}\n\n{text(rel)}\n\n" for name, rel in parts)
     return out + ("G1's GR00T policies: their Hugging Face repo states no licence. The R1 EDU's model and the R1s' walking policies (the AIR's two, 830 and 831): copied from community sources on the GPU PC, not published by Unitree under any licence we've seen. Both are unsettled: "

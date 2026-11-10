@@ -89,6 +89,7 @@ final class Humanoid {
         case "mlp_gait": ownLoco = try GaitMLPLocomotion(definition, folder)
         case "r1_gait": ownLoco = try R1GaitLocomotion(definition, folder)
         case "x1_dh": ownLoco = try X1Locomotion(definition, folder)
+        case "mlp_velocity": ownLoco = try VelocityMLPLocomotion(definition, folder)
         case "mime": ownLoco = MimeLocomotion(definition)
         default: throw NSError(domain: "Humanoid", code: 3, userInfo: [NSLocalizedDescriptionKey: "\(definition.id): no locomotion \(definition.locomotion.type)"])
         }

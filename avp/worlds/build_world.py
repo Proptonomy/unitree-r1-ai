@@ -129,12 +129,18 @@ def choose_spawns(shell: S.Shell, grid: Grid) -> list[dict]:
     return spawns
 
 
-def _best_look(grid: Grid, x: float, y: float) -> float:
+def _open_ahead(grid: Grid, x: float, y: float, a: float, keep: float = 0.12) -> float:
+    """How far the floor runs straight ahead along a, with keep of clearance either side (ROBOT_R: room for the robot itself to walk on)."""
+    d = 0.0
+    while d < 8 and grid.at(x + d * math.cos(a), y + d * math.sin(a)) > keep:
+        d += CELL * 2
+    return d
+
+
+def _best_look(grid: Grid, x: float, y: float, keep: float = 0.12) -> float:
     best, reach = 0.0, -1.0
     for a in np.linspace(-math.pi, math.pi, 24, endpoint=False):
-        d = 0.0
-        while d < 8 and grid.at(x + d * math.cos(a), y + d * math.sin(a)) > 0.12:
-            d += CELL * 2
+        d = _open_ahead(grid, x, y, float(a), keep)
         if d > reach:
             best, reach = float(a), d
     return best
@@ -524,15 +530,23 @@ def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bo
     movables, tasks, task_notes, room_anchors = T.plan_tasks(shell, furn, grid, spawns, vis)
     boxes = shell_boxes + furn.boxes + leaves          # the chores' tables, basket and bin came with them
     grid = Grid(shell, boxes)
+    # a room's place looks along the floor the robot can walk on, with the chores' furniture in: not at a wardrobe a step away. Chore stands face their work.
+    for s in spawns:
+        if not s.get("chore"):
+            s["yaw"] = round(_best_look(grid, s["x"], s["y"], ROBOT_R), 3)
     T.draw_props(vis, movables)
     reach = reachability(shell, grid, spawns, boxes)
     views = preview_views(shell, grid, spawns)
-    # where a person starts: a hall if there is one, on the largest floor, not whichever room came first
+    # where a person starts: a hall if there is one, on the largest floor, else the place there with the most floor ahead; not whichever room came first
     main_labels, _ = ndimage.label(grid.clear > ROBOT_R)
     main = _main_floor(grid, main_labels)
     on_main = [s for s in spawns if not s.get("chore") and main_labels[int((s["x"] - grid.lo[0]) / CELL), int((s["y"] - grid.lo[1]) / CELL)] == main] or spawns
     halls = {r.id for r in shell.rooms if r.kind == "hall"}
-    start = next((s["id"] for s in on_main if s["id"] in halls), on_main[0]["id"] if on_main else "")
+    open_ = [s for s in on_main if not s.get("chore")]
+    start = next((s["id"] for s in on_main if s["id"] in halls), max(open_, key=lambda s: _open_ahead(grid, s["x"], s["y"], s["yaw"], ROBOT_R))["id"] if open_ else on_main[0]["id"] if on_main else "")
+    # the app opens a world, and the tutorial starts, at spawns[0]: the start, with the most floor ahead, first
+    if start:
+        spawns.insert(0, spawns.pop(next(i for i, s in enumerate(spawns) if s["id"] == start)))
     raw = deps.CACHE / "_work" / f"{world_id}.raw.g1h"
     sun = choose_sun(shell) if hasattr(shell, "openings") and shell.openings else {"azimuth_deg": 215.0, "elevation_deg": SUN_ELEVATION}
     hdr = vis.write(raw, {**header(shell, furn, spawns, start, boxes), "sun": sun})

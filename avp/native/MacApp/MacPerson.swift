@@ -1,4 +1,5 @@
 import Foundation
+import QuartzCore
 import simd
 
 /// The person at a Mac, standing in for the headset's head and hand tracking: WASD walks them, the mouse or arrows turn their head, and one hand is
@@ -8,6 +9,8 @@ final class MacPerson: @unchecked Sendable {
     static let standingEye = 1.6, crouchingEye = 1.2
     static let walkSpeed = 0.9      // m/s: about a person's indoor walk, and what the robots can follow
     static let reachNear = 0.18, reachFar = 0.75
+    static let carrySpeed = 0.5     // m/s, the hand while pinching
+    private var lastPointAt = CACurrentMediaTime()
 
     private let lock = NSLock()
     // the person, main thread's copy
@@ -98,6 +101,13 @@ final class MacPerson: @unchecked Sendable {
         let t = (reach - simd_dot(from - eyePosition, ahead)) / along
         var w = from + dir * max(t, 0.05)
         if let s = onSurface { w = s + dir * nudge }
+        // Pinching, the hand moves no faster than a hand carrying something: a pointer can jump in one frame, and a held thing jerked that fast slips out
+        let now = CACurrentMediaTime()
+        if pinch, let last = wrists[active] {
+            let dt = min(now - lastPointAt, 0.1), d = w - last, n = simd_length(d), most = Self.carrySpeed * dt
+            if n > most { w = last + d / n * most }
+        }
+        lastPointAt = now
         w.y = max(w.y, 0.05)        // never under the floor
         let side = active
         wrists[side] = w

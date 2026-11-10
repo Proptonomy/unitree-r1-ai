@@ -102,9 +102,10 @@ final class MacDriver {
         let s = model.stats
         var row: [String: Any] = ["headline": model.headline, "problem": model.problem ?? "", "note": model.note ?? "", "loading": model.loading, "open": model.spaceOpen,
                                   "task": s.taskID ?? "", "phase": "\(s.taskPhase)", "score": s.taskScore, "elapsed": s.taskElapsed, "counted": s.taskCounted, "needed": s.taskNeeded,
-                                  "holding": s.holding.map { $0 ?? "" }, "fell": s.fell, "falls": s.falls, "walking": s.walking, "seen": s.seen, "wrist_err_cm": s.wristErrorCm,
+                                  "holding": s.holding.map { $0 ?? "" }, "grip": s.grip, "progress": s.taskProgress, "fell": s.fell, "falls": s.falls, "walking": s.walking, "seen": s.seen, "wrist_err_cm": s.wristErrorCm,
                                   "recording": s.recordingFolder ?? "", "status": model.status, "sim_s": s.simTime, "game_active": model.game.active, "bench_done": model.benchDone]
         if let p = RoomJump.shared.session?.person { row["person"] = [p.x, p.eye, p.z, p.yaw, p.pitch] }
+        row["pointing"] = RoomJump.shared.session?.pointing ?? ""
         if let session = RoomJump.shared.session, let sim = session.sim {
             // read from the main thread while the simulation runs: numbers for a check, a tick apart at worst
             let b = sim.basePosition(); row["robot"] = [b.x, b.y, b.z, sim.robot.yaw(sim.d)]

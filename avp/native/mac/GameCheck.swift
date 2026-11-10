@@ -85,13 +85,34 @@ func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [
         let b = sim.basePosition()
         let f = SIMD2(Float(Double(focus.x) - b.x), Float(Double(focus.y) - b.y))
         let dir = simd_length(f) > 0.2 ? simd_normalize(f) : SIMD2(Float(cos(sim.robot.yaw(sim.d))), Float(sin(sim.robot.yaw(sim.d))))
-        // about where the player's eyes are: just behind the robot's head, a little to the side, never further back than the floor around it is clear
-        var back: Float = 0.75
-        while back > 0.2, sim.walker.clear.at(V2(b.x - Double(dir.x * back), b.y - Double(dir.y * back))) < 0.15 { back -= 0.05 }
-        let side = SIMD2(-dir.y, dir.x) * 0.15
-        let e = SIMD3(Float(b.x) - dir.x * back + side.x, Float(b.y) - dir.y * back + side.y, 1.7)
-        let l = SIMD3(focus.x, focus.y, max(0.5, focus.z))
+        // about where the player's eyes are: just behind the robot's head, a little to the side, never further back than the floor around it is clear.
+        // Backed into a corner (a chore stood against a wall), swing round to the side with the most floor rather than film the inside of the wall.
+        func room(_ d: SIMD2<Float>) -> Float {         // the floor straight back from the robot, up to the first thing in the way: not through a wall into the next room
+            var back: Float = 0.2
+            while back < 0.75, sim.walker.clear.at(V2(b.x - Double(d.x * (back + 0.05)), b.y - Double(d.y * (back + 0.05)))) >= 0.15 { back += 0.05 }
+            return back
+        }
+        var view = dir, back = room(dir)
+        if back < 0.45 {
+            for deg in [35, -35, 70, -70, 105, -105] as [Float] {
+                let a = deg * .pi / 180, d = SIMD2(dir.x * cos(a) - dir.y * sin(a), dir.x * sin(a) + dir.y * cos(a))
+                let r = room(d)
+                if r > back + 0.1 { view = d; back = r }
+                if back >= 0.45 { break }
+            }
+        }
+        let side = SIMD2(-view.y, view.x) * 0.15
+        func open(_ p: SIMD3<Float>) -> Bool { sim.walker.clear.at(V2(Double(p.x), Double(p.y))) >= 0.12 }
+        let head = Float(sim.robot.def.geometry.shoulderZ) + 0.6          // a little over its head: 1.7 m for the G1, lower for a smaller robot
+        var e = SIMD3(Float(b.x) - view.x * back + side.x, Float(b.y) - view.y * back + side.y, back < 0.45 ? head + 0.45 : head)
+        // nowhere behind it is floor: look down past its head from just above it
+        if !open(e) { e = SIMD3(Float(b.x) - view.x * 0.08, Float(b.y) - view.y * 0.08, Float(sim.robot.def.geometry.shoulderZ) + 0.75) }
+        // the thing alone would leave the robot under the picture, a small robot most of all: look between the two, so both are in it
+        let chest = SIMD3(Float(b.x), Float(b.y), Float(sim.robot.def.geometry.shoulderZ) - 0.2)
+        let toward = SIMD3(focus.x, focus.y, max(0.5, focus.z))
+        let l = chest + (toward - chest) * (back < 0.45 ? 0.3 : 0.7)
         eye = eye.map { $0 + (e - $0) * 0.15 } ?? e
+        if !open(eye!) { eye = e }          // easing across a wall would film its inside: cut instead
         look = look.map { $0 + (l - $0) * 0.2 } ?? l
         cam.look(at: SIMD3(look!.x, look!.z, -look!.y), from: SIMD3(eye!.x, eye!.z, -eye!.y), relativeTo: nil)
         return eye!
@@ -333,8 +354,11 @@ private func gameCaption(_ d: GameDirector, info: WorldInfo, robot: String, now:
     let run = d.run
     let chores = run.map { r in "\(r.results.filter(\.done).count)/\(r.shift.chores.count) done, \(r.total) pts" } ?? (d.tutorial != nil ? "tutorial" : "")
     let room = d.tutorial?.step == .showRoom ? " · (the world faded out: on the headset the real room shows here)" : ""
-    return "Robot World game · \(info.id) · \(robot) · \(chores) · \(d.caption)\(room) · scripted player, Mac offscreen, not the headset"
+    return "\(info.name) · \(robot) · \(chores) · \(d.caption)\(room)"
 }
+
+/// Under every frame: whose pictures these are. FRAME_NOTE adds to it, e.g. the speed a video will be played at.
+private let gameFrameLabel = "Robot World's code, on a Mac, offscreen · not the headset · a scripted player, not a person" + (ProcessInfo.processInfo.environment["FRAME_NOTE"].map { " · " + $0 } ?? "")
 
 private func writeGameFrame(texture: MTLTexture, caption: String, to path: String) throws {
     let w = texture.width, h = texture.height
@@ -343,11 +367,15 @@ private func writeGameFrame(texture: MTLTexture, caption: String, to path: Strin
     let ctx = CGContext(data: &px, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 4 * w, space: CGColorSpace(name: CGColorSpace.sRGB)!,
                         bitmapInfo: CGImageAlphaInfo.premultipliedFirst.rawValue | CGBitmapInfo.byteOrder32Little.rawValue)!
     ctx.setFillColor(CGColor(red: 0, green: 0, blue: 0, alpha: 0.62))
-    ctx.fill(CGRect(x: 0, y: 0, width: w, height: 32))
-    let font = CTFontCreateWithName("Helvetica" as CFString, 15, nil)
-    let text = NSAttributedString(string: caption, attributes: [kCTFontAttributeName as NSAttributedString.Key: font, kCTForegroundColorAttributeName as NSAttributedString.Key: CGColor(red: 1, green: 1, blue: 1, alpha: 1)])
-    ctx.textPosition = CGPoint(x: 10, y: 10)
-    CTLineDraw(CTLineCreateWithAttributedString(text), ctx)
+    ctx.fill(CGRect(x: 0, y: 0, width: w, height: 56))
+    func line(_ s: String, size: CGFloat, y: CGFloat, alpha: CGFloat) {
+        let font = CTFontCreateWithName("Helvetica" as CFString, size, nil)
+        let text = NSAttributedString(string: s, attributes: [kCTFontAttributeName as NSAttributedString.Key: font, kCTForegroundColorAttributeName as NSAttributedString.Key: CGColor(red: 1, green: 1, blue: 1, alpha: alpha)])
+        ctx.textPosition = CGPoint(x: 12, y: y)
+        CTLineDraw(CTLineCreateWithAttributedString(text), ctx)
+    }
+    line(caption, size: 17, y: 30, alpha: 1)
+    line(gameFrameLabel, size: 13, y: 10, alpha: 0.8)
     let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil)!
     CGImageDestinationAddImage(dest, ctx.makeImage()!, nil)
     CGImageDestinationFinalize(dest)

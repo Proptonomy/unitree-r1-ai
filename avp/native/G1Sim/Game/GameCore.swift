@@ -476,6 +476,16 @@ struct Tutorial {
             case .showRoom: return "Press Show My Room on the panel to see your real room, then press it again to come back."
             }
         }
+
+        /// At a keyboard and mouse (the Mac app): the same steps in its own words. Show My Room has none: there's no room.
+        var desktopSay: String {
+            switch self {
+            case .reach: return "Move the pointer over the world: the robot's arm follows your hand."
+            case .pinch: return "Click and hold to close the robot's hand; let go to open it."
+            case .walk: return "Hold W to walk a few steps. The robot comes with you."
+            case .showRoom: return ""
+            }
+        }
     }
 
     /// What the tutorial reads each frame.
@@ -497,7 +507,17 @@ struct Tutorial {
     private var sawRoom = false
     private var travelledAtStart: Double?
 
-    init(now: Double) { stepStarted = now }
+    /// desktop: at a keyboard and mouse, with no real room, so no Show My Room step and the lines in desktop words. The headset's default is all four.
+    let desktop: Bool
+    var steps: [Step] { desktop ? [.reach, .pinch, .walk] : Step.allCases }
+    func line(_ s: Step) -> String { desktop ? s.desktopSay : s.say }
+    /// 1-based, of steps.count.
+    func number(_ s: Step) -> Int { (steps.firstIndex(of: s) ?? 0) + 1 }
+
+    init(now: Double, desktop: Bool = false) {
+        stepStarted = now
+        self.desktop = desktop
+    }
 
     var done: Bool { step == nil }
     func timeLeft(now: Double) -> Double { max(0, Self.stepSeconds - (now - stepStarted)) }
@@ -542,7 +562,8 @@ struct Tutorial {
         heldFor = 0
         travelledAtStart = nil
         stepStarted = now
-        step = step.flatMap { Step(rawValue: $0.rawValue + 1) }
+        let order = steps
+        step = step.flatMap { s in order.firstIndex(of: s).flatMap { i in i + 1 < order.count ? order[i + 1] : nil } }
     }
 
     var recordingContext: [String: Any] { ["mode": "tutorial", "step": step.map { "\($0)" } ?? "done"] }

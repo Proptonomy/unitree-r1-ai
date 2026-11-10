@@ -16,6 +16,8 @@ final class GameDirector {
     private(set) var progress: GameProgress
     private(set) var run: ShiftRun?
     private(set) var tutorial: Tutorial?
+    /// At a keyboard and mouse (the Mac app sets it once): the tutorial without Show My Room, in desktop words.
+    var desktop = false
     private(set) var lastRecord: ShiftRecord?
     private(set) var lastWasBest = false
     /// One line for the panel: what to do now.
@@ -74,10 +76,10 @@ final class GameDirector {
         run = nil
         lastRecord = nil
         marks.clearAll()
-        let t = Tutorial(now: now)
+        let t = Tutorial(now: now, desktop: desktop)
         tutorial = t
         tally.setContext(nil)       // nothing's attempted in the tutorial, so nothing's recorded as a chore
-        caption = t.step?.say ?? ""
+        caption = t.step.map(t.line) ?? ""
         say("Quick start. " + caption)
     }
 
@@ -121,7 +123,7 @@ final class GameDirector {
                 marks.play(.step, at: snap.base.f + SIMD3(0, 0, 1))
                 marks.nudge(at: snap.base.f + SIMD3(0, 0, 1.2))
             }
-            if passed != nil || t.step.map({ $0.say }) != caption { afterTutorialStep(now: now) }
+            if passed != nil || t.step.map(t.line) != caption { afterTutorialStep(now: now) }
             marks.clearPointing()
             // the step over the robot's head, where they're looking
             if let step = tutorial?.step {
@@ -269,7 +271,7 @@ final class GameDirector {
             say(caption)
             return
         }
-        let line = t.step?.say ?? ""
+        let line = t.step.map(t.line) ?? ""
         if line != caption { caption = line; say(line) }
     }
 

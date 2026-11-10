@@ -222,7 +222,7 @@ def apartment_package(robots: list[str], cloth: bool):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("world")
-    ap.add_argument("robots", nargs="*", default=["g1", "r1", "h1", "h1_2", "t1"])
+    ap.add_argument("robots", nargs="*", default=["g1", "r1", "h1", "h1_2", "t1", "x1", "bhl"])
     ap.add_argument("--cloth", action="store_true", help="apartment: with the sheet, which costs real time")
     args = ap.parse_args()
     if args.world == "apartment":

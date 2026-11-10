@@ -147,7 +147,7 @@ func videoCheck(assets: URL, out: String, world: String, robot: String, tracks: 
 }
 
 private func robotTitle(_ id: String) -> String {
-    ["g1": "Unitree G1", "r1": "Unitree R1", "h1": "Unitree H1", "h1_2": "Unitree H1-2", "t1": "Booster T1"][id] ?? id
+    ["g1": "Unitree G1", "r1": "Unitree R1", "h1": "Unitree H1", "h1_2": "Unitree H1-2", "t1": "Booster T1", "x1": "AgiBot X1", "bhl": "Berkeley Humanoid Lite"][id] ?? id
 }
 
 private func writeFrame(texture: MTLTexture, caption: String, to path: String) throws {

@@ -100,8 +100,8 @@ def check_same_physics(a: mujoco.MjModel, b: mujoco.MjModel):
             raise SystemExit(f"body {i}: {a.body(i).name} became {b.body(i).name}")
 
 
-def render_assets(m: mujoco.MjModel, fine: bool = False):
-    """Same choice of geoms as the WebXR scene (stream._visible), the robot only."""
+def render_assets(m: mujoco.MjModel, fine: bool | set[str] = False):
+    """Same choice of geoms as the WebXR scene (stream._visible), the robot only. fine: every mesh at the layered budget, or only those of the bodies named."""
     blob = bytearray()
     meshes, geoms, memo = [], [], {}
     shown = [g for g in stream._visible(m) if m.geom_bodyid[g] != 0]
@@ -117,7 +117,7 @@ def render_assets(m: mujoco.MjModel, fine: bool = False):
         if mid not in memo:
             va, vn, fa, fn = m.mesh_vertadr[mid], m.mesh_vertnum[mid], m.mesh_faceadr[mid], m.mesh_facenum[mid]
             # fine: thin CAD shells (the R1 AIR's torso) fold through themselves at the usual budget
-            f = stream.fine_mesh(m.mesh_vert[va:va + vn], m.mesh_face[fa:fa + fn], layered=fine or parts[b] > 1)
+            f = stream.fine_mesh(m.mesh_vert[va:va + vn], m.mesh_face[fa:fa + fn], layered=fine is True or isinstance(fine, set) and m.body(b).name in fine or parts[b] > 1)
             q = np.array(f["q"])
             pts = np.frombuffer(base64.b64decode(f["v"]), np.uint16).reshape(-1, 3).astype(np.float64) * q[3] + q[:3]
             normals = np.frombuffer(base64.b64decode(f["n"]), np.int8).reshape(-1, 3).astype(np.float32) / 127.0

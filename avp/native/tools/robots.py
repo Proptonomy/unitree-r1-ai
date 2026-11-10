@@ -36,6 +36,7 @@ import g1 as G1M  # noqa: E402
 import onnx_lite  # noqa: E402
 import r1 as R1M  # noqa: E402
 import rl_gym_policy as RG  # noqa: E402
+import robots_more as RM  # noqa: E402
 
 OUT = ROOT / "avp/native/G1Assets/robots"
 PARITY = Path.home() / ".cache/r1ai/avp_native/parity"
@@ -52,7 +53,7 @@ def add_grasp_sites(spec: mujoco.MjSpec, robot: str = "g1"):
     """Where a pinch closes, in the wrist_yaw_link frame: between the thumb and the first two fingers (dex5.GRASP), or in the fist of a robot without fingers."""
     for side in ("left", "right"):
         # the T1's forearm runs along its hand link's y, ours past the wrist; the rest along x
-        pos = dex5.GRASP[side].tolist() if robot == "g1" else [0, 0.07 if side == "left" else -0.07, 0] if robot == "t1" else [0.07, 0, 0]
+        pos = dex5.GRASP[side].tolist() if robot == "g1" else [0, 0.07 if side == "left" else -0.07, 0] if robot == "t1" else [0, 0, 0] if robot in ("x1", "bhl") else [0.07, 0, 0]
         spec.body(f"{side}_wrist_yaw_link").add_site(name=f"{side}_grasp", pos=pos, size=[0.01, 0.01, 0.01], group=5)
 
 
@@ -314,6 +315,10 @@ def spec(robot: str) -> mujoco.MjSpec:
         s = h1_2_spec()
     elif robot == "t1":
         s = t1_spec()
+    elif robot == "x1":
+        s = RM.x1_spec()
+    elif robot == "bhl":
+        s = RM.bhl_spec()
     else:
         raise SystemExit(f"no robot {robot!r} here")
     add_grasp_sites(s, robot)
@@ -865,7 +870,9 @@ def export(robot: str):
         s = ref["settled"]
         definition["geometry"].update(shoulder_z=s["shoulder_z"], shoulder_x=s["shoulder_x"], pelvis_z=s["pelvis_z"])
         definition.update(fell_z=round(0.57 * s["pelvis_z"], 3), stand_height=s["pelvis_z"])
-    blob, manifest = EA.render_assets(full, fine=robot == "r1_air")
+    elif robot in ("x1", "bhl"):
+        definition = RM.export_more(robot, physics, full, out, PARITY)
+    blob, manifest = EA.render_assets(full, fine=True if robot == "r1_air" else RM.FINE.get(robot, False))
     (out / "render.bin").write_bytes(blob)
     (out / "render.json").write_text(json.dumps(manifest))
     (out / "robot.json").write_text(json.dumps(definition, indent=1))
@@ -874,7 +881,7 @@ def export(robot: str):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("robots", nargs="*", default=["g1", "r1", "r1_air", "h1", "h1_2", "t1"])
+    ap.add_argument("robots", nargs="*", default=["g1", "r1", "r1_air", "h1", "h1_2", "t1", "x1", "bhl"])
     args = ap.parse_args()
     for r in args.robots:
         export(r)

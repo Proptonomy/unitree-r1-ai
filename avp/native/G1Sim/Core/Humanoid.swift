@@ -33,6 +33,9 @@ final class Humanoid {
     var height: Double
     /// Motors under arm override, by whether each is one of the arms'.
     private let armOf: [(side: Int, k: Int)?]
+    /// Substeps between policy steps for a robot whose policy keeps its own rate (`locomotion.policy_dt`); 0: once per tick, from `policyStep`.
+    let policyEvery: Int
+    private var substepClock = 0
 
     init(model: UnsafeMutablePointer<mjModel>, definition: RobotDefinition, folder: URL) throws {
         m = model
@@ -66,12 +69,15 @@ final class Humanoid {
         var map = [(side: Int, k: Int)?](repeating: nil, count: definition.motors.count)
         for (s, arm) in definition.armMotors.enumerated() { for (k, i) in arm.enumerated() { map[i] = (s, k) } }
         armOf = map
+        policyEvery = definition.locomotion.policyDt.map { max(1, Int(($0 / model.pointee.opt.timestep).rounded())) } ?? 0
         switch definition.locomotion.type {
         case "groot": loco = try GrootLocomotion(definition, folder)
         case "mlp_816": loco = try ArmSdkLocomotion(definition, folder)
         case "lstm_phase": loco = try PhaseLSTMLocomotion(definition, folder)
         case "mlp_gait": loco = try GaitMLPLocomotion(definition, folder)
         case "r1_gait": loco = try R1GaitLocomotion(definition, folder)
+        case "x1_dh": loco = try X1Locomotion(definition, folder)
+        case "mlp_velocity": loco = try VelocityMLPLocomotion(definition, folder)
         case "mime": loco = MimeLocomotion(definition)
         default: throw NSError(domain: "Humanoid", code: 3, userInfo: [NSLocalizedDescriptionKey: "\(definition.id): no locomotion \(definition.locomotion.type)"])
         }
@@ -94,6 +100,7 @@ final class Humanoid {
             for k in 0..<handQ[s].count { q[handQ[s][k]] = 0; v[handV[s][k]] = 0 }
         }
         target = def.defaultQ
+        substepClock = 0
         loco.reset()
     }
 
@@ -102,13 +109,19 @@ final class Humanoid {
         height = def.standHeight
         cmd = .zero
         handTarget = handTarget.map { [Double](repeating: 0, count: $0.count) }
+        substepClock = 0
         loco.reset()
     }
 
-    func policyStep(_ d: UnsafeMutablePointer<mjData>) { loco.step(self, d) }
+    /// The policy's half of a tick. A robot whose policy keeps its own rate is stepped from `applyPD` instead, on the substep clock.
+    func policyStep(_ d: UnsafeMutablePointer<mjData>) { if policyEvery == 0 { loco.step(self, d) } }
 
     func applyPD(_ d: UnsafeMutablePointer<mjData>) {
         if def.isMime { return }
+        if policyEvery > 0 {
+            if substepClock % policyEvery == 0 { loco.step(self, d) }
+            substepClock += 1
+        }
         let qpos = d.pointee.qpos!, qvel = d.pointee.qvel!, ctrl = d.pointee.ctrl!, bias = d.pointee.qfrc_bias!
         for i in 0..<def.motors.count {
             if armActive, let a = armOf[i] {

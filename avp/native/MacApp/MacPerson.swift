@@ -73,6 +73,11 @@ final class MacPerson: @unchecked Sendable {
     func crouch(_ on: Bool) { eye = on ? Self.crouchingEye : Self.standingEye }
 
     func setReach(_ r: Double) { reach = min(max(r, Self.reachNear), Self.reachFar) }
+    /// On a surface, the scroll wheel moves the hand along the pointer's ray from it instead: towards you or into it.
+    private(set) var nudge = 0.0
+    func scroll(_ by: Double, onSurface: Bool) {
+        if onSurface { nudge = min(max(nudge + by, -0.25), 0.1) } else { setReach(reach + by); nudge = 0 }
+    }
 
     func switchHand() { active = 1 - active }
 
@@ -83,20 +88,31 @@ final class MacPerson: @unchecked Sendable {
         publish()
     }
 
-    /// The pointer's ray, in the camera's frame (x right, y up, -z ahead), puts the active hand where it crosses the plane `reach` in front of the eyes.
-    func point(ray: V3, pinch: Bool) {
+    /// The pointer's ray, in the camera's frame (x right, y up, -z ahead), puts the active hand where it crosses the plane `reach` in front of the eyes,
+    /// or at `onSurface` (what the pointer is on, within reach) moved by how far the scroll wheel has nudged it.
+    func point(ray: V3, pinch: Bool, onSurface: V3? = nil) {
         let dir = orientation.act(simd_normalize(ray))
         let ahead = orientation.act(V3(0, 0, -1))
         let from = cameraPosition
         let along = max(simd_dot(dir, ahead), 0.2)
         let t = (reach - simd_dot(from - eyePosition, ahead)) / along
         var w = from + dir * max(t, 0.05)
+        if let s = onSurface { w = s + dir * nudge }
         w.y = max(w.y, 0.05)        // never under the floor
         let side = active
         wrists[side] = w
         pinching = pinch
-        hands[side] = Self.hand(side: side, wrist: w, along: simd_normalize(V3(dir.x, dir.y * 0.6, dir.z)), pinch: pinch)
+        hands[side] = Self.hand(side: side, wrist: w, along: Self.reachDirection(dir), pinch: pinch)
         publish()
+    }
+
+    /// Which way the fingers point: the pointer's way across the floor, tilted at most 25 degrees down or up, as a hand reaching for a table does.
+    /// Fingers straight down the ray asked the arm for a bent-back wrist it couldn't give, and it stopped 35 cm short.
+    static func reachDirection(_ dir: V3) -> V3 {
+        let flat = simd_length(V2(dir.x, dir.z))
+        guard flat > 1e-3 else { return V3(0, 0, -1) }
+        let pitch = min(max(atan2(dir.y, flat), -0.44), 0.44)
+        return V3(dir.x / flat * cos(pitch), sin(pitch), dir.z / flat * cos(pitch))
     }
 
     /// Only the pinch changes, the hand where it is.

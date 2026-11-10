@@ -61,6 +61,8 @@ final class MacInput {
     var size = CGSize(width: 1, height: 1)
     var pinch = false
     var lookDelta = CGSize.zero
+    /// How far from the camera the hand was on a surface when the pinch began, so it carries at that depth.
+    var surfaceDepth: Double?
     var monitors: [Any] = []
 
     static let w: UInt16 = 13, a: UInt16 = 0, s: UInt16 = 1, d: UInt16 = 2, c: UInt16 = 8, h: UInt16 = 4, x: UInt16 = 7, q: UInt16 = 12, e: UInt16 = 14
@@ -180,11 +182,18 @@ struct WorldScreen: View {
         if k.contains(MacInput.up) { tilt += 1 }
         if k.contains(MacInput.down) { tilt -= 1 }
         p.walk(forward: forward, right: right, dt: dt) { a, b in session.mayStep(from: a, to: b) }
-        p.turn(yaw: turn * 1.6 * dt - Double(input.lookDelta.width) * 0.004, pitch: tilt * 1.0 * dt - Double(input.lookDelta.height) * 0.004)
+        // holding something, turn as a person carrying it would: a whole-body swing faster than the robot can turn pulls it out of its grip
+        let holding = model.stats.holding.contains { $0 != nil }
+        let maxTurn = holding ? 0.8 : 3.0
+        let yawStep = min(max(turn * (holding ? 0.8 : 1.6) * dt - Double(input.lookDelta.width) * 0.004, -maxTurn * dt), maxTurn * dt)
+        p.turn(yaw: yawStep, pitch: tilt * 1.0 * dt - Double(input.lookDelta.height) * 0.004)
         input.lookDelta = .zero
         p.crouch(k.contains(MacInput.c))
         if let ray = input.ray(fovDeg: session.camera.camera.fieldOfViewInDegrees) {
-            p.point(ray: ray, pinch: input.pinch)
+            // while pinching, the hand keeps its depth: it carries what it holds rather than jumping onto whatever is behind it
+            let surface = input.pinch ? nil : session.handOnSurface(ray: ray, model: model)
+            if surface != nil || !input.pinch { input.surfaceDepth = surface.map { simd_length($0 - p.cameraPosition) } }
+            p.point(ray: ray, pinch: input.pinch, onSurface: surface ?? input.surfaceDepth.map { d in p.cameraPosition + simd_normalize(p.orientation.act(simd_normalize(ray))) * d })
         } else {
             p.publish()
         }
@@ -225,7 +234,7 @@ struct WorldScreen: View {
             let x = e.locationInWindow.x
             guard x < content.bounds.width - 410 else { return e }
             let scale = e.hasPreciseScrollingDeltas ? 0.002 : 0.02
-            session.person.setReach(session.person.reach + Double(e.scrollingDeltaY) * scale)
+            session.person.scroll(Double(e.scrollingDeltaY) * scale, onSurface: input.surfaceDepth != nil)
             return nil
         } as Any)
         // a window that loses focus mid-walk would otherwise walk on
@@ -275,8 +284,10 @@ struct HandLine: View {
         TimelineView(.periodic(from: .now, by: 0.2)) { _ in
             let p = session.person
             let hand = p.active == 1 ? "Right hand" : "Left hand"
-            let text = p.wrist(p.active) == nil ? "Move the pointer over the world to raise your hand" :
-                String(format: "%@ · %.0f cm out · %@", hand, p.reach * 100, p.pinching ? "pinching" : "open")
+            let now = CACurrentMediaTime()
+            let text = now - session.blockedAt < 1.2 ? "Something's in the way" :
+                p.wrist(p.active) == nil ? "Move the pointer over the world to raise your hand" :
+                "\(hand) · " + (session.pointing.map { "on the \($0)" } ?? String(format: "%.0f cm out", p.reach * 100)) + (p.pinching ? " · pinching" : " · click and hold to pinch")
             Text(text)
                 .font(.callout.weight(.medium).monospacedDigit())
                 .padding(.horizontal, 14).padding(.vertical, 7)

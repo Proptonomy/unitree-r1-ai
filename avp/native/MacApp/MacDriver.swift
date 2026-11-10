@@ -104,7 +104,17 @@ final class MacDriver {
                                   "holding": s.holding.map { $0 ?? "" }, "fell": s.fell, "falls": s.falls, "walking": s.walking, "seen": s.seen, "wrist_err_cm": s.wristErrorCm,
                                   "recording": s.recordingFolder ?? "", "status": model.status, "sim_s": s.simTime, "game_active": model.game.active, "bench_done": model.benchDone]
         if let p = RoomJump.shared.session?.person { row["person"] = [p.x, p.eye, p.z, p.yaw, p.pitch] }
-        if let sim = RoomJump.shared.session?.sim { let b = sim.basePosition(); row["robot"] = [b.x, b.y, b.z] }
+        if let session = RoomJump.shared.session, let sim = session.sim {
+            // read from the main thread while the simulation runs: numbers for a check, a tick apart at worst
+            let b = sim.basePosition(); row["robot"] = [b.x, b.y, b.z, sim.robot.yaw(sim.d)]
+            row["wrists"] = (0..<2).map { s -> [Double] in let w = sim.wristWorld(s); return [w.x, w.y, w.z] }
+            if let f = session.loop?.currentFrame.frame {
+                row["hand_targets"] = (0..<2).map { s -> [Double] in session.person.wrist(s).map { w in let m = f.fromARKit(w); return [m.x, m.y, m.z] } ?? [] }
+                let e = f.fromARKit(session.person.eyePosition); row["eye_m"] = [e.x, e.y, e.z]
+            }
+            let st = SimTaskState(sim)
+            for n in sim.worldInfo?.movables ?? [] { let p = st.position(n); row["at_" + n] = [p.x, p.y, p.z] }
+        }
         if let data = try? JSONSerialization.data(withJSONObject: row, options: [.sortedKeys]), let text = String(data: data, encoding: .utf8) { log("state " + text) }
     }
 

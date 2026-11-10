@@ -34,6 +34,12 @@ final class MacSession {
         return e
     }()
 
+    /// Invisible boxes on what a hand can grip, moved with their bodies each frame, so the pointer can land on them (the headset's hands need none).
+    private var grabTargets: [(body: Int, entity: Entity)] = []
+    /// What the pointer is on, for the hand line: a movable's name, "table", or nil.
+    private(set) var pointing: String?
+    /// When a step was last refused, and why: the hand line says so for a moment.
+    private(set) var blockedAt = -10.0
     private(set) var loop: SimLoop?
     private(set) var sim: WorldSim?
     private var clear: Clearance?
@@ -79,6 +85,7 @@ final class MacSession {
         stage.showHouse(model.houseOn)
         plainFloor.isEnabled = !inWorld
         attachGame(model: model, sim: sim, world: world)
+        makeGrabTargets(sim: sim)
         person.place(x: 0, z: 0, yaw: 0)
         let person = self.person
         let loop = model.makeLoop(sim: sim, input: { person.input() })
@@ -124,6 +131,7 @@ final class MacSession {
             if model.tour { model.copyArms = false; model.walk = .stay; model.viewChoice = .behind; model.touch = false }
             stage.showRobot(!model.tour)
             attachGame(model: model, sim: fresh, world: world)
+            makeGrabTargets(sim: fresh)
             let person = self.person
             let loop = model.makeLoop(sim: fresh, input: { person.input() })
             loop.person = "desktop_stand_in"      // keyboard and mouse, a made-up hand: avp/training/export.py leaves these out
@@ -146,6 +154,59 @@ final class MacSession {
             let i = Int(mj_name2id(sim.m, Int32(mjOBJ_BODY.rawValue), n))
             return i >= 0 ? i : nil
         }
+    }
+
+    /// One box per movable, from MuJoCo's own bounding boxes of its geoms, under the robot view's root (MuJoCo's frame).
+    private func makeGrabTargets(sim: WorldSim) {
+        for t in grabTargets { t.entity.removeFromParent() }
+        grabTargets = []
+        let m = sim.m
+        for name in sim.worldInfo?.movables ?? [] {
+            let b = Int(mj_name2id(m, Int32(mjOBJ_BODY.rawValue), name))
+            guard b >= 0 else { continue }
+            let holder = Entity()
+            holder.name = "grab:" + name
+            var shapes: [ShapeResource] = []
+            for g in 0..<Int(m.pointee.ngeom) where Int(m.pointee.geom_bodyid[g]) == b {
+                let a = m.pointee.geom_aabb + 6 * g, p = m.pointee.geom_pos + 3 * g, q = m.pointee.geom_quat + 4 * g
+                let half = SIMD3(Float(a[3]), Float(a[4]), Float(a[5]))
+                let rot = simd_quatf(ix: Float(q[1]), iy: Float(q[2]), iz: Float(q[3]), r: Float(q[0]))
+                let at = SIMD3(Float(p[0]), Float(p[1]), Float(p[2])) + rot.act(SIMD3(Float(a[0]), Float(a[1]), Float(a[2])))
+                shapes.append(ShapeResource.generateBox(size: max(half * 2, SIMD3(repeating: 0.02))).offsetBy(rotation: rot, translation: at))
+            }
+            guard !shapes.isEmpty else { continue }
+            holder.components.set(CollisionComponent(shapes: shapes, isStatic: false))
+            stage.view.root.addChild(holder)
+            grabTargets.append((b, holder))
+        }
+    }
+
+    private func moveGrabTargets() {
+        let poses = stage.view.poses
+        for t in grabTargets where poses.count >= 7 * (t.body + 1) {
+            let i = 7 * t.body
+            t.entity.position = SIMD3(poses[i], poses[i + 1], poses[i + 2])
+            t.entity.orientation = simd_quatf(ix: poses[i + 4], iy: poses[i + 5], iz: poses[i + 6], r: poses[i + 3])
+        }
+    }
+
+    /// Being the robot, the hand goes to what's under the pointer, when that's within an arm's reach of the eyes: a thing it can grip, or a surface.
+    /// Returns where the wrist should be (a few centimetres short, so the fingers are on it), or nil to leave it at the reach plane.
+    func handOnSurface(ray: V3, model: AppModel) -> V3? {
+        pointing = nil
+        guard model.viewChoice == .inside, let scene = root.scene else { return nil }
+        let q = person.orientation
+        let dir = simd_normalize(q.act(simd_normalize(ray)))
+        let c = person.cameraPosition
+        let origin = SIMD3<Float>(Float(c.x), Float(c.y), Float(c.z))
+        let hits = scene.raycast(origin: origin, direction: SIMD3(Float(dir.x), Float(dir.y), Float(dir.z)), length: Float(MacPerson.reachFar + 0.1), query: .all, relativeTo: nil)
+        // a movable first, if the ray meets one at all; otherwise the nearest surface
+        let grab = hits.filter { $0.entity.name.hasPrefix("grab:") }.min { $0.distance < $1.distance }
+        guard let hit = grab ?? hits.min(by: { $0.distance < $1.distance }) else { return nil }
+        let name = hit.entity.name
+        pointing = name.hasPrefix("grab:") ? String(name.dropFirst(5)).replacingOccurrences(of: "_", with: " ") : nil
+        let d = max(Double(hit.distance) - 0.06, MacPerson.reachNear)
+        return c + dir * d
     }
 
     func setHouse(_ on: Bool, model: AppModel) {
@@ -205,16 +266,21 @@ final class MacSession {
         sim = nil
     }
 
-    /// May the person step from a to b (ARKit's frame)? Not into a wall or furniture: within 12 cm of anything, only away from it.
+    /// May the person step from a to b (ARKit's frame)? Not into a wall or furniture, by the robot's own clearance map: within 4 cm of anything, only away
+    /// from it. 12 cm kept them a step short of a table, and the G1's arm short of what was on it. Being the robot, it's where its body
+    /// would be (their eyes are a hand ahead of its pelvis, over the table's edge already); watching, their own.
     func mayStep(from a: V3, to b: V3) -> Bool {
         guard inWorld, let clear, let frame = loop?.currentFrame.frame else { return true }
-        func at(_ p: V3) -> Double {
-            let m = frame.fromARKit(V3(p.x, 1.0, p.z))
-            return clear.at(SIMD2(m.x, m.y))
-        }
-        let there = at(b)
-        return there >= 0.12 || there > at(a)
+        func m(_ p: V3) -> SIMD2<Double> { let q = frame.fromARKit(V3(p.x, 1.0, p.z)); return SIMD2(q.x, q.y) }
+        // being the robot, the eyes lead its pelvis by about 25 cm: check where its body would be
+        let back = insideNow ? -person.flatForward * 0.25 : V3(0, 0, 0)
+        let from = m(a + back), to = m(b + back)
+        let there = clear.at(to)
+        let ok = there >= 0.04 || there > clear.at(from)
+        if !ok { blockedAt = CACurrentMediaTime() }
+        return ok
     }
+    private var insideNow = false
 
     /// Each display frame.
     func frame(model: AppModel) {
@@ -224,6 +290,7 @@ final class MacSession {
         lastFrame = now
         // the camera at the person's eyes, the hands where they are
         let q = person.orientation
+        insideNow = model.viewChoice == .inside
         let watching = model.viewChoice == .behind && !(model.tour && inWorld)
         var back = watching ? 1.1 : 0, up = watching ? 0.3 : 0
         if back > 0, let scene = root.scene {
@@ -258,6 +325,7 @@ final class MacSession {
         }
         guard let loop, let sim else { return }
         stage.view.update(from: loop)
+        moveGrabTargets()
         let running = model.stats.taskPhase == .running ? model.stats.taskID : nil
         if running != shownTask {
             shownTask = running

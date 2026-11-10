@@ -221,6 +221,8 @@ case "frames":
         sem.signal()
     }
     while sem.wait(timeout: .now()) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+case "panel":
+    panelCheck()
 case "crown":
     crownCheck()
 case "merge":

@@ -318,17 +318,31 @@ struct RoomSpace: View {
             content.add(session.floorTarget)
             content.add(session.marker)
             let panelRoot = Entity()
-            panelRoot.position = SIMD3(0.3, 1.1, -0.7)      // until the head is known; without surroundings permission it stays here
+            panelRoot.position = SIMD3(-0.4, 1.1, -0.55)      // until the head is known: off to the left, low. Without surroundings permission it stays here
             content.add(panelRoot)
-            if let panel = attachments.entity(for: "panel") { panelRoot.addChild(panel) }
+            if let panel = attachments.entity(for: "panel") { panelRoot.addChild(panel); session.panelView = panel }
+            panelRoot.addChild(session.grabBar)
             session.panel = panelRoot
+            // the pill that brings a lost panel back, and holds Show my room meanwhile: in their view, low
+            let pillRoot = Entity()
+            pillRoot.isEnabled = false
+            content.add(pillRoot)
+            if let pill = attachments.entity(for: "pill") { pillRoot.addChild(pill) }
+            session.pill = pillRoot
             session.subscription = content.subscribe(to: SceneEvents.Update.self) { [session] _ in session.frame(model: model) }
         } update: { _, _ in
             session.floorTarget.isEnabled = !model.inWorld && model.walk == .send
             session.room.root.isEnabled = !model.inWorld && model.roomHidesIt
         } attachments: {
             Attachment(id: "panel") { SpacePanel().environment(model) }
+            Attachment(id: "pill") { MenuPill().environment(model) }
         }
+        // the grab bar under the panel: pinch and drag it, as a window's
+        .simultaneousGesture(
+            DragGesture(minimumDistance: 0).targetedToEntity(session.grabBar).onChanged { v in
+                session.drag(to: v.convert(v.location3D, from: .local, to: .scene))
+            }.onEnded { _ in session.endDrag() }
+        )
         .gesture(
             SpatialTapGesture().targetedToAnyEntity().onEnded { tap in
                 session.tapped(tap.entity, at: tap.convert(tap.location3D, from: .local, to: .scene), model: model)
@@ -387,10 +401,48 @@ final class RoomSession {
     let room = RoomMesh()
     let sensors = RoomSensors(hands: true)
     var panel: Entity?
+    var panelView: Entity?
+    var pill: Entity?
+    private var panelPlaced = false
+    private var panelWatch = PanelWatch()
+    private var dragStart: (panel: SIMD3<Float>, grab: SIMD3<Float>)?
+    private var lastHead: SIMD3<Float>?, lastForward: SIMD3<Float>?
+    private var lastTaskID: String?
+    /// A window's bar: pinch it and drag.
+    let grabBar: ModelEntity = {
+        var material = UnlitMaterial(color: PlatformColor(white: 0.95, alpha: 0.85))
+        material.blending = .transparent(opacity: 0.85)
+        let e = ModelEntity(mesh: .generateBox(width: 0.13, height: 0.012, depth: 0.006, cornerRadius: 0.006), materials: [material])
+        e.name = "grab"
+        e.components.set(CollisionComponent(shapes: [.generateBox(size: [0.2, 0.05, 0.04])]))
+        e.components.set(InputTargetComponent(allowedInputTypes: .all))
+        e.components.set(HoverEffectComponent())
+        return e
+    }()
+
+    func drag(to hand: SIMD3<Float>) {
+        guard let panel else { return }
+        if dragStart == nil { dragStart = (panel.position, hand) }
+        guard let start = dragStart else { return }
+        panel.position = PanelPlace.dragged(start: start.panel, grab: start.grab, hand: hand)
+        if let head = lastHead { panel.orientation = PanelPlace.facing(from: panel.position, to: head) }
+        panelPlaced = true
+    }
+
+    func endDrag() { dragStart = nil }
+
+    /// Back where a new panel goes: the pill's Menu.
+    func recallPanel() {
+        guard let panel, let head = lastHead, let forward = lastForward else { return }
+        panel.position = PanelPlace.spot(head: head, forward: forward)
+        panel.orientation = PanelPlace.facing(from: panel.position, to: head)
+        panelPlaced = true
+        panelWatch = PanelWatch()
+        pill?.isEnabled = false
+    }
     var subscription: EventSubscription?
     private var loop: SimLoop?
     private var gate = WorldGate()
-    private var follow = LazyFollow()
     private var pendingJump: (x: Double, y: Double, yaw: Double, floor: Double)?
     private var appliedFloor: Float = 0
     private var floorY: Float = 0
@@ -695,21 +747,33 @@ final class RoomSession {
             }
             stage.built?.targets.isEnabled = stage.houseShown && !off && opacity > 0.25
         }
+        // The panel is a window in the room: put once, off to the side and low, then only where it's dragged. Lost (behind them, or far) for 3 s: the pill, in view.
         if let head, let forward, let panel {
-            if inWorld, let plan = stage.plan, let f = roomFrame {
-                let at = f.fromARKit(V3(Double(head.x), Double(head.y), Double(head.z)))
-                let ahead = f.fromARKit(V3(Double(head.x + forward.x), Double(head.y), Double(head.z + forward.z))) - at
-                let dir = SIMD2(Float(ahead.x), Float(ahead.y))
-                if simd_length(dir) > 0.05 {
-                    // in front of any wall of the world: a panel behind one can't be seen or pinched, and it holds Show My Room
-                    let clear = plan.clearDistance(from: SIMD2(Float(at.x), Float(at.y)), along: simd_normalize(dir), limit: 0.62)
-                    follow.distance = max(0.32, clear - 0.04)
+            lastHead = head
+            lastForward = forward
+            if !panelPlaced {
+                panelPlaced = true
+                panel.position = PanelPlace.spot(head: head, forward: forward)
+                panel.orientation = PanelPlace.facing(from: panel.position, to: head)
+            }
+            if let view = panelView {      // the bar just under the panel, whatever its height now
+                let bounds = view.visualBounds(relativeTo: panel)
+                if bounds.extents.y > 0 { grabBar.position = SIMD3(0, bounds.min.y - 0.025, 0) }
+            }
+            let lost = dragStart == nil && panelWatch.step(outOfView: PanelPlace.outOfView(panel: panel.position, head: head, forward: forward), now: now)
+            if let pill {
+                if pill.isEnabled != lost { pill.isEnabled = lost }
+                if lost {
+                    let f = PanelPlace.level(forward)
+                    pill.position = head + f * 0.55 - SIMD3(0, 0.32, 0)
+                    pill.orientation = PanelPlace.facing(from: pill.position, to: head)
                 }
             }
-            let p = follow.step(head: head, forward: forward, dt: dt)
-            panel.position = p
-            let to = head - p
-            panel.orientation = simd_quatf(angle: atan2(to.x, to.z), axis: SIMD3(0, 1, 0)) * simd_quatf(angle: -atan2(to.y, simd_length(SIMD2(to.x, to.z))), axis: SIMD3(1, 0, 0))
+        }
+        // a task folds the panel, as its clock starts
+        if model.stats.taskID != lastTaskID {
+            if model.stats.taskID != nil, model.panelOpen { model.panelOpen = false }
+            lastTaskID = model.stats.taskID
         }
     }
 }
@@ -719,6 +783,15 @@ struct SpacePanel: View {
     @Environment(\.dismissImmersiveSpace) private var dismissSpace
 
     var body: some View {
+        @Bindable var m = model
+        if !model.panelOpen {
+            FoldedPanel().environment(model)
+        } else {
+            fullPanel
+        }
+    }
+
+    @ViewBuilder private var fullPanel: some View {
         @Bindable var m = model
         VStack(alignment: .leading, spacing: 10) {
             if model.loading {
@@ -850,7 +923,57 @@ struct SpacePanel: View {
         }
         .font(.callout)
         .padding(18)
-        .frame(width: 440, alignment: .leading)
+        .frame(width: 380, alignment: .leading)
+        .glassBackgroundEffect()
+    }
+}
+
+/// The panel folded: a pill with the robot, the task's clock and score, Show my room, and a button to open it again.
+struct FoldedPanel: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var m = model
+        HStack(spacing: 10) {
+            Text(model.tour ? "No robot" : (model.currentRobot?.name ?? "Robot")).font(.callout.weight(.semibold)).lineLimit(1)
+            if model.stats.taskID != nil, model.stats.taskPhase == .running {
+                Text(clock(max(0, model.stats.taskSeconds - model.stats.taskElapsed))).font(.callout.monospacedDigit().weight(.bold))
+                Text("\(model.stats.taskScore)").font(.callout.monospacedDigit())
+            } else if model.inWorld, model.safetyReason != .none, model.opacity < 0.99 {
+                Text(model.headline).font(.caption).lineLimit(1).foregroundStyle(.orange)
+            }
+            if model.inWorld {
+                Button(model.wantsRoom ? "World" : "My room") { m.wantsRoom.toggle() }
+                    .tint(model.wantsRoom ? .accentColor : .orange)
+            }
+            Button { withAnimation { m.panelOpen = true } } label: { Image(systemName: "chevron.up") }
+                .buttonBorderShape(.circle)
+                .accessibilityLabel("Open the panel")
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
+        .glassBackgroundEffect()
+    }
+
+    private func clock(_ seconds: Double) -> String {
+        let s = Int(seconds.rounded(.up))
+        return String(format: "%d:%02d", s / 60, s % 60)
+    }
+}
+
+/// When the panel's out of view: a small Menu in view, and Show my room, since that's safety.
+struct MenuPill: View {
+    @Environment(AppModel.self) private var model
+
+    var body: some View {
+        @Bindable var m = model
+        HStack(spacing: 10) {
+            Button { RoomJump.shared.recallPanel() } label: { Label("Menu", systemImage: "slider.horizontal.3") }
+            if model.inWorld {
+                Button(model.wantsRoom ? "Back to the world" : "Show my room") { m.wantsRoom.toggle() }
+                    .tint(model.wantsRoom ? .accentColor : .orange)
+            }
+        }
+        .padding(.horizontal, 14).padding(.vertical, 8)
         .glassBackgroundEffect()
     }
 }
@@ -909,6 +1032,7 @@ final class RoomJump {
     static let shared = RoomJump()
     func switchRobot(_ id: String, model: AppModel) { Task { await session?.switchRobot(to: id, model: model) } }
     func setHouse(_ on: Bool, model: AppModel) { session?.setHouse(on, model: model) }
+    func recallPanel() { session?.recallPanel() }
     weak var session: RoomSession?
     func go(_ s: WorldInfo.Spawn, in world: WorldInfo) {
         session?.jump(x: s.x, y: s.y, yaw: s.yaw, floor: s.floor.map { world.floors[$0].z } ?? 0)

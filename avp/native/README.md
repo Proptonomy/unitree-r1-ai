@@ -37,7 +37,7 @@ A robot is `G1Assets/robots/<id>/`: `robot.json` (`RobotDefinition`: joints, gai
 |---|---|---|---|
 | Unitree G1 | NVIDIA GR00T balance and walk networks | `groot` | model BSD-3, **weights' repo states no licence** |
 | Unitree R1 EDU | the 816 arm-SDK policy | `mlp_816` | **community-sourced, from the GPU PC; never in git** |
-| Unitree R1 AIR | its own firmware's arm-SDK net that walks with the arms free (`831_legs_new`, firmware 1.0.2.223, from the AIR packs on the GPU PC), on Unitree's AIR body (`r1_air.xml`: no waist, 4-joint arms, fixed hands); the EDU's waist and wrist joints are weightless and move nothing | `r1_gait` | model BSD-3; **policy community-sourced, never in git** |
+| Unitree R1 AIR | two of its firmware's nets: its own walk, arms included (830 `locomotion_20dofs`, firmware 1.0.2.154, what the real robot runs: stands still, walks from about 0.25 m/s), and while arms are copied or it waves the arm-SDK net that walks with the arms free (831 `831_legs_new`, firmware 1.0.2.223: creeps forward about 0.15 m/s on a zero command). A switch starts the new net with a fresh history, as the firmware hands over; `g1sim-check armswitch` switches 60 times standing, walking and turning. On Unitree's AIR body (`r1_air.xml`: no waist, 4-joint arms, fixed hands); the EDU's waist and wrist joints are weightless and move nothing | `r1_gait`, `locomotion_arms` | model BSD-3; **policies community-sourced, never in git** |
 | Unitree H1 | Unitree's rl_gym LSTM, its model cut to rl_gym's joints with the arms added | `lstm_phase` | BSD-3 |
 | Unitree H1-2 | Unitree's rl_gym LSTM | `lstm_phase` | BSD-3 |
 | Booster T1 | Booster's booster_gym network | `mlp_gait` | Apache-2.0 |

@@ -11,7 +11,8 @@ import simd
 ///     g1sim-check world <assets> <world> <robot> [--task id] [--recordings dir] [--seconds s]     the vertical slice: a task from the world's json, a scripted person, the live score, a recording
 ///     g1sim-check session <assets> <world> <robot> <dir>  the real-time thread through a whole session by its controls: task, teleport, shove, pause, reset
 ///     g1sim-check worlds <assets> [world ...]             every world with every robot: stands at every spawn? tick cost, a walk by itself, tasks that don't solve themselves
-///     g1sim-check robot <assets> <id>                     a robot's network against onnxruntime, and a run against Python's, tick by tick
+///     g1sim-check robot <assets> <id> [--arms]            a robot's network against onnxruntime, and a run against Python's, tick by tick; --arms: its second net (the R1 AIR's 831)
+///     g1sim-check armswitch <assets> [robot] [--assist] [--blend steps]   a two-net robot's arms copied on and off, standing, walking, turning: falls on the switch
 ///     g1sim-check tasks <checks.json>                     the task checks against avp/training's fixtures
 ///     g1sim-check walk <assets>                           a scripted person walking about, through every walking mode: lag, falls, how far stance feet slide
 ///     g1sim-check shove <assets> [newtons]                how often it stays up
@@ -258,7 +259,10 @@ case "world":
     func flag(_ n: String) -> String? { rest.firstIndex(of: n).map { rest[$0 + 1] } }
     try worldCheck(assets: URL(fileURLWithPath: args[2]), world: args[3], robot: args[4], taskID: flag("--task"), recordings: flag("--recordings").map { URL(fileURLWithPath: $0) }, seconds: Double(flag("--seconds") ?? "") ?? 0, traceFrom: flag("--trace").flatMap { Double($0) }, assist: !rest.contains("--no-assist"))
 case "robot":
-    try robotCheck(assets: URL(fileURLWithPath: args[2]), id: args[3])
+    try robotCheck(assets: URL(fileURLWithPath: args[2]), id: args[3], arms: args.contains("--arms"))
+case "armswitch":
+    if let i = args.firstIndex(of: "--blend"), let n = Int(args[i + 1]) { Humanoid.switchBlendSteps = n }
+    try armSwitchCheck(assets: URL(fileURLWithPath: args[2]), robot: args.count > 3 && !args[3].hasPrefix("--") ? args[3] : "r1_air", assist: args.contains("--assist"), hold: args.contains("--hold"))
 case "tasks":
     try tasksCheck(path: args[2])
 case "walk":

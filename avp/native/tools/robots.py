@@ -127,18 +127,49 @@ def r1_air_spec() -> mujoco.MjSpec:
     return s
 
 
-AIR_PACK = "locomotion_armsdk_831_legs_new.zip"      # the AIR's own 831 net from firmware 1.0.2.223: legs only, walks with the arms free (docs/community-firmware-and-sim.md)
+AIR_PACK = "locomotion_armsdk_831_legs_new.zip"      # the AIR's 831 net from firmware 1.0.2.223: legs only, walks with the arms free (docs/community-firmware-and-sim.md)
+AIR_OWN_PACK = "locomotion_20dofs_locomotion_20dofs.zip"     # 830, the AIR's own walk on firmware 1.0.2.154: what the real robot runs, arms included
 
 
-def r1_air_gait_definition(cfg: dict) -> dict:
-    """The AIR on its own policy: sim/mujoco-web's R1GaitDriver's numbers, mapped onto the model's motors (the EDU's names; waist and wrist roll weightless)."""
+def air_pack(name: str) -> tuple[dict, bytes, dict]:
+    """(config, onnx bytes, actor tensors as float32) of one of the AIR's firmware packs."""
+    cfg, main, _ = R1M.load_pack(name)
+    tmp = OUT / f".{os.getpid()}.onnx"
+    tmp.parent.mkdir(parents=True, exist_ok=True)
+    tmp.write_bytes(main)
+    g = onnx_lite.load(tmp)
+    tmp.unlink()
+    return cfg, main, {k: v.astype(np.float32) for k, v in g.init.items()}
+
+
+def gait_blob(t: dict) -> bytes:
+    return b"".join(t[f"actor.{i}.{k}"].astype("<f4").tobytes() for i in (0, 2, 4, 6) for k in ("weight", "bias"))
+
+
+def r1_gait_spec(cfg: dict, t: dict, policy: str) -> dict:
+    """One firmware gait pack as a locomotion: sim/mujoco-web's R1GaitDriver's numbers, mapped onto the model's motors (the EDU's names; waist and wrist roll weightless)."""
     r = cfg["r1"]
-    names = [n.replace("_joint", "") for n in r["joint_names"]]
     motors = list(R1M.MOTORS)
-    motor_of = [motors.index(n) for n in names]
-    kp, kd, default = [20.0] * len(motors), [1.0] * len(motors), [0.0] * len(motors)     # the weightless joints: held, they carry nothing
+    motor_of = [motors.index(n.replace("_joint", "")) for n in r["joint_names"]]
+    return {"type": "r1_gait", "policy": policy, "layers": [list(t[f"actor.{i}.weight"].shape) for i in (0, 2, 4, 6)], "memory": int(r["memory"]),
+            "obs_idx": r.get("obs_joint_idx", r["action_joint_idx"]), "gait_act_idx": r["action_joint_idx"], "policy_motor": motor_of,       # R1GaitDriver: perm = obs_joint_idx ?? action_joint_idx
+            "default_policy": list(map(float, r["default_dof_pos"])),
+            "action_scale": float(r["action_scale"]), "vel_range": list(map(float, r["vel_range"])), "vx_limit": float(r["default_vx_forward_limit"]),
+            "coupling": float(r["angular_coupling_strength"]), "deadband": float(r.get("joystick_deadband", 0.08)), "acc": list(map(float, r.get("acc", [0.03, 0.06, 0.03, 0.06, 0.05, 0.13])))}
+
+
+def r1_air_gait_definition(own: tuple[dict, dict], arms: tuple[dict, dict]) -> dict:
+    """The AIR on two of its firmware's nets: its own 830 walk (`locomotion`), and while a person's arms are copied the legs-only 831 (`locomotion_arms`), which leaves the arms free.
+    830 is what the real robot runs and stands still; 831 creeps forward on a zero command (about 0.15 m/s, any friction). Gains are the packs' own, the same in both."""
+    (cfg, t), (cfg_a, t_a) = own, arms
+    r, ra = cfg["r1"], cfg_a["r1"]
+    assert list(r["kp"]) == list(ra["kp"]) and list(r["kd"]) == list(ra["kd"]) and r["joint_names"] == ra["joint_names"], "830 and 831 gains differ: one kp/kd won't do"
+    motors = list(R1M.MOTORS)
+    motor_of = [motors.index(n.replace("_joint", "")) for n in r["joint_names"]]
+    R1_ARM_JOINTS = {motors[i] for i in R1M.ARM_L + R1M.ARM_R}
+    kp, kd, default, rest = [20.0] * len(motors), [1.0] * len(motors), [0.0] * len(motors), [0.0] * len(motors)     # the weightless joints: held, they carry nothing
     for p, mi in enumerate(motor_of):
-        kp[mi], kd[mi], default[mi] = float(r["kp"][p]), float(r["kd"][p]), float(r["default_dof_pos"][p])
+        kp[mi], kd[mi], default[mi], rest[mi] = float(r["kp"][p]), float(r["kd"][p]), float(r["default_dof_pos"][p]), float(ra["default_dof_pos"][p])
     m = spec("r1_air").compile()
     d = mujoco.MjData(m)
     d.qpos[0:3] = 0         # the model's own qpos0 has the pelvis at 0.735
@@ -149,24 +180,27 @@ def r1_air_gait_definition(cfg: dict) -> dict:
     mujoco.mj_collision(m, d)
     feet = [m.body(n).id for n in R1M.FOOT_BODIES]
     low = min(d.geom_xpos[g][2] - m.geom_rbound[g] for g in range(m.ngeom) if m.geom_bodyid[g] in feet and m.geom_type[g] == mujoco.mjtGeom.mjGEOM_SPHERE)
+    for n, q in zip(motors, rest):      # the arms measured as they're copied
+        if n in R1_ARM_JOINTS:
+            d.qpos[m.jnt_qposadr[m.joint(n + "_joint").id]] = q
+    mujoco.mj_kinematics(m, d)
     pos = lambda n: d.xpos[m.body(n).id].copy()     # noqa: E731
     upper = float(np.linalg.norm(pos("left_elbow_link") - pos("left_shoulder_pitch_link")))
     fore = float(np.linalg.norm(pos("left_wrist_yaw_link") - pos("left_elbow_link")))
-    arms = [R1M.ARM_L[:4], R1M.ARM_R[:4]]
+    arm_motors = [R1M.ARM_L[:4], R1M.ARM_R[:4]]
     return {
         "id": "r1_air", "name": "Unitree R1 AIR", "height_m": 1.23, "balance": "simulated",
-        "note": "The R1's simpler version, 1.2 m tall: no waist and fixed hands. It copies your arms well, but a push the R1 EDU shrugs off can tip it over.",
+        "note": "The R1's simpler version, 1.2 m tall, no waist. Copying your arms uses a different walking program that creeps forward while standing.",
         "motors": motors, "kp": kp, "kd": kd, "default_q": default,
-        "arm_motors": arms, "arm_joint_names": R1_ARM_NAMES[:4], "arm_rest_left": [default[i] for i in arms[0]], "arm_mirror": [1, -1, -1, 1],
+        # the arms' rest for copying them is 831's, the net that runs while they're copied
+        "arm_motors": arm_motors, "arm_joint_names": R1_ARM_NAMES[:4], "arm_rest_left": [rest[i] for i in arm_motors[0]], "arm_mirror": [1, -1, -1, 1],
         "override_kp": R1M.OVERRIDE_KP, "override_kd": R1M.OVERRIDE_KD,
         "hand_joints": [], "hand_kp": 0, "hand_kd": 0, "hand_closed_left": [], "hand_mirror_index": 0,
         "geometry": {"shoulder_z": 0.0, "shoulder_x": 0.0, "arm_m": upper + fore, "forearm_m": fore, "pelvis_z": 0.0},
         "place_z": round(float(-low) + 0.003, 4), "fell_z": 0.0, "stand_height": 0.0, "max_crouch": 0.0,
         "walk": {"forward": 0.6, "back": 0.4, "side": 0.4, "turn": 0.8},
-        "locomotion": {"type": "r1_gait", "policy": "policy.bin", "layers": [[512, 610], [256, 512], [128, 256], [12, 128]], "memory": int(r["memory"]),
-                       "obs_idx": r["obs_joint_idx"], "gait_act_idx": r["action_joint_idx"], "policy_motor": motor_of, "default_policy": list(map(float, r["default_dof_pos"])),
-                       "action_scale": float(r["action_scale"]), "vel_range": list(map(float, r["vel_range"])), "vx_limit": float(r["default_vx_forward_limit"]),
-                       "coupling": float(r["angular_coupling_strength"]), "deadband": float(r.get("joystick_deadband", 0.08)), "acc": list(map(float, r.get("acc", [0.03, 0.06, 0.03, 0.06, 0.05, 0.13])))},
+        "locomotion": r1_gait_spec(cfg, t, "policy.bin"),
+        "locomotion_arms": r1_gait_spec(cfg_a, t_a, "policy_arms.bin"),
         "ankle_pairs": [{"a": a, "b": b, "m": list(mm)} for (a, b), mm in R1M.ANKLE_PAIRS],
     }
 
@@ -275,11 +309,11 @@ def run_r1_gait_reference(physics: mujoco.MjModel, definition: dict, t: dict, ou
     np.array(cases[::10], "<f4").tofile(out / "policy.bin")
     fell = float(d.qpos[root_q + 2]) < 0.4
     meta = {"ticks": len(rows), "row": len(rows[0]), "legs": [[list(c), s] for c, s in legs_seq], "place_z": definition["place_z"], "settled": settled, "fell": fell,
-            "inputs": 610, "outputs": 12, "cases": len(cases[::10]), "end": d.qpos[root_q:root_q + 3].round(3).tolist()}
+            "inputs": int(t["actor.0.weight"].shape[1]), "outputs": int(t["actor.6.weight"].shape[0]), "cases": len(cases[::10]), "end": d.qpos[root_q:root_q + 3].round(3).tolist()}
     (out / "meta.json").write_text(json.dumps(meta))
-    print(f"r1_air on its own policy, numpy: {meta['ticks']} ticks, fell {fell}, ended at {meta['end']}, pelvis {settled['pelvis_z']:.3f}, shoulders {settled['shoulder_z']:.3f}")
+    print(f"r1_air on {L['policy']}, numpy: {meta['ticks']} ticks, fell {fell}, ended at {meta['end']}, pelvis {settled['pelvis_z']:.3f}, shoulders {settled['shoulder_z']:.3f}")
     if fell:
-        raise SystemExit("the AIR fell on its own policy's reference run")
+        raise SystemExit(f"the AIR fell on {L['policy']}'s reference run")
     return meta
 
 
@@ -846,15 +880,14 @@ def export(robot: str):
             g = onnx_lite.load(G1M.CACHE / "groot_wbc" / file)
             (out / name).write_bytes(b"".join(g.init[k].astype("<f4").tobytes() for k in GROOT_ORDER))
     elif robot == "r1_air":
-        cfg, main, _ = R1M.load_pack(AIR_PACK)
-        tmp = out / ".air.onnx"
-        tmp.write_bytes(main)
-        g = onnx_lite.load(tmp)
-        tmp.unlink()
-        t = {k: v.astype(np.float32) for k, v in g.init.items()}
-        (out / "policy.bin").write_bytes(b"".join(t[f"actor.{i}.{k}"].astype("<f4").tobytes() for i in (0, 2, 4, 6) for k in ("weight", "bias")))
-        definition = r1_air_gait_definition(cfg)
-        ref = run_r1_gait_reference(physics, definition, t, PARITY / "robot_r1_air")
+        cfg, _, t = air_pack(AIR_OWN_PACK)
+        cfg_a, _, t_a = air_pack(AIR_PACK)
+        (out / "policy.bin").write_bytes(gait_blob(t))
+        (out / "policy_arms.bin").write_bytes(gait_blob(t_a))
+        definition = r1_air_gait_definition((cfg, t), (cfg_a, t_a))
+        run_r1_gait_reference(physics, definition, t, PARITY / "robot_r1_air")
+        # 831 from the same start, as `g1sim-check robot <assets> r1_air --arms` runs it; the arm mapping's geometry is its stance, the net under copied arms
+        ref = run_r1_gait_reference(physics, {**definition, "locomotion": definition["locomotion_arms"]}, t_a, PARITY / "robot_r1_air_arms")
         s = ref["settled"]
         definition["geometry"].update(shoulder_z=s["shoulder_z"], shoulder_x=s["shoulder_x"], pelvis_z=s["pelvis_z"])
         definition.update(fell_z=round(0.57 * s["pelvis_z"], 3), stand_height=s["pelvis_z"])

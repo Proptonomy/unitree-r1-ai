@@ -87,7 +87,7 @@ def licences() -> str:
          "agibot_x1/agibot_x1_infer/LICENSE.txt"),
     ]
     out = "".join(f"{name}\n\n{text(rel)}\n\n" for name, rel in parts)
-    return out + ("G1's GR00T policies: their Hugging Face repo states no licence. R1's model and arm policy: copied from community sources on the GPU PC, not published by Unitree under any licence we've seen. Both are unsettled: "
+    return out + ("G1's GR00T policies: their Hugging Face repo states no licence. The R1 EDU's model and the R1s' walking policies (the AIR's two, 830 and 831): copied from community sources on the GPU PC, not published by Unitree under any licence we've seen. Both are unsettled: "
                   "private devices only until they are.\n\nMuJoCo: Apache-2.0, Google DeepMind. libccd: BSD-3, Daniel Fiser. MetalSplatter: MIT, Sean Cier. spz-swift: MIT, Niantic Labs and Sean Cier.\n")
 
 

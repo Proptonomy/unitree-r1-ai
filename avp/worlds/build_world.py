@@ -527,7 +527,7 @@ def package(world_id: str, source: dict, shell, vis: M.Visual, furn, physics: bo
     boxes = shell_boxes + furn.boxes + leaves
     grid = Grid(shell, boxes)
     spawns = choose_spawns(shell, grid)
-    movables, tasks, task_notes, room_anchors = T.plan_tasks(shell, furn, grid, spawns, vis)
+    movables, tasks, task_notes, room_anchors = T.plan_tasks(shell, furn, grid, spawns, vis, one_room=source.get("kind", "floorplan") != "floorplan")
     boxes = shell_boxes + furn.boxes + leaves          # the chores' tables, basket and bin came with them
     grid = Grid(shell, boxes)
     # a room's place looks along the floor the robot can walk on, with the chores' furniture in: not at a wardrobe a step away. Chore stands face their work.

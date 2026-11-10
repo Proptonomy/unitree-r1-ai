@@ -27,7 +27,8 @@ STAND_CLEAR = 0.1       # m of floor round a chore's stand, as avp/training/worl
 WALK_CLEAR = 0.2        # m round where it walks with its arms in
 ON_FLOOR_MARGIN = 0.03  # m round something the chore stands on the floor
 DOORWAY_KEEP = 0.55     # m round a door
-MAY_KEEP = 0.8          # of the robot's walkable floor, a chore's furniture leaves at least this much
+MAY_COST = 0.97         # a floor plan's chores: their table or basket leaves at least this much of the robot's walkable floor
+MAY_KEEP = 0.8          # a scan's or a splat's one room: a chore's furniture leaves at least this much
 MAY_TAKE_M2 = 1.6       # and takes no more than this: a small room can't give 3 %, a table's clearance alone is more
 TARGET_REACH = 0.38     # m from a bin's or basket's centre to where the robot stands to drop in it
 PILLOW_FROM_BED = 0.26  # m from the mattress's edge to the robot's base when it lets go: as the library's synthetic bed
@@ -45,8 +46,11 @@ def library():
 class Floor:
     """What's free, with the chores' own furniture added as it's placed."""
 
-    def __init__(self, grid, spawns: list[dict] | None = None):
+    def __init__(self, grid, spawns: list[dict] | None = None, one_room: bool = False):
         self.grid = grid
+        # A floor plan keeps MAY_COST: under MAY_KEEP/MAY_TAKE_M2 (0fce134, for splat rooms that got no chores) the library's rigid laundry layout
+        # fitted where it hadn't, moved every floor plan's laundry and gave b11_101 one, and the scripted G1 and R1 then dropped the laundry in b11_201.
+        self.one_room = one_room
         self.blocked = grid.blocked.copy()
         self._update()
         self.places = [(s["x"], s["y"]) for s in spawns or []]
@@ -153,7 +157,8 @@ class Floor:
         for r in rects:
             trial |= self._mask(*r)
         before, after = self.walkable(), self.walkable(trial)
-        if after < MAY_KEEP * before or (before - after) * self.grid.clear_cell ** 2 > MAY_TAKE_M2 or self._cut_off(trial) > self._cut_off(self.blocked):
+        costly = (after < MAY_KEEP * before or (before - after) * self.grid.clear_cell ** 2 > MAY_TAKE_M2) if self.one_room else after < MAY_COST * before
+        if costly or self._cut_off(trial) > self._cut_off(self.blocked):
             return False
         self.blocked = trial
         self._update()
@@ -465,9 +470,10 @@ def anchors(shell: S.Shell, furn: F.Furnisher, floor: Floor) -> dict:
     return out
 
 
-def plan_tasks(shell: S.Shell, furn: F.Furnisher, grid, spawns: list[dict], vis: M.Visual) -> tuple[list[Y.Movable], list[dict], list[str], dict]:
+def plan_tasks(shell: S.Shell, furn: F.Furnisher, grid, spawns: list[dict], vis: M.Visual, one_room: bool = False) -> tuple[list[Y.Movable], list[dict], list[str], dict]:
+    """one_room: a scan's or a splat's single room, whose chores' furniture may take MAY_TAKE_M2 of its floor; a floor plan's keeps MAY_COST."""
     lib = library()
-    floor = Floor(grid, spawns)
+    floor = Floor(grid, spawns, one_room)
     floor.keep_doors_open(shell.openings)
     notes: list[str] = []
     tasks: list[dict] = []

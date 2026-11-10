@@ -63,6 +63,7 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
     sim.stand(x: spawn.x, y: spawn.y, yaw: spawn.yaw)
     sim.settle()
     print(String(format: "task %@: %@, from %@ (%.2f, %.2f)", task.id, task.title, spawn.id, spawn.x, spawn.y))
+    print("  the card says: \(task.progressWords(counted: 0, needed: TaskCheck.check(task.success, SimTaskState(sim)).needed))")
     let state = SimTaskState(sim)
     var attempt = TaskAttempt(task: task)
     var recorder: PlayRecorder?
@@ -282,7 +283,7 @@ func worldCheck(assets: URL, world: String, robot: String, taskID: String?, reco
         return simd_length(c)
     } ?? 0
     print(String(format: "RESULT %@ / %@ / %@: phase %@, score %d, %.1f s, held it %@, fell %@. Tick mean %.2f ms, p99 %.2f, max %.2f of 20", info.id, robot, task.id, "\(attempt.phase)", attempt.score, attempt.elapsed, heldEver ? "yes" : "no", fellOnce ? "yes" : "no", mean, ticks[Int(Double(ticks.count) * 0.99)], ticks.last ?? 0))
-    print(String(format: "DETAIL %@ %@ %@ closest_gap_cm %.1f pinch_gap_cm %.1f end_outside_region_cm %.1f counted %d/%d assist_s %.1f of %.1f slips %d lost %d", info.id, robot, task.id, closestGap * 100, pinchGap * 100, missed * 100, attempt.count.counted, attempt.count.needed, sim.assistSeconds, t, sim.hands.slips, sim.hands.lost))
+    print(String(format: "DETAIL %@ %@ %@ closest_gap_cm %.1f pinch_gap_cm %.1f end_outside_region_cm %.1f counted %d/%d assist_s %.1f of %.1f slips %d lost %d caught %d missed %@", info.id, robot, task.id, closestGap * 100, pinchGap * 100, missed * 100, attempt.count.counted, attempt.count.needed, sim.assistSeconds, t, sim.hands.slips, sim.hands.lost, sim.hands.caught, sim.hands.missed.map { String(format: "%.0fcm", $0.gap * 100) }.joined(separator: ",")))
     if let f = recorder?.folder { print("recorded in \(f.path)") }
 }
 

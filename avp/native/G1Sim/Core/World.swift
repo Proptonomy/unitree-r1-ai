@@ -40,6 +40,33 @@ struct WorldTask: Decodable, Identifiable {
     }
 }
 
+extension WorldTask {
+    /// What counts, in a person's words, with how far they've got: for the task card. The rule is avp/training/tasks.py's, unchanged: cleared counts
+    /// a thing outside its region and not held; moved_to and placed_in a thing inside, at rest (under 5 cm/s) and not held. It must hold for 1 s.
+    func progressWords(counted: Int, needed: Int) -> String {
+        func leaf(_ s: TaskSuccess) -> (type: String, bodies: [String])? {
+            switch s {
+            case .leaf(let type, let bodies, _, _): return (type, bodies)
+            case .all(let parts): return parts.first.flatMap(leaf)
+            }
+        }
+        guard let l = leaf(success) else { return "\(counted) of \(needed)" }
+        let total = l.bodies.count
+        let thing = l.bodies.first.map { n in n.trimmingCharacters(in: .decimalDigits) } ?? "thing"
+        let plural = total == 1 ? thing : thing + "s"
+        switch l.type {
+        case "cleared":
+            let spare = total - needed
+            return "\(counted) of \(needed) \(plural) off it. Push them off the edge or into the sink" + (spare > 0 ? "; \(spare) may stay." : ".")
+        case "placed_in", "moved_to":
+            return total == 1 ? (counted == 1 ? "There. Let go and keep it still for a second." : "Put the \(thing) there and let go: it counts once it's still.")
+                              : "\(counted) of \(needed) \(plural) there, let go and still."
+        default:
+            return "\(counted) of \(needed)"
+        }
+    }
+}
+
 struct TaskRegion: Decodable {
     var center: [Double]
     var half: [Double]

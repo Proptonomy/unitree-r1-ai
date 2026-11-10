@@ -13,6 +13,14 @@ final class WorldHands {
     private let site: [Int], wrist: [Int]
     private(set) var holding: [Int?] = [nil, nil]
     private var closedOnNothing = [false, false]
+    /// Ticks since a hand closed on nothing: for `catchTicks` a thing that comes within reach is still taken, as a person closes a little before arriving.
+    private var closedFor = [0, 0]
+    static var catchTicks = 20         // 0.4 s; CATCH_TICKS in the checks
+    /// Closes that caught nothing, with how far the nearest thing was: a pinch that didn't catch, as the person sees it.
+    private(set) var missed: [(side: Int, gap: Double)] = []
+    private(set) var caught = 0
+    private var tick = 0
+    private var lostTick: [Int?] = [nil, nil]
 
     init(_ model: UnsafeMutablePointer<mjModel>, movables: [String]) {
         m = model
@@ -59,6 +67,8 @@ final class WorldHands {
     func isHeld(_ name: String) -> Bool { holding.contains { $0.map { names[$0] == name } ?? false } }
 
     func forget() {
+        closedFor = [0, 0]
+        lostTick = [nil, nil]
         for t in holding.compactMap({ $0 }) + Array(letGo.keys) { setHeldMask(t, held: false) }
         letGo = [:]
         holding = [nil, nil]
@@ -107,6 +117,8 @@ final class WorldHands {
             d.pointee.eq_active[eq] = false
             holding[s] = nil
             closedOnNothing[s] = true       // still closed on nothing: it doesn't take hold again until the hand opens
+            closedFor[s] = Self.catchTicks
+            lostTick[s] = tick
             letGo[t] = Self.clearTicks
             lost += 1
         }
@@ -114,14 +126,21 @@ final class WorldHands {
 
     func update(_ d: UnsafeMutablePointer<mjData>, closed: [Double]) {
         guard usable else { return }
+        tick += 1
         if limits { for s in 0..<2 { if let t = holding[s] { limit(d, side: s, tool: t) } } }
         for s in 0..<2 {
-            if holding[s] == nil, !closedOnNothing[s], closed[s] > Self.closeAt {
+            if holding[s] == nil, closed[s] > Self.closeAt, !closedOnNothing[s] || closedFor[s] < Self.catchTicks {
                 if let t = nearest(d, side: s) {
                     tie(d, side: s, tool: t)
                     holding[s] = t
+                    caught += 1
+                    closedOnNothing[s] = false
+                } else if !closedOnNothing[s] {
+                    closedOnNothing[s] = true      // a fist in the air doesn't pick up what it later bumps into, past a moment's grace
+                    closedFor[s] = 0
+                    missed.append((s, nearestGap(d, side: s)))
                 } else {
-                    closedOnNothing[s] = true      // a fist in the air doesn't pick up what it later bumps into
+                    closedFor[s] += 1
                 }
             } else if closed[s] < Self.openAt {
                 closedOnNothing[s] = false
@@ -170,6 +189,25 @@ final class WorldHands {
         for t in letGo.keys { setHeldMask(t, held: false) }
         letGo = [:]
         forget()
+    }
+
+    private func nearestGap(_ d: UnsafeMutablePointer<mjData>, side s: Int) -> Double {
+        let at = p3(d.pointee.site_xpos, site[s])
+        var best = Double.infinity
+        for t in names.indices where !holding.contains(t) {
+            let inside = mat(d, body[t]).transpose * (at - p3(d.pointee.xpos, body[t]))
+            best = min(best, simd_length(simd_max(simd_abs(inside) - halves[t], .zero)))
+        }
+        return best
+    }
+
+    /// What a hand is doing, for the panel to show: nothing near, something within a pinch, holding it, holding it as it slips, or it was just lost.
+    enum State: String, Sendable { case none, near, grabbable, holding, slipping, lost }
+    func state(_ d: UnsafeMutablePointer<mjData>, side s: Int) -> State {
+        if let lostAt = lostTick[s], tick - lostAt < 75 { return .lost }
+        if holding[s] != nil { return over[s] > 0 ? .slipping : .holding }
+        let gap = nearestGap(d, side: s)
+        return gap < Self.gripReach ? .grabbable : gap < 2.5 * Self.gripReach ? .near : .none
     }
 
     private func nearest(_ d: UnsafeMutablePointer<mjData>, side s: Int) -> Int? {

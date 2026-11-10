@@ -86,6 +86,7 @@ final class MacInput {
     var lookDelta = CGSize.zero
     /// How far from the camera the hand was on a surface when the pinch began, so it carries at that depth.
     var surfaceDepth: Double?
+    var surfaceOffset = V3.zero
     var monitors: [Any] = []
 
     static let w: UInt16 = 13, a: UInt16 = 0, s: UInt16 = 1, d: UInt16 = 2, c: UInt16 = 8, h: UInt16 = 4, x: UInt16 = 7, q: UInt16 = 12, e: UInt16 = 14
@@ -152,10 +153,16 @@ final class MacCanvas {
         input.lookDelta = .zero
         p.crouch(k.contains(MacInput.c))
         if let ray = input.ray(fovDeg: session.camera.camera.fieldOfViewInDegrees) {
-            // while pinching, the hand keeps its depth: it carries what it holds rather than jumping onto whatever is behind it
+            // while pinching, the hand keeps its depth and its offset from the ray: it closes where it was, and carries what it holds rather than jumping
+            // onto whatever is behind it (the palm-over spot isn't on the ray; dropping that offset moved the hand 5 to 8 cm as the pinch began)
+            let dir = simd_normalize(p.orientation.act(simd_normalize(ray)))
             let surface = input.pinch ? nil : session.handOnSurface(ray: ray, model: model)
-            if surface != nil || !input.pinch { input.surfaceDepth = surface.map { simd_length($0 - p.cameraPosition) } }
-            p.point(ray: ray, pinch: input.pinch, onSurface: surface ?? input.surfaceDepth.map { d in p.cameraPosition + simd_normalize(p.orientation.act(simd_normalize(ray))) * d })
+            if !input.pinch {
+                input.surfaceDepth = surface?.along
+                input.surfaceOffset = surface.map { $0.wrist - (p.cameraPosition + dir * $0.along) } ?? .zero
+            }
+            let carried = input.surfaceDepth.map { d in p.cameraPosition + dir * d + input.surfaceOffset }
+            p.point(ray: ray, pinch: input.pinch, onSurface: surface?.wrist ?? carried)
         } else {
             p.publish()
         }

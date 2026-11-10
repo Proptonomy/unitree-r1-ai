@@ -282,6 +282,32 @@ final class MacSession {
     }
     private var insideNow = false
 
+    /// Watching, the person stands a set distance behind the robot, which after a jump, a task's start or a new robot can be inside a wall or outside the
+    /// house, looking in through a window. On the headset the person is wherever they really are; here they're moved towards the robot onto clear floor.
+    private func keepPersonInside(frame: RoomFrame) {
+        guard inWorld, let clear, let pelvis = sim?.robot.pelvis, stage.view.poses.count >= 7 * (pelvis + 1) else { return }
+        let robot = SIMD2(Double(stage.view.poses[7 * pelvis]), Double(stage.view.poses[7 * pelvis + 1]))
+        func m(_ p: V3) -> SIMD2<Double> { let q = frame.fromARKit(V3(p.x, 1.0, p.z)); return SIMD2(q.x, q.y) }
+        let at = person.eyePosition
+        let here = m(at)
+        let out = here - robot
+        let n = simd_length(out)
+        guard n > 0.3 else { return }
+        // from the robot outwards: the last clear spot before anything solid (a wall, or the outside's edge) on the way to them
+        var lastClear = 0.0, blocked = false
+        var d = 0.25
+        while d <= n {
+            if clear.at(robot + out / n * d) < 0.03 { blocked = true; break }
+            lastClear = d
+            d += 0.05
+        }
+        guard blocked, lastClear < n - 0.05 else { return }
+        let f = max(lastClear - 0.15, 0.25) / n        // of the way from the robot to them
+        let robotAR = frame.toARKit.rotation * V3(robot.x, robot.y, 0) + frame.toARKit.position
+        let to = V3(robotAR.x, at.y, robotAR.z) + (at - V3(robotAR.x, at.y, robotAR.z)) * f
+        person.place(x: to.x, z: to.z, yaw: person.yaw)
+    }
+
     /// Each display frame.
     func frame(model: AppModel) {
         FrameRate.shared.frame()
@@ -303,6 +329,20 @@ final class MacSession {
                 let k = max(0, Double(hit.distance) - 0.2) / Double(length)
                 back *= k; up *= k
             }
+        }
+        if back > 0, inWorld, let clear, let frame = loop?.currentFrame.frame {
+            // and not through a window: glass has no collision shape, but the clearance map's walls are whole
+            let eye = person.eyePosition
+            var ok = 0.0
+            var d = 0.05
+            while d <= back {
+                let p = frame.fromARKit(eye - person.flatForward * d)
+                if clear.at(SIMD2(p.x, p.y)) < 0.02 { break }
+                ok = d
+                d += 0.05
+            }
+            let k = max(ok - 0.1, 0) / back
+            back *= k; up *= k
         }
         person.cameraBack = back
         person.cameraUp = up
@@ -337,6 +377,7 @@ final class MacSession {
             if appliedVersion >= 0 { movedAt = now }
             appliedVersion = version
             stage.view.apply(frame: roomFrame, floorY: 0)
+            if model.viewChoice == .behind { keepPersonInside(frame: roomFrame) }
         }
         stage.root.isEnabled = roomFrame != nil
         model.opacity = 1

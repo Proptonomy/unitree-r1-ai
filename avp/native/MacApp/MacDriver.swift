@@ -9,7 +9,7 @@ import simd
 ///     hold <w|a|s|d|q|e|c|left|right|up|down> <seconds>     tap <h|x>
 ///     point <u> <v>   (0...1 across and down the world view)   aim <movable> [dz]   pinch <0|1>   reach <metres>   look <dyaw> <dpitch>   dbl
 ///     switch <robot> | start <task> | stop | reset | tutorial | shift <world> <level 0|1|2> | fold | unfold | view <inside|behind> | walk <follow|stay|send>
-///     render <menu|game|about|panel> <png>   state
+///     render <menu|game|about|panel> <png>   notes <png>   state
 @MainActor
 final class MacDriver {
     static let shared = MacDriver()
@@ -112,6 +112,7 @@ final class MacDriver {
         case "view": model.viewChoice = a[1] == "inside" ? .inside : .behind
         case "walk": model.walk = a[1] == "stay" ? .stay : a[1] == "send" ? .send : .follow
         case "render": render(a[1], to: a[2])
+        case "notes": notes(to: a[1])
         case "state": state()
         default: log("unknown: \(a.joined(separator: " "))")
         }
@@ -142,6 +143,49 @@ final class MacDriver {
     }
 
     /// The SwiftUI views on their own, offscreen, at their whole height: for reading a menu longer than the window.
+    /// The menu's robot rows at the headset window's width (760, the menu's 32 of padding), each note as the menu draws it (footnote, two lines), twice:
+    /// in this Mac's text sizes and in the headset's (body 17, footnote 13). Logs, per note and size, whether two lines cut it. PNG at <path>.
+    private func notes(to path: String) {
+        guard let model else { return }
+        let width: CGFloat = 760 - 64
+        func row(_ r: RobotDefinition, headset: Bool) -> some View {
+            HStack {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(r.name).font(headset ? .system(size: 17, weight: .medium) : .body.weight(.medium))
+                    Text(r.note).font(headset ? .system(size: 13) : .footnote).foregroundStyle(.secondary).lineLimit(2)
+                }
+                Spacer()
+                Image(systemName: "circle").foregroundStyle(.secondary)
+            }
+            .padding(.horizontal, headset ? 20 : 12).padding(.vertical, 10)
+            .background(.quaternary, in: RoundedRectangle(cornerRadius: 14))
+        }
+        // cut or not: the note alone at the row's text width, two lines against as many as it takes
+        func cut(_ r: RobotDefinition, headset: Bool) -> Bool {
+            let textWidth = width - (headset ? 40 : 24) - 30
+            func height(_ limit: Int?) -> CGFloat {
+                let v = Text(r.note).font(headset ? .system(size: 13) : .footnote).lineLimit(limit).frame(width: textWidth, alignment: .leading).fixedSize(horizontal: false, vertical: true)
+                let ir = ImageRenderer(content: v)
+                ir.proposedSize = ProposedViewSize(width: textWidth, height: nil)
+                return ir.cgImage.map { CGFloat($0.height) } ?? 0
+            }
+            return height(nil) > height(2) + 1
+        }
+        for r in model.robots { for h in [false, true] { log("note \(r.id) \(h ? "headset" : "mac") sizes: \(cut(r, headset: h) ? "CUT at two lines" : "fits in two lines")") } }
+        let view = VStack(alignment: .leading, spacing: 18) {
+            Text("Robot: this Mac's text sizes").font(.title3.weight(.semibold))
+            ForEach(model.robots, id: \.id) { r in row(r, headset: false) }
+            Text("Robot: the headset's text sizes (body 17, footnote 13)").font(.title3.weight(.semibold)).padding(.top, 12)
+            ForEach(model.robots, id: \.id) { r in row(r, headset: true) }
+        }
+        .padding(32).frame(width: 760)
+        let ir = ImageRenderer(content: view.background(Color(nsColor: .windowBackgroundColor)).environment(\.colorScheme, .dark))
+        ir.scale = 2
+        guard let cg = ir.cgImage, let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: path) as CFURL, "public.png" as CFString, 1, nil) else { log("render failed"); return }
+        CGImageDestinationAddImage(dest, cg, nil)
+        CGImageDestinationFinalize(dest)
+    }
+
     private func render(_ what: String, to path: String) {
         guard let model else { return }
         // game: the menu's "Or play a shift" section alone, as the menu draws it (the whole menu is a ScrollView, which ImageRenderer leaves blank)

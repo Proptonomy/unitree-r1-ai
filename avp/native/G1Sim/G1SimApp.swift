@@ -15,10 +15,11 @@ struct RobotWorldApp: App {
         .defaultSize(width: 760, height: 620)
 
         // Mixed, and nothing else: only here can the app give way to the real room whenever the safety says so. A world that hides the room does it by being opaque in front of it.
+        // Mixed, and in a world the crown's portal too: RoomSession picks one each frame (ImmersionChooser), mixed whenever the safety wants the room.
         ImmersiveSpace(id: "room") {
             RoomSpace().environment(model)
         }
-        .immersionStyle(selection: .constant(.mixed), in: .mixed)
+        .immersionStyle(selection: Bindable(model).immersionStyle, in: .mixed, model.progressiveStyle)
 
         // A world drawn as a splat: RealityKit can't draw one, so this space is a CompositorLayer and the panel stays in the window. Mixed too, for the same reason.
         ImmersiveSpace(id: "splat", for: String.self) { _ in
@@ -66,6 +67,19 @@ final class AppModel {
     var touch = true { didSet { send { [touch] in $0.touch = touch } } }
     var assist = true { didSet { send { [assist] in $0.assist = assist } } }
     var roomHidesIt = true
+    /// The world's house drawn, or not: off, the robot in the real room, in the world's physics.
+    var houseOn = true
+    /// "Turn with the crown": in a world, the Digital Crown sets how much of it surrounds you. On by default; the room shows everywhere whenever the safety says.
+    var crown = true
+    var immersionStyle: any ImmersionStyle = .mixed
+    /// The crown's amount as last read, kept for the next world: a style's initial amount is fixed when the space opens.
+    var crownAmount: Double?
+    private(set) var progressiveStyle = ProgressiveImmersionStyle(immersion: 0.15...1.0, initialAmount: 0.6)
+    func keepCrownAmount() {
+        if let a = crownAmount { progressiveStyle = ProgressiveImmersionStyle(immersion: 0.15...1.0, initialAmount: min(max(a, 0.15), 1)) }
+    }
+    static let noRobot = "none"
+    var tour: Bool { robotID == Self.noRobot }
     /// A world with a splat.spz can draw it instead of its meshes.
     var useSplat = false        // off until a splat world has been seen to work on a headset: the first run drew nothing
     private(set) var splatSession: RoomSession?
@@ -100,6 +114,8 @@ final class AppModel {
 
     var currentWorld: WorldInfo? { worlds.first { $0.id == worldID } }
     var currentRobot: RobotDefinition? { robots.first { $0.id == robotID } }
+    /// The robot whose physics run: the tour runs the G1's, unseen, standing still, so teleports and the frame work as they do with a robot.
+    var physicsRobot: String { tour ? "g1" : robotID }
     var currentTask: WorldTask? { taskID.flatMap { id in currentWorld?.tasks.first { $0.id == id } } }
     var inWorld: Bool { worldID != AssetLibrary.yourRoomID }
     var splatFile: URL? {
@@ -116,7 +132,7 @@ final class AppModel {
         if s.framesDrawn == 0 { return "Loaded, but nothing has been drawn yet" }
         return String(format: "Showing the photographs, %.0f frames a second", fps)
     }
-    func built(_ robot: String, in world: String) -> Bool { library?.model(robot: robot, world: world) != nil }
+    func built(_ robot: String, in world: String) -> Bool { library?.model(robot: robot == Self.noRobot ? "g1" : robot, world: world) != nil && !(robot == Self.noRobot && world == AssetLibrary.yourRoomID) }
 
     func send(_ change: (inout ControlState) -> Void) {
         loop?.controls.change(change)
@@ -150,8 +166,8 @@ final class AppModel {
         let loop = SimLoop(mirror: sim)
         let tracking = self.tracking
         loop.worldID = worldID
-        loop.robotID = robotID
-        loop.modelHash = library?.modelHash(robot: robotID, world: worldID) ?? ""
+        loop.robotID = physicsRobot
+        loop.modelHash = library?.modelHash(robot: physicsRobot, world: worldID) ?? ""
         let library = self.library, world = worldID
         loop.taskJSON = { id in library?.rawTask(world: world, id: id) }
         loop.recordTo = Self.documents
@@ -338,8 +354,16 @@ struct RoomSpace: View {
                 try? await Task.sleep(for: .milliseconds(250))
             }
         }
-        .onAppear { model.spaceOpen = true }
+        .onImmersionChange { _, new in
+            if let a = new.amount { model.crownAmount = a }
+        }
+        .onAppear {
+            model.spaceOpen = true
+            model.immersionStyle = .mixed       // starts as the room, as the safety does
+        }
         .onDisappear {
+            model.keepCrownAmount()
+            model.immersionStyle = .mixed
             model.spaceOpen = false
             session.close()
             model.endLoop()
@@ -369,6 +393,7 @@ final class RoomSession {
     private var splatting = false
     private var shownTask: String?
     private var lastSafetyRow = 0.0
+    private var chooser = ImmersionChooser()
     private var sim: WorldSim?
 
     /// The real floor as something to look at and pinch, invisible, for Tap to send in Your Room. A world has its own (HouseBuilder's targets).
@@ -395,7 +420,10 @@ final class RoomSession {
         model.loading = true
         inWorld = model.inWorld
         let world = model.currentWorld
-        let worldID = model.worldID, robotID = model.robotID
+        let worldID = model.worldID, robotID = model.physicsRobot
+        if model.tour {
+            model.copyArms = false; model.walk = .stay; model.viewChoice = .behind
+        }
         let sim = try await Task.detached(priority: .userInitiated) { () -> WorldSim in
             guard let url = library.model(robot: robotID, world: worldID) else {
                 throw NSError(domain: "RobotWorld", code: 2, userInfo: [NSLocalizedDescriptionKey: "\(robotID) hasn't been built for this world"])
@@ -419,6 +447,8 @@ final class RoomSession {
             SplatHost.shared.prepare(splat: file, robot: SplatSpace.Robot(folder: folder, bodyIndex: index))
         } else {
             try await stage.load(library: library, world: worldID, robot: robotID, sim: sim)
+            stage.showRobot(!model.tour)
+            stage.showHouse(model.houseOn)
         }
         let loop = model.makeLoop(sim: sim, sensors: inWorld ? sensors : nil)
         self.loop = loop
@@ -427,6 +457,61 @@ final class RoomSession {
         // Not yet: while the world's hidden, looking round the room, a clock would be running on something they can't see.
         pendingTask = splat ? nil : model.currentTask?.id      // a splat draws no movables, so no tasks
         model.loading = false
+    }
+
+    private var switching = false
+
+    /// Another robot, or none, without leaving the space: the house stays, the new robot stands where the old one stood, and the world moves only under a fade.
+    func switchRobot(to robotID: String, model: AppModel) async {
+        guard let library = model.library, let old = sim, !switching, !splatting, robotID != model.robotID else { return }
+        switching = true
+        defer { switching = false }
+        let worldID = model.worldID, world = model.currentWorld
+        let physics = robotID == AppModel.noRobot ? "g1" : robotID
+        let b = old.basePosition(), yaw = old.robot.yaw(old.d)
+        let floor = world?.floors.map(\.z).filter { $0 <= b.z - 0.3 }.max() ?? 0
+        model.loading = true
+        defer { model.loading = false }
+        model.endLoop()
+        loop = nil
+        do {
+            let fresh = try await Task.detached(priority: .userInitiated) { () -> WorldSim in
+                guard let url = library.model(robot: physics, world: worldID) else {
+                    throw NSError(domain: "RobotWorld", code: 2, userInfo: [NSLocalizedDescriptionKey: "\(physics) hasn't been built for this world"])
+                }
+                let clear = worldID == AssetLibrary.yourRoomID ? nil : try? Clearance(data: Data(contentsOf: library.worldFolder(worldID).appendingPathComponent("physics/clearance.bin")))
+                let s = try WorldSim(model: url, robotFolder: library.robotFolder(physics), world: world, clearance: clear)
+                s.setFootFriction(1.2)
+                s.armAccelLimit = WorldSim.gentleArmAccel
+                s.stand(x: b.x, y: b.y, yaw: yaw, floor: floor)
+                s.settle(seconds: 0.5)
+                return s
+            }.value
+            try await stage.swapRobot(library: library, world: worldID, robot: physics, sim: fresh)
+            model.robotID = robotID
+            if model.tour { model.copyArms = false; model.walk = .stay; model.viewChoice = .behind }
+            stage.showRobot(!model.tour)
+            let loop = model.makeLoop(sim: fresh, sensors: inWorld ? sensors : nil)
+            self.loop = loop
+            sim = fresh
+            gate.newSource()
+            shownTask = nil
+            opacitySet = -1
+            loop.start()
+            DiagLog.shared.say("switched to \(robotID)")
+        } catch {
+            model.problem = "Couldn't switch: \(error.localizedDescription)"
+            let loop = model.makeLoop(sim: old, sensors: inWorld ? sensors : nil)
+            self.loop = loop
+            loop.start()
+        }
+    }
+
+    func setHouse(_ on: Bool, model: AppModel) {
+        model.houseOn = on
+        stage.showHouse(on)
+        if !on, model.viewChoice == .inside { model.viewChoice = .behind }      // the world above the real floor makes no sense without it
+        opacitySet = -1
     }
 
     func close() {
@@ -493,7 +578,8 @@ final class RoomSession {
         }
         var row: [String: Any] = ["kind": "safety", "at": Date().timeIntervalSince1970, "opacity": out.opacity * multiplier, "guard_opacity": out.opacity, "fade": multiplier, "reason": "\(out.reason)",
                                   "scanned": gate.roomGuard.scanned, "seen_m2": area, "directions": directions, "floor_y": gate.roomGuard.floorY, "head": sample.head != nil, "tracked": sample.tracked, "running": sample.running,
-                                  "denied": sample.denied, "failed": sample.failed, "failure": sample.failure ?? "", "providers": sensors.providerStates, "frame": loop?.currentFrame.frame != nil, "splat": splatting]
+                                  "denied": sample.denied, "failed": sample.failed, "failure": sample.failure ?? "", "providers": sensors.providerStates, "frame": loop?.currentFrame.frame != nil, "splat": splatting,
+                                  "style": chooser.progressive ? "progressive" : "mixed", "crown": model.crown, "amount": model.crownAmount ?? -1, "house": model.houseOn, "robot": model.robotID]
         if splatting {
             let (s, fps) = SplatHost.shared.stats
             row.merge(["splat_loaded": s.loaded, "splat_failure": s.failure ?? "", "splat_drawn": s.framesDrawn, "splat_room_only": s.framesRoomOnly, "splat_no_head": s.framesNoHead, "splat_count": s.splats,
@@ -537,8 +623,16 @@ final class RoomSession {
                 pendingJump = nil
                 loop.controls.change { $0.jump = (j.x, j.y, j.yaw, j.floor) }
             }
-            opacity = fade.opacity
+            // The house off, nothing of the world hides the room: the robot shows as in Your Room. The safety still runs, so turning it back on starts from where it is.
+            opacity = model.houseOn ? fade.opacity : 1
             model.opacity = opacity
+            let wanted = model.crown && model.houseOn && !model.wantsRoom && !splatting
+            let why = !model.crown ? "crown off" : !model.houseOn ? "house off" : model.wantsRoom ? "show my room" : "\(out.reason)"
+            if let reason = chooser.step(guardOpacity: out.opacity, wanted: wanted, why: why, now: now) {
+                model.immersionStyle = chooser.progressive ? model.progressiveStyle : .mixed
+                model.logRow(["kind": "style", "at": Date().timeIntervalSince1970, "style": chooser.progressive ? "progressive" : "mixed", "reason": reason, "amount": model.crownAmount ?? -1])
+                DiagLog.shared.say("style \(chooser.progressive ? "progressive" : "mixed"): \(reason)")
+            }
             if let task = pendingTask, opacity > 0.9 {
                 pendingTask = nil
                 loop.controls.change { $0.startTask = task }
@@ -569,14 +663,14 @@ final class RoomSession {
             let off = opacity <= 0.001 || roomFrame == nil
             if stage.root.isEnabled == off { stage.root.isEnabled = !off }
             if !off, abs(opacity - opacitySet) > 0.002 || (opacity >= 1 && opacitySet < 1) {
-                if let built = stage.built {
+                if let built = stage.built, stage.houseShown {
                     HouseBuilder.fade(built, entity: stage.root, opacity: opacity)      // the sky and meadow go first, or at half opacity they show through the walls
                 } else {
                     stage.root.components.set(OpacityComponent(opacity: opacity))
                 }
                 opacitySet = opacity
             }
-            stage.built?.targets.isEnabled = !off && opacity > 0.25
+            stage.built?.targets.isEnabled = stage.houseShown && !off && opacity > 0.25
         }
         if let head, let forward, let panel {
             if inWorld, let plan = stage.plan, let f = roomFrame {
@@ -629,6 +723,33 @@ struct SpacePanel: View {
                 // Always in view, not under Numbers: how long an invisible hand has held it up, which a real robot wouldn't have had.
                 Label(model.assist ? String(format: "Balance help: %.0f s so far", model.stats.assistSeconds) : "Balance help off: as a real robot", systemImage: model.assist ? "hand.raised" : "figure.stand")
                     .font(.callout.monospacedDigit()).foregroundStyle(model.assist && model.stats.assistSeconds > 0 ? .orange : .secondary)
+            }
+            if !model.drawsSplat {
+                HStack(spacing: 8) {
+                    Menu {
+                        ForEach(model.robots.filter { model.built($0.id, in: model.worldID) }, id: \.id) { r in
+                            Button(r.name) { RoomJump.shared.switchRobot(r.id, model: model) }
+                        }
+                        if model.inWorld { Button("No robot: just the house") { RoomJump.shared.switchRobot(AppModel.noRobot, model: model) } }
+                    } label: {
+                        Label(model.tour ? "No robot" : (model.currentRobot?.name ?? "Robot"), systemImage: "figure.stand")
+                    }
+                    .disabled(model.loading)
+                    if model.inWorld {
+                        Toggle("House", isOn: Binding(get: { model.houseOn }, set: { RoomJump.shared.setHouse($0, model: model) }))
+                            .toggleStyle(.button)
+                    }
+                }
+                if model.inWorld {
+                    Toggle(isOn: $m.crown) {
+                        Text(model.crown ? String(format: "Turn with the crown%@", model.crownAmount.map { String(format: ": %.0f%%", $0 * 100) } ?? "") : "Turn with the crown")
+                    }
+                    .font(.callout)
+                }
+                if model.inWorld, !model.houseOn {
+                    Text(model.tour ? "The house is off and there's no robot: only your room." : "House off: the robot in your room. It still bumps into the world's walls, which aren't drawn.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
             if model.inWorld {
                 Button(model.wantsRoom ? "Back to the world" : "Show my room") { m.wantsRoom.toggle() }
@@ -756,6 +877,8 @@ struct TaskCard: View {
 @MainActor
 final class RoomJump {
     static let shared = RoomJump()
+    func switchRobot(_ id: String, model: AppModel) { Task { await session?.switchRobot(to: id, model: model) } }
+    func setHouse(_ on: Bool, model: AppModel) { session?.setHouse(on, model: model) }
     weak var session: RoomSession?
     func go(_ s: WorldInfo.Spawn, in world: WorldInfo) {
         session?.jump(x: s.x, y: s.y, yaw: s.yaw, floor: s.floor.map { world.floors[$0].z } ?? 0)
@@ -790,6 +913,7 @@ struct MenuView: View {
                         m.worldID = AssetLibrary.yourRoomID
                         m.taskID = nil
                         m.viewChoice = .behind
+                        if model.tour { m.robotID = "g1" }
                     }
                     ForEach(model.worlds) { w in
                         choice(title: w.name, detail: "\(w.rooms.count) rooms · \(w.tasks.count) task\(w.tasks.count == 1 ? "" : "s") · hides your real room", selected: model.worldID == w.id) {
@@ -800,6 +924,9 @@ struct MenuView: View {
                     }
                 }
                 section("Robot") {
+                    if model.inWorld {
+                        choice(title: "No robot", detail: "A tour of the house: walk it, pinch the floor to jump, Go to a room.", selected: model.tour) { m.robotID = AppModel.noRobot }
+                    }
                     ForEach(model.robots, id: \.id) { r in
                         let ok = model.built(r.id, in: model.worldID)
                         choice(title: r.name + (r.isMime ? "  (mime)" : ""), detail: ok ? r.note : "Not built for this world", selected: model.robotID == r.id) {

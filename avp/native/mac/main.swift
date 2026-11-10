@@ -213,6 +213,15 @@ case "fall":
     try fallReplay(assets: URL(fileURLWithPath: args[2]), path: args[3], follow: args.contains("follow"))
 case "recorder":
     try recorderCheck(assets: URL(fileURLWithPath: args[2]), out: URL(fileURLWithPath: args[3]))
+case "crown":
+    crownCheck()
+case "merge":
+    let sem = DispatchSemaphore(value: 0)
+    Task { @MainActor in
+        do { try await mergeCheck(assets: URL(fileURLWithPath: args[2]), out: args[3], world: args[4], robots: args[5].split(separator: ",").map(String.init)) } catch { print("merge failed: \(error)") }
+        sem.signal()
+    }
+    while sem.wait(timeout: .now()) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
 case "hotel":
     try hotelCheck(assets: URL(fileURLWithPath: args[2]), world: args[3], robot: args[4])
 case "gate":

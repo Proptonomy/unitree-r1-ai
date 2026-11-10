@@ -39,6 +39,9 @@ final class RobotView {
     /// A baked world's light per room (HouseBuilder's probes): each body is lit by the room it's in, looked up every 15 frames. Nil: one light for all.
     var probeNear: ((SIMD3<Float>) -> Entity)?
     private var lit: [Int: [Entity]] = [:]
+    private var robotEntities: [Entity] = []
+    private var robotShadows: [Entity] = []
+    private var worldLight = true
     private var bodyProbe: [Int: ObjectIdentifier] = [:]
     private var litFrames = 0
 
@@ -74,6 +77,7 @@ final class RobotView {
             if let lightReceiver { entity.components.set(lightReceiver) }
             body(b).addChild(entity)
             lit[b, default: []].append(entity)
+            robotEntities.append(entity)
         }
         triangles += manifest.triangles
         root.isEnabled = false
@@ -151,7 +155,7 @@ final class RobotView {
     }
 
     /// A soft dark patch on the floor under a body: what says a thing stands on the floor, and the one piece of grounding that works over a virtual floor and a real one alike.
-    func addContactShadow(body b: Int, size: Float, opacity: Float = 0.55) async {
+    func addContactShadow(body b: Int, size: Float, opacity: Float = 0.55, robot: Bool = false) async {
         if shadowTexture == nil { shadowTexture = try? await TextureResource(image: Self.softDisc(), options: .init(semantic: .color)) }
         guard let shadowTexture else { return }
         var m = UnlitMaterial()
@@ -162,6 +166,7 @@ final class RobotView {
         e.scale = SIMD3(size, 1, size)
         shadowLayer += 1
         root.addChild(e)
+        if robot { robotShadows.append(e) }
         shadowFollowers.append((e, b, size, 0.002 + 0.001 * Float(shadowLayer)))     // each at its own height, or they flicker through each other
     }
 
@@ -267,7 +272,7 @@ final class RobotView {
     /// Each body lit by its room's probe, as G1 House's RobotScene does it. MuJoCo's x, y, z are the house's x, -z, y.
     private func relight() {
         defer { litFrames += 1 }
-        guard litFrames % 15 == 0, let probeNear else { return }
+        guard litFrames % 15 == 0, worldLight, let probeNear else { return }
         for (b, entities) in lit where poses.count > 7 * b + 2 {
             let probe = probeNear(SIMD3(poses[7 * b], poses[7 * b + 2], -poses[7 * b + 1]))
             let id = ObjectIdentifier(probe)
@@ -276,6 +281,24 @@ final class RobotView {
             let receiver = ImageBasedLightReceiverComponent(imageBasedLight: probe)
             for e in entities { e.components.set(receiver) }
         }
+    }
+
+    /// The world's light (its probes or its one light) or, with the house off, none of ours: lit as the real room's things are.
+    func useWorldLight(_ on: Bool) {
+        guard on != worldLight else { return }
+        worldLight = on
+        bodyProbe = [:]
+        for entities in lit.values {
+            for e in entities {
+                if on, let lightReceiver { e.components.set(lightReceiver) } else { e.components.remove(ImageBasedLightReceiverComponent.self) }
+            }
+        }
+        litFrames = 0
+    }
+
+    /// The robot's meshes and its own shadows, not the things it handles.
+    func showRobot(_ on: Bool) {
+        for e in robotEntities + robotShadows where e.isEnabled != on { e.isEnabled = on }
     }
 
     /// For the render check on the Mac.

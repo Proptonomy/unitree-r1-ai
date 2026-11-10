@@ -209,3 +209,34 @@ func framesCheck(assets: URL, world: String, robot: String, seconds: Double) asy
     print(String(format: "%@ %@ walking %.1f m: our CPU per frame median %.2f p95 %.2f max %.2f ms; whole frame median %.1f p95 %.1f max %.1f ms; relit %d times",
                  world, robot, simd_length(V2(sim.basePosition().x, sim.basePosition().y) - V2(info.spawns[0].x, info.spawns[0].y)), p(cpu, 0.5), p(cpu, 0.95), cpu.max() ?? 0, p(whole, 0.5), p(whole, 0.95), whole.max() ?? 0, relights))
 }
+
+/// PanelPlace and PanelWatch, the app's own: where the panel goes, a drag, and when it counts as lost.
+func panelCheck() {
+    var failures = [String]()
+    func expect(_ ok: Bool, _ what: String) { print((ok ? "ok    " : "FAIL  ") + what); if !ok { failures.append(what) } }
+    let head = SIMD3<Float>(0, 1.6, 0), ahead = SIMD3<Float>(0, 0, -1)
+    let p = PanelPlace.spot(head: head, forward: ahead)
+    let to = p - head
+    let angle = atan2(-to.x, -to.z) * 180 / .pi      // positive: to the left
+    expect(abs(angle - 35) < 0.5 && abs(simd_length(SIMD2(to.x, to.z)) - 0.7) < 0.01 && abs(to.y + 0.3) < 0.001,
+           String(format: "a new panel: %.0f° to the left, %.2f m out, %.2f m below the eyes", angle, simd_length(SIMD2(to.x, to.z)), -to.y))
+    let looking = PanelPlace.spot(head: head, forward: SIMD3(1, -0.4, 0))
+    let to2 = looking - head
+    expect(abs(atan2(to2.z, to2.x) * 180 / .pi + 35) < 0.5, "looking along +x (and down): the panel 35° to that side's left, level")
+    let q = PanelPlace.facing(from: p, to: head)
+    let normal = q.act(SIMD3<Float>(0, 0, 1))
+    expect(simd_dot(normal, simd_normalize(head - p)) > 0.99, "it faces the person")
+    expect(!PanelPlace.outOfView(panel: p, head: head, forward: ahead), "at its spot it's in view")
+    expect(PanelPlace.outOfView(panel: head + SIMD3(0, -0.3, 0.7), head: head, forward: ahead), "behind them: out of view")
+    expect(PanelPlace.outOfView(panel: head + SIMD3(0, 0, -2.6), head: head, forward: ahead), "2.6 m ahead: too far")
+    expect(!PanelPlace.outOfView(panel: head + SIMD3(-0.7, 0, 0), head: head, forward: ahead), "90° to the side: still in view")
+    let moved = PanelPlace.dragged(start: p, grab: p + SIMD3(0, -0.2, 0), hand: p + SIMD3(0.3, -0.1, 0.1))
+    expect(simd_length(moved - (p + SIMD3(0.3, 0.1, 0.1))) < 1e-5, "a drag moves it by the hand's own move")
+    var w = PanelWatch()
+    var t = 0.0, shownAt: Double?
+    while t < 5 { if w.step(outOfView: true, now: t), shownAt == nil { shownAt = t }; t += 1.0 / 90 }
+    expect(shownAt.map { abs($0 - 3) < 0.02 } ?? false, String(format: "out of view: the pill after %.2f s", shownAt ?? -1))
+    expect(!w.step(outOfView: false, now: t), "back in view: no pill")
+    if !failures.isEmpty { die("FAILED: \(failures.joined(separator: "; "))") }
+    print("panel: PASS")
+}

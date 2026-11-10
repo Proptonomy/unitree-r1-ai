@@ -318,6 +318,17 @@ case "game":
         sem.signal()
     }
     while sem.wait(timeout: .now() + 0.01) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+case "reach":
+    // g1sim-check reach <assets> <world> <out.json> --robots g1=<stamp>,t1=<stamp> [--runs 5]
+    let rest = Array(args.dropFirst(5))
+    func opt(_ n: String) -> String? { rest.firstIndex(of: n).map { rest[$0 + 1] } }
+    let robots = (opt("--robots") ?? "g1=").split(separator: ",").map { r -> (id: String, stamp: String) in
+        let kv = r.split(separator: "=", maxSplits: 1).map(String.init)
+        return (kv[0], kv.count > 1 ? kv[1] : "")
+    }
+    try MainActor.assumeIsolated {
+        try reachCheck(assets: URL(fileURLWithPath: args[2]), world: args[3], out: args[4], robots: robots, runs: Int(opt("--runs") ?? "") ?? 5)
+    }
 case "game-logic":
     gameLogicCheck()
 default:

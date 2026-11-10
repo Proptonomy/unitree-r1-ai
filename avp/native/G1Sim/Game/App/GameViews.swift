@@ -89,7 +89,7 @@ struct GameMenu: View {
             if !notHere.isEmpty {
                 let why = { (w: WorldInfo) in built(robot, w.id) ? "too few chores it can reach" : "not built for it" }
                 Text(only != nil ? "No shift here with this robot: \(why(notHere[0]))."
-                     : order.isEmpty ? "No apartment has a shift for this robot: pick another one."
+                     : order.isEmpty ? "This robot can't reach the chores yet. Pick another robot to play a shift."
                      : "Not with this robot: " + notHere.map { "\($0.name) (\(why($0)))" }.joined(separator: ", ") + ".")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }

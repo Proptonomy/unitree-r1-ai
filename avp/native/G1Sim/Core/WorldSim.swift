@@ -96,6 +96,8 @@ final class WorldSim {
         let def = try RobotDefinition.load(robotFolder)
         robot = try Humanoid(model: model, definition: def, folder: robotFolder)
         ik = ArmIK(model, jointNames: def.armJointNames, rest: def.armRestLeft, mirror: def.armMirror)
+        if let w = def.ikRotW { ik.rotWeight = w }
+        if let w = def.ikPostureW { ik.postureWeight = w }
         var g = Geometry()
         g.robotShoulderZ = def.geometry.shoulderZ
         g.robotShoulderX = def.geometry.shoulderX

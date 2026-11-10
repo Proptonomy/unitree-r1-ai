@@ -32,6 +32,9 @@ final class ArmIK {
     let wrist: [Int32], elbow: [Int32], shoulder: [Int32]
     let upper: Double, fore: Double
     var err: [Double] = [0, 0]
+    /// How much the hand's turn and the arm's rest pose count against where the hand is: the G1's `rotW` and `postureW` unless robot.json says (`ik_rot_w`, `ik_posture_w`).
+    /// An arm that can't turn its hand freely (the T1's four joints) gives up reach for both: at the G1's weights its wrist stayed about 0.30 m out whatever was asked.
+    var rotWeight = ArmIK.rotW, postureWeight = ArmIK.postureW
     private var jp: [mjtNum], jr: [mjtNum], je: [mjtNum]
     private let restLeft: [Double], mirrorSigns: [Double]
     let dof: Int
@@ -140,8 +143,8 @@ final class ArmIK {
                     e.append(ePos[r])
                 }
                 for r in 0..<3 {
-                    J.append(va[s].map { Self.rotW * jr[r * nv + $0] })
-                    e.append(Self.rotW * eRot[r])
+                    J.append(va[s].map { rotWeight * jr[r * nv + $0] })
+                    e.append(rotWeight * eRot[r])
                 }
                 var elbowGoal = elbows[s]
                 var weight = Self.elbowW
@@ -158,13 +161,13 @@ final class ArmIK {
                         e.append(weight * diff[r])
                     }
                 }
-                if elbows[s] == nil && Self.postureW > 0 {
+                if elbows[s] == nil && postureWeight > 0 {
                     let restPose = rest(s)
                     for i in 0..<dof {
                         var row = [Double](repeating: 0, count: dof)
-                        row[i] = Self.postureW
+                        row[i] = postureWeight
                         J.append(row)
-                        e.append(Self.postureW * (restPose[i] - q[qa[s][i]]))
+                        e.append(postureWeight * (restPose[i] - q[qa[s][i]]))
                     }
                 }
                 let dq = step(J, e)

@@ -39,6 +39,8 @@ struct RobotDefinition: Decodable {
     var placeZ: Double, fellZ: Double, standHeight: Double, maxCrouch: Double
     /// The soles' contact time constant, where MuJoCo's default 0.02 lets a loaded foot creep (the G1 slid 11% of the way it walked). Nil: the model's own.
     var footTimeconst: Double?
+    /// The arm IK's weights for the hand's turn and the rest pose, where the G1's don't suit the arm (ArmIK.rotWeight, postureWeight). Nil: the G1's.
+    var ikRotW: Double?, ikPostureW: Double?
     var walk: WalkLimits
     var locomotion: LocomotionSpec
     /// A second net for while a person's arms are copied (or it waves), where `locomotion` drives the arms itself: the R1 AIR's 831 beside its own 830. Nil: one net throughout.

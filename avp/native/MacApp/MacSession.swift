@@ -40,11 +40,15 @@ final class MacSession {
     private(set) var pointing: String?
     /// When a step was last refused, and why: the hand line says so for a moment.
     private(set) var blockedAt = -10.0
+    /// Where the wrist goes for the palm to be over a thing: back along the fingers, and up.
+    var palmBack = 0.07, palmUp = 0.04
     private(set) var loop: SimLoop?
     private(set) var sim: WorldSim?
     private var clear: Clearance?
     private var appliedVersion = -1
     private var shownTask: String?
+    private var lookedFor: String?
+    private var lookAtAfter: (String, Double, RoomFrame)?
     private var lastFrame = CACurrentMediaTime()
     private var inWorld = false
     private var pendingTask: String?
@@ -191,8 +195,8 @@ final class MacSession {
     }
 
     /// Being the robot, the hand goes to what's under the pointer, when that's within an arm's reach of the eyes: a thing it can grip, or a surface.
-    /// Returns where the wrist should be (a few centimetres short, so the fingers are on it), or nil to leave it at the reach plane.
-    func handOnSurface(ray: V3, model: AppModel) -> V3? {
+    /// Returns where the wrist should be and how far along the ray the spot is, or nil to leave it at the reach plane.
+    func handOnSurface(ray: V3, model: AppModel) -> (wrist: V3, along: Double)? {
         pointing = nil
         guard model.viewChoice == .inside, let scene = root.scene else { return nil }
         let q = person.orientation
@@ -209,10 +213,10 @@ final class MacSession {
             // on a thing it can grip: the palm over the spot, so a pinch closes on it (grabbable is the palm's gap to it, under 11 cm), not the wrist
             // 6 cm short of it with the palm past the edge of that range
             let p = SIMD3<Double>(Double(hit.position.x), Double(hit.position.y), Double(hit.position.z))
-            return p - MacPerson.reachDirection(dir) * 0.07 + V3(0, 0.04, 0)
+            return (p - MacPerson.reachDirection(dir) * palmBack + V3(0, palmUp, 0), Double(hit.distance))
         }
         let d = max(Double(hit.distance) - 0.06, MacPerson.reachNear)
-        return c + dir * d
+        return (c + dir * d, d)
     }
 
     func setHouse(_ on: Bool, model: AppModel) {
@@ -422,5 +426,22 @@ final class MacSession {
             }
         }
         // The headset folds the panel as a task's clock starts, so it isn't in front of the work. Here it's beside the world, so it stays open.
+        // A task starting: look down at its first thing. Being the robot, the eyes are over the counter's edge and a sponge on it is under the chin,
+        // out of view; a person in the headset would just look down. Pitch only, so the robot doesn't turn.
+        if running != lookedFor {
+            lookedFor = running
+            if let id = running, let task = model.currentWorld?.tasks.first(where: { $0.id == id }), let thing = task.needs.first, let f = roomFrame {
+                lookAtAfter = (thing, now + 0.6, f)       // after the task's own reset has stood the robot at its spawn
+            }
+        }
+        if let (thing, at, _) = lookAtAfter, now >= at, let f = loop.currentFrame.frame {
+            lookAtAfter = nil
+            let m = SimTaskState(sim).position(thing)
+            let w = f.toARKit.rotation * m + f.toARKit.position
+            let c = person.cameraPosition
+            let flat = simd_length(SIMD2(w.x - c.x, w.z - c.z))
+            let want = atan2(w.y - c.y, max(flat, 0.05)) + 0.12      // a little below the middle of the view
+            person.turn(yaw: 0, pitch: want - person.pitch)
+        }
     }
 }

@@ -1,12 +1,13 @@
 import AppKit
 import QuartzCore
 import SwiftUI
+import simd
 
 /// For checks and screenshots without a person at the keyboard: with ROBOTWORLD_DRIVE=<file> set at launch (`open --env ROBOTWORLD_DRIVE=... \"Robot World.app\"`), the app reads one command per line appended
 /// to that file and does what a person's keys and pointer would. Off otherwise. Writes what it did, and `state`, to <file>.log.
 ///     world <id> | robot <id> | task <id|none> | go | menu
 ///     hold <w|a|s|d|q|e|c|left|right|up|down> <seconds>     tap <h|x>
-///     point <u> <v>   (0...1 across and down the world view)   pinch <0|1>   reach <metres>   look <dyaw> <dpitch>   dbl
+///     point <u> <v>   (0...1 across and down the world view)   aim <movable> [dz]   pinch <0|1>   reach <metres>   look <dyaw> <dpitch>   dbl
 ///     switch <robot> | start <task> | stop | reset | tutorial | shift <world> <level 0|1|2> | fold | unfold | view <inside|behind> | walk <follow|stay|send>
 ///     render <menu|panel> <png>   state
 @MainActor
@@ -72,6 +73,26 @@ final class MacDriver {
             if a[1] == "h" { session?.person.switchHand() }
             if a[1] == "x" { session?.person.dropHands(); input?.pointer = nil }
         case "point": if let input { input.pointer = CGPoint(x: num(1) * input.size.width, y: num(2) * input.size.height) }
+        case "aim":
+            // the pointer onto a movable's centre (top, plus dz metres): its MuJoCo position into the window's camera
+            if let input, let session, let sim = session.sim, let f = session.loop?.currentFrame.frame {
+                let at: V3 = SimTaskState(sim).position(a[1])
+                let m: V3 = V3(at.x, at.y, at.z + (a.count > 2 ? num(2) : 0))
+                let rot: M3 = f.toARKit.rotation, shift: V3 = f.toARKit.position
+                let w: V3 = rot * m + shift
+                let c: V3 = session.person.cameraPosition
+                let local: V3 = session.person.orientation.inverse.act(w - c)
+                let t: Double = tan(Double(session.camera.camera.fieldOfViewInDegrees) * .pi / 360)
+                let aspect: Double = Double(input.size.width / input.size.height)
+                if local.z < -0.01 {
+                    let depth: Double = -local.z
+                    let u: Double = 0.5 + local.x / depth / (t * aspect) / 2
+                    let v: Double = 0.5 - local.y / depth / t / 2
+                    input.pointer = CGPoint(x: u * Double(input.size.width), y: v * Double(input.size.height))
+                    log(String(format: "aim %@ at %.2f %.2f", a[1], u, v))
+                } else { log("aim: \(a[1]) is behind the camera") }
+            }
+        case "palm": session?.palmBack = num(1); session?.palmUp = num(2)
         case "pinch": input?.pinch = num(1) > 0
         case "reach": session?.person.setReach(num(1))
         case "look": session?.person.turn(yaw: num(1), pitch: num(2))

@@ -221,6 +221,8 @@ case "frames":
         sem.signal()
     }
     while sem.wait(timeout: .now()) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+case "again":
+    try againCheck(assets: URL(fileURLWithPath: args[2]), world: args[3], robot: args[4], taskID: args[5], times: args.count > 6 ? Int(args[6]) ?? 3 : 3, fresh: args.contains("--fresh"))
 case "panel":
     panelCheck()
 case "crown":

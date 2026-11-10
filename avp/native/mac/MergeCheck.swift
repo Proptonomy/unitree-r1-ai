@@ -240,3 +240,36 @@ func panelCheck() {
     if !failures.isEmpty { die("FAILED: \(failures.joined(separator: "; "))") }
     print("panel: PASS")
 }
+
+/// The same chore again and again in one simulation, as the app's Again does (SimLoop's startTask: reset, stand at the spawn, settle, ease the arms in).
+/// Something that survives the reset shows as a chore that passes the first time and not after. --fresh: a new simulation each time, to compare.
+///     g1sim-check again <assets> <world> <robot> <task> [times] [--fresh]
+func againCheck(assets: URL, world: String, robot: String, taskID: String, times: Int, fresh: Bool) throws {
+    let library = AssetLibrary(root: assets)
+    var (sim, info) = try openWorld(library, world: world, robot: robot)
+    guard let task = info.tasks.first(where: { $0.id == taskID }) else { die("no \(taskID)") }
+    for k in 0..<times {
+        if fresh, k > 0 { (sim, info) = try openWorld(library, world: world, robot: robot) }
+        sim.reset()
+        let s = task.spawn.flatMap { n in info.spawns.first { $0.id == n } } ?? info.spawns[0]
+        sim.stand(x: s.x, y: s.y, yaw: s.yaw, floor: s.floor.map { info.floors[$0].z } ?? 0)
+        if ProcessInfo.processInfo.environment["FORGET"] != nil { sim.map.forgetPerson() }
+        sim.settle(seconds: 0.5)
+        sim.easeArmsIn()
+        let state = SimTaskState(sim)
+        var a = TaskAttempt(task: task)
+        let p = ScriptedPerson(sim: sim, task: task)
+        p.log = { _ in }
+        var t = 0.0
+        while t < task.seconds, a.phase == .running {
+            let (head, hands, c) = p.tick()
+            sim.prepareTick(head: head, hands: hands, controls: c)
+            for _ in 0..<sim.substeps { sim.substep() }
+            sim.finishTick()
+            a.step(state: state, fell: sim.fell, dt: Humanoid.stepDt)
+            t += Humanoid.stepDt
+        }
+        print(String(format: "%d: %@ in %.1f s, held it %@, slips %d lost %d, the %@ at the start (%.2f %.2f %.2f)", k + 1, "\(a.phase)", t, p.heldEver ? "yes" : "no", sim.hands.slips, sim.hands.lost,
+                     task.needs.first ?? "", 0, 0, 0))
+    }
+}

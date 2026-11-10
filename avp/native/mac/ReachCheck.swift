@@ -6,8 +6,8 @@ import simd
 /// bundle_assets.py runs it and task_reach.py lets it overrule the estimate for what's picked up, so the menu goes by what the robot can actually do.
 ///
 /// Each robot stands at the chore's spawn as SimLoop starts a task (reset, stand, settle, arms eased in), walk mode Follow, balance help on, the person's head still.
-/// The hand on the thing's side starts where ScriptedPerson's does and is aimed as ScriptedPerson's reaching stage aims it: the thing's near edge, from 28 cm above,
-/// lowering after 2 s; 10 s. Twice: facing as the spawn faces, and turned to face the thing. Reached: WorldHands.gap under ScriptedPerson's pinch distance (8.5 cm)
+/// The hand on the thing's side starts where ScriptedPerson's does (at the person's side, PersonHands), goes up and is aimed as ScriptedPerson's reaching stage
+/// aims it: the thing's near edge, from 28 cm above, lowering after 2 s; 10 s. Twice: facing as the spawn faces, and turned to face the thing. Reached: WorldHands.gap under ScriptedPerson's pinch distance (8.5 cm)
 /// in any run. Runs are jittered ±1 cm, ±0.03 rad from a fixed seed: the stack is chaotic, and one run proves little either way.
 ///
 ///     g1sim-check reach <assets> <world> <out.json> --robots g1=<stamp>,t1=<stamp> [--runs 5]
@@ -76,7 +76,11 @@ struct ReachTrial {
         let b0 = state.position(target), base0 = V2(sim.basePosition().x, sim.basePosition().y)
         let ry = sim.robot.yaw(sim.d)
         let grip = -sin(ry) * (b0.x - base0.x) + cos(ry) * (b0.y - base0.y) > 0 ? 0 : 1
-        var wrist = V3(grip == 1 ? 0.2 : -0.2, 1.3, -0.22)          // ScriptedPerson's start: inFront(0.22, restAcross, 1.3)
+        // ScriptedPerson's: the hand starts at rest (at the person's side, unless SCRIPTED_HANDS=ahead) and goes up before it goes out. The head's at the origin, facing -z.
+        let side: Double = grip == 1 ? 1 : -1
+        let r = PersonHands.rest(side), i = PersonHands.idle(-side)
+        var wrist = V3(r.across, r.up, -r.forward)
+        let idleWrist = V3(i.across, i.up, -i.forward), idleAlong = PersonHands.ahead ? V3(0, 0, -1) : PersonHands.restPointing(forward: V3(0, 0, -1))
         var best = 9.0, t = 0.0, descend = 0.0
         while t < Self.seconds {
             let at = state.position(target)
@@ -87,9 +91,9 @@ struct ReachTrial {
             let edge = at + V3(toRobot.x, toRobot.y, 0) * (half + 0.04) + V3(0, 0, 0.28 - descend)
             let want = sim.frame.map { AR2R.transpose * ($0.origin + rotz($0.yaw) * edge) } ?? wrist
             let point = sim.frame.map { AR2R.transpose * ($0.origin + rotz($0.yaw) * at) } ?? wrist
-            wrist += simd_clamp(want - wrist, V3(repeating: -0.012), V3(repeating: 0.012))
+            wrist += simd_clamp(PersonHands.raise(from: wrist, to: want) - wrist, V3(repeating: -0.012), V3(repeating: 0.012))
             let working = spHand(side: grip, wrist: wrist, along: simd_normalize(point - want + V3(0, -0.05, 0)), pinch: false)
-            let idle = spHand(side: 1 - grip, wrist: V3(grip == 1 ? -0.22 : 0.22, 1.2, -0.2), along: V3(0, 0, -1), pinch: false)
+            let idle = spHand(side: 1 - grip, wrist: idleWrist, along: idleAlong, pinch: false)
             sim.prepareTick(head: head, hands: grip == 1 ? [idle, working] : [working, idle], controls: c)
             for _ in 0..<sim.substeps { sim.substep() }
             sim.finishTick()

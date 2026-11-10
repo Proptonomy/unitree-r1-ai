@@ -21,6 +21,7 @@ final class ScriptedPerson {
     private var stageAt = 0.0
     private var grip = 1
     private var descend = 0.0
+    private var restSet = false
 
     init(sim: WorldSim, task: WorldTask, assist: Bool = true) {
         self.sim = sim
@@ -74,8 +75,10 @@ final class ScriptedPerson {
             let y = sim.robot.yaw(sim.d)
             grip = -sin(y) * (bodyAt.x - base2.x) + cos(y) * (bodyAt.y - base2.y) > 0 ? 0 : 1
         }
-        let restAcross = grip == 1 ? 0.2 : -0.2, carryAcross = grip == 1 ? 0.1 : -0.1
-        var want = inFront(0.22, restAcross, 1.3)
+        let side: Double = grip == 1 ? 1 : -1, carryAcross = grip == 1 ? 0.1 : -0.1
+        let r = PersonHands.rest(side), restWant = inFront(r.forward, r.across, r.up)
+        if !restSet { restSet = true; if !PersonHands.ahead { wrist = restWant } }
+        var want = restWant
         var pointing = simd_normalize(inFront(1, 0, 1.6) - V3(roomX, 1.6, roomZ) + V3(0, 0.1, 0))
         func roomOf(_ p: V3) -> V3 { sim.frame.map { AR2R.transpose * ($0.origin + rotz($0.yaw) * p) } ?? want }
         switch stage {
@@ -183,14 +186,32 @@ final class ScriptedPerson {
                 next("letting go")
             }
         default:
-            want = inFront(0.22, restAcross, 1.3)
+            want = restWant
         }
-        wrist += simd_clamp(want - wrist, V3(repeating: -0.012), V3(repeating: 0.012))
-        let idle = spHand(side: 1 - grip, wrist: inFront(0.2, grip == 1 ? -0.22 : 0.22, 1.2), along: pointing, pinch: false)
+        let restPoint = PersonHands.restPointing(forward: inFront(1, 0, 0) - V3(roomX, 0, roomZ))
+        if want == restWant, !PersonHands.ahead { pointing = restPoint }
+        wrist += simd_clamp(PersonHands.raise(from: wrist, to: want) - wrist, V3(repeating: -0.012), V3(repeating: 0.012))
+        let i = PersonHands.idle(-side)
+        let idle = spHand(side: 1 - grip, wrist: inFront(i.forward, i.across, i.up), along: PersonHands.ahead ? pointing : restPoint, pinch: false)
         let working = spHand(side: grip, wrist: wrist, along: pointing, pinch: closed)
         t += Humanoid.stepDt
         return (head, grip == 1 ? [idle, working] : [working, idle], controls)
     }
+}
+
+/// Where the scripted person's hands are when they aren't reaching for anything. A person walks up to a counter with their hands relaxed at their sides,
+/// by the hips, fingers down, and raises one to what they're after: so does this one, the hand going straight up beside the body to the thing's height
+/// before it goes out to it. SCRIPTED_HANDS=ahead: the old start, 22 cm ahead at 1.3 m, which hit counter fronts as the robot stood and shoved it back
+/// (robots, 2026-11-10: the G1's rubbish). The checks' own player only: nothing here is the robot's.
+enum PersonHands {
+    static let ahead = ProcessInfo.processInfo.environment["SCRIPTED_HANDS"] == "ahead"
+    /// A resting wrist (forward, across, up) in the person's frame; side +1 or -1, as restAcross's sign.
+    static func rest(_ side: Double) -> (forward: Double, across: Double, up: Double) { ahead ? (0.22, 0.2 * side, 1.3) : (0.03, 0.24 * side, 0.85) }
+    static func idle(_ side: Double) -> (forward: Double, across: Double, up: Double) { ahead ? (0.2, 0.22 * side, 1.2) : (0.03, 0.24 * side, 0.85) }
+    /// Fingers down and a little ahead, for a resting hand: forward is the person's ahead, in the room's frame.
+    static func restPointing(forward: V3) -> V3 { simd_normalize(V3(0, -1, 0) + forward * 0.3) }
+    /// Below where it's going, a hand goes straight up first, then out to it.
+    static func raise(from wrist: V3, to want: V3) -> V3 { ahead || wrist.y >= want.y - 0.05 ? want : V3(wrist.x, want.y, wrist.z) }
 }
 
 // worldCheck's helpers, the same: they're private to WorldCheck.swift.

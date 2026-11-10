@@ -28,7 +28,7 @@ simulator's is flat, so `finish_splat.py` bends the splat's z by `build_scene.py
 
 Off-path smear, tried 2026-11-09 on the M1 (Brush 0.3.0 has no depth loss, so only its own regularisers; same set and schedule as runB): scale and opacity loss 30x the default (regA) collapsed,
 held-out 18.2 dB at 10k steps against runB's 23.1; 10x (regB) held 22.9 dB at 10k, but `shape_stats.py` shows what it did: fewer sharp needles, more faint veils (18 % of coverage against runA's 3 %),
-and from off the route it reads softer, not cleaner (`_previews/splat_worlds/framdrift/`). Stopped at 10k. What would help is LiDAR depth in the loss (the scan pipeline's `train.py`, CUDA) or Brush with a
+and from off the route it reads softer, not cleaner (`_previews/splat_worlds/framdrift/`). Stopped at 10k. Judged again with the renderer after bf58047 (the stale sort): the same. What would help is LiDAR depth in the loss (the scan pipeline's `train.py`, CUDA) or Brush with a
 depth term added.
 
 ## Public scenes
@@ -64,7 +64,7 @@ height map as boxes from the floor to each cell's top (a sofa's seat and back, a
 splats, and taking them out opens holes.
 
 Frame cost, 2026-11-09, on this Mac (M5 Pro) while other agents' simulations kept its load average at 40-70, so only the comparison holds: best median GPU ms per stereo frame over three rounds,
-interleaved: office_3f (1.5 M) 20.2, playroom 600 k 20.5, playroom 300 k 18.4, lounge 600 k 17.5. Halving the splats saves about 10 %: these rooms are small and close, every pixel is covered many times over,
+interleaved: office_3f (the 1.5 M splat it shipped then; since 19:00 it's run F, 993 k) 20.2, playroom 600 k 20.5, playroom 300 k 18.4, lounge 600 k 17.5. Halving the splats saves about 10 %: these rooms are small and close, every pixel is covered many times over,
 so it's fill. The worlds ship at 600 k; neither fits the headset's 11.1 ms at about half this GPU without foveation or a lower resolution.
 
 ## Rendering

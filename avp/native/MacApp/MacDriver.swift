@@ -7,7 +7,7 @@ import SwiftUI
 ///     world <id> | robot <id> | task <id|none> | go | menu
 ///     hold <w|a|s|d|q|e|c|left|right|up|down> <seconds>     tap <h|x>
 ///     point <u> <v>   (0...1 across and down the world view)   pinch <0|1>   reach <metres>   look <dyaw> <dpitch>   dbl
-///     start <task> | stop | reset | tutorial | shift <world> <level 0|1|2> | fold | unfold | view <inside|behind> | walk <follow|stay|send>
+///     switch <robot> | start <task> | stop | reset | tutorial | shift <world> <level 0|1|2> | fold | unfold | view <inside|behind> | walk <follow|stay|send>
 ///     render <menu|panel> <png>   state
 @MainActor
 final class MacDriver {
@@ -76,6 +76,7 @@ final class MacDriver {
         case "reach": session?.person.setReach(num(1))
         case "look": session?.person.turn(yaw: num(1), pitch: num(2))
         case "dbl": if let input, let session, let ray = input.ray(fovDeg: session.camera.camera.fieldOfViewInDegrees) { session.tapped(ray: ray, model: model) }
+        case "switch": RoomJump.shared.switchRobot(a[1], model: model)
         case "start": model.send { $0.startTask = a[1] }
         case "stop": model.send { $0.stopTask = true }
         case "reset": model.loop?.requestReset()

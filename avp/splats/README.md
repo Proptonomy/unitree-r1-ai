@@ -59,8 +59,8 @@ Mip-NeRF 360's indoor scenes (CC BY 4.0 only by Google's SMERF page, not metric,
 
 `public_world.py` builds through `avp/worlds/office.py`, as the Framdrift office: `tools/scan_scene/build_scene.py` reads the mesh's points for the walls, and the furniture is the mesh's own 10 cm
 height map as boxes from the floor to each cell's top (a sofa's seat and back, a table solid to the floor), only inside the walls. A scene whose capture never saw one of its walls gets a `room` rectangle in
-`PUBLIC_SCENES`, or the outline closes through the room. `overlay_top.py` draws every collider over the splat from above. No chores yet: nothing in these rooms is a counter, bed or dining table for
-`chores.py`, and its laundry chore didn't find floor for its table and basket. A mesh's floor is flat, so `--flat-floor` (no bend); `--crop` drops what the trainer put outside the room. Don't prune with `--min-opacity`/`--max-sigma` here: white walls are made of large faint
+`PUBLIC_SCENES`, or the outline closes through the room. `overlay_top.py` draws every collider over the splat from above. Chores: laundry_to_basket in both (since 0fce134 a chore's
+furniture may take a fixed amount of floor), passed by `check_chores.py`; no counter, bed or dining table, so nothing else. The splat check doesn't draw a chore's props, only its colliders' wires. A mesh's floor is flat, so `--flat-floor` (no bend); `--crop` drops what the trainer put outside the room. Don't prune with `--min-opacity`/`--max-sigma` here: white walls are made of large faint
 splats, and taking them out opens holes.
 
 Frame cost, 2026-11-09, on this Mac (M5 Pro) while other agents' simulations kept its load average at 40-70, so only the comparison holds: best median GPU ms per stereo frame over three rounds,

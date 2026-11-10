@@ -167,6 +167,8 @@ def main() -> None:
     import office
 
     source = {"name": info["name"], "kind": "scan", "scene": str(scene)}
+    before = deps.CACHE / a.world_id / "world.json"
+    kept = json.loads(before.read_text()) if before.exists() else {}
     furnish_from_mesh(office, json.loads(scene.read_text()))
     world = office.build(a.world_id, source, physics=not a.no_physics, render=not a.no_render)
     out = deps.CACHE / a.world_id
@@ -189,6 +191,10 @@ def main() -> None:
     if a.splat:
         shutil.copy2(a.splat, out / "splat.spz")
         world["splat"] = {"file": "splat.spz", "bytes": (out / "splat.spz").stat().st_size, "trained": a.trained}
+    if kept.get("checks", {}).get("splat_bench"):        # measured by hand on a quiet machine: a rebuild doesn't redo it
+        world["checks"]["splat_bench"] = kept["checks"]["splat_bench"]
+    if not a.splat and kept.get("splat"):
+        world["splat"] = kept["splat"]
     (out / "world.json").write_text(json.dumps(world, indent=1))
     print(a.world_id, "->", out, f"{len(world['tasks'])} tasks, movables {world['movables']}")
 

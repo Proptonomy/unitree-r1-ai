@@ -410,6 +410,9 @@ func gateCheck(assets: URL, world: String, robot: String) throws {
 /// A hotel room as ARKit would report it, through Robot World's frame logic (WorldGate) and G1 House's robot mode (RoomGuard, its floor locked at the first head), side by side.
 /// What a person standing and walking there sees: opacity and why, second by second, and how much of the room's free floor lets a world show at all.
 ///     g1sim-check hotel <assets> <world> <robot>
+/// G1SimApp's AppModel.smallRoomFade (the app file isn't built on the Mac): keep the two the same.
+let AppModel_smallRoomFade: (start: Float, clear: Float) = (0.45, 0.25)
+
 func hotelCheck(assets: URL, world: String, robot: String) throws {
     // ARKit's axes: x right, y up, z back. The person starts at the origin facing -z. Boxes: x0 x1, z0 z1, top.
     let walls: [(Float, Float, Float, Float, Float)] = [(-1.7, -1.6, -2.6, 2.0, 2.5), (1.9, 2.0, -2.6, 2.0, 2.5), (-1.7, 2.0, -2.6, -2.5, 2.5), (-1.7, 2.0, 1.9, 2.0, 2.5)]
@@ -439,25 +442,27 @@ func hotelCheck(assets: URL, world: String, robot: String) throws {
     let low = BodyBand.low(floorY: 0), high = BodyBand.high(head: 1.65)
     let config = SafetyConfig()
 
-    // Where it can show at all, standing still: the free floor by clearance.
-    var free = 0, full = 0, some = 0
-    var x: Float = -1.55
-    while x < 1.85 {
-        var z: Float = -2.45
-        while z < 1.85 {
-            let p = SIMD2(x, z)
-            let inside = furniture.allSatisfy { !(x >= $0.1 && x <= $0.2 && z >= $0.3 && z <= $0.4) }
-            if inside {
-                free += 1
-                let o = SafetyController.ramp(grid.clearance(at: p, low: low, high: high), start: config.fadeStart, clear: config.clearAt)
-                if o >= 0.99 { full += 1 } else if o > 0.01 { some += 1 }
+    // Where it can show at all, standing still: the free floor by clearance, at the shared rule and at Robot World's small-room one.
+    for (name, start, clear) in [("as shipped", config.fadeStart, config.clearAt), ("small room", AppModel_smallRoomFade.start, AppModel_smallRoomFade.clear)] {
+        var free = 0, full = 0, some = 0
+        var x: Float = -1.55
+        while x < 1.85 {
+            var z: Float = -2.45
+            while z < 1.85 {
+                let p = SIMD2(x, z)
+                let inside = furniture.allSatisfy { !(x >= $0.1 && x <= $0.2 && z >= $0.3 && z <= $0.4) }
+                if inside {
+                    free += 1
+                    let o = SafetyController.ramp(grid.clearance(at: p, low: low, high: high), start: start, clear: clear)
+                    if o >= 0.99 { full += 1 } else if o > 0.01 { some += 1 }
+                }
+                z += 0.05
             }
-            z += 0.05
+            x += 0.05
         }
-        x += 0.05
+        print(String(format: "%@: free floor %.1f m²: the world shows fully on %.0f%%, partly on %.0f%%, not at all on %.0f%% (fade from %.2f m, gone at %.2f m)",
+                     name, Float(free) * 0.0025, 100 * Float(full) / Float(free), 100 * Float(some) / Float(free), 100 * Float(free - full - some) / Float(free), start, clear))
     }
-    print(String(format: "free floor %.1f m²: the world shows fully on %.0f%%, partly on %.0f%%, not at all on %.0f%% (fade starts %.1f m from anything between %.2f and %.2f m up, gone at %.1f m)",
-                 Float(free) * 0.0025, 100 * Float(full) / Float(free), 100 * Float(some) / Float(free), 100 * Float(free - full - some) / Float(free), config.fadeStart, low, high, config.clearAt))
 
     // A person: looks around where they stand, then walks the room's free strip and back.
     let path: [(Double, SIMD2<Float>, Float)] = [(0, SIMD2(-0.3, -0.4), 0), (6, SIMD2(-0.3, -0.4), 6.3), (9, SIMD2(-0.3, 0.6), 0), (12, SIMD2(-0.3, -0.9), 0), (15, SIMD2(1.1, -2.0), 0.8), (18, SIMD2(-0.3, -0.4), 0)]

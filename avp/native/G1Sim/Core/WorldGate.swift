@@ -12,6 +12,16 @@ struct WorldGate {
 
     mutating func beginFade(now: Double) { teleport.begin(now: now) }
 
+    /// The small-room setting: the real-object fade from this near (start) to gone (clear), in metres. nil: the shared safety's own (0.7 to 0.4).
+    mutating func setNearFade(_ distances: (start: Float, clear: Float)?) {
+        let base = SafetyConfig()
+        let start = distances?.start ?? base.fadeStart, clear = distances?.clear ?? base.clearAt
+        if roomGuard.safety.config.fadeStart != start || roomGuard.safety.config.clearAt != clear {
+            roomGuard.safety.config.fadeStart = start
+            roomGuard.safety.config.clearAt = clear
+        }
+    }
+
     mutating func step(_ reading: RoomReading, wantsRoom: Bool, watchRoom: Bool, now: Double) -> (out: SafetyOutput, multiplier: Float, opacity: Float, moveNow: Bool) {
         let out = roomGuard.step(reading, wantsRoom: wantsRoom, watchRoom: watchRoom, now: now)
         if roomGuard.scanned, !floorLocked {

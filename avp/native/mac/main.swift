@@ -214,6 +214,13 @@ case "fall":
     try fallReplay(assets: URL(fileURLWithPath: args[2]), path: args[3], follow: args.contains("follow"))
 case "recorder":
     try recorderCheck(assets: URL(fileURLWithPath: args[2]), out: URL(fileURLWithPath: args[3]))
+case "frames":
+    let sem = DispatchSemaphore(value: 0)
+    Task { @MainActor in
+        do { try await framesCheck(assets: URL(fileURLWithPath: args[2]), world: args[3], robot: args[4], seconds: args.count > 5 ? Double(args[5]) ?? 10 : 10) } catch { print("frames failed: \(error)") }
+        sem.signal()
+    }
+    while sem.wait(timeout: .now()) == .timedOut { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
 case "crown":
     crownCheck()
 case "merge":

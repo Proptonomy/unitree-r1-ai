@@ -1,7 +1,7 @@
 // Bakes a world's light. Reads a visual.g1h of version 1 and writes version 2: path-traced daylight, bounce and lamps in lightmaps on flat surfaces and per vertex on the rest, generated wood,
 // tile, paint and fabric multiplied in, and a reflection probe. Nothing needs a live light after this.
 //
-//   avp/house_app/bake/build.sh && ~/.cache/g1house-swiftpm/house-bake <in.g1h> <out.g1h> [--spp 1024] [--sun azimuth,elevation] [--exposure x]
+//   avp/house_app/bake/build.sh && ~/.cache/g1house-swiftpm/house-bake <in.g1h> <out.g1h> [--spp 1024] [--sun azimuth,elevation] [--exposure x] [--probes-from baked.g1h]
 import CoreGraphics
 import Foundation
 import ImageIO
@@ -23,6 +23,9 @@ var densityScale = Float(option("--detail") ?? "") ?? 1
 let textureBudgetMB = Float(option("--texture-budget") ?? "") ?? 150
 /// --drop robot,prop: a world for an app that draws those itself. They're never in the way of the light either way.
 let dropKinds = Set((option("--drop") ?? "").split(separator: ",").map(String.init))
+/// --probes-from <baked.g1h>: re-trace only the rooms' light probes, into a copy of that baked world (written to <out.g1h>); its lightmaps, meshes and every other texture
+/// are kept byte for byte. The light is traced as a full bake does, since the exposure and white balance come from the walls' light.
+let probesFrom = option("--probes-from")
 guard args.count == 2 else {
     print("usage: house-bake <in.g1h> <out.g1h> [--spp n] [--sun azimuth,elevation] [--exposure x] [--detail scale]")
     exit(2)
@@ -825,38 +828,113 @@ for i in probe.indices {
 }
 let probeTex = textures.count
 textures.append((["name": "probe", "width": probeW, "height": probeH, "mips": false], pngData(&probePixels, width: probeW, height: probeH)))
-// A probe per room, at chest height in its middle: what moves (the robot, what it carries) is lit by the room it's in, not by the flat's average
+// A probe per room, at chest height, as near its middle as is open: what moves (the robot, what it carries) is lit by the room it's in, not by the flat's average.
+// The middle of a room's rectangle can be inside a wall (b11_201's hall) or a wardrobe (j3_4), where every ray hits a back face and the probe came out black:
+// points over the rectangle are tried, nearest the middle first, at 1.25 and 1.6 m, and the first that isn't inside anything is used.
+// A room that's black from anywhere (a closet with no door and no lamp) gets no probe: what's there is lit by the nearest room that has one.
 var roomProbes: [[String: Any]] = []
-for room in asset.header.rooms {
-    var at = SIMD3((room.x0 + room.x1) / 2, 1.25, -(room.y0 + room.y1) / 2)
+var probePictures: [(room: String, data: Data, x: Float, y: Float)] = []
+func sphere(_ at: SIMD3<Float>, _ w: Int, _ h: Int) -> [(p: SIMD3<Float>, n: SIMD3<Float>)] {
     var rays: [(p: SIMD3<Float>, n: SIMD3<Float>)] = []
-    func fill(_ at: SIMD3<Float>) {
-        rays = []
-        for y in 0..<64 {
-            for x in 0..<128 {
-                let lon = (Float(x) + 0.5) / 128 * 2 * .pi, lat = (Float(y) + 0.5) / 64 * .pi
-                rays.append((at, SIMD3(sin(lat) * sin(lon), cos(lat), sin(lat) * cos(lon))))
-            }
+    for y in 0..<h {
+        for x in 0..<w {
+            let lon = (Float(x) + 0.5) / Float(w) * 2 * .pi, lat = (Float(y) + 0.5) / Float(h) * .pi
+            rays.append((at, SIMD3(sin(lat) * sin(lon), cos(lat), sin(lat) * cos(lon))))
         }
     }
-    fill(at)
-    var r = tracer.trace(rays, spp: 64, radianceMode: true)
-    // in a piece of furniture: up to where it's clear
-    if r.map(\.back).reduce(0, +) / Float(r.count) > 0.15 {
-        at.y = 1.75
-        fill(at)
-        r = tracer.trace(rays, spp: 64, radianceMode: true)
+    return rays
+}
+for room in asset.header.rooms {
+    let mid = SIMD2((room.x0 + room.x1) / 2, (room.y0 + room.y1) / 2)
+    var spots: [SIMD3<Float>] = []
+    for i in 0..<5 {
+        for j in 0..<5 {
+            let x = room.x0 + (room.x1 - room.x0) * (0.1 + 0.2 * Float(i)), y = room.y0 + (room.y1 - room.y0) * (0.1 + 0.2 * Float(j))
+            for h in [Float(1.25), 1.6] { spots.append(SIMD3(x, h, -y)) }
+        }
     }
+    spots.sort { simd_distance(SIMD2($0.x, -$0.z), mid) + abs($0.y - 1.25) * 0.3 < simd_distance(SIMD2($1.x, -$1.z), mid) + abs($1.y - 1.25) * 0.3 }
+    spots.insert(SIMD3(mid.x, 1.25, -mid.y), at: 0)
+    var at = spots[0], best: Float = 2
+    for s in spots {
+        let quick = tracer.trace(sphere(s, 32, 16), spp: 1, radianceMode: true)
+        let back = quick.map(\.back).reduce(0, +) / Float(quick.count)
+        if back < best { best = back; at = s }
+        if back < 0.02 { break }
+    }
+    let r = tracer.trace(sphere(at, 128, 64), spp: 64, radianceMode: true)
     var px = [UInt8](repeating: 255, count: 128 * 64 * 4)
+    var sum = 0
     for i in r.indices {
         let l = r[i].rgb * balance * exposure
         let d = agx(l)
         px[4 * i] = byte(d.x); px[4 * i + 1] = byte(d.y); px[4 * i + 2] = byte(d.z)
+        sum += Int(px[4 * i]) + Int(px[4 * i + 1]) + Int(px[4 * i + 2])
     }
+    let mean = Float(sum) / Float(r.count * 3)
+    let moved = simd_distance(SIMD2(at.x, -at.z), mid)
+    if mean < 4 {
+        log(String(format: "probe %@: black from every point (back faces %.2f): none, the nearest room's light stands in", room.name, best))
+        continue
+    }
+    if moved > 0.01 || at.y != 1.25 { log(String(format: "probe %@: %.2f m from the middle, at %.2f m (back faces %.2f there)", room.name, moved, at.y, best)) }
+    let png = pngData(&px, width: 128, height: 64)
+    probePictures.append((room.name, png, at.x, -at.z))
     roomProbes.append(["texture": textures.count, "x": at.x, "y": -at.z])
-    textures.append((["name": "probe-\(room.name)", "width": 128, "height": 64, "mips": false], pngData(&px, width: 128, height: 64)))
+    textures.append((["name": "probe-\(room.name)", "width": 128, "height": 64, "mips": false], png))
 }
 log("probe traced, and \(roomProbes.count) for the rooms")
+if let probesFrom {
+    try replaceProbes(baked: URL(fileURLWithPath: probesFrom), out: URL(fileURLWithPath: args[1]), pictures: probePictures)
+    log("probes written into a copy of \(probesFrom)")
+    exit(0)
+}
+
+/// A baked world with only its room probes changed: a room whose probe moved gets its new picture (its texture slot reused), one whose probe stayed put keeps its old
+/// picture byte for byte, and a room now black from everywhere has none.
+func replaceProbes(baked: URL, out: URL, pictures: [(room: String, data: Data, x: Float, y: Float)]) throws {
+    let data = try Data(contentsOf: baked)
+    func u32(_ at: Int) -> Int { data.withUnsafeBytes { Int(UInt32(littleEndian: $0.loadUnaligned(fromByteOffset: at, as: UInt32.self))) } }
+    guard data.prefix(4) == Data("G1HS".utf8), u32(4) == 2 else { throw NSError(domain: "bake", code: 1, userInfo: [NSLocalizedDescriptionKey: "not a baked world"]) }
+    let n = u32(8)
+    var header = try JSONSerialization.jsonObject(with: data.subdata(in: 12..<(12 + n))) as! [String: Any]
+    var meta = header["textures"] as! [[String: Any]]
+    let texBytes = meta.reduce(0) { $0 + ($1["bytes"] as! Int) }
+    let meshes = data.subdata(in: (12 + n)..<(data.count - texBytes))
+    var blobs: [Data] = []
+    var at = data.count - texBytes
+    for m in meta { let b = m["bytes"] as! Int; blobs.append(data.subdata(in: at..<(at + b))); at += b }
+    var probes: [[String: Any]] = []
+    let old = (header["probes"] as? [[String: Any]]) ?? []
+    for p in pictures {
+        let name = "probe-\(p.room)"
+        if let o = old.first(where: { (meta[$0["texture"] as! Int]["name"] as? String) == name }),
+           abs(((o["x"] as? NSNumber)?.floatValue ?? .nan) - p.x) < 0.001, abs(((o["y"] as? NSNumber)?.floatValue ?? .nan) - p.y) < 0.001 {
+            probes.append(o)
+            continue
+        }
+        let slot: Int
+        if let i = meta.firstIndex(where: { $0["name"] as? String == name }) { slot = i } else {
+            slot = meta.count
+            meta.append(["name": name, "width": 128, "height": 64, "mips": false]); blobs.append(Data())
+        }
+        blobs[slot] = p.data
+        meta[slot]["bytes"] = p.data.count
+        probes.append(["texture": slot, "x": p.x, "y": p.y])
+    }
+    header["probes"] = probes
+    header["textures"] = meta
+    var text = try JSONSerialization.data(withJSONObject: header, options: [.sortedKeys])
+    text.append(Data(repeating: 0x20, count: (4 - text.count % 4) % 4))
+    var file = Data("G1HS".utf8)
+    var version = UInt32(2).littleEndian, length = UInt32(text.count).littleEndian
+    withUnsafeBytes(of: &version) { file.append(contentsOf: $0) }
+    withUnsafeBytes(of: &length) { file.append(contentsOf: $0) }
+    file.append(text)
+    file.append(meshes)
+    for b in blobs { file.append(b) }
+    try file.write(to: out)
+}
 
 /// What's out of the window is seen as the eye sees it from a room: brighter than the room, but with its colour. Its light doesn't depend on the room, so neither does this.
 let outdoorExposure: Float = 0.55

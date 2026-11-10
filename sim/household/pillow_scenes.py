@@ -144,6 +144,8 @@ PARAMS = {
     "tent_shove_w": (0.2, (0.0, 1.0)),     # weight of that turn against the hand's position in the arm IK
     "tent_shove_late": (0, (0, 1)),        # turn the hand only once it is down behind the pillow (held turned on the way
                                            # over, it stopped on the pillow's top when the pillow lay deep: batch 143)
+    "tent_stand_dy": (0.0, (0.0, 0.3)),    # tent: the robot first steps this far along the bed toward the pillow's back end
+                                           # (the turned hand stopped 25 cm short of it, about 45 cm to the robot's side: batch 144)
     "tent_shove_pre": (0.0, (0.0, 0.2)),   # m further behind the start the hand comes down, then slides forward to it  # s of a second descent onto the start point before pushing
     "tent_clear": (0.06, (0.0, 0.25)),    # tent: how high the hands pass over: at 0.06 they push the pillow 6-22 cm across the bed before the feed starts (batch 136)
     "tent_park": (0.0, (0.0, 0.3)),       # tent: before the pinch the pillow hand goes this far above the pillow's top (0: stays down): the pinch still shifts the pillow up to 13 cm with tent_clear 0.14 (batch 137)
@@ -1997,6 +1999,12 @@ def _stroke_on_tent(sim, result: dict, top_edge):
         return {"mouth": [round(float(v), 3) for v in C[top_edge].mean(axis=0)],
                 "lo": [round(float(v), 3) for v in C.min(axis=0)], "hi": [round(float(v), 3) for v in C.max(axis=0)]}
     sim.event("tent phase", phase="before crouch", pillow=pp(), case=where())
+    if P(sim, "tent_stand_dy"):
+        here = sim.r.base_pos(sim.d)[:2].copy()
+        sim.posture(height=0.74, pitch=0.0, ramp=0.5)
+        sim.step_to(here[0], here[1] + DRAPE_DIR * P(sim, "tent_stand_dy"), tol=0.03, timeout=8.0)
+        sim.hold(0.5)
+        sim.event("tent phase", phase="stood", base=[round(float(v), 3) for v in sim.r.base_pos(sim.d)[:2]])
     _crouch(sim)
     sim.event("tent phase", phase="crouched", pillow=pp(), case=where())
     ch, ph = ("left", "right") if DRAPE_DIR < 0 else ("right", "left")

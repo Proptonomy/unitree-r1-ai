@@ -8,7 +8,8 @@ A result counts only while its stamp (the robot's files and its model in this wo
 
 The robot can stand wherever a route keeps 26 cm clear (HouseWalker's tightest), from the task's spawn. A hand gets arm + hand + the grip's reach from the shoulder, at the robot's lowest crouch.
 What's to be picked up has to be within that; a region things go into only has to be within it across the floor, since they can be dropped in from above. Dirt on the floor with no tool: its feet have to get there.
-Calibrated on the scripted runs: a G1 pinched a pillow with a site 0.64 m from its shoulder, and the T1's scripted pinch stopped 30 cm short at about 0.56.
+Calibrated on the scripted runs: a G1 pinched a pillow with a site 0.64 m from its shoulder. The T1's hand used to stop about 30 cm short wherever it stood, its
+arm IK holding the hand's turn; since 2a86515 (its IK goes by where the hand is) the tries find it reaching pillows and laundry, still not the rubbish.
 """
 
 from __future__ import annotations

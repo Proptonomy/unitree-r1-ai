@@ -14,6 +14,13 @@ typealias PlatformColor = NSColor
 #endif
 
 /// The house as entities: the code the app runs, and the code the Mac's offscreen preview runs, so a picture from the Mac is of this and not of a stand-in.
+extension Optional {
+    func asyncMap<T>(_ f: (Wrapped) async throws -> T) async rethrows -> T? {
+        guard let w = self else { return nil }
+        return try await f(w)
+    }
+}
+
 /// The room's light, in one place, tuned by eye on the Mac's preview: passthrough and the headset's displays will read differently.
 enum Look {
     /// Measured on the Mac's renderer: at 1, an emissive texture shows to the pixel as the same texture unlit.
@@ -124,7 +131,7 @@ enum HouseBuilder {
     }
 
     /// A version 2 group: all its diffuse light is in the texture, so the material only has to show it.
-    private static func bakedMaterial(_ g: HouseHeader.Group, _ tex: TextureResource) -> RealityKit.Material {
+    private static func bakedMaterial(_ g: HouseHeader.Group, _ tex: TextureResource, roughness rough: TextureResource?? = nil) -> RealityKit.Material {
         let culling: MaterialParameterTypes.FaceCulling = g.culling == "back" ? .back : .none
         if g.unlit == true {
             var m = UnlitMaterial()
@@ -142,7 +149,7 @@ enum HouseBuilder {
             m.emissiveColor = .init(texture: .init(tex))     // with a colour too, RealityKit ignores the texture
             m.emissiveIntensity = Look.bakedEmissive
         }
-        m.roughness = .init(floatLiteral: g.roughness)
+        if let r = rough ?? nil { m.roughness = .init(scale: 1, texture: .init(r)) } else { m.roughness = .init(floatLiteral: g.roughness) }
         m.specular = .init(floatLiteral: g.specular ?? 0.5)
         m.faceCulling = culling
         return m
@@ -228,7 +235,7 @@ enum HouseBuilder {
             if let i = g.texture, let uvs = m.uvs, let tex = try await resource(i) {
                 // Its light is in the texture. Unlit where nothing shines; otherwise what shows through the black is only what it reflects.
                 descriptor.textureCoordinates = MeshBuffers.TextureCoordinates(uvs.map { SIMD2($0.x, 1 - $0.y) })
-                material = bakedMaterial(g, tex)
+                material = bakedMaterial(g, tex, roughness: try await g.roughnessTexture.asyncMap(resource))
             } else if g.kind == "sky" {
                 var unlit = UnlitMaterial(color: colour(g.rgba))
                 unlit.faceCulling = .none

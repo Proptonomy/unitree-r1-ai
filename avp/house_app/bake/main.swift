@@ -30,9 +30,11 @@ guard args.count == 2 else {
 let t0 = Date()
 func log(_ s: String) { print(String(format: "%6.1f s  ", Date().timeIntervalSince(t0)) + s) }
 
+let detailDir = URL(fileURLWithPath: ProcessInfo.processInfo.environment["BAKE_DETAIL"] ?? (NSHomeDirectory() + "/.cache/g1house/textures/detail"))
+let loadedDetail = loadDetailMaps(detailDir)
 let asset = try HouseAsset.load(URL(fileURLWithPath: args[0]))
 let source = try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: args[0])).subdata(in: 12..<(12 + Int(Data(contentsOf: URL(fileURLWithPath: args[0])).withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 8, as: UInt32.self) })))) as! [String: Any]
-log("read \(asset.meshes.count) groups, \(asset.header.triangles) triangles")
+log("read \(asset.meshes.count) groups, \(asset.header.triangles) triangles; generated detail maps: \(loadedDetail.isEmpty ? "none, procedural only" : loadedDetail.joined(separator: " "))")
 
 // ---- what blocks light, and what colour it comes back
 var occV: [SIMD3<Float>] = [], occI: [UInt32] = [], occA: [SIMD3<Float>] = []
@@ -43,7 +45,7 @@ for m in asset.meshes where !["sky", "glass", "robot", "prop"].contains(m.group.
     let lin = SIMD3(toLinear(m.group.rgba[0]), toLinear(m.group.rgba[1]), toLinear(m.group.rgba[2]))
     // the mean of the patterns on it: floorboards are darker than their base colour
     let a = m.group.kind == "floor" ? lin * 0.78 : lin
-    occA += [SIMD3<Float>](repeating: simd_min(a, SIMD3(repeating: 0.92)), count: m.indices.count / 3)
+    occA += [SIMD3<Float>](repeating: plausible(a), count: m.indices.count / 3)
 }
 
 var rig = LightRig()
@@ -172,7 +174,7 @@ for (gi, m) in asset.meshes.enumerated() {
             // A sliver isn't a surface: the facets of a curtain's folds or a window frame's edge. Their vertices carry their light well enough.
             guard min(hi.x - lo.x, hi.y - lo.y) >= minChartSide else { continue }
             let origin = a + u * (lo.x - simd_dot(a, u)) + v * (lo.y - simd_dot(a, v))
-            let base = SIMD3(toLinear(g.rgba[0]), toLinear(g.rgba[1]), toLinear(g.rgba[2]))
+            let base = plausible(SIMD3(toLinear(g.rgba[0]), toLinear(g.rgba[1]), toLinear(g.rgba[2])))
             charts.append(Chart(group: gi, triangles: part, origin: origin, uAxis: u, vAxis: v, normal: n, width: hi.x - lo.x, height: hi.y - lo.y, finish: finish, base: base))
             for t in part { flag[t] = true }
         }
@@ -446,7 +448,8 @@ log("vertices traced")
 let wallLums = charts.filter { $0.finish.name == "paint" }.flatMap { c in stride(from: 0, to: c.light.count, by: 7).map { simd_dot(c.light[$0], SIMD3(0.2126, 0.7152, 0.0722)) } }.sorted()
 let median = wallLums.isEmpty ? 1 : wallLums[wallLums.count / 2]
 // radiance off a white wall at that median light, up to about 62% of the screen
-let exposure = exposureOption ?? (0.74 / max(median * 0.85 / .pi, 0.01))
+// a white wall (albedo 0.82) at the median wall's light to 1.25 in scene-linear: about 205 of 255 through AgX, as a photographer exposes a white room
+let exposure = exposureOption ?? (1.35 / max(median * 0.82 / .pi, 0.01))
 log(String(format: "median wall irradiance %.3f, exposure %.2f", median, exposure))
 // White balance: most of the way to neutral on the walls' average, leaving them a little warm. Eyes do this in any room.
 var wallMean = SIMD3<Float>(repeating: 0)
@@ -463,26 +466,52 @@ let balance: SIMD3<Float> = {
 }()
 log("white balance \(balance)")
 
+/// AgX (Troy Sobotka's, in Benjamin Wrensch's polynomial fit), as Blender's default view transform: scene-linear light in, display-encoded colour out. It rolls highlights off without
+/// skewing their hue the way a per-channel curve does, so a sunlit wall stays the wall's colour and a lamp stays warm. A little saturation back on, which AgX's base look takes out.
+let agxPower: Float = Float(ProcessInfo.processInfo.environment["AGX_POWER"] ?? "") ?? 1.3
+let agxSaturation: Float = Float(ProcessInfo.processInfo.environment["AGX_SAT"] ?? "") ?? 1.35
+func agx(_ c: SIMD3<Float>) -> SIMD3<Float> {
+    let r0 = SIMD3<Float>(0.842479062253094, 0.0784335999999992, 0.0792237451477643)
+    let r1 = SIMD3<Float>(0.0423282422610123, 0.878468636469772, 0.0791661274605434)
+    let r2 = SIMD3<Float>(0.0423756549057051, 0.0784336, 0.879142973793104)
+    var v = SIMD3(simd_dot(r0, c), simd_dot(r1, c), simd_dot(r2, c))
+    let lo: Float = -12.47393, hi: Float = 4.026069
+    v = SIMD3(log2(max(v.x, 1e-10)), log2(max(v.y, 1e-10)), log2(max(v.z, 1e-10)))
+    v = (simd_clamp(v, SIMD3(repeating: lo), SIMD3(repeating: hi)) - lo) / (hi - lo)
+    let x2 = v * v, x4 = x2 * x2
+    var y = 15.5 * x4 * x2 - 40.14 * x4 * v + 31.96 * x4 - 6.868 * x2 * v + 0.4298 * x2 + 0.1191 * v - 0.00232
+    let i0 = SIMD3<Float>(1.19687900512017, -0.0980208811401368, -0.0990297440797205)
+    let i1 = SIMD3<Float>(-0.0528968517574562, 1.15190312990417, -0.0989611768448433)
+    let i2 = SIMD3<Float>(-0.0529716355144438, -0.0980434501171241, 1.15107367264116)
+    y = SIMD3(simd_dot(i0, y), simd_dot(i1, y), simd_dot(i2, y))
+    // AgX's "punchy" look: its base is flat by design, for grading. A room needs the contrast and colour back.
+    y = simd_clamp(y, SIMD3(repeating: 0), SIMD3(repeating: 1))
+    y = SIMD3(pow(y.x, agxPower), pow(y.y, agxPower), pow(y.z, agxPower))
+    let luma = simd_dot(y, SIMD3(0.2126, 0.7152, 0.0722))
+    y = luma + (y - luma) * agxSaturation
+    return simd_clamp(y, SIMD3(repeating: 0), SIMD3(repeating: 1))
+}
+/// AgX to linear light again, for what's mixed before it's written (the landscape)
+func agxLinear(_ c: SIMD3<Float>) -> SIMD3<Float> { let d = agx(c); return SIMD3(toLinear(d.x), toLinear(d.y), toLinear(d.z)) }
+func byte(_ d: Float) -> UInt8 { UInt8(max(0, min(255, d * 255 + 0.5))) }
+
 /// A soft shoulder, so a sunlit patch keeps its colour and nothing burns out flat. Linear in, linear out.
 func tone(_ x: Float) -> Float {
     let w: Float = 3.2
     return x * (1 + x / (w * w)) / (1 + x)
 }
-/// Light as a multiplier on albedo: scene-referred irradiance to display. Keeps the light's colour, and shoulders by its strength.
-func lit(_ e: SIMD3<Float>) -> SIMD3<Float> {
-    let scene = e * balance * exposure / .pi
-    let l = max(simd_dot(scene, SIMD3(0.2126, 0.7152, 0.0722)), 1e-5)
-    // tone() has 1 at infinity-ish: scaled so a mid value stays where exposure put it
-    let t = tone(l * 1.6) / 1.6 * 1.45
-    // a little contrast about the middle, which a room's shade needs and bounce light takes away: corners and contact shadows read
-    let mid: Float = 0.42
-    var contrast = mid * pow(max(t, 1e-4) / mid, 1.12)
-    // and a shoulder over the top, so a sunlit wall keeps some of its colour rather than going to paper
-    // to 1.12 at most: a white wall (albedo 0.85) in full sun comes to 0.95, short of paper white, and keeps its colour
-    if contrast > 0.75 { contrast = 0.75 + (1.12 - 0.75) * (1 - exp(-(contrast - 0.75) / (1.12 - 0.75))) }
-    return scene / l * contrast
+/// Light as a multiplier on albedo, scene-linear: AgX takes it to the display after the albedo's in.
+func lit(_ e: SIMD3<Float>) -> SIMD3<Float> { e * balance * exposure / .pi }
+
+/// Real reflectances: no paint reflects more than about 85% (white emulsion is 0.8-0.85), nothing but soot under 3%. A 0.97 wall glared flat and fed the bounce more than any room gets.
+func plausible(_ c: SIMD3<Float>) -> SIMD3<Float> {
+    let top = max(c.x, max(c.y, c.z))
+    var o = top > 0.82 ? c * (0.82 / top) : c
+    o = simd_max(o, SIMD3(repeating: 0.025))
+    return o
 }
 
+let bevelled: Set<String> = ["wood", "plastic", "stone", "ceramic", "gloss", "metal"]
 // ---- atlases: one per finish, so one draw call and one material
 struct Atlas { var finish: Finish; var width: Int; var height: Int; var charts: [Int] }
 var atlases: [Atlas] = []
@@ -554,6 +583,8 @@ func pngData(_ pixels: inout [UInt8], width: Int, height: Int) -> Data {
 var textures: [(meta: [String: Any], data: Data)] = []
 // atlas textures
 var atlasTexture: [Int] = []
+let roughFinishes: Set<String> = ["wood-floor", "stone", "metal", "tile", "metro", "wood"]
+var roughTexture: [Int: Int] = [:]
 for (ai, atlas) in atlases.enumerated() {
     var pixels = [UInt8](repeating: 255, count: atlas.width * atlas.height * 4)
     pixels.withUnsafeMutableBytes { raw in
@@ -569,13 +600,24 @@ for (ai, atlas) in atlases.enumerated() {
                     let cv = max(0, min(Float(c.ph - 6), Float(y - 3) + 0.5)) * c.density
                     let u = min(cu, c.width), v = min(cv, c.height)
                     let p = c.origin + c.uAxis * u + c.vAxis * v
-                    let a = albedo(c.finish, base: c.base, p: p, u: u, v: v, density: c.density)
-                    let e = lit(lightAt(c, u: u, v: v))
+                    var a = albedo(c.finish, base: c.base, p: p, u: u, v: v, density: c.density)
+                    var e = lit(lightAt(c, u: u, v: v))
+                    // A bevel: no real edge is sharp, and a rounded one catches the light the faces either side of it miss. Furniture only (walls meet floors in corners, not edges).
+                    // About 4 mm, never thinner than a texel and a half, brighter towards the edge, and on wood and paint a little worn there.
+                    if bevelled.contains(c.finish.name), c.group < asset.meshes.count, asset.meshes[c.group].group.kind == "static" {
+                        let d = min(min(u, c.width - u), min(v, c.height - v))
+                        let band = max(0.004, c.density * 1.5)
+                        if d < band {
+                            let t = 1 - d / band
+                            e *= 1 + 0.22 * t * (0.6 + 0.4 * max(0, c.normal.y + 0.3))
+                            if c.finish.name == "wood" || c.finish.name == "plastic" { a = a * (1 - 0.35 * t) + plausible(a * 1.35) * (0.35 * t) }
+                        }
+                    }
                     let at = ((c.py + y) * w + c.px + x) * 4
-                    let colour = c.finish.metallic > 0.5 ? a * simd_min(e, SIMD3(repeating: 1)) : a * e
-                    base[at] = UInt8(toSRGB(colour.x) * 255 + 0.5)
-                    base[at + 1] = UInt8(toSRGB(colour.y) * 255 + 0.5)
-                    base[at + 2] = UInt8(toSRGB(colour.z) * 255 + 0.5)
+                    let colour = agx(a * e)
+                    base[at] = byte(colour.x)
+                    base[at + 1] = byte(colour.y)
+                    base[at + 2] = byte(colour.z)
                 }
             }
         }
@@ -604,10 +646,34 @@ for (ai, atlas) in atlases.enumerated() {
     atlasTexture.append(textures.count)
     textures.append((["name": "atlas-\(atlas.finish.name)", "width": atlas.width, "height": atlas.height, "mips": true], png))
     log("composed \(atlas.finish.name): \(png.count / 1024) KB PNG, \(atlas.width * atlas.height * 4 * 4 / 3 / 1024 / 1024) MB in memory")
-    _ = ai
+    // Roughness that varies, at half resolution in the same layout, for the finishes whose reflections people see: a floor, a worktop, steel, tiles, furniture wood.
+    if roughFinishes.contains(atlas.finish.name) {
+        let rw = max(1, atlas.width / 2), rh = max(1, atlas.height / 2)
+        var rough = [UInt8](repeating: UInt8(min(255, atlas.finish.roughness * 255)), count: rw * rh * 4)
+        rough.withUnsafeMutableBytes { raw in
+            let out = raw.bindMemory(to: UInt8.self).baseAddress!
+            DispatchQueue.concurrentPerform(iterations: atlas.charts.count) { k in
+                let c = charts[atlas.charts[k]]
+                for y in (c.py / 2)..<min((c.py + c.ph) / 2 + 1, rh) {
+                    for x in (c.px / 2)..<min((c.px + c.pw) / 2 + 1, rw) {
+                        let u = min(max(0, (Float(2 * x - c.px - 3) + 1) * c.density), c.width), v = min(max(0, (Float(2 * y - c.py - 3) + 1) * c.density), c.height)
+                        let p = c.origin + c.uAxis * u + c.vAxis * v
+                        let r = max(0.04, min(1, c.finish.roughness * roughnessBreakup(c.finish, p: p, u: u, v: v)))
+                        let at = (y * rw + x) * 4
+                        out[at] = UInt8(r * 255 + 0.5); out[at + 1] = out[at]; out[at + 2] = out[at]
+                    }
+                }
+            }
+        }
+        roughTexture[ai] = textures.count
+        textures.append((["name": "rough-\(atlas.finish.name)", "width": rw, "height": rh, "mips": true], pngData(&rough, width: rw, height: rh)))
+    }
 }
 
-// ---- the palette: 2 x 2 texels per colour, for light per vertex. u across a block is how much light, v how warm: bilinear filtering between its four texel centres gives any mix exactly, and there are no vertices to split.
+// ---- the palette, for light per vertex: 8 x 2 texels per colour. u along a block is how much light, sampled at levels that crowd towards the dark, each texel AgX's display of that light on
+// that colour; v is how warm. Filtering between neighbouring texels follows AgX's curve closely, and there are no vertices to split.
+let paletteSteps = 8, paletteMax: Float = 3.0
+func paletteLevel(_ k: Int) -> Float { paletteMax * pow(Float(k) / Float(paletteSteps - 1), 2) }
 let coolTint = SIMD3<Float>(0.95, 0.99, 1.05), warmTint = SIMD3<Float>(1.13, 0.99, 0.82)
 /// Bright colours can't show more than white: what full level means for each, so level stays light and light stays right.
 func paletteRange(_ colour: SIMD3<Float>) -> Float {
@@ -623,7 +689,7 @@ func paletteSlot(_ g: HouseHeader.Group, _ f: Finish) -> Int {
     if let i = paletteIndex[key] { return i }
     let i = paletteColours.count
     paletteIndex[key] = i
-    paletteColours.append(SIMD3(toLinear(g.rgba[0]), toLinear(g.rgba[1]), toLinear(g.rgba[2])))
+    paletteColours.append(plausible(SIMD3(toLinear(g.rgba[0]), toLinear(g.rgba[1]), toLinear(g.rgba[2]))))
     return i
 }
 
@@ -632,6 +698,7 @@ struct OutGroup {
     var name: String, kind: String, rgba: [Float], finish: Finish?
     var positions: [SIMD3<Float>] = [], normals: [SIMD3<Float>] = [], uvs: [SIMD2<Float>] = [], indices: [UInt32] = []
     var texture: Int?
+    var roughness: Int?
     var map: [Int: UInt32] = [:]
 }
 var out: [String: OutGroup] = [:]
@@ -645,7 +712,7 @@ for c in charts.indices {
     let atlas = atlases[chart.atlas]
     let kept = ["floor", "tile", "wall", "ceiling", "robot", "prop"].contains(m.group.kind) ? m.group.kind : "static"
     let key = "\(atlas.finish.name)-\(kept)" + (kept == "prop" || kept == "robot" ? "-\(m.group.name)" : "")
-    var g = out[key] ?? OutGroup(name: key, kind: kept, rgba: m.group.rgba, finish: atlas.finish, texture: atlasTexture[chart.atlas])
+    var g = out[key] ?? OutGroup(name: key, kind: kept, rgba: m.group.rgba, finish: atlas.finish, texture: atlasTexture[chart.atlas], roughness: roughTexture[chart.atlas])
     g.map = [:]
     for t in chart.triangles {
         for j in 0..<3 {
@@ -695,8 +762,8 @@ for (gi, m) in asset.meshes.enumerated() {
             }
             let e = lit(vertexLight[gi][v])
             let lum = simd_dot(e, SIMD3(0.2126, 0.7152, 0.0722))
-            let colour = SIMD3(toLinear(g.rgba[0]), toLinear(g.rgba[1]), toLinear(g.rgba[2]))
-            let level = max(0, min(1, lum / paletteRange(colour)))
+            // where on the block: the inverse of paletteLevel, 0 to steps - 1
+            let level = sqrt(max(0, min(1, lum / paletteMax))) * Float(paletteSteps - 1)
             // how warm: the red-to-blue ratio this light has, between the two tints'
             let warm = max(0, min(1, (e.x / max(e.z, 1e-3) - 0.905) / (1.378 - 0.905)))
             o.map[mapKey] = UInt32(o.positions.count)
@@ -711,24 +778,26 @@ for (gi, m) in asset.meshes.enumerated() {
 }
 // the palette texture, now its size is known
 let blocks = paletteColours.count
-let palWidth = min(256, max(2, blocks * 2)), palRows = max(1, Int(ceil(Double(blocks * 2) / Double(palWidth)))), palHeight = palRows * 2
+let perRow = 256 / paletteSteps
+let palWidth = min(perRow, max(1, blocks)) * paletteSteps, palRows = max(1, (blocks + perRow - 1) / perRow), palHeight = palRows * 2
 if blocks > 0 {
     var pixels = [UInt8](repeating: 255, count: palWidth * palHeight * 4)
     for (i, colour) in paletteColours.enumerated() {
-        let bx = (i * 2) % palWidth, by = (i * 2 / palWidth) * 2
-        // top of the range: what a fully lit surface of this colour shows
-        for (x, y, tint, on) in [(0, 0, coolTint, Float(0)), (1, 0, coolTint, Float(1)), (0, 1, warmTint, Float(0)), (1, 1, warmTint, Float(1))] {
-            let c = simd_min(colour * tint * paletteRange(colour) * on, SIMD3(repeating: 1))
-            let at = ((by + y) * palWidth + bx + x) * 4
-            pixels[at] = UInt8(toSRGB(c.x) * 255 + 0.5); pixels[at + 1] = UInt8(toSRGB(c.y) * 255 + 0.5); pixels[at + 2] = UInt8(toSRGB(c.z) * 255 + 0.5)
+        let bx = (i % perRow) * paletteSteps, by = (i / perRow) * 2
+        for k in 0..<paletteSteps {
+            for (y, tint) in [(0, coolTint), (1, warmTint)] {
+                let c = agx(colour * tint * paletteLevel(k))
+                let at = ((by + y) * palWidth + bx + k) * 4
+                pixels[at] = byte(c.x); pixels[at + 1] = byte(c.y); pixels[at + 2] = byte(c.z)
+            }
         }
     }
     let png = pngData(&pixels, width: palWidth, height: palHeight)
     let palTex = textures.count
     textures.append((["name": "palette", "width": palWidth, "height": palHeight, "mips": false], png))
     for p in pending {
-        let bx = (p.slot * 2) % palWidth, by = (p.slot * 2 / palWidth) * 2
-        // between the four texel centres of its block, and never past them
+        let bx = (p.slot % perRow) * paletteSteps, by = (p.slot / perRow) * 2
+        // between the texel centres of its block, and never past them
         let u = (Float(bx) + 0.5 + p.level) / Float(palWidth), v = (Float(by) + 0.5 + p.warm) / Float(palHeight)
         out[p.group]!.uvs[p.at] = SIMD2(u, v)
         out[p.group]!.texture = palTex
@@ -751,9 +820,8 @@ let probe = tracer.trace(probeRays, spp: 256, radianceMode: true)
 var probePixels = [UInt8](repeating: 255, count: probeW * probeH * 4)
 for i in probe.indices {
     let l = probe[i].rgb * balance * exposure
-    probePixels[4 * i] = UInt8(toSRGB(tone(l.x)) * 255 + 0.5)
-    probePixels[4 * i + 1] = UInt8(toSRGB(tone(l.y)) * 255 + 0.5)
-    probePixels[4 * i + 2] = UInt8(toSRGB(tone(l.z)) * 255 + 0.5)
+    let d = agx(l)
+    probePixels[4 * i] = byte(d.x); probePixels[4 * i + 1] = byte(d.y); probePixels[4 * i + 2] = byte(d.z)
 }
 let probeTex = textures.count
 textures.append((["name": "probe", "width": probeW, "height": probeH, "mips": false], pngData(&probePixels, width: probeW, height: probeH)))
@@ -782,7 +850,8 @@ for room in asset.header.rooms {
     var px = [UInt8](repeating: 255, count: 128 * 64 * 4)
     for i in r.indices {
         let l = r[i].rgb * balance * exposure
-        px[4 * i] = UInt8(toSRGB(tone(l.x)) * 255 + 0.5); px[4 * i + 1] = UInt8(toSRGB(tone(l.y)) * 255 + 0.5); px[4 * i + 2] = UInt8(toSRGB(tone(l.z)) * 255 + 0.5)
+        let d = agx(l)
+        px[4 * i] = byte(d.x); px[4 * i + 1] = byte(d.y); px[4 * i + 2] = byte(d.z)
     }
     roomProbes.append(["texture": textures.count, "x": at.x, "y": -at.z])
     textures.append((["name": "probe-\(room.name)", "width": 128, "height": 64, "mips": false], pngData(&px, width: 128, height: 64)))
@@ -802,7 +871,7 @@ func skyColour(_ d: SIMD3<Float>) -> SIMD3<Float> {
 }
 func cloudNoise(_ x: Float, _ y: Float) -> Float { albedoNoise(x, y) }
 extension SIMD3 where Scalar == Float {
-    var toned: SIMD3<Float> { SIMD3(tone(x), tone(y), tone(z)) }
+    var toned: SIMD3<Float> { agxLinear(self) }
 }
 let skyW = 2048, skyH = 512
 var skyPixels = [UInt8](repeating: 255, count: skyW * skyH * 4)
@@ -820,9 +889,8 @@ skyPixels.withUnsafeMutableBytes { raw in
             c = c * (1 - amount) + SIMD3<Float>(1.5, 1.48, 1.45) * amount
             let l = c * outdoorExposure
             let at = (y * skyW + x) * 4
-            base[at] = UInt8(toSRGB(tone(l.x)) * 255 + 0.5)
-            base[at + 1] = UInt8(toSRGB(tone(l.y)) * 255 + 0.5)
-            base[at + 2] = UInt8(toSRGB(tone(l.z)) * 255 + 0.5)
+            let shown = agx(l)
+            base[at] = byte(shown.x); base[at + 1] = byte(shown.y); base[at + 2] = byte(shown.z)
         }
     }
 }
@@ -850,7 +918,7 @@ do {
     out["sky-dome"] = dome
     // the world's own bands are replaced. Its ground and hills stay, painted: mottled fields, and each hill's colour going to the sky's at its top, as distance does
     for k in out.keys where k.hasPrefix("sky") && k != "sky-dome" { out[k] = nil }
-    let haze = simd_min(skyColour(simd_normalize(SIMD3(0.7, 0.03, 0.7))) * outdoorExposure, SIMD3(repeating: 1)).toned
+    let haze = (skyColour(simd_normalize(SIMD3(0.7, 0.03, 0.7))) * outdoorExposure).toned
     for k in out.keys where out[k]!.kind == "sky" && k != "sky-dome" && !out[k]!.name.hasPrefix("houses") {
         var g = out[k]!
         let c = SIMD3(toLinear(g.rgba[0]), toLinear(g.rgba[1]), toLinear(g.rgba[2]))
@@ -869,7 +937,7 @@ do {
                         let t = 0.72 + 0.5 * fields + 0.22 * (fine - 0.5)
                         let d = simd_length(SIMD2(wx, wz)) / (span / 2)
                         let fade = max(0, min(1, (d - 0.25) / 0.7))
-                        let col = simd_min(base * t, SIMD3(repeating: 1)).toned * (1 - fade) + haze * fade
+                        let col = (base * t).toned * (1 - fade) + haze * fade
                         let at = (y * size + x) * 4
                         b[at] = UInt8(toSRGB(col.x) * 255 + 0.5); b[at + 1] = UInt8(toSRGB(col.y) * 255 + 0.5); b[at + 2] = UInt8(toSRGB(col.z) * 255 + 0.5)
                     }
@@ -914,7 +982,7 @@ do {
                         let snowy = max(0, min(1, (alt - 130 - 20 * ridge + albedoNoise(u * 120, t * 12) * 30) / 15))
                         c = c * (1 - snowy) + snow * snowy
                         c *= light * detail
-                        let col = simd_min(c * (outdoorExposure / 0.75) * 1.6, SIMD3(repeating: 1)).toned * (1 - far) + haze * far
+                        let col = (c * (outdoorExposure / 0.75) * 1.6).toned * (1 - far) + haze * far
                         let at = (y * W + x) * 4
                         b[at] = UInt8(toSRGB(col.x) * 255 + 0.5); b[at + 1] = UInt8(toSRGB(col.y) * 255 + 0.5); b[at + 2] = UInt8(toSRGB(col.z) * 255 + 0.5)
                     }
@@ -952,6 +1020,7 @@ for (_, g) in out.sorted(by: { $0.key < $1.key }) where !g.indices.isEmpty && !d
         j["unlit"] = f.unlit
         j["specular"] = f.specular
         j["culling"] = f.culling
+        if let r = g.roughness { j["roughnessTexture"] = r }
     }
     groupsJSON.append(j)
     append(g.positions.flatMap { [$0.x, $0.y, $0.z] })

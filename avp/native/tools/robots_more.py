@@ -84,8 +84,8 @@ def x1_motors() -> list[str]:
 
 
 def x1_spec() -> mujoco.MjSpec:
-    """AgiBot's own X1 model (the one their inference stack simulates), named as the rest are named: waist welded, torque motors at the model's own limits, a hull on each arm link
-    so a hand meets the world (AgiBot's model collides only its trunk and four points under each foot), and the feet's red marker balls gone."""
+    """AgiBot's own X1 model (the one their inference stack simulates), named as the rest are named: waist welded, torque motors at the model's own limits, a hull on each hand
+    so it meets the world (AgiBot's model collides only its trunk and four points under each foot), and the feet's red marker balls gone."""
     s = mujoco.MjSpec.from_file(str(X1_XML))
     s.meshdir = str(X1_ROOT / "sim_module/model/meshes")
     for x in list(s.sensors) + list(s.keys):
@@ -112,8 +112,10 @@ def x1_spec() -> mujoco.MjSpec:
         for g in list(b.geoms):
             if g.type == mujoco.mjtGeom.mjGEOM_SPHERE and g.size[0] > 0.01:      # the feet's markers
                 s.delete(g)
+    # a hull on each hand, so it meets what it reaches for. Not on the rest of the arm: AgiBot's model collides only its trunk and feet, and with hulls on every arm
+    # link it stood into furniture at 8 of the worlds' 37 task spawns (fell at 6); with the hands' alone, 2
     for side in SIDES:
-        for n in X1_ARM_NAMES[1:]:
+        for n in ("wrist_roll",):
             body = s.body(f"{side}_{n.replace('elbow_pitch', 'elbow')}_link")
             mesh = next(g for g in body.geoms if g.type == mujoco.mjtGeom.mjGEOM_MESH)
             body.add_geom(type=mujoco.mjtGeom.mjGEOM_MESH, meshname=mesh.meshname, pos=mesh.pos, quat=mesh.quat, contype=1, conaffinity=0, group=3)
@@ -122,6 +124,11 @@ def x1_spec() -> mujoco.MjSpec:
         for g in b.geoms:
             g.material = ""
             g.rgba = X1_SHELL if any(k in b.name for k in X1_SHELL_BODIES) else X1_DARK
+    # Rotor inertia on the arm joints, which AgiBot's model leaves at zero: with none, the 9 g wrist link under the app's arm gains (80 N m/rad, 2 N m s/rad) rang
+    # at 2 ms and threw the robot over within seconds of any arm moving (numpy and g1sim-check swing). 0.01 kg m^2 is our number, not AgiBot's. The legs keep the model's.
+    for j in s.joints:
+        if any(k in j.name for k in X1_ARM_NAMES):
+            j.armature = 0.01
     _torque_motors(s, x1_motors(), limit)
     s.option.timestep = 0.002
     for side in SIDES:
@@ -219,7 +226,9 @@ def x1_definition(m: mujoco.MjModel) -> dict:
     nl, na = len(X1_LEGS), len(X1_ARM_NAMES)
     return {
         "id": "x1", "name": "AgiBot X1", "height_m": 1.3, "balance": "simulated",
-        "note": "Physics, with AgiBot's own X1 walking policy (rl_walk_leg, Mulan PSL v2) at its own 100 Hz. Its waist is held still, as it was in training.",
+        "note": ("Physics, with AgiBot's own X1 walking policy (rl_walk_leg, Mulan PSL v2) at its own 100 Hz, behind AgiBot's own command limiter. It was trained with a rigid "
+                 "upper body: its waist is held still, and moving its arms much throws it over. Ours, not AgiBot's: it finishes a stride before it stands, its speeds are kept "
+                 "well inside training's, and its arm joints have rotor inertia."),
         "motors": motors, "kp": X1_LEG_KP + X1_ARM_KP * 2, "kd": X1_LEG_KD + X1_ARM_KD * 2, "default_q": X1_LEG_DEFAULT + X1_ARM_REST * 2,
         "arm_motors": [list(range(nl, nl + na)), list(range(nl + na, nl + 2 * na))], "arm_joint_names": X1_ARM_NAMES,
         "arm_rest_left": X1_ARM_REST, "arm_mirror": mirror_signs(m, X1_ARM_NAMES),

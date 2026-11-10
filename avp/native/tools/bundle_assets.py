@@ -83,6 +83,11 @@ def licences() -> str:
         ("H1-2 model and the H1 and H1-2 walking policies: Unitree unitree_rl_gym", "unitree_rl_gym/LICENSE"),
         ("T1 model: MuJoCo Menagerie booster_t1", "mujoco_menagerie/booster_t1/LICENSE"),
         ("T1 walking policy: Booster booster_gym", "booster_gym/LICENSE"),
+        ("AgiBot X1 model, meshes and walking policy (rl_walk_leg.onnx): AgiBot agibot_x1_infer, Mulan PSL v2. Colours changed, waist welded, collision hulls added on the arms",
+         "agibot_x1/agibot_x1_infer/LICENSE.txt"),
+        ("Berkeley Humanoid Lite walking policy (policy_humanoid_legs.onnx): HybridRobotics Berkeley-Humanoid-Lite, MIT", "berkeley_humanoid_lite/Berkeley-Humanoid-Lite/main/LICENCE"),
+        ("Berkeley Humanoid Lite model and meshes: HybridRobotics Berkeley-Humanoid-Lite-Assets, CC BY-SA 4.0. Adapted here (meshes welded and decimated, base frame moved, "
+         "materials made opaque): the adapted model and its render files are under the same licence", "berkeley_humanoid_lite/Berkeley-Humanoid-Lite-Assets/main/LICENCE"),
     ]
     out = "".join(f"{name}\n\n{text(rel)}\n\n" for name, rel in parts)
     return out + ("G1's GR00T policies: their Hugging Face repo states no licence. R1's model and arm policy: copied from community sources on the GPU PC, not published by Unitree under any licence we've seen. Both are unsettled: "

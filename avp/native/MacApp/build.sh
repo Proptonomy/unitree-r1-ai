@@ -5,7 +5,7 @@
 #   avp/native/MacApp/build.sh            build ~/.cache/r1ai/avp_native/macapp/Robot World.app
 #   avp/native/MacApp/build.sh open       build and open it
 #
-# The app reads G1Assets from avp/native/G1Assets through a link in its bundle (build.sh at avp/native fills it; this never rebuilds worlds),
+# The app reads a clone of avp/native/G1Assets in its bundle (build.sh at avp/native fills it; this never rebuilds worlds),
 # and writes recordings, the game's progress and timing.jsonl to ~/.cache/r1ai/avp_native/mac_documents/, never ~/Documents.
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -24,7 +24,9 @@ xcrun -sdk macosx swiftc -O -wmo -swift-version 5 -target arm64-apple-macos26.0 
   "$NATIVE/G1Sim/AppModel.swift" "$NATIVE/G1Sim/Panel.swift" \
   "$HERE/"*.swift \
   -L "$ROOT/lib/macos" -lmujoco_engine -lc++ -o "$APP/Contents/MacOS/RobotWorld"
-ln -sfn "$NATIVE/G1Assets" "$APP/Contents/Resources/G1Assets"
+# A clone (APFS: no extra disk), not a link: a link into ~/Documents makes macOS hold the app on a Documents-folder permission prompt.
+rm -rf "$APP/Contents/Resources/G1Assets"
+cp -cR "$NATIVE/G1Assets" "$APP/Contents/Resources/G1Assets"
 cat > "$APP/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">

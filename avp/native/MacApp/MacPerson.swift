@@ -30,6 +30,10 @@ final class MacPerson: @unchecked Sendable {
         return [x, eye, z, q.imag.x, q.imag.y, q.imag.z, q.real]
     }
     var eyePosition: V3 { V3(x, eye, z) }
+    /// Where the window's camera is: at the eyes, or (watching the robot) pulled back and up so the robot and what it's doing are in view. Only what's drawn:
+    /// the simulation always gets the person's own head.
+    var cameraBack = 0.0, cameraUp = 0.0
+    var cameraPosition: V3 { eyePosition - flatForward * cameraBack + V3(0, cameraUp, 0) }
     var orientation: simd_quatd { simd_quatd(angle: yaw, axis: V3(0, 1, 0)) * simd_quatd(angle: pitch, axis: V3(1, 0, 0)) }
     var flatForward: V3 { V3(-sin(yaw), 0, -cos(yaw)) }
     var flatRight: V3 { V3(cos(yaw), 0, -sin(yaw)) }
@@ -79,10 +83,14 @@ final class MacPerson: @unchecked Sendable {
         publish()
     }
 
-    /// The pointer's ray, in the head's frame (x right, y up, -z ahead), puts the active hand `reach` along it.
+    /// The pointer's ray, in the camera's frame (x right, y up, -z ahead), puts the active hand where it crosses the plane `reach` in front of the eyes.
     func point(ray: V3, pinch: Bool) {
         let dir = orientation.act(simd_normalize(ray))
-        var w = eyePosition + dir * reach
+        let ahead = orientation.act(V3(0, 0, -1))
+        let from = cameraPosition
+        let along = max(simd_dot(dir, ahead), 0.2)
+        let t = (reach - simd_dot(from - eyePosition, ahead)) / along
+        var w = from + dir * max(t, 0.05)
         w.y = max(w.y, 0.05)        // never under the floor
         let side = active
         wrists[side] = w

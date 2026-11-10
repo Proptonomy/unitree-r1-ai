@@ -14,18 +14,41 @@ struct RobotWorldMacApp: App {
 
     var body: some SwiftUI.Scene {
         Window("Robot World", id: "main") {
-            Group {
-                if model.spaceOpen {
-                    WorldScreen().id(door.generation)
-                } else {
-                    MenuView().frame(minWidth: 640, idealWidth: 760)
-                }
-            }
-            .environment(model)
-            .frame(minWidth: 900, minHeight: 620)
-            .onAppear { MacDriver.shared.start(model: model) }
+            RootView(door: door)
+                .environment(model)
+                .frame(minWidth: 900, minHeight: 620)
+                .onAppear { MacDriver.shared.start(model: model) }
         }
         .defaultSize(width: 1380, height: 860)
+    }
+}
+
+
+/// One RealityView for the app's life, with the menu over it while no world is open: a second RealityView in the window never finished setting
+/// up (its placeholder spinner stayed, the world black), so each world's session is attached to this one instead of getting its own.
+struct RootView: View {
+    @Environment(AppModel.self) private var model
+    let door: RoomJump
+    var body: some View {
+        ZStack {
+            HStack(spacing: 0) {
+                WorldCanvas()
+                if model.spaceOpen {
+                    ScrollView {
+                        SpacePanel().environment(model).padding(12)
+                    }
+                    .frame(width: 410)
+                    .background(Color(nsColor: .windowBackgroundColor))
+                }
+            }
+            if model.spaceOpen {
+                SessionHost().id(door.generation)
+            } else {
+                MenuView()
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                    .background(Color(nsColor: .windowBackgroundColor))
+            }
+        }
     }
 }
 
@@ -79,98 +102,37 @@ final class MacInput {
     }
 }
 
-struct WorldScreen: View {
-    @Environment(AppModel.self) private var model
-    @State private var session = MacSession()
-    @State private var input = MacInput()
-    @State private var subscription: EventSubscription?
-    @State private var lastStep = CACurrentMediaTime()
-    @State private var showHelp = true
+/// The world's one RealityView, what's under the pointer, the keys, and each display frame's step: the open session's, if there is one.
+@MainActor
+final class MacCanvas {
+    static let shared = MacCanvas()
+    let container = Entity()
+    let input = MacInput()
+    private(set) var session: MacSession?
+    private var lastStep = CACurrentMediaTime()
+    private var monitorsInstalled = false
 
-    var body: some View {
-        HStack(spacing: 0) {
-            ZStack(alignment: .topLeading) {
-                world
-                if showHelp { HelpCard(close: { showHelp = false }).padding(14) }
-                else {
-                    Button("Keys") { showHelp = true }.padding(14)
-                }
-                VStack {
-                    Spacer()
-                    HandLine(session: session).padding(.bottom, 12)
-                }
-                .frame(maxWidth: .infinity)
-                .allowsHitTesting(false)
-                if model.loading {
-                    VStack(spacing: 10) {
-                        ProgressView()
-                        Text("Building the world…").font(.title3.weight(.semibold))
-                    }
-                    .padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                }
-            }
-            ScrollView {
-                SpacePanel().environment(model).padding(12)
-            }
-            .frame(width: 410)
-            .background(Color(nsColor: .windowBackgroundColor))
-        }
-        .task {
-            RoomJump.shared.session = session
-            RoomJump.shared.input = input
-            do {
-                try await session.open(model: model)
-            } catch {
-                model.problem = "This world didn't load: \(error.localizedDescription)"
-                model.loading = false
-            }
-        }
-        .task {
-            while !Task.isCancelled {
-                model.refreshStatus()
-                try? await Task.sleep(for: .milliseconds(250))
-            }
-        }
-        .onAppear { installMonitors() }
-        .onDisappear {
-            for m in input.monitors { NSEvent.removeMonitor(m) }
-            input.monitors = []
-            subscription?.cancel()
-            session.close()
-            model.endLoop()
-        }
+    func attach(_ s: MacSession) {
+        session?.root.removeFromParent()
+        session = s
+        container.addChild(s.root)
+        RoomJump.shared.session = s
+        RoomJump.shared.input = input
+        input.keys = []; input.pinch = false; input.pointer = nil; input.surfaceDepth = nil
     }
 
-    private var world: some View {
-        RealityView { content in
-            content.camera = .virtual
-            content.add(session.root)
-            subscription = content.subscribe(to: SceneEvents.Update.self) { _ in step() }
-        }
-        .background(Color.black)
-        .onGeometryChange(for: CGSize.self) { $0.size } action: { input.size = $0 }
-        .onContinuousHover(coordinateSpace: .local) { phase in
-            switch phase {
-            case .active(let p): input.pointer = p
-            case .ended: break      // the hand stays where it was left
-            }
-        }
-        .gesture(
-            DragGesture(minimumDistance: 0)
-                .onChanged { v in input.pointer = v.location; input.pinch = true }
-                .onEnded { v in input.pointer = v.location; input.pinch = false }
-        )
-        .simultaneousGesture(
-            TapGesture(count: 2).onEnded { goWherePointed() }
-        )
+    func detach(_ s: MacSession) {
+        guard session === s else { return }
+        s.root.removeFromParent()
+        session = nil
     }
 
     /// Each display frame: keys to steps and turns, the pointer to the hand, then the session's own frame.
-    private func step() {
+    func step(model: AppModel) {
         let now = CACurrentMediaTime()
         let dt = min(now - lastStep, 0.1)
         lastStep = now
+        guard let session else { return }
         let k = input.keys, p = session.person
         var forward = 0.0, right = 0.0, turn = 0.0, tilt = 0.0
         if k.contains(MacInput.w) { forward += 1 }
@@ -201,48 +163,140 @@ struct WorldScreen: View {
     }
 
     /// A double click on the floor: go there, as pinching the floor does on the headset (or send the robot, in Tap to send).
-    private func goWherePointed() {
-        guard let ray = input.ray(fovDeg: session.camera.camera.fieldOfViewInDegrees) else { return }
+    func goWherePointed(model: AppModel) {
+        guard let session, let ray = input.ray(fovDeg: session.camera.camera.fieldOfViewInDegrees) else { return }
         session.tapped(ray: ray, model: model)
     }
 
-    private func installMonitors() {
-        let input = self.input, session = self.session
-        input.monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { e in
-            // keys belong to the world unless something in the panel is taking text
-            if let r = e.window?.firstResponder, r is NSText { return e }
-            if e.modifierFlags.contains(.command) { return e }
-            let code = e.keyCode
-            if e.type == .keyDown {
-                if MacInput.held.contains(code) { input.keys.insert(code); return nil }
-                if code == MacInput.h, !e.isARepeat { session.person.switchHand(); return nil }
-                if code == MacInput.x, !e.isARepeat { session.person.dropHands(); input.pointer = nil; return nil }
-            } else {
-                if MacInput.held.contains(code) { input.keys.remove(code); return nil }
-                if code == MacInput.h || code == MacInput.x { return nil }
+    /// Once, for the app's life. Keys and the wheel only while a world is open; the menu's own keys stay the menu's.
+    func installMonitors(model: AppModel) {
+        guard !monitorsInstalled else { return }
+        monitorsInstalled = true
+        let input = self.input
+        NSEvent.addLocalMonitorForEvents(matching: [.keyDown, .keyUp]) { e in
+            MainActor.assumeIsolated {
+                guard let session = MacCanvas.shared.session, model.spaceOpen else { return e }
+                // keys belong to the world unless something in the panel is taking text
+                if let r = e.window?.firstResponder, r is NSText { return e }
+                if e.modifierFlags.contains(.command) { return e }
+                let code = e.keyCode
+                if e.type == .keyDown {
+                    if MacInput.held.contains(code) { input.keys.insert(code); return nil }
+                    if code == MacInput.h, !e.isARepeat { session.person.switchHand(); return nil }
+                    if code == MacInput.x, !e.isARepeat { session.person.dropHands(); input.pointer = nil; return nil }
+                } else {
+                    if MacInput.held.contains(code) { input.keys.remove(code); return nil }
+                    if code == MacInput.h || code == MacInput.x { return nil }
+                }
+                return e
+            }
+        }
+        NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDragged, .otherMouseDragged]) { e in
+            MainActor.assumeIsolated {
+                if model.spaceOpen { input.lookDelta.width += e.deltaX; input.lookDelta.height += e.deltaY }
             }
             return e
-        } as Any)
-        input.monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.rightMouseDragged, .otherMouseDragged]) { e in
-            input.lookDelta.width += e.deltaX
-            input.lookDelta.height += e.deltaY
-            return e
-        } as Any)
-        input.monitors.append(NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { e in
-            guard input.pointer != nil, let window = e.window, let content = window.contentView else { return e }
-            // only over the world, not over the panel
-            let x = e.locationInWindow.x
-            guard x < content.bounds.width - 410 else { return e }
-            let scale = e.hasPreciseScrollingDeltas ? 0.002 : 0.02
-            session.person.scroll(Double(e.scrollingDeltaY) * scale, onSurface: input.surfaceDepth != nil)
-            return nil
-        } as Any)
+        }
+        NSEvent.addLocalMonitorForEvents(matching: [.scrollWheel]) { e in
+            MainActor.assumeIsolated {
+                guard model.spaceOpen, let session = MacCanvas.shared.session, input.pointer != nil, let content = e.window?.contentView else { return e }
+                // only over the world, not over the panel
+                guard e.locationInWindow.x < content.bounds.width - 410 else { return e }
+                let scale = e.hasPreciseScrollingDeltas ? 0.002 : 0.02
+                session.person.scroll(Double(e.scrollingDeltaY) * scale, onSurface: input.surfaceDepth != nil)
+                return nil
+            }
+        }
         // a window that loses focus mid-walk would otherwise walk on
-        input.monitors.append(NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { _ in
+        NotificationCenter.default.addObserver(forName: NSWindow.didResignKeyNotification, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { input.keys = []; input.pinch = false }
-        })
+        }
     }
 }
+
+/// The world's view: the RealityView, and over it the keys, the hand line and the loading card while a world is open.
+struct WorldCanvas: View {
+    @Environment(AppModel.self) private var model
+    @State private var subscription: EventSubscription?
+    @State private var showHelp = true
+
+    var body: some View {
+        let canvas = MacCanvas.shared, input = canvas.input
+        ZStack(alignment: .topLeading) {
+            RealityView { content in
+                content.camera = .virtual
+                content.add(canvas.container)
+                subscription = content.subscribe(to: SceneEvents.Update.self) { _ in canvas.step(model: model) }
+            }
+            .background(Color.black)
+            .onGeometryChange(for: CGSize.self) { $0.size } action: { input.size = $0 }
+            .onContinuousHover(coordinateSpace: .local) { phase in
+                switch phase {
+                case .active(let p): input.pointer = p
+                case .ended: break      // the hand stays where it was left
+                }
+            }
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { v in input.pointer = v.location; input.pinch = true }
+                    .onEnded { v in input.pointer = v.location; input.pinch = false }
+            )
+            .simultaneousGesture(TapGesture(count: 2).onEnded { canvas.goWherePointed(model: model) })
+            if model.spaceOpen {
+                if showHelp { HelpCard(close: { showHelp = false }).padding(14) }
+                else { Button("Keys") { showHelp = true }.padding(14) }
+                VStack {
+                    Spacer()
+                    HandLine().padding(.bottom, 12)
+                }
+                .frame(maxWidth: .infinity)
+                .allowsHitTesting(false)
+                if model.loading {
+                    VStack(spacing: 10) {
+                        ProgressView()
+                        Text("Building the world…").font(.title3.weight(.semibold))
+                    }
+                    .padding(24).background(.regularMaterial, in: RoundedRectangle(cornerRadius: 16))
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+        }
+        .onAppear { canvas.installMonitors(model: model) }
+    }
+}
+
+/// One open world: its session, from Go until the menu. A new Go makes a new one.
+struct SessionHost: View {
+    @Environment(AppModel.self) private var model
+    @State private var session = MacSession()
+
+    var body: some View {
+        Color.clear
+            .frame(width: 0, height: 0)
+            .allowsHitTesting(false)
+            .task {
+                MacCanvas.shared.attach(session)
+                do {
+                    try await session.open(model: model)
+                } catch {
+                    model.problem = "This world didn't load: \(error.localizedDescription)"
+                    model.loading = false
+                }
+            }
+            .task {
+                while !Task.isCancelled {
+                    model.refreshStatus()
+                    try? await Task.sleep(for: .milliseconds(250))
+                }
+            }
+            .onDisappear {
+                MacCanvas.shared.detach(session)
+                session.close()
+                model.endLoop()
+            }
+    }
+}
+
 
 /// The keys, on the world until closed.
 struct HelpCard: View {
@@ -279,9 +333,14 @@ struct HelpCard: View {
 
 /// Which hand the pointer is, how far out, pinching or not.
 struct HandLine: View {
-    let session: MacSession
     var body: some View {
         TimelineView(.periodic(from: .now, by: 0.2)) { _ in
+            if let session = MacCanvas.shared.session { line(session) }
+        }
+    }
+
+    private func line(_ session: MacSession) -> some View {
+        Group {
             let p = session.person
             let hand = p.active == 1 ? "Right hand" : "Left hand"
             let now = CACurrentMediaTime()

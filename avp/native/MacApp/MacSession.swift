@@ -205,6 +205,12 @@ final class MacSession {
         guard let hit = grab ?? hits.min(by: { $0.distance < $1.distance }) else { return nil }
         let name = hit.entity.name
         pointing = name.hasPrefix("grab:") ? String(name.dropFirst(5)).replacingOccurrences(of: "_", with: " ") : nil
+        if grab != nil {
+            // on a thing it can grip: the palm over the spot, so a pinch closes on it (grabbable is the palm's gap to it, under 11 cm), not the wrist
+            // 6 cm short of it with the palm past the edge of that range
+            let p = SIMD3<Double>(Double(hit.position.x), Double(hit.position.y), Double(hit.position.z))
+            return p - MacPerson.reachDirection(dir) * 0.07 + V3(0, 0.04, 0)
+        }
         let d = max(Double(hit.distance) - 0.06, MacPerson.reachNear)
         return c + dir * d
     }
@@ -306,6 +312,23 @@ final class MacSession {
         let robotAR = frame.toARKit.rotation * V3(robot.x, robot.y, 0) + frame.toARKit.position
         let to = V3(robotAR.x, at.y, robotAR.z) + (at - V3(robotAR.x, at.y, robotAR.z)) * f
         person.place(x: to.x, z: to.z, yaw: person.yaw)
+    }
+
+    /// Holding something, the person may lead the robot's heading by at most `lead` radians (its walker starts turning at 25 degrees, 0.44 rad): being the robot, the hand's target is in the world, so a person
+    /// turning on the spot swung it sideways past a body that hadn't turned yet, and the pillow slipped out in the first 0.4 rad of a turn whatever the speed.
+    /// Returns how much of `step` (radians, + to the left) to take; the robot catches up and the rest follows on the next frames.
+    func turnAllowed(_ step: Double, lead: Double = 0.5) -> Double {
+        guard step != 0, let frame = loop?.currentFrame.frame, let pelvis = sim?.robot.pelvis, stage.view.poses.count >= 7 * (pelvis + 1) else { return step }
+        let i = 7 * pelvis, p = stage.view.poses
+        let w = Double(p[i + 3]), x = Double(p[i + 4]), y = Double(p[i + 5]), z = Double(p[i + 6])
+        let robotYaw = atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z))
+        let a = frame.fromARKit(person.eyePosition), b = frame.fromARKit(person.eyePosition + person.flatForward)
+        let personYaw = atan2(b.y - a.y, b.x - a.x)
+        let now = wrapAngle(personYaw - robotYaw)
+        let then = now + step
+        if abs(then) <= lead || abs(then) < abs(now) { return step }
+        let room = lead - abs(now)
+        return room > 0 ? (step > 0 ? room : -room) : 0
     }
 
     /// Each display frame.

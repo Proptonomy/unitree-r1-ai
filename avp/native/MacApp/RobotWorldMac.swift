@@ -144,10 +144,10 @@ final class MacCanvas {
         if k.contains(MacInput.up) { tilt += 1 }
         if k.contains(MacInput.down) { tilt -= 1 }
         p.walk(forward: forward, right: right, dt: dt) { a, b in session.mayStep(from: a, to: b) }
-        // holding something, turn as a person carrying it would: a whole-body swing faster than the robot can turn pulls it out of its grip
-        let holding = model.stats.holding.contains { $0 != nil }
-        let maxTurn = holding ? 0.8 : 3.0
-        let yawStep = min(max(turn * (holding ? 0.8 : 1.6) * dt - Double(input.lookDelta.width) * 0.004, -maxTurn * dt), maxTurn * dt)
+        // holding something, the person turns no further ahead of the robot than it can follow, or the turn pulls the thing out of its grip
+        let holding = model.stats.holding.contains { $0 != nil } || model.stats.grip.contains { $0 == "holding" || $0 == "slipping" }
+        var yawStep = turn * 1.6 * dt - Double(input.lookDelta.width) * 0.004
+        if holding && model.viewChoice == .inside { yawStep = session.turnAllowed(yawStep) }
         p.turn(yaw: yawStep, pitch: tilt * 1.0 * dt - Double(input.lookDelta.height) * 0.004)
         input.lookDelta = .zero
         p.crouch(k.contains(MacInput.c))
@@ -357,10 +357,20 @@ struct HandLine: View {
             let p = session.person
             let hand = p.active == 1 ? "Right hand" : "Left hand"
             let now = CACurrentMediaTime()
+            let side = p.active, st = model.stats
+            let grip = st.grip.count > side ? st.grip[side] : "none"
+            let held = st.holding.count > side ? st.holding[side].map { $0.replacingOccurrences(of: "_", with: " ") } : nil
+            let where_ = session.pointing.map { "on the \($0)" } ?? String(format: "%.0f cm out", p.reach * 100)
+            // what a pinch would do, from the simulation's own grip state (WorldHands.State)
+            let what: String = switch grip {
+            case "holding": "holding the \(held ?? "thing") · let go to put it down"
+            case "slipping": "the \(held ?? "thing") is slipping: hold it closer and lower"
+            case "lost": "it slipped out of the hand"
+            case "grabbable": "\(where_) · " + (p.pinching ? "closing…" : "click and hold to pick it up")
+            default: "\(where_) · " + (outOfReach(p) ? "out of its reach: step closer" : p.pinching ? "pinching" : "click and hold to pinch")
+            }
             let text = now - session.blockedAt < 1.2 ? "Something's in the way" :
-                p.wrist(p.active) == nil ? "Move the pointer over the world to raise your hand" :
-                "\(hand) · " + (session.pointing.map { "on the \($0)" } ?? String(format: "%.0f cm out", p.reach * 100)) +
-                (outOfReach(p) ? " · out of its reach: step closer" : p.pinching ? " · pinching" : " · click and hold to pinch")
+                p.wrist(p.active) == nil ? "Move the pointer over the world to raise your hand" : "\(hand) · \(what)"
             Text(text)
                 .font(.callout.weight(.medium).monospacedDigit())
                 .padding(.horizontal, 14).padding(.vertical, 7)

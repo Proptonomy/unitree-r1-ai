@@ -39,6 +39,7 @@ struct RoomSpace: View {
             content.add(session.room.root)
             content.add(session.floorTarget)
             content.add(session.marker)
+            content.add(session.escapeShell)
             let panelRoot = Entity()
             panelRoot.position = SIMD3(-0.4, 1.1, -0.55)      // until the head is known: off to the left, low. Without surroundings permission it stays here
             content.add(panelRoot)
@@ -59,6 +60,11 @@ struct RoomSpace: View {
             Attachment(id: "panel") { SpacePanel().environment(model) }
             Attachment(id: "pill") { MenuPill().environment(model) }
         }
+        // A pinch held for a second, on anything (the house, the panel's surroundings, or the shell that's always round the person): Show my room. A safety
+        // escape for when the panel can't be found, as G1 House's tour has it, here in every view, house on or off, crown or not.
+        .simultaneousGesture(
+            LongPressGesture(minimumDuration: 1).targetedToAnyEntity().onEnded { _ in session.holdPinch(model: model) }
+        )
         // the grab bar under the panel: pinch and drag it, as a window's
         .simultaneousGesture(
             DragGesture(minimumDistance: 0).targetedToEntity(session.grabBar).onChanged { v in
@@ -325,7 +331,38 @@ final class RoomSession {
         loop = nil
     }
 
+    /// Something to look at and pinch wherever they look, house or no house: six invisible walls 2.5 m round the head, kept there. Taps on it do nothing;
+    /// a held pinch on it shows the room. Anything nearer (the house's floor, the panel) is hit first.
+    let escapeShell: Entity = {
+        let e = Entity()
+        e.name = "shell"
+        let r: Float = 2.5, t: Float = 0.05
+        var shapes: [ShapeResource] = []
+        for axis in 0..<3 {
+            for sign: Float in [-1, 1] {
+                var size = SIMD3<Float>(repeating: 2 * r), at = SIMD3<Float>(repeating: 0)
+                size[axis] = t
+                at[axis] = sign * r
+                shapes.append(ShapeResource.generateBox(size: size).offsetBy(translation: at))
+            }
+        }
+        e.components.set(CollisionComponent(shapes: shapes))
+        e.components.set(InputTargetComponent(allowedInputTypes: .indirect))
+        return e
+    }()
+    private var lastHoldPinch = -100.0
+    private var heldPinchSince: Double?
+
+    /// The held pinch: the room, at once. The tap that ends it is ignored for 2 s, as G1 House does, or it would also jump or send the robot.
+    func holdPinch(model: AppModel) {
+        lastHoldPinch = CACurrentMediaTime()
+        guard model.inWorld, !model.wantsRoom else { return }
+        model.wantsRoom = true
+        DiagLog.shared.say("a held pinch: Show my room")
+    }
+
     func tapped(_ entity: Entity, at p: SIMD3<Float>, model: AppModel) {
+        if CACurrentMediaTime() - lastHoldPinch < 2 { return }
         if entity === floorTarget {
             showMarker(at: p)
             model.send { $0.sendTo = V3(Double(p.x), Double(p.y), Double(p.z)) }
@@ -500,6 +537,21 @@ final class RoomSession {
                 opacitySet = opacity
             }
             stage.built?.targets.isEnabled = stage.houseShown && !off && opacity > 0.25
+        }
+        if let head { escapeShell.position = head }
+        // In the splat space there's no RealityView and no gesture: a held pinch is read from the hands themselves. Nothing there is picked up, so a pinch means nothing else.
+        if splatting, inWorld {
+            let pinched = sensors.handsNow().contains { h in
+                guard h.tracked, let j = h.pose?.joints, j.count >= 7 * 10 else { return false }
+                let thumb = V3(j[7 * 4], j[7 * 4 + 1], j[7 * 4 + 2]), index = V3(j[7 * 9], j[7 * 9 + 1], j[7 * 9 + 2])
+                return simd_length(thumb - index) < 0.02
+            }
+            if pinched {
+                if heldPinchSince == nil { heldPinchSince = now }
+                if now - (heldPinchSince ?? now) >= 1 { heldPinchSince = .infinity; holdPinch(model: model) }
+            } else {
+                heldPinchSince = nil
+            }
         }
         // Up the stairs there's no upper floor in a plan: say so, rather than let them wonder where it went (G1 House's DockPanel)
         if inWorld, let head, let plan = stage.plan, let f = roomFrame {

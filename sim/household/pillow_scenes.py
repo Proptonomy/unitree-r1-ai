@@ -144,6 +144,9 @@ PARAMS = {
     "tent_shove_w": (0.2, (0.0, 1.0)),     # weight of that turn against the hand's position in the arm IK
     "tent_shove_late": (0, (0, 1)),        # turn the hand only once it is down behind the pillow (held turned on the way
                                            # over, it stopped on the pillow's top when the pillow lay deep: batch 143)
+    "tent_shove_after": (0, (0, 12)),      # hold feeds, then the push (tent_shove's settings) for the rest: by the stall the
+                                           # pillow's back end is in front of the robot, where the turned hand reaches (0: off)
+    "tent_shove_stall": (0.0, (0.0, 0.1)), # also switch to the push when a hold feed advanced the pillow less than this (m)
     "tent_stand_dy": (0.0, (0.0, 0.3)),    # tent: the robot first steps this far along the bed toward the pillow's back end
                                            # (the turned hand stopped 25 cm short of it, about 45 cm to the robot's side: batch 144)
     "tent_shove_pre": (0.0, (0.0, 0.2)),   # m further behind the start the hand comes down, then slides forward to it  # s of a second descent onto the start point before pushing
@@ -2092,6 +2095,12 @@ def _stroke_on_tent(sim, result: dict, top_edge):
         if stop0 and covered is None and cover(sim) >= stop0:
             covered = k
         if covered is not None and k >= covered + 2:
+            break
+        adv = float(-DRAPE_DIR * (sim.body_pos("pillow1")[1] - p_before[1]))
+        after, stall = int(P(sim, "tent_shove_after")), P(sim, "tent_shove_stall")
+        if covered is None and (after and k + 1 >= after or stall and k >= 1 and adv < stall):
+            sim.event("tent switch to push", feed=k + 1, advanced_m=round(adv, 3), cover=round(float(cover(sim)), 3))
+            _tent_shove(sim, ch, ph, mouth_at)
             break
     g = sim.grasp_point(ch)
     sim.reach({ch: np.array([g[0], g[1], sim.body_pos("pillow1")[2] + half[2] + 0.02])}, 0.5, waist=True)

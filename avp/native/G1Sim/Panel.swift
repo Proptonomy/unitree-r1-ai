@@ -163,7 +163,7 @@ struct SpacePanel: View {
                 }
                 if model.inWorld, !model.drawsSplat, !model.game.active {
                     DisclosureGroup("Play a shift") {
-                        GameMenu(director: model.game, worlds: model.worlds.filter { $0.id == model.worldID }, robots: model.robots,
+                        GameMenu(director: model.game, worlds: model.worlds, only: model.worldID, robots: model.robots,
                                  reach: { model.library?.reach(world: $0) ?? [:] }, built: { model.built($0, in: $1) }, robot: $m.robotID,
                                  play: { shift in
                                      if shift.robot != model.robotID { RoomJump.shared.switchRobot(shift.robot, model: model) }
@@ -406,7 +406,7 @@ struct MenuView: View {
                                      Task { await reopen() }
                                  },
                                  tutorial: {
-                                     m.pendingGame = .tutorial; m.worldID = GameDirector.tutorialWorld(model.worlds) ?? model.worldID; m.taskID = nil; m.viewChoice = .inside
+                                     m.pendingGame = .tutorial; m.worldID = GameDirector.tutorialWorld(model.worlds, reach: { model.library?.reach(world: $0) ?? [:] }, built: { model.built("g1", in: $0) }) ?? model.worldID; m.taskID = nil; m.viewChoice = .inside
                                      Task { await reopen() }
                                  })
                     }

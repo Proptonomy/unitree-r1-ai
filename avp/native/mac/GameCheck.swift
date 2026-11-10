@@ -20,7 +20,7 @@ func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [
         die("no shift: \(world) has too few chores \(robot) can reach, or --chores names one it hasn't")
     }
     if tutorial {
-        print("tutorial in \(world); the first apartment is \(GameDirector.tutorialWorld(library.worlds) ?? "none")")
+        print("tutorial in \(world); the app opens it in \(GameDirector.tutorialWorld(library.worlds, reach: library.reach, built: { library.model(robot: "g1", world: $0) != nil }) ?? "none")")
     } else {
         print("shift \(shift.id): \(shift.chores.map { "\($0.task) \(Int($0.seconds)) s" }.joined(separator: ", "))")
         print("briefing: \(shift.briefing)")
@@ -288,7 +288,7 @@ func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [
     }
     if tutorial {
         let p = store.load()
-        print("\nTUTORIAL \(p.tutorialDone ? "done" : "NOT done") in \(String(format: "%.1f", now)) s; first apartment unlocked: \(p.unlocked(world: GameDirector.tutorialWorld(library.worlds) ?? "", level: .standard, order: ShiftPlanner.apartments(library.worlds).map(\.id)))")
+        print("\nTUTORIAL \(p.tutorialDone ? "done" : "NOT done") in \(String(format: "%.1f", now)) s; the robot's first apartment unlocked: \(firstOpen(p, library: library, robot: robot))")
         if !p.tutorialDone { die("FAIL: the tutorial didn't finish") }
         if video { print("\(frameNo) video frames in \(framesDir)") }
         print("stills: \(stills.keys.sorted().joined(separator: ", "))")
@@ -310,13 +310,20 @@ func gameCheck(assets: URL, out: String, world: String, robot: String, chores: [
         if game?["run_id"] as? String != record.runID || game?["points"] as? Int != r.points { die("FAIL: \(r.task)'s meta.game doesn't match the run: \(String(describing: game))") }
     }
     let progress = store.load()
-    print("progress: \(progress.shiftsPlayed) shift, best \(progress.bests[shift.id].map { "\($0.points) points, \($0.stars) stars" } ?? "none"); next apartment unlocked: \(nextUnlocked(progress, library: library, after: world))")
+    print("progress: \(progress.shiftsPlayed) shift, best \(progress.bests[shift.id].map { "\($0.points) points, \($0.stars) stars" } ?? "none"); next apartment unlocked: \(nextUnlocked(progress, library: library, robot: robot, after: world))")
     if video { print("\(frameNo) video frames in \(framesDir)") }
     print("stills: \(stills.keys.sorted().joined(separator: ", "))")
 }
 
-private func nextUnlocked(_ p: GameProgress, library: AssetLibrary, after world: String) -> String {
-    let order = ShiftPlanner.apartments(library.worlds).map(\.id)
+/// The robot's first playable apartment, and whether the progress opens it.
+private func firstOpen(_ p: GameProgress, library: AssetLibrary, robot: String) -> String {
+    let order = ShiftPlanner.playOrder(library.worlds, robot: robot, reach: library.reach, built: { library.model(robot: robot, world: $0) != nil }).map(\.id)
+    guard let first = order.first else { return "none: no apartment has a shift for \(robot)" }
+    return "\(first) \(p.unlocked(world: first, level: .standard, order: order) ? "yes" : "no")"
+}
+
+private func nextUnlocked(_ p: GameProgress, library: AssetLibrary, robot: String, after world: String) -> String {
+    let order = ShiftPlanner.playOrder(library.worlds, robot: robot, reach: library.reach, built: { library.model(robot: robot, world: $0) != nil }).map(\.id)
     guard let i = order.firstIndex(of: world), i + 1 < order.count else { return "none after \(world)" }
     return "\(order[i + 1]) \(p.unlocked(world: order[i + 1], level: .standard, order: order) ? "yes" : "no")"
 }

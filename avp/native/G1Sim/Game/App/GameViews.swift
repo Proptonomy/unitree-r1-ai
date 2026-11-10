@@ -7,6 +7,8 @@ import SwiftUI
 struct GameMenu: View {
     let director: GameDirector
     let worlds: [WorldInfo]
+    /// In a world: show only this apartment, still locked or open by the same chain as the window's menu (worlds is every world, so the order is the same).
+    var only: String? = nil
     let robots: [RobotDefinition]
     let reach: (String) -> [String: [String: String]]
     let built: (String, String) -> Bool          // robot, world
@@ -18,13 +20,13 @@ struct GameMenu: View {
         // the unlock chain runs over the apartments this robot can play, so no robot meets one it can't earn a star in; the others are named below, not dropped
         let order = ShiftPlanner.playOrder(worlds, robot: robot, reach: reach, built: { built(robot, $0) })
         let ids = order.map(\.id)
-        let notHere = ShiftPlanner.apartments(worlds).filter { !ids.contains($0.id) }
+        let notHere = ShiftPlanner.apartments(worlds).filter { !ids.contains($0.id) && (only == nil || $0.id == only) }
         let p = director.progress
         // the open apartments and the next one to open; the rest only counted, not a wall of locks before anyone has played
         let isOpen = { (id: String) in p.unlocked(world: id, level: .standard, order: ids) }
         let nextLocked = order.first { !isOpen($0.id) }?.id
-        let shown = order.filter { isOpen($0.id) || $0.id == nextLocked }
-        let hidden = order.count - shown.count
+        let shown = only.map { id in order.filter { $0.id == id } } ?? order.filter { isOpen($0.id) || $0.id == nextLocked }
+        let hidden = only == nil ? order.count - shown.count : 0
         VStack(alignment: .leading, spacing: 14) {
             Text("Do the chores with the robot. Each one you finish is scored by the physics alone, and every attempt is recorded to teach robots.")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -51,7 +53,7 @@ struct GameMenu: View {
                             .foregroundStyle(.yellow)
                     }
                     if !open {
-                        Text(w.id == ids.first ? "Do the tutorial to open this one." : "Get a star in the apartment before to open this one.").font(.caption).foregroundStyle(.secondary)
+                        Text(ids.firstIndex(of: w.id).map { $0 == 0 ? "Do the tutorial to open this one." : "Get a star in \(order[$0 - 1].name) to open this one." } ?? "").font(.caption).foregroundStyle(.secondary)
                     } else if !built(robot, w.id) {
                         Text("This robot isn't built for this apartment.").font(.caption).foregroundStyle(.orange)
                     } else if !p.robotUnlocked(robot, world: w.id) {
@@ -86,7 +88,7 @@ struct GameMenu: View {
             }
             if !notHere.isEmpty {
                 let why = { (w: WorldInfo) in built(robot, w.id) ? "too few chores it can reach" : "not built for it" }
-                Text(order.isEmpty && notHere.count == 1 ? "No shift here with this robot: \(why(notHere[0]))."
+                Text(only != nil ? "No shift here with this robot: \(why(notHere[0]))."
                      : order.isEmpty ? "No apartment has a shift for this robot: pick another one."
                      : "Not with this robot: " + notHere.map { "\($0.name) (\(why($0)))" }.joined(separator: ", ") + ".")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)

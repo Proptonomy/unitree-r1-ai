@@ -27,7 +27,8 @@ STAND_CLEAR = 0.1       # m of floor round a chore's stand, as avp/training/worl
 WALK_CLEAR = 0.2        # m round where it walks with its arms in
 ON_FLOOR_MARGIN = 0.03  # m round something the chore stands on the floor
 DOORWAY_KEEP = 0.55     # m round a door
-MAY_COST = 0.97         # of the robot's walkable floor: what a chore's table or basket may take
+MAY_KEEP = 0.8          # of the robot's walkable floor, a chore's furniture leaves at least this much
+MAY_TAKE_M2 = 1.6       # and takes no more than this: a small room can't give 3 %, a table's clearance alone is more
 TARGET_REACH = 0.38     # m from a bin's or basket's centre to where the robot stands to drop in it
 PILLOW_FROM_BED = 0.26  # m from the mattress's edge to the robot's base when it lets go: as the library's synthetic bed
 UP = math.pi / 2
@@ -151,7 +152,8 @@ class Floor:
         trial = self.blocked.copy()
         for r in rects:
             trial |= self._mask(*r)
-        if self.walkable(trial) < MAY_COST * self.walkable() or self._cut_off(trial) > self._cut_off(self.blocked):
+        before, after = self.walkable(), self.walkable(trial)
+        if after < MAY_KEEP * before or (before - after) * self.grid.clear_cell ** 2 > MAY_TAKE_M2 or self._cut_off(trial) > self._cut_off(self.blocked):
             return False
         self.blocked = trial
         self._update()

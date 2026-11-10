@@ -381,7 +381,7 @@ class Furnisher:
         P.mat(vis, "seam").add(f.m(M.z_box(bw / 2 + 0.02, 0.02, low - 0.01, body, at, d / 2 - 0.06)))
         P.mat(vis, "seam").add(f.m(M.z_box(bw / 2 + 0.02, 0.02, low - 0.01, body, at, -d / 2 + 0.03)))
         P.mat(vis, "black").add(f.m(M.z_box(w / 2 - 0.003, d / 2 - 0.09, 0, 0.1, 0, -0.04)))
-        P._doors(vis, f, w, d / 2 - 0.03, 0.105, body - 0.004, 0.5, handle="handle", body="kitchen_front", vertical_handle=False, leather=P.style("handle") == "leather")
+        P._doors(vis, f, w, d / 2 - 0.03, 0.105, body - 0.004, 0.6, handle="handle", body="kitchen_front", vertical_handle=False, leather=P.style("handle") == "leather")
         P.faucet(vis, P.Frame(*f.point((at, -bd / 2 - 0.045, 0))[:2], f.yaw), COUNTER_TOP)
         # the collider has the basin in it too: what's wiped over the edge falls in
         for x0, x1, y0, y1, z0, z1 in ((-w / 2, at - bw / 2, -d / 2, d / 2, 0, COUNTER_TOP), (at + bw / 2, w / 2, -d / 2, d / 2, 0, COUNTER_TOP), (at - bw / 2, at + bw / 2, bd / 2, d / 2, 0, COUNTER_TOP),

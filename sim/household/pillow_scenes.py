@@ -141,6 +141,8 @@ PARAMS = {
     "tent_shove_settle": (0.0, (0.0, 1.5)),
     "tent_shove_back": (0, (0, 1)),        # tent_shove with the back of the hand turned to the pillow's end (the palm can't
                                            # face it: 63-68 deg off, or 16-24 cm short; the back: 1-9 deg, 2-10 cm)
+    "tent_shove_deep": (0, (0, 1)),        # the push goes on until the pillow is in to the closed end (cover 0.85, bare end
+                                           # 4 cm: the pass bar), not tent_stop: covered, it stopped ~30 cm short (batch 147)
     "tent_shove_edge": (0, (0, 1)),        # with tent_shove_back: the little-finger edge faces the push instead of the back of
                                            # the hand (fingers run index +z to little -z in both grasp frames, measured)
     "tent_shove_w": (0.2, (0.0, 1.0)),     # weight of that turn against the hand's position in the arm IK
@@ -1985,6 +1987,10 @@ def _tent_shove(sim, ch: str, ph: str, mouth_at):
                   case_hand=[round(float(v), 3) for v in sim.grasp_point(ch)],
                   pillow_hand=[round(float(v), 3) for v in sim.grasp_point(ph)],
                   gap_m=round(sim.hand_gap(ph, "pillow1"), 3))
+        if P(sim, "tent_shove_deep"):
+            if cover(sim) >= 0.85 and bare_end(sim) <= 0.04:
+                break
+            continue
         if P(sim, "tent_stop") and covered is None and cover(sim) >= P(sim, "tent_stop"):
             covered = k
         if covered is not None and k >= covered + 2:

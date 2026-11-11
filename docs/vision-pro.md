@@ -1,5 +1,8 @@
 # Apple Vision Pro: real-life demonstrations and teleoperation
 
+2026-11-11 follow-up: [stereo/hand capture audit, LeRobot v3 interoperability and interactive apartment reconstruction](avp-linen-data-plan.md).
+It identifies remaining implementation and headset-validation gaps; the historical measurements below keep their original scope.
+
 Goal: use the Vision Pro to record how people really do bed tasks (pillowcase swap first), get arm and hand motion out
 of that, drive the G1 simulator with it, and later send control data to a real robot over Wi-Fi. Working code and the
 quickstart live in [`avp/`](../avp/README.md). Researched 2026-11-08; items marked *unverified* have not been run on

@@ -335,6 +335,10 @@ Household simulation (a humanoid stripping and making a bed, cleaning a kitchen,
 policies and SDK): [docs/household-sim.md](docs/household-sim.md). Where to find humanoids, news, rankings and
 simulation-ready 3D assets: [docs/humanoid-sim-resources.md](docs/humanoid-sim-resources.md).
 
+NVIDIA GEAR research and adoption plan (2026-11-11): [GR00T 2, ASPIRE, SimFoundry, Flora, hardware and Human-1M](docs/nvidia-gear-research.md).
+Includes [robot skill discovery](docs/robot-skill-discovery.md), a [Vision Pro stereo/hand-data pipeline audit and real-apartment plan](docs/avp-linen-data-plan.md),
+and [prioritized experiments](docs/nvidia-gear-experiments.md).
+
 Claude Code works against the simulator the same way (start `claude` and try *"look around and walk to the person in the yellow sweater"*).
 `uv run python scripts/demo.py` (finds a red object by colour) runs a scripted demo against `--sim-profile ideal`.
 

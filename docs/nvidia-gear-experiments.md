@@ -2,6 +2,8 @@
 
 Proposed backlog, 2026-11-11. Links: [research](nvidia-gear-research.md), [skill discovery](robot-skill-discovery.md), [AVP data audit/runbook](avp-linen-data-plan.md). These experiments have not been executed by this documentation change. Budgets and acceptance bars are planning choices, not predicted performance.
 
+Implementation follow-up: [offline capture/export tools, grouped policy training and bounded JSON skill trials](robot-data-tools.md) are now available with focused validation. A local MuJoCo primitive probe ran; it did not complete the linen task. Native headset capture, full comparative learning/search experiments and physical transfer remain outstanding.
+
 ## Order of work
 
 First make one capture portable and one simulation evaluation trustworthy. Then test skill discovery and human-data benefit. Add photoreal room appearance and large models only where an experiment shows a benefit.

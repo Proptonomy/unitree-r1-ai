@@ -41,7 +41,11 @@ GRIP_REACH = float(os.environ.get("R1AI_GRIP_REACH", "0.06"))
 GRIP_SOFT = float(os.environ.get("R1AI_GRIP_SOFT", "0.2"))
 # ---- realism: what each switch takes away or adds, R1AI_REALISM=spring_off,grip_limits,dyn_rand,soft (or all). Off by default: the numbers before 2026-11-09 08:30 are with none of them.
 REALISM_ALL = ("spring_off", "grip_limits", "dyn_rand", "soft")
-GRIP_N = 35.0           # N a hand holds in tension or sideways: the Dex5's palm-down rating (docs/g1-whole-body-control.md, batch 120)
+GRIP_N = float(os.environ.get("R1AI_GRIP_N", "35"))   # N a hand holds in tension or sideways: the Dex5's palm-down rating (docs/g1-whole-body-control.md, batch 120); R1AI_GRIP_N sweeps other hands
+GRIP_SCALE = GRIP_N / 35.0      # the cloth pinch and fist limits (manip.SLIP_N 20 N, FIST_N 40 N) scale with it, so cloth tasks feel the same hand
+manip.FIST_N = 40.0 * GRIP_SCALE
+# R1AI_HAND_KG: each hand's mass in kg (the Dex5 as modelled is about 1 kg); unset leaves the model as it was. Hand comparison sweep: docs/hand-sweep.md
+HAND_KG = float(os.environ["R1AI_HAND_KG"]) if os.environ.get("R1AI_HAND_KG") else None
 GRIP_NM = 5.0           # N m about the hand: the wrist motor's rating in this model
 PALM_MU = 0.8           # pressing a thing down, the palm holds it sideways too: allowed sideways force is GRIP_N + PALM_MU x the push
 SLIP_TICKS = 3          # over the limit this many 20 ms ticks in a row: the thing slips in the hand
@@ -157,6 +161,32 @@ def add_robot_and_grips(spec: mujoco.MjSpec, tools, sheet_vertices: int = 0) -> 
     return spec
 
 
+def hand_bodies(m: mujoco.MjModel, side: str) -> list[int]:
+    """The bodies of one hand: everything below the wrist's last link, not that link (it is the wrist motor's)."""
+    wrist = m.body(f"{side}_wrist_yaw_link").id
+    out = []
+    for b in range(m.nbody):
+        p = int(m.body_parentid[b])
+        while p not in (0, wrist):
+            p = int(m.body_parentid[p])
+        if p == wrist:
+            out.append(b)
+    return out
+
+
+def scale_hands(m: mujoco.MjModel, kg: float | None = HAND_KG) -> mujoco.MjModel:
+    """Each hand weighs `kg` (masses and inertias scaled together), the derived constants recomputed. A no-op when kg is None."""
+    if kg is None:
+        return m
+    for side in SIDES:
+        bodies = hand_bodies(m, side)
+        k = kg / float(m.body_mass[bodies].sum())
+        m.body_mass[bodies] *= k
+        m.body_inertia[bodies] *= k
+    mujoco.mj_setConst(m, mujoco.MjData(m))
+    return m
+
+
 def build_model(task: dict) -> mujoco.MjModel:
     """The synthetic apartment, unfurnished (the physics a browser runs: colliders, no meshes), with this task's props, and the cloth only if the task wants it."""
     sheet = "sheet" in task.get("cloth", ())
@@ -176,7 +206,7 @@ def build_model(task: dict) -> mujoco.MjModel:
     n = sum(1 for b in spec.bodies if b.name.startswith("sheet_") and b.name[6:].isdigit())
     add_robot_and_grips(spec, tools_of(task), n)
     spec.visual.global_.offwidth, spec.visual.global_.offheight = 1920, 1080
-    return spec.compile()
+    return scale_hands(spec.compile())
 
 
 _cache: dict = {}
@@ -197,7 +227,7 @@ def build_world_model(task: dict) -> mujoco.MjModel:
     S._freeze_props(spec, keep=tuple(names))
     add_robot_and_grips(spec, tools_of(task), 0)
     spec.visual.global_.offwidth, spec.visual.global_.offheight = 1920, 1080
-    return spec.compile()
+    return scale_hands(spec.compile())
 
 
 def model_for(task: dict) -> tuple[mujoco.MjModel, str]:
@@ -292,7 +322,7 @@ class TaskHands(house.Hands):
                 if self.limits and len(rows) >= 3:
                     self._limit(d, side, held, rows)
         if self.limits and self.has_cloth:
-            self.slips += len(self.pinch.slip(d))       # manip's own: 20 N a pinched point, 40 N a fist
+            self.slips += len(self.pinch.slip(d, limit=manip.SLIP_N * GRIP_SCALE))       # manip's own: 20 N a pinched point, 40 N a fist (x GRIP_SCALE)
         super().update(d, closed)
 
     def _grip(self, d, side: str) -> str | None:

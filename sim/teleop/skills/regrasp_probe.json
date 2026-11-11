@@ -1,0 +1,10 @@
+{
+  "version": 1,
+  "name": "unvalidated local wrist lift and regrasp probe",
+  "steps": [
+    {"op": "release", "side": "left", "ticks": 3},
+    {"op": "move", "side": "left", "delta": [0.0, 0.0, 0.03], "ticks": 9},
+    {"op": "grip", "side": "left", "ticks": 3},
+    {"op": "release", "side": "left", "ticks": 3}
+  ]
+}

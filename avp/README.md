@@ -4,6 +4,8 @@ Before scaling real-world collection, use the [2026-11-11 capture audit and data
 stereo/calibration ingest, tracking masks, source/robot separation, LeRobot v3 migration, and real-apartment splat/physics registration.
 It distinguishes working code from untested headset paths and proposed adapters.
 
+Implemented offline tooling: [capture preflight, native stereo/full-mask LeRobot v3 export and bounded simulation skill trials](../docs/robot-data-tools.md).
+
 Research, measurements and sources: [docs/vision-pro.md](../docs/vision-pro.md). Nothing here commands a real robot unless
 someone passes `--robot` to `r1_teleop.py` by hand.
 

@@ -1,0 +1,95 @@
+{
+  "researched_on": "2026-11-11",
+  "repo_base": "c380d2d",
+  "scope": "Primary-source research and static repository audit; no downloaded weights/full datasets or new hardware/simulation trials. SHA256 refers to retrieved source bytes, not copied content. GitHub README revisions were checked against the initial read.",
+  "sources": [
+    {
+      "name": "NVlabs/ASPIRE",
+      "url": "https://github.com/NVlabs/ASPIRE",
+      "consulted_file": "https://raw.githubusercontent.com/NVlabs/ASPIRE/fa00f0ef2bc1d91d594b9aa502c22133c9f538f7/README.md",
+      "revision": "fa00f0ef2bc1d91d594b9aa502c22133c9f538f7",
+      "sha256": "1bd5d2f58fb5fc2576512412add2fba4649f7d2d9c577592bda077b1cdea4562",
+      "matches_initial_read": true
+    },
+    {
+      "name": "NVlabs/SimFoundry",
+      "url": "https://github.com/NVlabs/SimFoundry",
+      "consulted_file": "https://raw.githubusercontent.com/NVlabs/SimFoundry/9e34ebefcd020583fbb755a8b57268dce78eca26/README.md",
+      "revision": "9e34ebefcd020583fbb755a8b57268dce78eca26",
+      "sha256": "9fad61fbdcedfe465101cefdda4d3b3e4191e3c99c02f55bd7c5afa409fd15ec",
+      "matches_initial_read": true
+    },
+    {
+      "name": "NVlabs/Flora",
+      "url": "https://github.com/NVlabs/Flora",
+      "consulted_file": "https://raw.githubusercontent.com/NVlabs/Flora/d8b755ec9a990418b1f31c7f48c75341c7229ea6/README.md",
+      "revision": "d8b755ec9a990418b1f31c7f48c75341c7229ea6",
+      "sha256": "4974d3145359936ce346ecd6a47801bcc752ff9bea529a2658b929b16d464b00",
+      "matches_initial_read": true
+    },
+    {
+      "name": "NVlabs/GR00T-DataHardwarePrototypes",
+      "url": "https://github.com/NVlabs/GR00T-DataHardwarePrototypes",
+      "consulted_file": "https://raw.githubusercontent.com/NVlabs/GR00T-DataHardwarePrototypes/c818c437f88857e2321ae497aaeb93e764a33ae2/README.md",
+      "revision": "c818c437f88857e2321ae497aaeb93e764a33ae2",
+      "sha256": "cdf782bc0833805794dbc68fdcd2e5b642496f7429f402d26bf2248ff8e7d88a",
+      "matches_initial_read": true
+    },
+    {
+      "name": "gr00t-page",
+      "consulted_file": "https://research.nvidia.com/labs/gear/gr00t-2/",
+      "sha256": "497829df6663527a680999d87afce2e82d3ac4a710988c3222c20cac01463ff8"
+    },
+    {
+      "name": "aspire-paper",
+      "consulted_file": "https://arxiv.org/html/2607.00272",
+      "sha256": "b5464fe6a055383572c5c9a6161ac1eb64e31b153edeaddda0cbad0a166e160b"
+    },
+    {
+      "name": "simfoundry-paper",
+      "consulted_file": "https://arxiv.org/html/2606.28276",
+      "sha256": "f8e3ef5974e6cd5b5b3d4695520ca8ed5e4c63e43ed529ce2b760d003c1858c4"
+    },
+    {
+      "name": "flora-paper",
+      "consulted_file": "https://arxiv.org/html/2610.31779",
+      "sha256": "c0649114a0833e02ab98c5e21ed7e01180bf1e999e6fc66da6fd6816dcb5f811"
+    },
+    {
+      "name": "human-space-readme",
+      "consulted_file": "https://huggingface.co/spaces/nvidia/PhysicalAI-Human-1M-Explorer/raw/main/README.md",
+      "sha256": "aa7cef3d7b8c77ba10ab755bc37a9fae4eafe8b7618d985d20ae3787dcd34185",
+      "space_revision_observed": "9c0707b4a8f6313b106771fdcccc2a888d494922"
+    },
+    {
+      "name": "human-dataset-card",
+      "consulted_file": "https://huggingface.co/datasets/nvidia/PhysicalAI-Human-1M-100K/raw/main/README.md",
+      "sha256": "e0353a2e172d8f9fa3904b9ff65ef105521481b46c435fa574e5348e7b4e8c91"
+    },
+    {
+      "name": "human-schema",
+      "consulted_file": "https://huggingface.co/spaces/nvidia/PhysicalAI-Human-1M-Explorer/raw/main/SCHEMA.md",
+      "sha256": "4345e0ce0e14335adcc313d8c2151ac7a5e174134207fc934c290885ea48e110",
+      "space_revision_observed": "9c0707b4a8f6313b106771fdcccc2a888d494922"
+    },
+    {
+      "name": "human-catalog",
+      "consulted_file": "https://huggingface.co/spaces/nvidia/PhysicalAI-Human-1M-Explorer/resolve/main/data/tasks/catalog.json",
+      "sha256": "1c989474b77aa3ca8077fd60933361f459366a553b9160eebba9b78e00fb7e49",
+      "space_revision_observed": "9c0707b4a8f6313b106771fdcccc2a888d494922"
+    }
+  ],
+  "additional_primary_sources": [
+    "https://developer.apple.com/videos/play/wwdc2025/223/",
+    "https://github.com/apple-aiml-research/ml-egodex",
+    "https://huggingface.co/docs/lerobot/en/lerobot-dataset-v3",
+    "https://docs.nerf.studio/nerfology/methods/splat.html",
+    "https://github.com/NVlabs/Flora/blob/main/LICENSE"
+  ],
+  "unverified": [
+    "GR00T 2 December code/weights and their eventual terms",
+    "A downloadable bed-linen-specific Human-1M cohort",
+    "Native Vision Pro stereo recording on the actual headset",
+    "New full-pipeline VRAM/runtime or sim-to-real outcomes"
+  ]
+}

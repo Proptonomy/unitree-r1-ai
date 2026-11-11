@@ -1,5 +1,8 @@
 # Household datasets, models and simulators for bed-making and cleaning (2026-11-02)
 
+Newer research (2026-11-11): [NVIDIA GEAR and Human-1M](nvidia-gear-research.md), including release/licence boundaries,
+[skill discovery](robot-skill-discovery.md) and [our capture-format audit](avp-linen-data-plan.md). The dated catalogue below is retained as historical evidence.
+
 What exists that we can learn from or use to make a Unitree G1 or R1 strip and make a bed, handle sheets, duvet
 covers and pillowcases, and clean a home, in MuJoCo first (docs/household-sim.md). Everything below was checked on
 the date above, against the Hugging Face API (`meta/info.json`, `meta/tasks.parquet`, repo size), GitHub READMEs and

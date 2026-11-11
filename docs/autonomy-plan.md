@@ -1,5 +1,9 @@
 # Autonomy plan: from a scripted bot to a robot that changes bed linen on its own
 
+2026-11-11 extension: [ASPIRE-style skill discovery](robot-skill-discovery.md), [Vision Pro data and real-room simulation](avp-linen-data-plan.md),
+and [separate experiments for program search, human-data transfer and Gaussian splats](nvidia-gear-experiments.md).
+These are proposed next steps, not new completed milestones.
+
 Mathias, 2026-11-05: the goal is not a hand-written sequence of moves. Given the task "change bed linen", the robot
 walks to the bed, finds the pillows wherever they are, and plans and controls its arms and body itself: it plans its
 motions, acts, and keeps evaluating and re-planning from its cameras, hand telemetry and other senses. We simulate

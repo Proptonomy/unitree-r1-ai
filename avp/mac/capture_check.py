@@ -14,7 +14,7 @@ from pathlib import Path
 
 import numpy as np
 
-from capture_data import VideoFrames
+from capture_data import VideoFrames, read_json
 from export_v3 import prepare_take
 
 
@@ -48,6 +48,20 @@ def report(folder: Path, *, decode_video: bool = False, fps: int = 30,
             "largest_source_gap_s": {k: float(np.diff(c.times).max()) for k, c in cameras.items()}}
         if any("rectification" not in row for c in cameras.values() for row in c.rows):
             out["warnings"].append("rectification mode absent from original metadata; resolve before stereo geometry fusion")
+        out["video_writers"] = {}
+        for name, camera in cameras.items():
+            summary = camera.video.with_suffix(".video.json")
+            if not summary.exists():
+                out["warnings"].append(f"{name}: recorder completion/loss summary absent (older capture)")
+                continue
+            value = read_json(summary)
+            out["video_writers"][name] = value
+            if (value.get("schema") != "avpcapture.video.v1" or value.get("completed") is not True
+                    or type(value.get("frames")) is not int or value["frames"] != len(camera.rows)
+                    or type(value.get("dropped")) is not int or value["dropped"] < 0):
+                out["fails"].append(f"{name}: incomplete or inconsistent recorder summary")
+            elif value["dropped"]:
+                out["warnings"].append(f"{name}: recorder dropped {value['dropped']} frames; inspect timing gaps")
         if decode_video:
             with ExitStack() as stack:
                 for c in cameras.values():

@@ -204,6 +204,20 @@ def test_preflight_reports_missing_cameras_skew_and_unmeasured_geometry(tmp_path
     assert not close["fails"], close
 
 
+@pytest.mark.parametrize("completed,frames,dropped,expected", [
+    (True, 40, 0, "ok"), (False, 40, 0, "fail"),
+    (True, 39, 0, "fail"), (True, 40, -1, "fail"), (True, 40, 3, "loss"),
+])
+def test_native_writer_summary_is_checked(tmp_path, completed, frames, dropped, expected):
+    folder = make_take(tmp_path / "take", stereo=True)
+    summary = {"schema": "avpcapture.video.v1", "completed": completed, "frames": frames, "dropped": dropped}
+    for side in ("left", "right"):
+        (folder / f"cam_{side}.video.json").write_text(json.dumps(summary))
+    result = capture_check.report(folder, decode_video=True)
+    assert bool(result["fails"]) == (expected == "fail"), result
+    assert any("recorder dropped" in text for text in result["warnings"]) == (expected == "loss")
+
+
 def test_source_mutation_during_export_prevents_publication(tmp_path, monkeypatch):
     pytest.importorskip("lerobot")
     take = make_take(tmp_path / "take")

@@ -52,6 +52,13 @@ The H1s' policies have no true stand: their gait clock keeps stepping in place. 
 
 ## Tasks and recordings
 
+**Watch a skill** in the panel plays bounded JSON movement recipes through the
+robot's IK and physics, with pause/stop, step progress, wrist errors and grip
+feedback. Three prototype recipes are included; **Import JSON…** accepts candidates
+from the offline skill loop. This does not establish cleaning/linen-changing
+success. See [the playback guide](../../docs/vision-pro-skill-playback.md) for the
+format, limits, capture improvements and remaining headset checks.
+
 `TaskCheck` in Swift mirrors `avp/training/tasks.py`, checked against its fixtures (`g1sim-check tasks`). A finished attempt goes to `Documents/recordings/<world>/<task>/<stamp>/` in `avp/training/recording.py`'s form; `build.sh report` fetches them.
 
 ## Checks without a headset

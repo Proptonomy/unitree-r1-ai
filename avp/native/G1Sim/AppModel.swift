@@ -31,6 +31,35 @@ final class AppModel {
     var worldID = AssetLibrary.yourRoomID
     var robotID = "g1"
     var taskID: String?
+    var importedSkills: [SkillProgram] = []
+    var selectedSkill = SkillProgram.examples[0].name
+    var skillProblem: String?
+    var skillPrograms: [SkillProgram] { SkillProgram.examples.filter { p in !importedSkills.contains { $0.name == p.name } } + importedSkills }
+    var canPlaySkill: Bool { spaceOpen && loop != nil && !loading && !tour && !drawsSplat && !game.active && !paused }
+
+    func playSkill() {
+        guard canPlaySkill, let program = skillPrograms.first(where: { $0.name == selectedSkill }) else { return }
+        skillProblem = nil
+        taskID = nil
+        copyArms = false
+        walk = .stay
+        viewChoice = .behind
+        send { $0.startSkill = program }
+    }
+
+    func importSkill(from url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max
+            guard size <= 65_536 else { throw SkillError.invalid("Choose a skill JSON file smaller than 64 KB.") }
+            let program = try SkillProgram.load(Data(contentsOf: url))
+            importedSkills.removeAll { $0.name == program.name }
+            importedSkills.append(program)
+            selectedSkill = program.name
+            skillProblem = nil
+        } catch { skillProblem = error.localizedDescription }
+    }
 
     var bench = "Timing the simulation…"
     var benchDone = false
@@ -177,7 +206,10 @@ final class AppModel {
         if let sensors {
             input = { TickInput(head: sensors.headNow(), hands: sensors.handsNow()) }
         } else {
-            input = { TickInput(head: tracking.headNow(), hands: tracking.handsNow()) }
+            input = {
+                let live = tracking.headNow(requireTracked: true)
+                return TickInput(head: live ?? tracking.headNow(), hands: tracking.handsNow(), headTracked: live != nil)
+            }
         }
         let realFloor = !inWorld      // inside a world Tracking doesn't run: its floor is in the safety rows
         return makeLoop(sim: sim, input: input, floorY: { realFloor ? tracking.floorY.map { Double($0) } : nil })

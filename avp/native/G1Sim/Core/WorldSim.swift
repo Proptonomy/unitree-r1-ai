@@ -389,7 +389,7 @@ final class WorldSim {
     }
 
     /// The person's half of one 20 ms tick, as g1_live.step: mapper, crouch, walk, IK, arm and hand targets, grips, the forces the person is applying, then the policy.
-    func prepareTick(head: [Double], hands input: [HandInput], controls c: ControlState = ControlState(copyArms: true, mode: .off)) {
+    func prepareTick(head: [Double], hands input: [HandInput], controls c: ControlState = ControlState(copyArms: true, mode: .off), skill: SkillTargets? = nil) {
         if c.view != view {
             view = c.view
             pendingAnchor = true
@@ -449,7 +449,7 @@ final class WorldSim {
         wavedLastTick = waving
         if robot.armsLoco != nil {
             // a robot with two nets (the R1 AIR): its own drives the arms too, the arms net only while someone's arms are copied or it waves
-            let arms = c.copyArms || waving
+            let arms = c.copyArms || waving || skill != nil
             if arms && !robot.onArmsNet {
                 // its own net had the arms: copy from where they are, gently
                 armQ = (0..<2).map { s in robot.def.armMotors[s].map { d.pointee.qpos[robot.qadr[$0]] } }
@@ -462,7 +462,21 @@ final class WorldSim {
                 armsHeld = false
             }
         }
-        if c.copyArms || waving {
+        if let skill {
+            let wrists = (0..<2).map { (skill.positions[$0], skill.rotations[$0]) }
+            let want = ik.solve(qpos: d.pointee.qpos, start: armQ, wrists: wrists, elbows: [nil, nil])
+            applyArmTargets(want)
+            for s in 0..<2 {
+                robot.handTarget[s] = robot.handPose(side: s, closed: skill.closed[s], curls: nil)
+                wristGoal[s] = wrists[s].0
+                wristGoalQuat[s] = wrists[s].1
+            }
+            lastClosed = skill.closed
+            lastTracked = [false, false]
+            robot.armActive = true
+            armsHeld = true
+            hands.update(d, closed: skill.closed)
+        } else if c.copyArms || waving {
             var tg = c.facing ? tg0.mirrored() : tg0
             if waving {
                 addWave(&tg)
@@ -508,24 +522,8 @@ final class WorldSim {
                 }
             }
             // after standing up again: gently at first, rather than whipping both arms up at full speed on a robot that's only just found its feet
-            armEase = min(1, armEase + Humanoid.stepDt / armEaseSeconds)
-            let lim = armSpeedLimit * Humanoid.stepDt * armEase
-            let dv = armAccelLimit * Humanoid.stepDt
+            applyArmTargets(want)
             for s in 0..<2 {
-                for i in 0..<armQ[s].count {
-                    var step = min(max(want[s][i] - armQ[s][i], -lim), lim)
-                    if dv < .infinity {
-                        // how fast it may be going, and how fast it may be going and still stop at what it's asked for
-                        let v = step / Humanoid.stepDt
-                        let remaining = abs(want[s][i] - armQ[s][i])
-                        let stoppable = (2 * armAccelLimit * remaining).squareRoot()
-                        let limited = min(max(min(max(v, -stoppable), stoppable), armV[s][i] - dv), armV[s][i] + dv)
-                        step = limited * Humanoid.stepDt
-                        armV[s][i] = limited
-                    }
-                    armQ[s][i] += step
-                }
-                robot.armTarget[s] = armQ[s]
                 robot.handTarget[s] = robot.handPose(side: s, closed: tg.closed[s], curls: tg.curls[s])
                 wristGoal[s] = wrists[s].0
                 wristGoalQuat[s] = wrists[s].1
@@ -539,6 +537,49 @@ final class WorldSim {
         }
         applyForces(c, hands: input)
         robot.policyStep(d)
+    }
+
+    private func applyArmTargets(_ want: [[Double]]) {
+        armEase = min(1, armEase + Humanoid.stepDt / armEaseSeconds)
+        let lim = armSpeedLimit * Humanoid.stepDt * armEase
+        let dv = armAccelLimit * Humanoid.stepDt
+        for s in 0..<2 {
+            for i in 0..<armQ[s].count {
+                var step = min(max(want[s][i] - armQ[s][i], -lim), lim)
+                if dv < .infinity {
+                    let v = step / Humanoid.stepDt
+                    let stoppable = (2 * armAccelLimit * abs(want[s][i] - armQ[s][i])).squareRoot()
+                    let limited = min(max(min(max(v, -stoppable), stoppable), armV[s][i] - dv), armV[s][i] + dv)
+                    step = limited * Humanoid.stepDt
+                    armV[s][i] = limited
+                }
+                armQ[s][i] += step
+            }
+            robot.armTarget[s] = armQ[s]
+        }
+    }
+
+    func skillTargets() -> SkillTargets {
+        let rotations = wristBody.map { body -> SIMD4<Double> in
+            let q = d.pointee.xquat! + 4 * body
+            return SIMD4(q[0], q[1], q[2], q[3])
+        }
+        return SkillTargets(positions: [wristWorld(0), wristWorld(1)], rotations: rotations, closed: [0, 0])
+    }
+
+    func prepareSkill() {
+        finishRoute()
+        waveLeft = 0
+        wavedLastTick = false
+        robot.cmd = .zero
+        releaseSkill()
+        easeArmsIn()
+    }
+
+    func releaseSkill() {
+        hands.releaseAll(d)
+        lastClosed = [0, 0]
+        for s in 0..<2 { robot.handTarget[s] = robot.handPose(side: s, closed: 0, curls: nil) }
     }
 
     /// What the walker's asked for, by mode.

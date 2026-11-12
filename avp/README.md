@@ -137,6 +137,10 @@ synthetic hands, labelled as such in every packet: it has no hand tracking. `avp
 
 ## Camera on the headset
 
+The capture app records per-eye rectification, full column-major calibration and
+video completion/loss summaries for the [dataset preflight](../docs/robot-data-tools.md).
+The separate Robot World app can now [play bounded skill recipes in mesh worlds](../docs/vision-pro-skill-playback.md).
+
 Needs the enterprise licence: send [enterprise-request.md](enterprise-request.md) to the Account Holder. When approved, put the file
 at `app/AVPCapture/Enterprise.license` and `AVP_CAMERA=1 TEAM=... avp/app/build.sh`: the app then records `cam_left.mov` and
 `cam_right.mov` beside the tracks, frame times, intrinsics and extrinsics in `*.frames.jsonl`. Or a UVC camera through the Developer

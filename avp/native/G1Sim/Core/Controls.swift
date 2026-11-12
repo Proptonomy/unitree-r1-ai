@@ -18,6 +18,7 @@ struct ControlState {
     var reanchor = false    // one shot: the person back with the robot, wherever it got to
     var startTask: String?  // one shot: from its spawn, the clock running, recording
     var stopTask = false    // one shot
+    var startSkill: SkillProgram? // one shot: simulated playback, never a human demonstration
 }
 
 final class SimControls: @unchecked Sendable {
@@ -33,7 +34,7 @@ final class SimControls: @unchecked Sendable {
     func take() -> ControlState {
         lock.lock(); defer { lock.unlock() }
         let now = state
-        state.shove = false; state.wave = false; state.comeHere = false; state.sendTo = nil; state.shoveWith = nil; state.jump = nil; state.reanchor = false; state.startTask = nil; state.stopTask = false
+        state.shove = false; state.wave = false; state.comeHere = false; state.sendTo = nil; state.shoveWith = nil; state.jump = nil; state.reanchor = false; state.startTask = nil; state.stopTask = false; state.startSkill = nil
         return now
     }
 }

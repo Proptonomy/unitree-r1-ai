@@ -150,12 +150,12 @@ final class Tracking: @unchecked Sendable {
     }
 
     /// The head right now, or the last one known while tracking is lost.
-    func headNow() -> [Double]? {
+    func headNow(requireTracked: Bool = false) -> [Double]? {
         lock.lock()
         let provider = world
         let held = lastHead
         lock.unlock()
-        guard let provider, provider.state == .running, let device = provider.queryDeviceAnchor(atTimestamp: CACurrentMediaTime()), device.isTracked else { return held }
+        guard let provider, provider.state == .running, let device = provider.queryDeviceAnchor(atTimestamp: CACurrentMediaTime()), device.isTracked else { return requireTracked ? nil : held }
         let m = device.originFromAnchorTransform
         let q = simd_quatf(m)
         let head = [Double(m.columns.3.x), Double(m.columns.3.y), Double(m.columns.3.z), Double(q.imag.x), Double(q.imag.y), Double(q.imag.z), Double(q.real)]

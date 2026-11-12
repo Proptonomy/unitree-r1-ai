@@ -1,6 +1,7 @@
 import QuartzCore
 import RealityKit
 import SwiftUI
+import UniformTypeIdentifiers
 
 struct SpacePanel: View {
     @Environment(AppModel.self) private var model
@@ -115,6 +116,9 @@ struct SpacePanel: View {
             }
             #endif
             if model.panelOpen {
+                if !model.drawsSplat, !model.tour, !model.game.active {
+                    DisclosureGroup("Watch a skill") { SkillPlaybackCard() }
+                }
                 Picker("You", selection: $m.viewChoice) {
                     ForEach(ViewChoice.allCases) { Text($0.rawValue).tag($0) }
                 }
@@ -394,6 +398,7 @@ struct MenuView: View {
                 }
                 goButton
                 #endif
+                section("Watch a skill") { SkillPlaybackCard() }
                 if let problem = model.problem { Text(problem).foregroundStyle(.red) }
                 if model.spaceOpen { Text(model.status).font(.footnote).monospacedDigit() }
                 if model.splatSession != nil { SpacePanel().environment(model) }
@@ -609,6 +614,61 @@ struct GripLine: View {
             }
             .font(compact ? .caption : .callout)
             .lineLimit(1)
+        }
+    }
+}
+
+/// Observe bounded simulation recipes without giving them task-success scores.
+struct SkillPlaybackCard: View {
+    @Environment(AppModel.self) private var model
+    @State private var importing = false
+
+    var body: some View {
+        @Bindable var m = model
+        let s = model.stats.skill
+        VStack(alignment: .leading, spacing: 8) {
+            Text("Watch a robot try a movement recipe in the selected space.").font(.callout)
+            Picker("Playbook", selection: $m.selectedSkill) {
+                ForEach(model.skillPrograms) { Text($0.name).tag($0.name) }
+            }
+            Text("Prototype motions: not trained cleaning or linen-changing skills. Moves use simulation-world axes in metres (Z up), from the current hand positions.")
+                .font(.caption).foregroundStyle(.secondary)
+            Text("Grips use simulated attachment constraints. They do not prove a robot's fingers can grasp an object.")
+                .font(.caption).foregroundStyle(.secondary)
+            HStack {
+                Button(s.name.isEmpty ? "Play" : "Replay") { model.playSkill() }
+                    .buttonStyle(.borderedProminent)
+                    .disabled(!model.canPlaySkill || s.running)
+                Button("Stop") { model.loop?.requestSkillStop() }.disabled(model.loop == nil)
+                Button("Import JSON…") { importing = true }
+            }
+            if !model.spaceOpen {
+                Text("Choose a world and a robot, then Go. Use Go to… to place it near the work area before playing.").font(.caption)
+            } else if model.tour || model.drawsSplat {
+                Text("Choose a robot and mesh drawing to play a skill.").font(.caption)
+            } else if model.game.active {
+                Text("Finish or quit the shift before skill playback.").font(.caption)
+            }
+            if !s.name.isEmpty || s.phase != "Ready" {
+                Text("\(s.phase) · \(s.name)").font(.callout.weight(.semibold))
+                ProgressView(value: min(s.elapsed, s.duration), total: max(s.duration, 0.01))
+                Text("Step \(min(s.step + 1, s.total))/\(s.total) · \(s.elapsed, specifier: "%.1f") / \(s.duration, specifier: "%.1f") s\(model.paused ? " · Paused" : "")")
+                    .font(.caption.monospacedDigit())
+                Text(s.detail).font(.caption).fixedSize(horizontal: false, vertical: true)
+                Text("Wrist error: L \(model.stats.wristErrorCm[0], specifier: "%.1f") / R \(model.stats.wristErrorCm[1], specifier: "%.1f") cm · Grips: \(model.stats.grip.joined(separator: " / "))")
+                    .font(.caption.monospacedDigit())
+                Text("Balance help: \(model.assist ? "on" : "off") · \(model.stats.assistSeconds, specifier: "%.1f") s in this scene")
+                    .font(.caption).foregroundStyle(model.assist ? .orange : .secondary)
+            }
+            Text("Pause freezes the simulation. Stop releases both hands, including while paused. Copy my arms or walking controls take over from playback.")
+                .font(.caption).foregroundStyle(.secondary)
+            if let error = model.skillProblem { Text(error).font(.caption).foregroundStyle(.red) }
+        }
+        .fileImporter(isPresented: $importing, allowedContentTypes: [.json]) { result in
+            switch result {
+            case .success(let url): model.importSkill(from: url)
+            case .failure(let error): model.skillProblem = error.localizedDescription
+            }
         }
     }
 }

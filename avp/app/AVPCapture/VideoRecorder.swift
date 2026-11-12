@@ -10,11 +10,17 @@ final class VideoFile: @unchecked Sendable {
     private let input: AVAssetWriterInput
     private let adaptor: AVAssetWriterInputPixelBufferAdaptor
     private let framesHandle: FileHandle
+    private let summaryURL: URL
+    private let width: Int
+    private let height: Int
     private var started = false
     private(set) var frames = 0
     private(set) var dropped = 0
 
     init(directory: URL, name: String, width: Int, height: Int) throws {
+        self.width = width
+        self.height = height
+        summaryURL = directory.appending(path: "\(name).video.json")
         writer = try AVAssetWriter(outputURL: directory.appending(path: "\(name).mov"), fileType: .mov)
         input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.hevc, AVVideoWidthKey: width, AVVideoHeightKey: height,
@@ -30,7 +36,7 @@ final class VideoFile: @unchecked Sendable {
     func append(_ pixels: CVPixelBuffer, time: Double, extra: [String: Any]) {
         let pts = CMTime(seconds: time, preferredTimescale: 1_000_000_000)
         if !started {
-            guard writer.startWriting() else { return }
+            guard writer.startWriting() else { dropped += 1; return }
             writer.startSession(atSourceTime: pts)
             started = true
         }
@@ -50,9 +56,17 @@ final class VideoFile: @unchecked Sendable {
 
     func finish() async {
         try? framesHandle.close()
-        guard started else { return }
-        input.markAsFinished()
-        await writer.finishWriting()
+        if started {
+            input.markAsFinished()
+            await writer.finishWriting()
+        }
+        var summary: [String: Any] = ["schema": "avpcapture.video.v1", "frames": frames, "dropped": dropped,
+                                      "width": width, "height": height, "writer_status": writer.status.rawValue,
+                                      "completed": started && writer.status == .completed]
+        if let error = writer.error { summary["error"] = error.localizedDescription }
+        if let data = try? JSONSerialization.data(withJSONObject: summary, options: [.sortedKeys, .prettyPrinted]) {
+            try? data.write(to: summaryURL, options: .atomic)
+        }
     }
 }
 
@@ -99,7 +113,11 @@ final class MainCamera: @unchecked Sendable {
                         let k = s.parameters.intrinsics, e = s.parameters.extrinsics
                         file.append(s.pixelBuffer, time: s.parameters.captureTimestamp, extra: [
                             "mid_exposure": s.parameters.midExposureTimestamp,
+                            "camera_position": pos == .left ? "left" : "right", "width": w, "height": h,
+                            "rectification": String(describing: format.cameraRectification),
+                            "matrix_layout": "column_major", "calibration_source": "ARKit.CameraFrame.Sample.Parameters",
                             "fx": k.columns.0.x, "fy": k.columns.1.y, "cx": k.columns.2.x, "cy": k.columns.2.y,
+                            "intrinsics": [k.columns.0, k.columns.1, k.columns.2].flatMap { [$0.x, $0.y, $0.z] },
                             "extrinsics": [e.columns.0, e.columns.1, e.columns.2, e.columns.3].flatMap { [$0.x, $0.y, $0.z, $0.w] },
                         ])
                     }

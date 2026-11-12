@@ -12,7 +12,7 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 NATIVE="$HERE/.."
 HOUSE="$NATIVE/../house_app"
 ROOT="$HOME/.cache/r1ai/avp_native"
-OUT="$ROOT/macapp"
+OUT="${ROBOT_WORLD_BUILD_OUT:-$ROOT/macapp}"
 APP="$OUT/Robot World.app"
 [ -f "$ROOT/lib/macos/libmujoco_engine.a" ] || "$NATIVE/build_mujoco.sh"
 [ -d "$NATIVE/G1Assets/robots" ] || { echo "No avp/native/G1Assets: run avp/native/build.sh check (or tools/bundle_assets.py) first."; exit 1; }

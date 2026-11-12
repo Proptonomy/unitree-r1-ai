@@ -6,9 +6,11 @@ import simd
 struct TickInput {
     var head: [Double]?             // px py pz qx qy qz qw, ARKit world
     var hands: [HandInput]
+    var headTracked = true          // false when a caller supplies a held pose through tracking loss
 }
 
 struct SimStats {
+    var skill = SkillPlaybackStatus()
     var tickComputeMs = 0.0         // mapper, IK, policy and the ten physics substeps of one tick, what it cost, mean over the last report
     var tickComputeMaxMs = 0.0
     var substepMs = 0.0
@@ -96,6 +98,7 @@ final class SimLoop: @unchecked Sendable {
     private var stats = SimStats()
     private var paused = false
     private var resetWanted = false
+    private var skillStopWanted = false
     private var thread: Thread?
     private var running = false
     private var publishedFrame: RoomFrame?
@@ -108,6 +111,11 @@ final class SimLoop: @unchecked Sendable {
         bodyCount = Int(mirror.m.pointee.nbody)
         poses = [Float](repeating: 0, count: 7 * bodyCount)
         previousPoses = poses
+    }
+
+    /// Processed even when the physics clock is paused.
+    func requestSkillStop() {
+        lock.lock(); skillStopWanted = true; lock.unlock()
     }
 
     func start() {
@@ -249,6 +257,13 @@ final class SimLoop: @unchecked Sendable {
         var playRecorder: PlayRecorder?
         var taskState: SimTaskState?
         var lastFolder: String?
+        let skill = SkillPlayback()
+        func stopSkill(_ reason: String) {
+            guard skill.status.running else { return }
+            skill.stop(reason)
+            mirror.releaseSkill()
+            lock.lock(); stats.skill = skill.status; lock.unlock()
+        }
         func finishAttempt() {
             guard let a = attempt else { return }
             playRecorder?.finish(success: a.phase == .succeeded, seconds: a.elapsed, score: a.score, falls: a.falls, assistSeconds: mirror.assistSeconds, outcome: "\(a.phase)", count: a.count,
@@ -269,15 +284,23 @@ final class SimLoop: @unchecked Sendable {
         }
         while true {
             lock.lock()
-            let stay = running, isPaused = paused, reset = resetWanted, pacingNow = pacing
+            let stay = running, isPaused = paused, reset = resetWanted, pacingNow = pacing, stopPlayback = skillStopWanted
             resetWanted = false
+            skillStopWanted = false
             lock.unlock()
+            if stopPlayback {
+                controls.change { $0.startSkill = nil }
+                stopSkill("Stopped")
+            }
             if !stay {
+                stopSkill("World closed")
                 attempt?.abandon()
                 finishAttempt()
                 return
             }
             if reset || (fellAt.map { Self.now() - $0 > 3 } ?? false) {     // up again 3 s after a fall
+                controls.change { $0.startSkill = nil }
+                stopSkill("World reset")
                 let afterFall = fellAt != nil
                 if afterFall, let a = attempt, a.phase == .running {
                     // where it was going stays as it is: only the robot's stood up again, at the task's start or the first spawn
@@ -309,6 +332,7 @@ final class SimLoop: @unchecked Sendable {
                 continue
             }
             if isPaused {
+                lock.lock(); stats.skill = skill.status; lock.unlock()
                 Thread.sleep(forTimeInterval: 0.02)
                 next = Self.now()
                 windowStart = next
@@ -317,8 +341,31 @@ final class SimLoop: @unchecked Sendable {
             }
             let tick = Self.now()
             let given = input()
+            if !given.headTracked { stopSkill("Head tracking lost") }
             let c = controls.take()
             lastControls = c
+            if c.copyArms || c.mode != .stay || c.wave || c.comeHere || c.sendTo != nil || c.jump != nil || c.reanchor || c.startTask != nil || c.stopTask {
+                stopSkill("Manual control")
+            }
+            if let program = c.startSkill {
+                attempt?.abandon()
+                finishAttempt()
+                attempt = nil
+                taskState = nil
+                mirror.releaseSkill()
+                recorder.clear()
+                snapshots.removeAll()
+                do {
+                    guard given.head != nil, given.headTracked, !mirror.fell, !c.copyArms, c.mode == .stay,
+                          c.startTask == nil, !c.stopTask, c.jump == nil, !c.reanchor, !c.wave,
+                          !c.comeHere, c.sendTo == nil else { throw SkillError.invalid("Stand the robot up, keep head tracking on, and choose Stay with arm copying off.") }
+                    try skill.start(program, targets: mirror.skillTargets())
+                    mirror.prepareSkill()
+                } catch {
+                    skill.stop("Cannot play: \(error.localizedDescription)")
+                    logMuJoCo("Skill refused: \(error.localizedDescription)")
+                }
+            }
             // one-shots that change the world
             if let j = c.jump {
                 mirror.stand(x: j.x, y: j.y, yaw: j.yaw.isNaN ? mirror.robot.yaw(mirror.d) : j.yaw, floor: j.floor)   // no yaw given: as it was facing
@@ -357,7 +404,8 @@ final class SimLoop: @unchecked Sendable {
                 if c.copyArms && !wasCopying { mirror.map.forgetPerson() }     // the heading it kept is from before they stopped
                 wasCopying = c.copyArms
                 if c.reanchor { mirror.placeHere(head: head) }
-                recorder.add(t: mirror.time, head: head, hands: given.hands)
+                // Scripted actions must never be exported as a person's demonstration.
+                if !skill.status.running { recorder.add(t: mirror.time, head: head, hands: given.hands) }
                 // the whole state every 10 s for the last 70: a fall's record starts its replay from where the robot really was, not a spawn
                 if mirror.time - (snapshots.last?.t ?? -99) >= 10 {
                     let nq = Int(mirror.m.pointee.nq), nv = Int(mirror.m.pointee.nv)
@@ -366,7 +414,9 @@ final class SimLoop: @unchecked Sendable {
                     snapshots.removeAll { mirror.time - $0.t > 70 }
                 }
                 if attempt?.phase == .running { playRecorder?.add(t: attempt?.elapsed ?? 0, sim: mirror, head: head, hands: given.hands) }
-                mirror.prepareTick(head: head, hands: given.hands, controls: c)
+                let targets = skill.status.running ? skill.advance(dt: Humanoid.stepDt, observed: mirror.skillTargets().positions) : nil
+                mirror.prepareTick(head: head, hands: given.hands, controls: c, skill: targets)
+                if targets != nil, !skill.status.running { mirror.releaseSkill() }
                 if mirror.frameVersion != seenVersion {
                     seenVersion = mirror.frameVersion
                     lock.lock(); publishedFrame = mirror.frame; publishedVersion = seenVersion; lock.unlock()
@@ -377,6 +427,7 @@ final class SimLoop: @unchecked Sendable {
                     return simd_length(SIMD2(p.x - b.x, p.y - b.y))
                 } ?? 0
             } else {
+                stopSkill("Head tracking lost")
                 wasCopying = false
                 mirror.prepareIdleTick()
             }
@@ -404,6 +455,10 @@ final class SimLoop: @unchecked Sendable {
                 }
             }
             mirror.finishTick()
+            if skill.status.running {
+                skill.observe(wristErrorM: [mirror.wristError(0), mirror.wristError(1)], dt: Humanoid.stepDt)
+                if !skill.status.running { mirror.releaseSkill() }
+            }
             if var a = attempt, let st = taskState {
                 let was = a.phase
                 a.step(state: st, fell: mirror.fell, dt: Humanoid.stepDt)
@@ -479,6 +534,7 @@ final class SimLoop: @unchecked Sendable {
                 save("lean")
             }
             if mirror.fell, fellAt == nil {
+                stopSkill("Robot fell")
                 fellAt = Self.now()
                 falls += 1
                 attempt?.noteFall()
@@ -537,6 +593,7 @@ final class SimLoop: @unchecked Sendable {
                     last.taskID = nil
                 }
                 last.recordingFolder = lastFolder
+                last.skill = skill.status
                 lock.lock(); stats = last; lock.unlock()
                 if Int(mirror.time) / 5 != Int(windowSim) / 5 { onReport?(last) }
                 computeSum = 0; computeMax = 0; prepareSum = 0; substepSum = 0; ticks = 0

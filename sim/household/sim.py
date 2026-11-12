@@ -67,6 +67,9 @@ class Sim:
         if robot == "r1":
             from r1 import R1, r1_spec   # Unitree R1 EDU with the G1's hands, Unitree's 816 arm-SDK net (r1.py)
             g, Robot = r1_spec(), R1
+            if (params or {}).get("r1_air"):
+                import r1air             # the AIR's arms with a hand bolted on: no wrist, no waist in reach (r1air.py)
+                r1air.spec(g, params)
         elif robot == "g1":
             g, Robot = g1_spec(), G1
         else:
@@ -109,7 +112,15 @@ class Sim:
         if (nth := int(os.environ.get("R1AI_MJ_THREADS", "0"))) > 0:
             mujoco.mju_threadpool(self.d, nth)
         self.layout = layout
+        if robot == "r1" and self.params.get("r1_air"):
+            import r1air
+            r1air.model(self.m, self.params)
+            self.d = mujoco.MjData(self.m)
+            if (nth := int(os.environ.get("R1AI_MJ_THREADS", "0"))) > 0:
+                mujoco.mju_threadpool(self.d, nth)
         self.r = Robot(self.m, **hand_kw)
+        if robot == "r1" and self.params.get("r1_air"):
+            r1air.robot(self.r)
         self.r.place(self.d, *(start or layout.start))
         mujoco.mj_forward(self.m, self.d)
         for kind in (linen if prepared else ()):   # the cover / cases started (cached backwards run, linen.py)

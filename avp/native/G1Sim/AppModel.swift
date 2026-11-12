@@ -32,6 +32,8 @@ final class AppModel {
     var robotID = "g1"
     var taskID: String?
     var importedSkills: [SkillProgram] = []
+    var importedSkillSources: [String: String] = [:]
+    let onlineSkills = OnlineSkillLibrary(cache: FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask).first?.appendingPathComponent("robot-world/online-skills-v1.json"))
     var selectedSkill = SkillProgram.examples[0].name
     var skillProblem: String?
     var skillPrograms: [SkillProgram] { SkillProgram.examples.filter { p in !importedSkills.contains { $0.name == p.name } } + importedSkills }
@@ -51,14 +53,19 @@ final class AppModel {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
-            let size = try url.resourceValues(forKeys: [.fileSizeKey]).fileSize ?? Int.max
-            guard size <= 65_536 else { throw SkillError.invalid("Choose a skill JSON file smaller than 64 KB.") }
-            let program = try SkillProgram.load(Data(contentsOf: url))
-            importedSkills.removeAll { $0.name == program.name }
-            importedSkills.append(program)
-            selectedSkill = program.name
-            skillProblem = nil
+            let file = try FileHandle(forReadingFrom: url)
+            defer { try? file.close() }
+            let program = try SkillProgram.load(file.read(upToCount: 65_537) ?? Data())
+            addImportedSkill(program)
         } catch { skillProblem = error.localizedDescription }
+    }
+
+    func addImportedSkill(_ program: SkillProgram, provenance: String? = nil) {
+        importedSkills.removeAll { $0.name == program.name }
+        importedSkills.append(program)
+        importedSkillSources[program.name] = provenance
+        selectedSkill = program.name
+        skillProblem = nil
     }
 
     var bench = "Timing the simulation…"

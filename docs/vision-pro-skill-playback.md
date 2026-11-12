@@ -33,6 +33,10 @@ time in the current scene, not a per-playback measurement.
 
 ## Import a candidate from the skill-discovery loop
 
+**Online Skills…** now browses ASPIRE, Isaac-GR00T and NVIDIA model listings and
+can preview/import public JSON links. See [the online browser guide](vision-pro-online-skills.md).
+Upstream recipes and model cards remain reference material until adapted.
+
 Use **Import JSON…** and choose a file in Files. The format is the same bounded
 version-1 primitive format used by `sim/teleop/skill_program.py`, including
 `sim/teleop/skills/regrasp_probe.json`. Unknown fields/actions are refused. There

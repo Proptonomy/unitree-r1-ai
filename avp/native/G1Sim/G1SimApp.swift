@@ -3,7 +3,7 @@ import RealityKit
 import SplatWorldCore
 import SwiftUI
 
-/// Robot World: pick a world, pick a robot, pick a task, walk around and work. Everything runs on the headset, no Mac and no network. Simulation only: nothing here talks to a robot.
+/// Robot World: simulation runs on the headset. The optional skill browser reads public online sources. Nothing here talks to a real robot.
 @main
 struct RobotWorldApp: App {
     @State private var model = AppModel()

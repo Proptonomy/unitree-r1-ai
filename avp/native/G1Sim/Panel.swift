@@ -622,6 +622,7 @@ struct GripLine: View {
 struct SkillPlaybackCard: View {
     @Environment(AppModel.self) private var model
     @State private var importing = false
+    @State private var browsingOnline = false
 
     var body: some View {
         @Bindable var m = model
@@ -641,6 +642,10 @@ struct SkillPlaybackCard: View {
                     .disabled(!model.canPlaySkill || s.running)
                 Button("Stop") { model.loop?.requestSkillStop() }.disabled(model.loop == nil)
                 Button("Import JSON…") { importing = true }
+            }
+            Button("Online Skills…", systemImage: "globe") { browsingOnline = true }
+            if let source = model.importedSkillSources[model.selectedSkill] {
+                Text(source).font(.caption2.monospaced()).textSelection(.enabled)
             }
             if !model.spaceOpen {
                 Text("Choose a world and a robot, then Go. Use Go to… to place it near the work area before playing.").font(.caption)
@@ -670,6 +675,7 @@ struct SkillPlaybackCard: View {
             case .failure(let error): model.skillProblem = error.localizedDescription
             }
         }
+        .sheet(isPresented: $browsingOnline) { OnlineSkillsView().environment(model) }
     }
 }
 

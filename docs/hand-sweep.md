@@ -33,9 +33,18 @@ way (0.4 kg: +59 / -53; 0.7 kg: +48 / -57): the scripted player is chaotic under
 the noise floor for a single setting.
 
 What it says:
-- **Holding load matters up to about 35 N, not beyond.** Below 20 N the laundry and the pillow slip out (10 N:
-  laundry 47 -> 20, pillow 45 -> 23). 20 N costs a little on laundry (47 -> 39). From 35 N to 80 N nothing changes.
-- **Hand mass from 0.4 to 1.0 kg makes no measurable difference on the G1.** Lighter is not worse.
+- **Holding load matters up to about 35 N; past it nothing changes, with the wrist held at 5 N m.** Below 20 N the
+  laundry and the pillow slip out (10 N: laundry 47 -> 20, pillow 45 -> 23). 20 N costs a little on laundry
+  (47 -> 39). From 35 N to 80 N the passes stay the same. The torque limit (GRIP_NM, the G1 wrist motor's 5 N m)
+  was not swept, and it binds: passing pillow runs peak at a median 8.8 N m, and the pillow's slips stay the same
+  at 35 N and 80 N (39 and 38), as do the sponge's and the brush's (190 / 164, 156 / 150). Laundry's slips do drop
+  (9 -> 2). So above 35 N the wrist, not the hand, limits these tasks.
+- **Hand mass from 0.4 to 1.0 kg makes no measurable difference on the G1** in these seven tasks, and nothing fell
+  in any cell. (The one place a heavier hand tipped a G1 is the household strip_bed, docs/household-sim.md, which
+  is not in this sweep.)
+- The PC's baseline on the Mac's 30 seeds (9000-9029) is within 5 passes per task of the Mac's same-realism row
+  (laundry 22 vs 17, pillow 23 vs 18, rubbish 25 vs 25, sheet 15 vs 17, sweep 15 vs 20, tidy 10 vs 10, wipe 8 vs 8;
+  avp_training/real/ladder.md step 6).
 - Peak load at the hand in passing 80 N runs (median / p90): laundry 39 / 77 N, pillow 25 / 41 N, rubbish 3 / 10 N,
   tidy 6 / 16 N; wipe and sweep 45-50 / 70-110 N, mostly the palm pressing down, which the limit does not count.
 
@@ -47,7 +56,7 @@ What it says:
 | Unitree Dex1-1 (2 jaws) | 5-120 N, 5 kg by friction, 550 g | above the knee for holding; cannot take one cloth layer (not modelled) |
 | Inspire RH56DFTP / E2 | about 30 N per fingertip (resellers), 790 g | near the knee: probably a little loss on laundry |
 | Unitree Dex5-1 | the 35 N baseline, about 1 kg | the knee |
-| Unitree Dex3-1 | Unitree: holds a 500 g ball (about 5 N); one reseller: >= 38 N | Unitree's own rating is below 10 N: large losses on laundry and pillow |
+| Unitree Dex3-1 | Unitree: holds a 5 cm ball of 500 g palm down; one reseller: grasp >= 38 N, 5 kg | undecided: if its holding load is near the 500 g rating (about 5 N), it loses about half the laundry and pillow passes (10 N column); if near 38 N, it is at the knee. The 500 g is a payload for one grasp, not a holding limit; Unitree's datasheet grasp force would settle it |
 | AgiBot OmniHand | not published | unknown |
 
 ## R1 AIR with a bolted-on hand (sim/household, `r1air.py`, `r1air_bench.py`)

@@ -1,6 +1,6 @@
 # Robot World: simulated robots on the Vision Pro itself
 
-An installed app (bundle id `ai.proptonomy.g1sim`, display name Robot World) with no Mac and no network at runtime: pick a world and a robot (or none, for a tour of the house), walk around and work. It replaces G1 House. Simulation only: nothing here talks to a robot. MuJoCo's engine runs in the app from models compiled on the Mac; the app has no compiler.
+An installed app (bundle id `ai.proptonomy.g1sim`, display name Robot World): pick a world and a robot (or none, for a tour of the house), walk around and work. Simulation runs on the headset without a Mac or network; the optional Online Skills browser reads public repositories and model cards. It replaces G1 House. Simulation only: nothing here talks to a robot. MuJoCo's engine runs in the app from models compiled on the Mac; the app has no compiler.
 
 ## Installing
 
@@ -51,6 +51,12 @@ The H1s' policies have no true stand: their gait clock keeps stepping in place. 
 "Help it balance" (on by default) is an invisible hand on the pelvis past 14 degrees of lean, and a soft spring holds it while it's nearly upright. Neither exists on a real robot. Recordings carry how long the assist worked, so training can leave those out.
 
 ## Tasks and recordings
+
+**Online Skills…** under Watch a skill searches live ASPIRE recipes, Isaac-GR00T
+integration guides and NVIDIA GR00T model cards. Read pinned source text, open
+demos, or preview and import a compatible public JSON URL. Listings are cached
+for offline browsing. See [the online browser guide](../../docs/vision-pro-online-skills.md)
+for compatibility, private-repository access and network behavior.
 
 **Watch a skill** in the panel plays bounded JSON movement recipes through the
 robot's IK and physics, with pause/stop, step progress, wrist errors and grip

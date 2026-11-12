@@ -21,7 +21,7 @@ xcrun -sdk macosx swiftc -O -wmo -swift-version 5 -target arm64-apple-macos26.0 
   -import-objc-header "$NATIVE/G1Sim/Bridging.h" -Xcc -I"$ROOT/include" -I "$ROOT/include" \
   "$NATIVE/G1Sim/Core/"*.swift "$HOUSE/G1House/Logic/"*.swift "$HOUSE/G1House/Scene/HouseBuilder.swift" \
   "$NATIVE/G1Sim/RobotView.swift" "$NATIVE/G1Sim/WorldStage.swift" "$NATIVE/G1Sim/Game/"*.swift "$NATIVE/G1Sim/Game/App/"*.swift \
-  "$NATIVE/G1Sim/AppModel.swift" "$NATIVE/G1Sim/Panel.swift" \
+  "$NATIVE/G1Sim/AppModel.swift" "$NATIVE/G1Sim/Panel.swift" "$NATIVE/G1Sim/OnlineSkillsView.swift" \
   "$HERE/"*.swift \
   -L "$ROOT/lib/macos" -lmujoco_engine -lc++ -o "$APP/Contents/MacOS/RobotWorld"
 # A clone (APFS: no extra disk), not a link: a link into ~/Documents makes macOS hold the app on a Documents-folder permission prompt.

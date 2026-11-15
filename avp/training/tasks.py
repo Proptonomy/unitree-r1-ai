@@ -287,7 +287,11 @@ def pillow_on_bed(table: Surface, bed: Surface, where: dict, walk_to: dict, rele
     body = prop("pillow", "box", (0.35, 0.22, 0.06), (table.center[0], table.center[1], table.z + 0.062), mass=0.6, rgba=(0.95, 0.95, 0.98, 1), jitter=(0.08, 0.06), yaw_jitter=0.2, tool=True)
     region = {"center": [bed.center[0], bed.center[1], bed.z + 0.1], "half": [bed.half[0], bed.half[1], 0.15]}
     t = place_one("pillow_on_bed", "Put the pillow on the bed", body, table, region, where, drop_z=bed.z + 0.28, hand=hand, walk_to=walk_to, room=room, extra_props=extra_props, release_xy=release_xy)
-    t["plan"]["lift_z"] = bed.z + 0.4       # it hangs from one edge, about 20 cm below the hand: it has to go over the foot of the bed
+    t["plan"]["pickup_z"] = table.z + 0.18
+    t["plan"]["lift_z"] = max(bed.z + 0.30, table.z + 0.18)
+    t["plan"]["carry_ahead"] = 0.16
+    t["plan"]["carry_side"] = 0.10
+    t["plan"]["carry_z_rel"] = 0.10
     return t
 
 
@@ -365,6 +369,8 @@ def place_task(task: dict, f: Frame, world_dir=None, prop_dz: dict | None = None
         pl["top"] += f.dz
     if pl.get("lift_z") is not None:
         pl["lift_z"] += f.dz
+    if pl.get("pickup_z") is not None:
+        pl["pickup_z"] += f.dz
     if pl.get("release_xy"):
         pl["release_xy"] = list(f.xy(*pl["release_xy"]))
     if pl.get("slots"):
@@ -498,6 +504,150 @@ def synthetic_tasks(sheet_vertices: int = 11 * 12) -> list[dict]:
 
 def synthetic_by_id() -> dict:
     return {t["id"]: t for t in synthetic_tasks()}
+
+
+def procedural_task(task_id: str, seed: int, n_layouts: int = 96) -> dict:
+    """Diverse synthetic room geometries (heights, compass angles, left/right approaches, 90/180-deg turns)
+    so policies learn layout-invariant closed-loop control rather than memorizing one apartment's coordinates."""
+    lid = int(seed) % n_layouts
+    rng = np.random.default_rng(50_000 + lid * 97 + sum(ord(c) for c in task_id))
+    face = float(rng.choice([0.0, UP, math.pi, -UP]))
+    ox, oy = float(rng.uniform(-2.0, 2.0)), float(rng.uniform(-2.0, 2.0))
+    fixed_top = lambda name, s: prop(name, "box", (s.half[0], s.half[1], s.z / 2), (s.center[0], s.center[1], s.z / 2), fixed=True, rgba=(0.55, 0.38, 0.24, 1))  # noqa: E731
+
+    if task_id == "wipe_counter":
+        z = float(rng.uniform(0.86, 0.93))
+        hx, hy = float(rng.uniform(0.65, 1.15)), float(rng.uniform(0.22, 0.30))
+        sink_x = float(rng.uniform(0.26, 0.32))
+        # Stand ~0.14 m off near edge (matching synthetic_tasks 6.40 - 6.27 = 0.13 m) so all 3 wipe lanes stay well inside arm reach.
+        counter = Surface((sink_x - hx, hy + 0.14, z), (hx, hy))
+        cx = sink_x - 0.11
+        cy = 0.14 + 0.07
+        sponge_x = cx - 0.16
+        t = wipe_counter(counter, sink_x, (sponge_x, cy - 0.02), (cx, cy), (0.07, 0.05), stand(0.0, 0.0, UP, jitter=(0.03, 0.025)), room="kitchen")
+        t["props"].append(fixed_top("proc_counter", counter))
+
+    elif task_id == "sweep_crumbs":
+        z = float(rng.uniform(0.73, 0.79))
+        hx, hy = float(rng.uniform(0.75, 1.05)), float(rng.uniform(0.38, 0.46))
+        table = Surface((0.0, hy + 0.13, z), (hx, hy))
+        cx = float(rng.uniform(0.18, 0.24))
+        bx = cx - 0.20
+        t = sweep_crumbs(table, (cx, 0.21), (0.10, 0.05), (bx, 0.22), stand(0.0, 0.0, UP, jitter=(0.04, 0.025)), room="dining")
+        t["props"].append(fixed_top("proc_table", table))
+
+    elif task_id == "rubbish_to_bin":
+        z = float(rng.uniform(0.85, 0.93))
+        hx, hy = float(rng.uniform(0.65, 1.15)), float(rng.uniform(0.22, 0.30))
+        counter = Surface((0.0, hy + 0.14, z), (hx, hy))
+        rim = float(rng.uniform(0.42, 0.52))
+        mode = int(rng.integers(0, 3))
+        if mode == 0:
+            bc = (-float(rng.uniform(0.36, 0.42)), -float(rng.uniform(0.40, 0.56)))
+            walk = [{"x": 0.0, "y": bc[1] - 0.12, "yaw": UP}]
+            rel_xy = (bc[0] + 0.03, bc[1])
+        elif mode == 1:
+            bx = -float(rng.uniform(0.65, 1.05))
+            by = -float(rng.uniform(0.48, 0.85))
+            bc = (bx, by)
+            walk = [{"x": 0.0, "y": -0.35, "yaw": math.pi}, {"x": bx + 0.36, "y": by, "yaw": math.pi}]
+            rel_xy = bc
+        else:
+            bx = float(rng.uniform(-0.35, 0.25))
+            by = -float(rng.uniform(0.80, 1.20))
+            bc = (bx, by)
+            walk = [{"x": bx, "y": -0.35, "yaw": -UP}, {"x": bx, "y": by + 0.36, "yaw": -UP}]
+            rel_xy = bc
+        rx = float(rng.uniform(-0.16, -0.08))
+        t = rubbish_to_bin(counter, (rx, 0.25), bc, (0.16, 0.16), rim, stand(0.0, 0.0, UP), walk, room="kitchen",
+                           extra_props=[fixed_top("proc_counter", counter)], release_xy=rel_xy)
+
+    elif task_id == "laundry_to_basket":
+        tz = float(rng.uniform(0.70, 0.77))
+        ltable = Surface((0.0, 0.39, tz), (0.20, 0.20))
+        rim = float(rng.uniform(0.31, 0.36))
+        mode = int(rng.integers(0, 4))
+        if mode == 0:
+            side_s = float(rng.choice([-1.0, 1.0]))
+            bx = side_s * float(rng.uniform(0.58, 0.85))
+            by = float(rng.uniform(0.72, 1.05))
+            walk = [{"x": bx, "y": -0.05, "yaw": UP}, {"x": bx, "y": by - 0.35, "yaw": UP}]
+        elif mode == 1:
+            bx = float(rng.uniform(-0.65, 0.65))
+            by = -float(rng.uniform(0.85, 1.45))
+            walk = [{"x": bx, "y": -0.35, "yaw": -UP}, {"x": bx, "y": by + 0.35, "yaw": -UP}]
+        elif mode == 2:
+            side_s = float(rng.choice([-1.0, 1.0]))
+            bx = side_s * float(rng.uniform(0.85, 1.35))
+            by = float(rng.uniform(-0.50, 0.30))
+            wx = bx - side_s * 0.37
+            at_yaw = 0.0 if side_s > 0 else math.pi
+            walk = [{"x": 0.0, "y": -0.28, "yaw": at_yaw}, {"x": wx, "y": by, "yaw": at_yaw}]
+        else:
+            side_s = float(rng.choice([-1.0, 1.0]))
+            bx = side_s * float(rng.uniform(0.62, 1.05))
+            by = float(rng.uniform(0.35, 0.75))
+            walk = [{"x": bx, "y": -0.15, "yaw": UP}, {"x": bx, "y": by - 0.35, "yaw": UP}]
+        basket = open_box("basket", (bx, by), (0.25, 0.18), rim)
+        t = laundry_to_basket(ltable, (bx, by), (0.25, 0.18), rim, stand(0.0, 0.0, UP), walk, hand="right", room="bedroom",
+                              extra_props=[basket, fixed_top("laundry_table", ltable)])
+
+    elif task_id == "pillow_on_bed":
+        tz = float(rng.uniform(0.68, 0.75))
+        bz = float(rng.uniform(0.50, 0.74))
+        # Match chores.place_pillow: table 0.44 m straight ahead (with light lateral jitter), bed in all 4 directions & heights!
+        tx = float(rng.uniform(-0.04, 0.12))
+        ptable = Surface((tx, 0.44, tz), (0.38, 0.26))
+        bhx, bhy = float(rng.uniform(0.80, 0.98)), float(rng.uniform(0.95, 1.06))
+        mode = int(rng.integers(0, 4))
+        if mode == 0:
+            side_s = float(rng.choice([-1.0, 1.0]))
+            bcx = side_s * float(rng.uniform(1.05, 1.35))
+            bcy = float(rng.uniform(1.55, 1.95))
+            bed = Surface((bcx, bcy, bz), (bhx, bhy))
+            walk = [{"x": bcx, "y": -0.05, "yaw": UP}, {"x": bcx, "y": bcy - bhy - 0.25, "yaw": UP}]
+            rel = (bcx, bcy - bhy + 0.24)
+        elif mode == 1:
+            bcx = float(rng.uniform(1.55, 2.15))
+            bcy = float(rng.uniform(-0.35, 0.35))
+            bed = Surface((bcx, bcy, bz), (bhy, bhx))
+            slide = float(rng.uniform(-0.25, 0.25))
+            walk = [{"x": 0.0, "y": -0.28, "yaw": 0.0}, {"x": bcx - bhy - 0.25, "y": bcy + slide, "yaw": 0.0}]
+            rel = (bcx - bhy + 0.24, bcy + slide)
+        elif mode == 2:
+            bcx = -float(rng.uniform(1.55, 2.15))
+            bcy = float(rng.uniform(-0.35, 0.35))
+            bed = Surface((bcx, bcy, bz), (bhy, bhx))
+            slide = float(rng.uniform(-0.25, 0.25))
+            walk = [{"x": 0.0, "y": -0.28, "yaw": math.pi}, {"x": bcx + bhy + 0.25, "y": bcy + slide, "yaw": math.pi}]
+            rel = (bcx + bhy - 0.24, bcy + slide)
+        else:
+            bcx = float(rng.uniform(-0.55, 0.55))
+            bcy = -float(rng.uniform(1.65, 2.10))
+            bed = Surface((bcx, bcy, bz), (bhx, bhy))
+            walk = [{"x": bcx, "y": -0.32, "yaw": -UP}, {"x": bcx, "y": bcy + bhy + 0.25, "yaw": -UP}]
+            rel = (bcx, bcy + bhy - 0.24)
+        t = pillow_on_bed(ptable, bed, stand(0.0, 0.0, UP), walk, rel, hand="right", room="bedroom",
+                          extra_props=[fixed_top("pillow_table", ptable), fixed_top("proc_bed", bed)])
+
+    elif task_id == "tidy_to_shelf":
+        tz = float(rng.uniform(0.73, 0.80))
+        sz = tz + float(rng.uniform(0.05, 0.09))
+        table = Surface((0.15, 0.58, tz), (0.85, 0.42))
+        shelf = Surface((-0.10, 0.30, sz), (0.20, 0.15))
+        starts = [(0.30, 0.25), (0.16, 0.27)]
+        slots = [(-0.10, 0.25), (0.0, 0.27)]
+        t = tidy_to_shelf(table, shelf, starts, slots, stand(0.0, 0.0, UP, jitter=(0.04, 0.025)), hand="right", room="dining",
+                          extra_props=[fixed_top("proc_table", table), fixed_top("shelf", shelf)])
+
+    else:
+        return synthetic_by_id()[task_id]
+
+    f = Frame(0.0, 0.0, ox, oy, face)
+    placed = place_task(t, f)
+    placed["layout_id"] = f"proc_{task_id}_{lid:03d}"
+    validate_task(placed)
+    return placed
 
 
 # ---- fixtures for the Swift port -------------------------------------------------------------------------------------------------------

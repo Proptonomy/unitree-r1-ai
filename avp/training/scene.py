@@ -46,6 +46,7 @@ GRIP_SCALE = GRIP_N / 35.0      # the cloth pinch and fist limits (manip.SLIP_N 
 manip.FIST_N = 40.0 * GRIP_SCALE
 # R1AI_HAND_KG: each hand's mass in kg (the Dex5 as modelled is about 1 kg); unset leaves the model as it was. Hand comparison sweep: docs/hand-sweep.md
 HAND_KG = float(os.environ["R1AI_HAND_KG"]) if os.environ.get("R1AI_HAND_KG") else None
+G1_VARIANT = os.environ.get("R1AI_G1_VARIANT", "")      # "basic_23dof": cap knee & hip_roll torque to 90 N m (docs/g1-basic-arm-control.md)
 GRIP_NM = 5.0           # N m about the hand: the wrist motor's rating in this model
 PALM_MU = 0.8           # pressing a thing down, the palm holds it sideways too: allowed sideways force is GRIP_N + PALM_MU x the push
 SLIP_TICKS = 3          # over the limit this many 20 ms ticks in a row: the thing slips in the hand
@@ -176,6 +177,11 @@ def hand_bodies(m: mujoco.MjModel, side: str) -> list[int]:
 
 def scale_hands(m: mujoco.MjModel, kg: float | None = HAND_KG) -> mujoco.MjModel:
     """Each hand weighs `kg` (masses and inertias scaled together), the derived constants recomputed. A no-op when kg is None."""
+    if G1_VARIANT == "basic_23dof":
+        for i in range(m.nu):
+            nm = mujoco.mj_id2name(m, mujoco.mjtObj.mjOBJ_ACTUATOR, i) or ""
+            if any(k in nm for k in ("knee", "hip_roll")):
+                m.actuator_ctrlrange[i] = np.clip(m.actuator_ctrlrange[i], -90.0, 90.0)
     if kg is None:
         return m
     for side in SIDES:
@@ -185,6 +191,30 @@ def scale_hands(m: mujoco.MjModel, kg: float | None = HAND_KG) -> mujoco.MjModel
         m.body_inertia[bodies] *= k
     mujoco.mj_setConst(m, mujoco.MjData(m))
     return m
+
+
+def build_procedural_model(task: dict) -> mujoco.MjModel:
+    """Generic room (floor + outer walls + this task's furniture and props) for multi-layout procedural training."""
+    spec = mujoco.MjSpec.from_string("""<mujoco model="procedural_room">
+      <option timestep="0.004" integrator="implicitfast" iterations="30" ls_iterations="8"/>
+      <visual><global offwidth="1920" offheight="1080"/></visual>
+      <worldbody>
+        <light pos="0 0 3.2" dir="0 0 -1" diffuse="0.85 0.85 0.85"/>
+        <geom name="floor" type="plane" size="10 10 0.1" rgba="0.76 0.72 0.66 1" friction="1.0 0.01 0.001"/>
+        <geom name="wall_n" type="box" pos="0 7.5 1.2" size="7.5 0.08 1.2" rgba="0.9 0.9 0.88 1"/>
+        <geom name="wall_s" type="box" pos="0 -7.5 1.2" size="7.5 0.08 1.2" rgba="0.9 0.9 0.88 1"/>
+        <geom name="wall_e" type="box" pos="7.5 0 1.2" size="0.08 7.5 1.2" rgba="0.9 0.9 0.88 1"/>
+        <geom name="wall_w" type="box" pos="-7.5 0 1.2" size="0.08 7.5 1.2" rgba="0.9 0.9 0.88 1"/>
+      </worldbody>
+    </mujoco>""")
+    soft = "soft" in realism()
+    for p in task["props"]:
+        if soft and not p["fixed"] and p["name"] in HINGE:
+            _add_prop(spec, {**p, "hinged": HINGE[p["name"]]})
+        else:
+            _add_prop(spec, p)
+    add_robot_and_grips(spec, tools_of(task), 0)
+    return scale_hands(spec.compile())
 
 
 def build_model(task: dict) -> mujoco.MjModel:
@@ -232,9 +262,14 @@ def build_world_model(task: dict) -> mujoco.MjModel:
 
 def model_for(task: dict) -> tuple[mujoco.MjModel, str]:
     """(model, hash), once per process and task. The hash is taken before anything sets a grip: grips write the model's eq_data."""
-    key = (task.get("world_dir"), task["id"], "soft" in realism())
+    key = (task.get("world_dir"), task.get("layout_id"), task["id"], "soft" in realism(), G1_VARIANT)
     if key not in _cache:
-        m = build_world_model(task) if task.get("world_dir") else build_model(task)
+        if task.get("world_dir"):
+            m = build_world_model(task)
+        elif task.get("layout_id"):
+            m = build_procedural_model(task)
+        else:
+            m = build_model(task)
         size = mujoco.mj_sizeModel(m)
         buf = np.empty(size, np.uint8)
         mujoco.mj_saveModel(m, None, buf)
@@ -533,10 +568,13 @@ class TaskMirror(L.G1Mirror):
 
 
 class WalkerShim:
-    """Where Walker sat in G1Mirror.step, for input with its own base command: a policy's. Standing, hold_at keeps it where it last stopped, as with a person."""
+    """Where Walker sat in G1Mirror.step, for input with its own base command: a policy's. Standing, hold_at keeps it where it last stopped, as with a person.
+    Retains Walker's static-collider Clearance guard so a policy never walks through stairs, walls or bed frames."""
 
     def __init__(self, mirror: TaskMirror):
         self.mirror = mirror
+        self.clear = getattr(mirror.walker, "clear", None)
+        self.keep = None
         self.cmd = np.zeros(3)
         self.walking = False
         self.anchor = None
@@ -550,11 +588,21 @@ class WalkerShim:
     def update(self, neck, low, person_yaw, heading, home, base, velocity, yaw, dt) -> np.ndarray:
         if self.anchor is None:
             self.anchor = (float(base[0]), float(base[1]), float(yaw))
-        moving = float(np.linalg.norm(self.cmd)) >= 0.05
+        if self.keep is None and self.clear is not None:
+            self.keep = self.clear.keep(base[:2])
+        cmd = self.cmd.copy()
+        if self.clear is not None and float(np.linalg.norm(cmd[:2])) >= 0.05:
+            c, s = np.cos(yaw), np.sin(yaw)
+            v_world = np.array([c * cmd[0] - s * cmd[1], s * cmd[0] + c * cmd[1]])
+            step = v_world / max(float(np.linalg.norm(v_world)), 1e-6) * 0.08
+            here, ahead = self.clear.at(base[:2]), self.clear.at(base[:2] + step)
+            if ahead < self.keep and ahead < here:
+                cmd[:2] = 0.0
+        moving = float(np.linalg.norm(cmd)) >= 0.05
         if self.walking and not moving:
             self.anchor = (float(base[0]), float(base[1]), float(yaw))
         self.walking = moving
-        return self.cmd if moving else np.zeros(3)
+        return cmd if moving else np.zeros(3)
 
 
 class PolicyInput:

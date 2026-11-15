@@ -195,12 +195,13 @@ class Player:
         room = w.origin + np.array([c * d[0] + s * d[1], -s * d[0] + c * d[1]])
         start, start_h = self.person.neck[:2].copy(), self.person.heading
         want_h = (yaw - h + np.pi) % (2 * np.pi) - np.pi
+        dh = (want_h - start_h + np.pi) % (2 * np.pi) - np.pi
         dist = float(np.linalg.norm(room - start))
-        n = max(10, int(dist / speed / DT))
+        n = max(10, int(max(dist / speed, abs(dh) / 0.85) / DT))
         for i in range(1, n + 1):
             a = i / n
             self.person.neck[:2] = start + a * (room - start)
-            self.person.heading = start_h + a * (want_h - start_h)
+            self.person.heading = start_h + a * dh
             yield
         for _ in range(int(timeout / DT)):
             base, now = self.m.base()
@@ -281,21 +282,35 @@ class Player:
         side = plan["hand"]
         slots = plan.get("slots")
         for k, name in enumerate(plan["items"]):
-            yield from self._pick(side, name, clear_z=plan.get("lift_z"))
+            pickup_z = plan.get("pickup_z") or (plan["drop_z"] + 0.04 if plan["source_z"] is None else plan["source_z"] + 0.16)
+            yield from self._pick(side, name, clear_z=pickup_z)
             at = self.m.grasp(side)
             lift = plan.get("lift_z") or (plan["drop_z"] + 0.04 if plan["source_z"] is None else max(plan["drop_z"] + 0.04, plan["source_z"] + 0.2))
-            yield from self.to({side: np.array([at[0], at[1], lift])}, speed=0.2, tol=0.04, timeout=1.5)
+            yield from self.to({side: np.array([at[0], at[1], pickup_z])}, speed=0.2, tol=0.04, timeout=1.5)
             if plan.get("walk_to"):
                 base, yaw = self.m.base()
-                # in towards the body before walking: an arm out ahead catches what the robot walks past
-                near = base + RT.rotz(yaw) @ np.array([plan.get("carry_ahead", 0.22), 0.14 if side == "left" else -0.14, 0])
-                yield from self.to({side: np.array([near[0], near[1], lift])}, speed=0.2, tol=0.04, timeout=2.0)
-                self.carry([side], lift)
+                # Tucked right in front of the torso (elbow bent, close to CoM) instead of high and straight out
+                ahead = float(plan.get("carry_ahead", 0.17))
+                across = float(plan.get("carry_side", 0.11)) * (1.0 if side == "left" else -1.0)
+                carry_z = max(0.84, float(base[2] + plan.get("carry_z_rel", 0.11)))
+                near = base + RT.rotz(yaw) @ np.array([ahead, across, 0.0])
+                yield from self.to({side: np.array([near[0], near[1], max(pickup_z, carry_z)])}, speed=0.2, tol=0.04, timeout=1.8)
+                self.carry([side], max(pickup_z, carry_z))
                 legs = plan["walk_to"] if isinstance(plan["walk_to"], list) else [plan["walk_to"]]
-                for w in legs:
+                for li, w in enumerate(legs):
                     yield from self.go_room(w["x"], w["y"], w["yaw"])
+                    if li == 0 and len(legs) > 1 and carry_z < pickup_z:
+                        b_now, y_now = self.m.base()
+                        tuck = b_now + RT.rotz(y_now) @ np.array([ahead, across, 0.0])
+                        yield from self.to({side: np.array([tuck[0], tuck[1], carry_z])}, speed=0.2, tol=0.04, timeout=0.9)
+                        self.carry([side], carry_z)
                     self.note("walked", np.round(self.m.base()[0], 3).tolist(), w)
-                yield from self.wait(0.4)
+                yield from self.wait(0.35)
+                b_now, y_now = self.m.base()
+                pre = b_now + RT.rotz(y_now) @ np.array([ahead + 0.03, across, 0.0])
+                yield from self.to({side: np.array([pre[0], pre[1], lift])}, speed=0.22, tol=0.04, timeout=1.2)
+            else:
+                yield from self.to({side: np.array([at[0], at[1], lift])}, speed=0.2, tol=0.04, timeout=1.2)
             xy = np.array(slots[k] if slots else plan["release_xy"], float)
             if not slots:       # the near part of the opening, if the middle is further than an arm: it only has to go in
                 base2 = self.m.base()[0][:2]

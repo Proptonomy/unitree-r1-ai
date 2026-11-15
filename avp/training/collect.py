@@ -23,7 +23,9 @@ def _one(job: dict) -> dict:
     import play as PL
     import scripted as B
     import tasks as T
-    task = T.synthetic_by_id()[job["task"]]
+    layouts = job.get("layouts", "synthetic")
+    use_proc = layouts == "procedural" or (layouts == "mixed" and int(job["seed"]) % 3 != 0)
+    task = T.procedural_task(job["task"], job["seed"]) if use_proc else T.synthetic_by_id()[job["task"]]
     if job["who"] == "scripted":
         fac = PL.scripted_driver(tremor=job.get("tremor", 1.0), dart=job.get("dart", 0.0))
     elif job["who"] == "noone":
@@ -32,7 +34,10 @@ def _one(job: dict) -> dict:
         raise ValueError(job["who"])
     try:
         grace = 4.0 if job["who"] == "scripted" else task["seconds"]
-        return PL.Attempt(task, job["seed"], fac, job["who"], Path(job["record"]) if job.get("record") else None, grace=grace).run()
+        att = PL.Attempt(task, job["seed"], fac, job["who"], Path(job["record"]) if job.get("record") else None, grace=grace)
+        if att.rec and task.get("layout_id"):
+            att.rec.world = "procedural"
+        return att.run()
     except Exception as e:  # noqa: BLE001 - one broken attempt is a result, not the end of the batch
         return {"task": job["task"], "seed": job["seed"], "who": job["who"], "success": False, "reason": f"error: {type(e).__name__}: {e}"[:300], "counted": 0, "total": 0}
 
@@ -95,11 +100,14 @@ def main():
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--out", required=True)
     ap.add_argument("--record", action="store_true", help="keep the recordings under <out>/recordings")
+    ap.add_argument("--layouts", default="synthetic", choices=["synthetic", "procedural", "mixed"],
+                    help="procedural/mixed varies room orientation, surface heights and walk geometry per seed")
     a = ap.parse_args()
     import tasks as T
     ids = sorted(T.synthetic_by_id()) if a.tasks == "all" else a.tasks.split(",")
     out = Path(a.out).expanduser()
-    jobs = [{"task": t, "seed": s, "who": a.who, "dart": a.dart, "tremor": a.tremor, "record": str(out / "recordings") if a.record else None} for t in ids for s in parse_seeds(a.seeds)]
+    jobs = [{"task": t, "seed": s, "who": a.who, "dart": a.dart, "tremor": a.tremor, "layouts": a.layouts,
+             "record": str(out / "recordings") if a.record else None} for t in ids for s in parse_seeds(a.seeds)]
     rows = run(jobs, out, a.workers)
     print(table(rows))
     (out / "summary.txt").write_text(table(rows) + "\n")

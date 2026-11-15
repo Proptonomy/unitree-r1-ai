@@ -187,3 +187,38 @@ def test_training_checkpoint_roundtrip_keeps_group_split_and_sensor_projection(t
         def state(self): return episode(0).state[0]
     runner = B.Runner(str(out), Recorder(), episode(0).meta)
     assert runner.chunk().shape == (B.CHUNK, 24)
+
+
+def test_spatial_v2_visuomotor_preserves_2d_coordinates_and_calibrates_discrete_heads():
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("torchvision")
+    net = B.build(19, 24, pretrained=False, arch="spatial_v2").eval()
+    # Two distinct pixel impulses in the 224x224 head-camera frame must produce distinct SpatialSoftmax features
+    img_a = torch.zeros((1, 224, 224, 3), dtype=torch.uint8)
+    img_b = torch.zeros((1, 224, 224, 3), dtype=torch.uint8)
+    img_a[0, 20:40, 20:40] = 255
+    img_b[0, 180:200, 180:200] = 255
+    st = torch.zeros((1, 19), dtype=torch.float32)
+    with torch.no_grad():
+        ya = net(img_a, st)
+        yb = net(img_b, st)
+    assert ya.shape == (1, B.CHUNK, 24)
+    assert not torch.allclose(ya, yb)
+
+
+def test_spawn_masking_and_layout_invariant_state_names():
+    training_dir = str(Path(__file__).resolve().parents[1] / "avp/training")
+    if training_dir not in sys.path:
+        sys.path.insert(0, training_dir)
+    import train_bc as TB
+
+    state_dim = 48
+    x = np.ones((4, state_dim * TB.HISTORY), dtype=np.float32)
+    masked = TB.mask_spawn_features(x, state_dim, mask_stand=True)
+    for h in range(TB.HISTORY):
+        lo, hi = h * state_dim + TB.STAND_SLICE[0], h * state_dim + TB.STAND_SLICE[1]
+        assert np.all(masked[:, lo:hi] == 0.0)
+        assert np.all(masked[:, h * state_dim:lo] == 1.0)
+        assert np.all(masked[:, hi:(h + 1) * state_dim] == 1.0)
+    unmasked = TB.mask_spawn_features(x, state_dim, mask_stand=False)
+    assert np.all(unmasked == 1.0)

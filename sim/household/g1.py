@@ -142,6 +142,7 @@ class G1:
         self.obs_cfg = cfg["observations"]
         so = ort.SessionOptions()
         so.intra_op_num_threads = so.inter_op_num_threads = 1   # a tiny net: threads only fight the other workers
+        so.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_BASIC   # avoids macOS PyTorch/ORT FusedGemm symbol clash
         self.sess = ort.InferenceSession(str(POLICY_DIR / "exported/policy.onnx"), so)
         self.step_dt = float(cfg["step_dt"])
 

@@ -210,11 +210,20 @@ WORLDS = Path.home() / ".cache/r1ai/avp_worlds"
 
 def model_of(meta: dict):
     """The model a recording was made in: a world package's compiled physics (what the app runs, FORMAT.md), or this tool's own for the synthetic tasks."""
+    import os
     import mujoco
     import scene
     task = meta["task_spec"]
-    if meta["world"] == WORLD_SYNTHETIC or task.get("world_dir"):
-        m, h = scene.model_for(task)
+    if meta["world"] == WORLD_SYNTHETIC or str(meta["world"]).startswith("procedural") or task.get("world_dir") or task.get("layout_id"):
+        prev = os.environ.get("R1AI_REALISM")
+        try:
+            os.environ["R1AI_REALISM"] = ",".join(meta.get("realism") or ())
+            m, h = scene.model_for(task)
+        finally:
+            if prev is None:
+                os.environ.pop("R1AI_REALISM", None)
+            else:
+                os.environ["R1AI_REALISM"] = prev
     else:
         # the app compiles its own physics when it's bundled (avp/native/tools/bundle_assets.py), and its recordings carry that hash
         bundled = ROOT / "avp/native/G1Assets/worlds" / meta["world"] / "physics"

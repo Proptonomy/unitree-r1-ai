@@ -52,7 +52,11 @@ both stay out of git and on our own devices.
 ## State (2026-11-21)
 
 - `check.sh`: same floor pixels, scale 0.802 vs Python's 0.801, depth within 0.18 % median, wall error 3.4 vs 3.7 %.
-- Simulator: the window, the 3D space (life-size and tabletop), the dial and the path warning all run; the crown
-  handler fires on opening (amount 0.60 -> 2.19 m).
-- **Not yet seen on the headset:** the crown turning, frame rate next to rendering, the live bridge path. After the
+- Simulator (the model on the CPU, ~3 fps): the window, the 3D space (life-size and tabletop with the robot's
+  footprint), the dial and path labels and the path warning run; the crown handler fires on opening (amount 0.60 ->
+  2.19 m). The live path ran against a stand-in bridge on a spare port serving a robot frame: right token (floor scale
+  0.78, path 1.9 m to the 2.00 m wall), wrong token and 503 give their status text, and it sent only
+  `GET /api/frame.jpg`. Simulator-only flags for this: `--open-space --hide-panel --table --lift --robot URL --token T`.
+- **Not yet on the headset:** the crown turning, frame rate next to rendering, a real bridge over Wi-Fi. After the
   first session, `build.sh fetch` and read `out/avp_depth/log.jsonl` (`crown` lines say whether the crown arrived).
+- Reinstalling kills the app if it is open on the headset: check that nobody is using it first.

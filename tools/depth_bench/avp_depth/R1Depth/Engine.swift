@@ -147,6 +147,7 @@ final class Engine: @unchecked Sendable {
                 if pts < el - 0.07 { continue }  // the model is behind the video's clock: drop
                 if pts > el { Thread.sleep(forTimeInterval: pts - el) }
                 guard let pb = CMSampleBufferGetImageBuffer(sb) else { continue }
+                guard alive(g) else { break }  // switched source while waiting: don't race the new thread
                 CVPixelBufferLockBaseAddress(pb, .readOnly)
                 let f = RawFrame(base: CVPixelBufferGetBaseAddress(pb)!, width: CVPixelBufferGetWidth(pb), height: CVPixelBufferGetHeight(pb),
                                  bytesPerRow: CVPixelBufferGetBytesPerRow(pb), bgra: true)
@@ -181,6 +182,7 @@ final class Engine: @unchecked Sendable {
                 Thread.sleep(forTimeInterval: 1)
                 continue
             }
+            guard alive(g) else { break }
             ok += 1
             lastOK = Date()
             if ok == 1 { onStatus?("robot live: \(base)") }
@@ -198,7 +200,11 @@ final class Engine: @unchecked Sendable {
     private var scale: Float? = nil
     private var stats = Stats(), tPrev = Date(), lastLog = Date()
 
+    private let procLock = NSLock()  // one frame at a time, even while an old source thread winds down
+
     private func process(_ f: RawFrame, _ m: DepthModel) {
+        procLock.lock()
+        defer { procLock.unlock() }
         let t0 = Date()
         if rgb.isEmpty { rgb = .init(repeating: 0, count: cam.width * cam.height * 4) }
         if input == nil {

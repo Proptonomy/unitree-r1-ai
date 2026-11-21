@@ -42,7 +42,7 @@ final class AppModel {
     var beyond: Beyond = .dim { didSet { pushLook() } }
     var probe: Float = 2.2 { didSet { pushLook() } }
     var frozen = false { didSet { engine?.frozen = frozen } }
-    var bridge: String = UserDefaults.standard.string(forKey: "bridge") ?? "http://Mathias-M5P.local:8765" {
+    var bridge: String = UserDefaults.standard.string(forKey: "bridge") ?? "" {
         didSet { UserDefaults.standard.set(bridge, forKey: "bridge") }
     }
     var token: String = UserDefaults.standard.string(forKey: "token") ?? "" { didSet { UserDefaults.standard.set(token, forKey: "token") } }

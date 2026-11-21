@@ -4,6 +4,7 @@ struct PanelView: View {
     @Environment(AppModel.self) private var app
     @Environment(\.openImmersiveSpace) private var openSpace
     @Environment(\.dismissImmersiveSpace) private var closeSpace
+    @Environment(\.dismissWindow) private var dismissWindow
 
     var body: some View {
         @Bindable var app = app
@@ -65,7 +66,7 @@ struct PanelView: View {
                     .pickerStyle(.segmented)
                 if app.source == .robot {
                     VStack(alignment: .leading, spacing: 8) {
-                        TextField("Bridge address", text: $app.bridge).textInputAutocapitalization(.never).autocorrectionDisabled()
+                        TextField("Bridge address, e.g. http://my-mac.local:8765", text: $app.bridge).textInputAutocapitalization(.never).autocorrectionDisabled()
                         SecureField("Bridge token", text: $app.token)
                         HStack {
                             Button("Connect") { app.restart() }
@@ -97,8 +98,15 @@ struct PanelView: View {
         // simulator screenshots only (build.sh sim): --open-space opens the 3D view, --table picks the tabletop view
         .task {
             let args = ProcessInfo.processInfo.arguments
+            func arg(_ k: String) -> String? { args.firstIndex(of: k).flatMap { $0 + 1 < args.count ? args[$0 + 1] : nil } }
             if args.contains("--table") { app.view = .table }
-            if args.contains("--open-space") { try? await Task.sleep(for: .seconds(2)); _ = await openSpace(id: "depth") }
+            if args.contains("--lift") { app.renderer?.root.position.y += 0.75; app.renderer?.root.position.z -= 0.3 }  // into the simulator camera's view
+            if let b = arg("--robot") { app.bridge = b; app.token = arg("--token") ?? ""; app.source = .robot }
+            if args.contains("--open-space") {
+                try? await Task.sleep(for: .seconds(2))
+                _ = await openSpace(id: "depth")
+                if args.contains("--hide-panel") { try? await Task.sleep(for: .seconds(1)); dismissWindow(id: "panel") }
+            }
         }
         #endif
     }

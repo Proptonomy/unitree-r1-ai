@@ -60,11 +60,15 @@ final class DepthRenderer {
         cyan.blending = .transparent(opacity: 0.9)
         probeRing.model = ModelComponent(mesh: .generateBox(size: 0.001), materials: [cyan])
         root.addChild(probeRing)
-        // the robot itself in tabletop view: an R1 is about 1.2 m tall and 0.45 m across
-        var grey = UnlitMaterial(color: UIColor(white: 0.85, alpha: 0.55))
-        grey.blending = .transparent(opacity: 0.55)
-        robotMarker = ModelEntity(mesh: .generateCylinder(height: 1.2, radius: 0.22), materials: [grey])
-        robotMarker.position = [0, 0.6, 0]
+        // where the robot stands, in tabletop view: its footprint (an R1 is about 0.45 m across) and a pointer the way it
+        // faces, flat on the floor so it doesn't hide the view you look at over its shoulder
+        var grey = UnlitMaterial(color: UIColor(white: 0.9, alpha: 0.7))
+        grey.blending = .transparent(opacity: 0.7)
+        robotMarker = ModelEntity(mesh: .generateCylinder(height: 0.02, radius: 0.22), materials: [grey])
+        robotMarker.position = [0, 0.01, 0]
+        let pointer = ModelEntity(mesh: .generateBox(width: 0.06, height: 0.02, depth: 0.3), materials: [grey])
+        pointer.position = [0, 0, -0.33]
+        robotMarker.addChild(pointer)
         root.addChild(robotMarker)
         setView(.life)
     }

@@ -197,7 +197,48 @@ class DP2:
         return d
 
 
+class DP2CoreML:
+    """Depth Pro 2 through Core ML (Apple's own export, vendor/ml-depth-pro-2/demo/export: float16, the residual stream
+    and attention logits scaled to stay in fp16 range). Packages in out/coreml/depthpro2-<size>_<H>x<W>_w<window>
+    .mlpackage, made by `python -m demo.export stream -m depthpro2-<size> -w <window> -s 352x544 -o out/coreml`
+    (sizes must be multiples of 32: the 518 x 336 view is edge-padded to 544 x 352, as PyTorch pads it internally,
+    and the output cropped back). window > 1 keeps the earlier frames in Core ML state (one state per video: reset()).
+    units: 'gpu' (CPU_AND_GPU, the demo's default), 'ane' (CPU_AND_NE), 'all'. Metres = f / (518 * inverse depth), the
+    unpadded width, as DepthPro2.infer does."""
+
+    def __init__(self, dev, size="s", window=1, units="gpu", hw=(352, 544)):
+        import coremltools as ct
+        cu = {"gpu": ct.ComputeUnit.CPU_AND_GPU, "ane": ct.ComputeUnit.CPU_AND_NE, "all": ct.ComputeUnit.ALL}[units]
+        pkg = ROOT / "out" / "coreml" / f"depthpro2-{size}_{hw[0]}x{hw[1]}_w{window}.mlpackage"
+        self.m = ct.models.MLModel(str(pkg), compute_units=cu)
+        self.hw, self.window, self.state = hw, window, None
+
+    def reset(self):
+        self.state = None
+
+    def __call__(self, v):
+        img = v["rect"]
+        h, w = img.shape[:2]
+        x = np.pad(img, ((0, self.hw[0] - h), (0, self.hw[1] - w), (0, 0)), mode="edge")
+        x = (x.transpose(2, 0, 1)[None].astype(np.float32) / 255.0).astype(np.float16)
+        if self.window > 1:
+            if self.state is None:
+                self.state = self.m.make_state()
+            o = self.m.predict({"frame": x}, state=self.state)
+        else:
+            o = self.m.predict({"frame": x})
+        inv = np.asarray(o["inverse_depth"], np.float32).reshape(self.hw)[:h, :w]
+        with np.errstate(divide="ignore"):
+            d = v["f"] / (w * inv)
+        d[~np.isfinite(d) | (inv <= 0)] = np.nan
+        return d
+
+
 MODELS = {
+    **{f"dp2cml_{z}_w{k}_{u}": (DP2CoreML, {"size": z, "window": k, "units": u}) for z in "sb" for k in (1, 4)
+       for u in ("gpu", "ane")},
+    "dp2_s_stream4": (DP2, {"size": "s", "stream": True, "window": 4}),
+    "dp2_b_stream4": (DP2, {"size": "b", "stream": True, "window": 4}),
     **{f"dp2_{z}": (DP2, {"size": z}) for z in "sblh"},
     **{f"dp2_{z}_2x": (DP2, {"size": z, "scale": 2}) for z in "sblh"},
     "dp2_s_fp32": (DP2, {"size": "s", "precision": torch.float32}),

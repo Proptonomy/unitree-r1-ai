@@ -5,14 +5,19 @@ video_bench's flicker only says the depth is steady, not that it is right. Here,
 frames in order, and the last frame is scored exactly as gt_wall_eval does (wall error after the live floor scaling,
 shape). The same last frame through single-frame inference is the comparison.
 
+Any new_models name works (2026-11-21, Core ML): each model sees the capture's frames in order (reset() first if it
+streams) and the last one is scored, so single-frame models are scored on the same frame.
+
 usage: dp2_stream_walls.py [sizes...]   (default: s b)  -> out/dp2/stream_walls.json + a table
+       dp2_stream_walls.py --models name...             -> out/dp2/stream_walls_models.json
 """
 import json, os, sys
 from pathlib import Path
 
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 os.environ.setdefault("KMP_DUPLICATE_LIB_OK", "TRUE")
-SIZES = sys.argv[1:] or ["s", "b"]
+NAMES = sys.argv[2:] if sys.argv[1:2] == ["--models"] else None
+SIZES = [] if NAMES else (sys.argv[1:] or ["s", "b"])
 sys.argv = ["x"]
 import gt_wall_eval as gw  # noqa: E402
 import numpy as np  # noqa: E402
@@ -47,7 +52,19 @@ def main():
             res.setdefault(f"dp2_{z}", {})[c["name"]] = score(np.asarray(single(v), np.float32), c, v, gt, wall, floor)
             res.setdefault(f"dp2_{z}_stream", {})[c["name"]] = score(np.asarray(ds, np.float32), c, v, gt, wall, floor)
             print(z, c["name"], res[f"dp2_{z}"][c["name"]], res[f"dp2_{z}_stream"][c["name"]], flush=True)
-    (OUT / "stream_walls.json").write_text(json.dumps(res, indent=1))
+    for n in NAMES or []:
+        m = nm.make(n, gw.DEV)
+        for c in caps:
+            if hasattr(m, "reset"):
+                m.reset()
+            for f in sorted(Path(c["frame"]).parent.glob("frame_*.jpg")):
+                v = gw.view({**c, "frame": f})
+                d = m(v)
+            gt, wall, floor = gw.truth(c, v)
+            res.setdefault(n, {})[c["name"]] = score(np.asarray(d, np.float32), c, v, gt, wall, floor)
+        print(n, "done", flush=True)
+        del m
+    (OUT / ("stream_walls_models.json" if NAMES else "stream_walls.json")).write_text(json.dumps(res, indent=1))
     print("\n%-14s %10s %8s %8s" % ("model", "wall err", "bias", "shape"))
     for n, per in res.items():
         w = [r["live_wall"]["err_pct"] for r in per.values() if r["live_wall"]]

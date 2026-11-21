@@ -119,6 +119,16 @@ class Geometry:
     # The head leans ahead of the shoulders when looking at the hands. Measured against EgoDex's body estimate on three
     # seated cloth-folding episodes: 0.09-0.11 m forward of them without this. In the heading's frame, not the head's.
     shoulder_back_m: float = 0.10
+    # Bulky robot hand envelope & actuator slew limits (enabled via Geometry.for_bulky_robot() / --robot-pace):
+    # Dex5 / Dex3 / Revo 2 palms sit ~8.5 cm ahead of wrist_yaw_link and are ~9-10 cm wide x 4.5 cm thick.
+    palm_forward_m: float = 0.085
+    min_palm_sep_m: float = 0.0         # > 0 pushes left/right wrists apart when robot palms come closer than this (e.g. 0.125 m)
+    min_wrist_sep_m: float = 0.0        # > 0 enforces minimum wrist-to-wrist housing clearance (e.g. 0.11 m)
+    grip_rate_s: float = 0.0            # > 0 slew-limits gripper close/open rate in 1/s (e.g. 2.2 => ~0.45 s full travel)
+
+    @classmethod
+    def for_bulky_robot(cls, human_arm_m: float = 0.57) -> "Geometry":
+        return cls(human_arm_m=human_arm_m, min_palm_sep_m=0.125, min_wrist_sep_m=0.110, grip_rate_s=2.2)
 
     @property
     def scale(self) -> float:
@@ -153,12 +163,14 @@ class Mapper:
         self.last: dict = {}
         self.top_z: float | None = None       # the highest the shoulders have been: the person standing
         self.curls: dict = {}
+        self.closed_state: dict[str, float] = {}
 
     def forget_person(self):
         """Someone else has the headset: their height and heading are their own."""
         self.yaw = self.center0 = self.yaw0 = self.top_z = None
         self.last = {}
         self.curls = {}
+        self.closed_state = {}
 
     def neck(self, head: np.ndarray) -> np.ndarray:
         """The point the head turns about (robot axes, not anchored): it stays put when the person looks around, and the eyes don't."""
@@ -207,10 +219,42 @@ class Mapper:
             if held is None:     # never seen yet: hands at rest in front of the robot
                 sign = 1.0 if side == "left" else -1.0
                 held = (robot_c + np.array([0.2, sign * 0.15, -0.2]), np.eye(3), None, 0.0)
-            out.wrist[side], out.wrist_R[side], out.elbow[side], out.closed[side] = held
+            w_pos, w_R, elb, want_closed = held
+            if self.g.grip_rate_s > 0.0 and dt > 0.0:
+                prev_c = self.closed_state.get(side, float(want_closed))
+                max_dc = self.g.grip_rate_s * dt
+                want_closed = float(prev_c + np.clip(want_closed - prev_c, -max_dc, max_dc))
+                self.closed_state[side] = want_closed
+            out.wrist[side], out.wrist_R[side], out.elbow[side], out.closed[side] = w_pos.copy(), w_R, elb, want_closed
             out.tracked[side] = bool(ok)
             out.curls[side] = self.curls.get(side, {})
+        if self.g.min_palm_sep_m > 0.0 or self.g.min_wrist_sep_m > 0.0:
+            enforce_bulky_hand_clearance(out, self.g)
         return out
+
+
+def enforce_bulky_hand_clearance(out: Targets, g: Geometry) -> None:
+    """Keep bulky robot palms and wrist housings from colliding when scaled human hands come within a few centimetres."""
+    wl, wr = out.wrist["left"], out.wrist["right"]
+    pl = wl + out.wrist_R["left"][:, 0] * g.palm_forward_m
+    pr = wr + out.wrist_R["right"][:, 0] * g.palm_forward_m
+
+    for a, b, min_sep in ((pl, pr, g.min_palm_sep_m), (out.wrist["left"], out.wrist["right"], g.min_wrist_sep_m)):
+        if min_sep <= 0.0:
+            continue
+        diff = a - b
+        dist = float(np.linalg.norm(diff))
+        if dist < min_sep:
+            axis = diff / dist if dist > 1e-4 else np.array([0.0, 1.0, 0.0])  # +y is left, -y is right
+            push = 0.5 * (min_sep - dist) * axis
+            out.wrist["left"] = out.wrist["left"] + push
+            out.wrist["right"] = out.wrist["right"] - push
+            if out.elbow["left"] is not None:
+                out.elbow["left"] = out.elbow["left"] + 0.35 * push
+            if out.elbow["right"] is not None:
+                out.elbow["right"] = out.elbow["right"] - 0.35 * push
+            pl = out.wrist["left"] + out.wrist_R["left"][:, 0] * g.palm_forward_m
+            pr = out.wrist["right"] + out.wrist_R["right"][:, 0] * g.palm_forward_m
 
 
 def fit_arm_length(left: np.ndarray, right: np.ndarray, head: np.ndarray, g: Geometry | None = None) -> float:
@@ -224,4 +268,31 @@ def fit_arm_length(left: np.ndarray, right: np.ndarray, head: np.ndarray, g: Geo
         lat = rotz(yaw) @ np.array([0, 1.0, 0])
         dists.append(np.linalg.norm(AR2R @ left[i, 0, :3] - (c + half * lat)))
         dists.append(np.linalg.norm(AR2R @ right[i, 0, :3] - (c - half * lat)))
-    return float(np.clip(np.percentile(dists, 99), 0.4, 0.8))
+    return float(np.clip(np.percentile(dists, 99), 0.48, 0.66))
+
+
+def fit_arm_length_tracks(tr: wire.Tracks, g: Geometry | None = None) -> float:
+    """Time-aligned arm-length estimate from asynchronous ARKit streams (120 Hz hands vs ~81 Hz head)."""
+    th = tr.t.get("head")
+    if th is None or len(th) < 10:
+        return (g or Geometry()).human_arm_m
+    m = Mapper(g or Geometry())
+    half = 0.19
+    dists = []
+    step = max(1, len(th) // 500)
+    for ih in range(0, len(th), step):
+        if not tr.tracked["head"][ih]:
+            continue
+        t_now = float(th[ih])
+        c, yaw = m.shoulder_center(tr.pose["head"][ih])
+        lat = rotz(yaw) @ np.array([0, 1.0, 0])
+        for side, sign in (("left", 1.0), ("right", -1.0)):
+            ts = tr.t.get(side)
+            if ts is None or not len(ts):
+                continue
+            j = int(np.searchsorted(ts, t_now, side="right")) - 1
+            if j >= 0 and abs(t_now - float(ts[j])) < 0.04 and tr.tracked[side][j]:
+                dists.append(float(np.linalg.norm(AR2R @ tr.pose[side][j, 0, :3] - (c + sign * half * lat))))
+    if len(dists) < 10:
+        return (g or Geometry()).human_arm_m
+    return float(np.clip(np.percentile(dists, 95), 0.50, 0.66))

@@ -262,8 +262,10 @@ class ArmIK:
 
 class G1Mirror:
     def __init__(self, geometry: RT.Geometry | None = None, anchor: str = "head", crouch: bool = True, size=(960, 720), video: str | None = None,
-                 fps: int = 30, in_house: bool = False, five_fingers: bool = False, walk: bool = False):
+                 fps: int = 30, in_house: bool = False, five_fingers: bool = False, walk: bool = False,
+                 max_joint_speed: float = MAX_JOINT_SPEED):
         self.five = five_fingers
+        self.max_joint_speed = max_joint_speed
         self.m = build_house(five_fingers) if in_house else build_scene(five_fingers)
         self.home = (0.0, 0.0, 0.0)
         self.hands = self.settled = None
@@ -379,7 +381,7 @@ class G1Mirror:
             wrists[s] = (place(p), qw)
             elbows[s] = place(tg.elbow[s]) if tg.elbow[s] is not None else None
         want = self.ik.solve(self.d.qpos, self.arm_q, wrists, elbows)
-        lim = MAX_JOINT_SPEED * self.r.step_dt
+        lim = self.max_joint_speed * self.r.step_dt
         for s in SIDES:
             self.arm_q[s] = self.arm_q[s] + np.clip(want[s] - self.arm_q[s], -lim, lim)
             if self.arms_yield:
@@ -473,29 +475,32 @@ class RobotPicture:
 def run_replay(args):
     tr = wire.load(Path(args.tracks))
     rp = Replay(tr, bridge_in_bag=getattr(args, "bridge_in_bag", False))
-    g = RT.Geometry()
-    if args.arm:
-        g.human_arm_m = args.arm
-    elif len(tr.t["left"]) and len(tr.t["right"]):
-        n = min(len(tr.t["left"]), len(tr.t["right"]), len(tr.t["head"]))
-        # only rows with both hands seen: an untracked hand is at the origin, 1.4 m from any shoulder
-        good = np.flatnonzero(tr.tracked["left"][:n] & tr.tracked["right"][:n])
-        if len(good) >= 10:
-            idx = good[np.linspace(0, len(good) - 1, min(len(good), 500)).astype(int)]
-            g.human_arm_m = RT.fit_arm_length(tr.pose["left"][idx], tr.pose["right"][idx], tr.pose["head"][idx], g)
-    mirror = G1Mirror(g, anchor=args.anchor, crouch=not args.no_crouch, video=args.out)
+    robot_pace = bool(getattr(args, "robot_pace", False))
+    slowdown = max(0.25, float(getattr(args, "slowdown", 0.0) or (2.2 if robot_pace else 1.0)))
+    max_js = float(getattr(args, "max_joint_speed", 0.0) or (1.6 if robot_pace else MAX_JOINT_SPEED))
+    arm_m = args.arm if args.arm else RT.fit_arm_length_tracks(tr)
+    g = RT.Geometry.for_bulky_robot(human_arm_m=arm_m) if robot_pace else RT.Geometry(human_arm_m=arm_m)
+    mirror = G1Mirror(g, anchor=args.anchor, crouch=not args.no_crouch, video=args.out, max_joint_speed=max_js)
     mirror.settle()
-    dur = min(rp.duration, args.seconds or rp.duration)
+    human_dur = min(rp.duration, args.seconds or rp.duration)
+    robot_dur = human_dur * slowdown
     t0 = time.perf_counter()
-    while mirror.t < dur and not mirror.fell():
+    while mirror.t < robot_dur and not mirror.fell():
+        t_human = mirror.t / slowdown
         if rp.bridge_in_bag:
-            head, hands, _ = rp.at_bridged(mirror.t)
+            head, hands, grip_override = rp.at_bridged(t_human)
+            if any(v is not None for v in grip_override.values()):
+                for s in SIDES:
+                    if grip_override[s] is not None:
+                        mirror.map.closed_state[s] = float(grip_override[s])
         else:
-            head, hands = rp.at(mirror.t)
+            head, hands = rp.at(t_human)
         mirror.step(head, hands)
     wall = time.perf_counter() - t0
     mirror.close()
-    out = {"source": tr.source, **mirror.report(), "realtime_factor": round(mirror.t / wall, 2), "human_arm_m": round(g.human_arm_m, 3)}
+    out = {"source": tr.source, **mirror.report(), "slowdown": round(slowdown, 2),
+           "max_joint_speed_rad_s": round(max_js, 2), "bulky_hands": robot_pace,
+           "realtime_factor": round(mirror.t / wall, 2), "human_arm_m": round(g.human_arm_m, 3)}
     print(json.dumps(out, indent=1))
     return out
 
@@ -543,6 +548,9 @@ def main():
     ap.add_argument("--no-crouch", action="store_true", help="don't carry the person's bend over to the robot")
     ap.add_argument("--arm", type=float, help="the person's shoulder to wrist length in m (default: fitted from the take)")
     ap.add_argument("--bridge-in-bag", action="store_true", help="smoothly bridge bimanual occluded in-pillowcase corner pulls")
+    ap.add_argument("--robot-pace", action="store_true", help="slow human trajectories 2.2x, cap joint speed at 1.6 rad/s, and enforce bulky robot hand clearance & grip slew")
+    ap.add_argument("--slowdown", type=float, default=0.0, help="time-dilation factor from human seconds to robot seconds (e.g. 2.2)")
+    ap.add_argument("--max-joint-speed", type=float, default=0.0, help="arm joint speed limit in rad/s (default 3.0, --robot-pace 1.6)")
     ap.add_argument("--port", type=int, default=5444)
     args = ap.parse_args()
     if args.live:

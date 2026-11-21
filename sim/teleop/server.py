@@ -573,7 +573,17 @@ def main():
     ap.add_argument("--lan", action="store_true",
                     help="also listen on this machine's LAN / Tailscale addresses, for a second player; they need "
                          "the join link the server prints (a random token); localhost needs none")
+    ap.add_argument("--robot-pace", action="store_true",
+                    help="realistic robot arm speed (0.50 m/s, 2.4 rad/s) and bulky robot hand collision hulls")
     a = ap.parse_args()
+    if a.robot_pace:
+        os.environ["R1AI_ROBOT_PACE"] = "1"
+        S.ROBOT_PACE = True
+        S.PALM_HALF = (0.055, 0.022, 0.048)
+        S.FINGERS_HALF = (0.050, 0.014, 0.045)
+        S.HAND_R = 0.024
+        S.MAX_SPEED = 0.50
+        S.MAX_TURN = 2.4
     os.environ.setdefault("OMP_NUM_THREADS", "1")
     try:
         os.nice(5)          # other simulations share this Mac

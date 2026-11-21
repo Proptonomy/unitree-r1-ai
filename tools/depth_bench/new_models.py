@@ -149,7 +149,61 @@ class DA3:
         return torch.nn.functional.interpolate(d, size=(H, W), mode="bilinear", align_corners=False)[:, 0].numpy()
 
 
+class DP2:
+    """Depth Pro 2 (Apple, 2026-11-19; arXiv 2611.26603), metric z-depth with our focal given (its FOV estimator skipped).
+
+    scale=1: on the live layer's 518 x 336 rectified view. scale=2: re-rectified from the raw fisheye frame at 1036 x 672
+    (same 110 deg, focal x2; the README warns small inputs lose detail and can shift the scale), depth averaged back
+    down 2 x 2. stream=True: unbuffered streaming (each frame attends the `window - 1` frames before it through a
+    KV cache), the README's mode for a live camera; call reset() between videos. Setup: vendor/ml-depth-pro-2,
+    `uv pip install --no-deps -e vendor/ml-depth-pro-2` plus av, pillow-heif, matplotlib. Weights: Apple research-only
+    licence (non-commercial)."""
+
+    def __init__(self, dev, size="s", scale=1, precision=None, stream=False, window=16):
+        from depth_pro_2 import create_model_and_transforms
+        self.m, self.tf = create_model_and_transforms(f"depthpro2-{size}", device=dev, precision=precision)
+        self.scale, self.stream_on, self.window, self.s = scale, stream, window, None
+        self._rect = {}
+
+    def reset(self):
+        self.s = None
+
+    def _input(self, v):
+        if self.scale == 1:
+            return v["rect"], v["f"]
+        raw = v["raw"]
+        h, w = raw.shape[:2]
+        if (w, h) not in self._rect:
+            self._rect[(w, h)] = Rectifier(r1_fisheye(w, h), W * self.scale, H * self.scale, 110.0)
+        r = self._rect[(w, h)]
+        img, _ = r(raw)
+        return img, r.pinhole.f
+
+    def __call__(self, v):
+        img, f = self._input(v)
+        x = self.tf(img)
+        if self.stream_on:
+            if self.s is None:
+                self.s = self.m.stream(window=self.window, f_px=f, mode="unbuffered")
+            out = self.s.step(x)
+            d = out[-1]["depth"]
+        else:
+            d = self.m.infer(x, f_px=f)["depth"]
+        d = d.float()
+        if self.scale > 1:
+            d = torch.nn.functional.avg_pool2d(d[None, None], self.scale)[0, 0]
+        d = d.cpu().numpy()
+        d[~np.isfinite(d)] = np.nan
+        return d
+
+
 MODELS = {
+    **{f"dp2_{z}": (DP2, {"size": z}) for z in "sblh"},
+    **{f"dp2_{z}_2x": (DP2, {"size": z, "scale": 2}) for z in "sblh"},
+    "dp2_s_fp32": (DP2, {"size": "s", "precision": torch.float32}),
+    "dp2_h_fp32": (DP2, {"size": "h", "precision": torch.float32}),
+    "dp2_s_stream": (DP2, {"size": "s", "stream": True}),
+    "dp2_b_stream": (DP2, {"size": "b", "stream": True}),
     "moge300": (Moge300, {}),
     "unik3d_s_rect": (UniK3D, {"mode": "rect"}),
     "unik3d_s_rect_100k": (UniK3D, {"mode": "rect", "pixels": 100_000}),
@@ -181,7 +235,11 @@ LABELS = {"moge300": "MoGe-2 ViT-S 300 tokens (live)", "unik3d_s_rect": "UniK3D 
           "da3s_504": "DA3 Small, 1 view, 504", "da3s_336": "DA3 Small, 1 view, 336",
           "da3b_504": "DA3 Base, 1 view, 504", "da3l_504": "DA3 Large 1.1, 1 view, 504",
           "da3mono_l_504": "DA3 Mono Large, 504", "da3metric_l_504": "DA3 Metric Large, 504", "da3metric_l_336": "DA3 Metric Large, 336",
-          "da3s_mv4": "DA3 Small, 4-keyframe window", "da3s_mv8": "DA3 Small, 8-keyframe window"}
+          "da3s_mv4": "DA3 Small, 4-keyframe window", "da3s_mv8": "DA3 Small, 8-keyframe window",
+          **{f"dp2_{z}": f"Depth Pro 2 {Z}, 518 x 336" for z, Z in zip("sblh", ["S", "B", "L", "H+"])},
+          **{f"dp2_{z}_2x": f"Depth Pro 2 {Z}, 1036 x 672" for z, Z in zip("sblh", ["S", "B", "L", "H+"])},
+          "dp2_s_fp32": "Depth Pro 2 S, fp32", "dp2_h_fp32": "Depth Pro 2 H+, fp32",
+          "dp2_s_stream": "Depth Pro 2 S, streaming 16", "dp2_b_stream": "Depth Pro 2 B, streaming 16"}
 
 
 def make(name, dev):

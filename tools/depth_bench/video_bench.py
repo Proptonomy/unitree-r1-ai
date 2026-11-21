@@ -84,6 +84,8 @@ def run(names):
         per = {}
         for d in dirs:
             fr = frame_info(d)
+            if hasattr(m, "reset"):  # streaming models: one stream per video
+                m.reset()
             last_scale, prev, prev_still = None, None, None
             n_ok = n = 0
             flick, near_ch, ms = [], [], []

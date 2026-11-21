@@ -794,3 +794,135 @@ on the same rectified frame, all models loaded together and timed in 40 interlea
 - **DA3 Small at 336 is both faster and at least as accurate**: wall error 5.6 % mean over 0.96-3 m (7.5 / 3.0 / 4.5 /
   4.9 / 7.9 %; 504 gave 7.1 %), shape 2.7 %, 43 ms network (63 at 504). On five captures the gap is within noise; it
   is not worse. The live pick is DA3 Small 336.
+
+## Depth Pro 2 (Apple, 19 Nov 2026), all four sizes (2026-11-21)
+
+[Depth Pro 2](https://apple-aiml-research.github.io/ml-depth-pro-2) ([arXiv 2611.26603](https://arxiv.org/abs/2611.26603)):
+metric depth from one camera, sharp edges, and a video mode in which each frame attends to the frames before it (a
+key-value cache), trained for steady depth over time. Sizes S 24 M / B 97 M / L 334 M / H+ 872 M parameters (DINOv3
+encoders). **Weights are under Apple's research-only licence ("non-commercial scientific research"), unlike DA3 Small
+(Apache-2.0), the live pick.** Wrapper `new_models.DP2` (`dp2_<size>`, `_2x`, `_stream`); setup in its docstring
+(repo cloned into `tools/depth_bench/vendor/`, gitignored). Our focal is always given, so its FOV estimator is skipped
+(on our view it guessed f = 208 px against the true 181 px). Every test is the one used for the models above, re-run
+on this Mac (M5 Pro, MPS) with today's `r1ai` code. The baselines reproduce the 3 Nov wall numbers exactly; their LiDAR distance
+figures moved by 1-3 cm and the lobby tilt by up to 2 deg since 31 Oct (the camera was recalibrated in between, bf2a543 /
+4d8c4a7), so the rows below are all from today's run.
+
+The network takes the frame at its native size. Two sizes: the live 518 x 336 view, and `_2x`, re-rectified from the
+raw fisheye at 1036 x 672 (same 110 deg) and averaged back down. The README warns that small inputs lose detail and can
+shift the scale. bf16 vs fp32 changes nothing (S 10.4 vs 10.2 %, H+ 8.4 vs 8.5 % wall error).
+
+**Tape-measured walls** (`gt_wall_eval.py`, as in "Against tape-measured truth"; mean over 0.96-3 m; raw = its own
+metres with no floor scaling; shape here averaged over the same five distances, without 0.50 m, so DA3 Small reads
+2.9 % where the section above gave 2.7 %):
+
+| model | wall error | at 0.96 m | at 3.00 m | shape | raw metres, mean error | raw at 0.50 m |
+|---|---|---|---|---|---|---|
+| DA3 Small 336 (live pick) | 5.6 % | +8 % | +8 % | 2.9 % | 38 % (scale-free) | – |
+| Depth Pro (v1) | 5.4 % | +9 % | +5 % | 2.6 % | 96 % | +168 % |
+| MoGe-2 S 300 | 10.6 % | +6 % | +17 % | 2.8 % | 42 % | +18 % |
+| DA3 Metric Large 504 | 9.3 % | +13 % | +4 % | 4.5 % | **13 %** | -14 % |
+| Depth Pro 2 S | 10.4 % | +18 % | +13 % | 4.2 % | 30 % | +31 % |
+| Depth Pro 2 B | 6.7 % | +9 % | 0 % | 3.6 % | 26 % | +28 % |
+| Depth Pro 2 L | 7.5 % | +10 % | +5 % | 3.3 % | 19 % | +20 % |
+| Depth Pro 2 H+ | 8.4 % | +10 % | +8 % | 3.4 % | 22 % | +40 % |
+| Depth Pro 2 S 2x | 10.7 % | +12 % | +12 % | 4.0 % | 23 % | +20 % |
+| **Depth Pro 2 B 2x** | **5.0 %** | +6 % | +2 % | **2.5 %** | 19 % | +13 % |
+| Depth Pro 2 L 2x | 6.6 % | +9 % | +5 % | 2.9 % | 17 % | -22 % |
+| Depth Pro 2 H+ 2x | 7.5 % | +9 % | +8 % | 3.1 % | 18 % | -24 % |
+
+With the wall filling the view (0.50 m), floor scaling fails for every model (80-116 %, as before); the floor-inlier
+gate still catches it (0.23-0.36).
+
+**LiDAR frame, distances and the lobby walk** (`new_models.py score`; lobby error = median per-pixel error against
+MapAnything after one scale per frame, the mean being swamped by the next column). The `2x` rows re-rectify the raw
+frame themselves: on the LiDAR frame that lands 2.5 px (mean) off the stored view the LiDAR was aligned to, and the
+lobby's raw frames are only 800 x 450, so there 2x is upsampled. Read those rows as indicative:
+
+| model | LiDAR floor + walls | raw metres vs LiDAR | objects < 3 m | 0.3-1 m | 2-3 m | lobby error | lobby pixels read > 3x too far |
+|---|---|---|---|---|---|---|---|
+| MoGe-2 S 300 | **3.7 %** | x1.09 | **20 cm** | 18 cm | 37 cm | 2.7 % | 0 % |
+| DA3 Small 336 | 7.6 % | scale-free | 31 cm | 17 cm | 33 cm | 4.9 % | 0 % |
+| UniK3D ViT-S | 4.2 % | x1.21 | 34 cm | 16 cm | 54 cm | 2.7 % | 0 % |
+| Depth Pro 2 S | 7.2 % | x1.09 | 32 cm | 26 cm | **24 cm** | 2.6 % | 0.4 % |
+| Depth Pro 2 B | 5.3 % | x1.23 | 30 cm | 16 cm | 46 cm | 3.9 % | **4.1 %** |
+| Depth Pro 2 L | 6.0 % | x1.09 | 30 cm | 26 cm | 44 cm | 2.2 % | 3.3 % |
+| Depth Pro 2 H+ | 6.7 % | x1.10 | 30 cm | 22 cm | 67 cm | **1.7 %** | 1.4 % |
+| Depth Pro 2 B 2x | 3.8 % | x1.14 | 34 cm | 20 cm | 45 cm | 2.7 % | 1.0 % |
+| Depth Pro 2 H+ 2x | 4.8 % | x1.10 | 28 cm | 20 cm | 62 cm | 1.7 % | 3.7 % |
+
+**Glass reads as infinitely far.** The far pixels in the lobby are the dark glass exit doors and the edges of the
+windows: Depth Pro 2 puts them up to about 13,000 km away (its "sky"), where MapAnything and every other model
+put the door at its distance (red below: pixels read more than 3x too far; top H+, bottom B). Every size does it (B and L the most, up to 4 % of the
+lobby image). To a map or the walking reflex that is free space through a closed glass door, the case the stixel scanner
+was built for ("Closed glass wall" above). Any use of it needs a far cut-off (treat > ~10 m as unknown, not free) and the stixel / floor-contact
+check of `obstacle.py` kept in charge of barriers. Its typical pixel is otherwise the most accurate of all here
+(H+ 1.7 % vs MoGe 2.7 %).
+
+![Depth Pro 2 reads the dark glass doors as infinitely far](img/depth-pro-2-glass-far.png)
+
+**Camera recordings: flicker** (`video_bench.py`, the 11 recordings of 3 Nov, 1218 frames at 2 fps, live floor scaling
+with the gate). `_stream` = unbuffered streaming, window 16, a fresh stream per video. At 2 fps the 16-frame window
+spans 8 s of history; at the camera's real frame rate it would span far less (not measured).
+
+| model | floor fit passes | flicker while still | near-distance change | ms (wrapper) |
+|---|---|---|---|---|
+| YOLO26n 512 | 89 % | 2.5 % | 0.9 % | 10 |
+| MoGe-2 S 300 | 85 % | 1.6 % | 1.0 % | 18 |
+| DA3 Small 336 (live pick) | 87 % | 1.6 % | 1.6 % | 22 |
+| DA3 Small 504 (3 Nov run) | 88 % | 1.4 % | 0.6 % | 62 |
+| Depth Pro 2 S | 87 % | 1.7 % | 0.7 % | 15 |
+| Depth Pro 2 B | 89 % | 1.2 % | 0.6 % | 28 |
+| Depth Pro 2 H+ | 90 % | 0.6 % | 0.6 % | 135 |
+| Depth Pro 2 B 2x | 88 % | 0.9 % | 0.6 % | 102 |
+| **Depth Pro 2 S, streaming** | 89 % | **0.46 %** | **0.20 %** | **17** |
+| **Depth Pro 2 B, streaming** | 89 % | **0.39 %** | **0.24 %** | 36 |
+
+Streaming is the real gain: 3-4x steadier than the single-frame models of similar speed (per frame only H+ comes near,
+0.6 % at 135 ms), and the obstacle distance the walking reflex reads jitters 0.2 % instead of 0.6-1.6 %, at about the
+cost of one frame (S 17 ms).
+
+**Is the streamed depth also right?** Flicker only says it is steady. `dp2_stream_walls.py`: per wall capture (12 frames,
+robot standing), a fresh stream steps through the frames and the last one is scored as in the wall table, against the
+same frame done alone (0.96-3 m):
+
+| model | wall error | bias | shape |
+|---|---|---|---|
+| Depth Pro 2 S, one frame | 10.2 % | +10.1 % | 4.1 % |
+| Depth Pro 2 S, streaming | 8.7 % | +8.4 % | 3.9 % |
+| Depth Pro 2 B, one frame | 6.9 % | +6.0 % | 3.9 % |
+| Depth Pro 2 B, streaming | 6.3 % | +5.3 % | 3.6 % |
+
+Streaming costs no accuracy (slightly better). This is the robot standing still: whether the streamed depth lags while
+it walks or turns is not measured yet.
+
+**Speed, network only, interleaved** (`fair_timing.py`, 40 rounds, M5 Pro, load ~4.7; the 3 Nov table above was a
+different, older Mac, so these rows replace it for comparisons):
+
+| model | input | ms |
+|---|---|---|
+| YOLO26n 512, live Core ML path | 512 x 512 | 7.5 |
+| MoGe-2 S 300 | 300 tokens | 20 |
+| DA3 Small 336 | 224 x 336 | 24 |
+| DA3 Small 504 | 322 x 504 | 36 |
+| Depth Pro 2 S | 336 x 518 | 18 |
+| Depth Pro 2 B | 336 x 518 | 36 |
+| Depth Pro 2 L | 336 x 518 | 94 |
+| Depth Pro 2 H+ | 336 x 518 | 174 |
+| Depth Pro 2 S / B / L / H+ 2x | 672 x 1036 | 49 / 108 / 310 / 588 |
+
+**What this means**
+
+- **Not a drop-in replacement for the live pick (DA3 Small 336).** One frame at a time, the best version (B at 2x,
+  108 ms) ties DA3 Small on the walls (5.0 vs 5.6 %, within the noise of five captures) at 4.5x the time. S, the only
+  size as fast as DA3 Small, is worse on the walls (10.4 %) and close up (26 vs 17 cm at 0.3-1 m). Bigger is not better: B beats L and
+  H+ on the walls at both sizes.
+- **Its streaming mode is the new thing worth having**: S streaming is as fast as DA3 Small and 3.5x steadier, which
+  is what stops the map and the walking reflex from twitching while the robot stands; B streaming (36 ms) is about as
+  accurate on the walls as DA3 Small (6.3 vs 5.6 %) and 4x steadier. Next: check for lag on a walking recording, then
+  try B streaming in the live worker behind a flag, with the far cut-off above.
+- Its own metres are not good enough to skip floor scaling: 17-30 % mean error raw (DA3 Metric Large 13 %).
+- The glass failure and the research-only licence both count against using it on the robot.
+- Not tried: the Core ML export (Apple publishes `apple/DepthPro2-coreml`; Core ML took YOLO from 20 to 7.5 ms, so S
+  streaming might go well under 17 ms), the robot's NPU (DINOv3 uses rotary position embeddings, the same kind of op
+  that crashed rknn-toolkit2 on DA3), and the robot at the camera's real frame rate.

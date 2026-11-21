@@ -64,6 +64,16 @@ def build():
         out[f"da3s_{res} fp32"] = (f, f"{shape} px")
         out[f"da3s_{res} fp16"] = ((lambda f=f: _autocast(f)), f"{shape} px")
 
+    # Depth Pro 2 (2026-11-21): network only (predict_inverse_depth; f given, so no FOV estimator), its default bf16
+    # autocast, at the live view and at 2x (re-rectified from the raw frame, as new_models.DP2 scale=2)
+    from depth_pro_2 import create_model_and_transforms
+    rgb2, _ = Rectifier(r1_fisheye(1280, 720), 1036, 672, 110.0)(raw)
+    for z in "sblh":
+        m, tf = create_model_and_transforms(f"depthpro2-{z}", device=DEV)
+        for tag, img in (("", RGB), ("_2x", rgb2)):
+            x = tf(img)[None]
+            out[f"dp2_{z}{tag} bf16"] = ((lambda m=m, x=x: m.predict_inverse_depth(x)), "x".join(map(str, img.shape[:2])) + " px")
+
     from r1ai.recon.live import Depth
     live = Depth("yolo", device=DEV)
     out["yolo26n_512 live CoreML (whole call)"] = (lambda: live(RGB), "512 x 512, ONNX -> CoreML, incl. resize")

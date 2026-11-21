@@ -1,0 +1,6 @@
+Models/
+Resources/
+check/
+.build/
+*.xcodeproj/
+R1Depth/Info.plist

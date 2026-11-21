@@ -981,3 +981,37 @@ the GPU non-stop, standing in for the Vision Pro's renderer):
 - **On a Vision Pro: the Neural Engine.** Its time barely moves when the GPU is busy (+10 %), while every GPU path
   slows 6-8x. S w4 on the Neural Engine (28-31 ms, ~30 fps) is the one to run next to rendering.
 - The memory notes in Apple's demo README: S about 1.5 GB at 854 x 480; our 544 x 352 is smaller.
+
+**On the Vision Pro itself** (DepthBench, `tools/depth_bench/avp_bench`, visionOS 27.2.1, M5, idle, 40 runs after
+warm-up; the headset's output matches the Mac's Core ML output to 0.0-0.3 % median, so the wall numbers above hold):
+
+| model | GPU | Neural Engine | load (first time, compiles for the device) |
+|---|---|---|---|
+| S w1 | **12.2 ms** | 16.7 ms | 3-6 s |
+| S w4 | 19.1 ms | 37.4 ms | 1-4 s |
+| B w1 | 33.4 ms | 40.2 ms | 3-4 s |
+| B w4 | 49.6 ms | 86.2 ms | 0.5-6 s |
+
+About 1.3-1.9x the M5 Pro's times. These are idle: under rendering the GPU column slows (6-8x on the Mac) and the
+Neural Engine column doesn't. S w4 on the Neural Engine (27 fps) keeps up with the robot's 15 fps camera.
+
+### R1 Depth: the robot's view in 3D on the Vision Pro (2026-11-21)
+
+`tools/depth_bench/avp_depth/` is a visionOS app. It runs Depth Pro 2 on the headset on the R1's raw camera, from the
+bridge (`GET /api/frame.jpg` only) or from a bundled 90 s office walk, and stands the result in the room at life size
+(the robot's floor on yours) or as a 1:5 tabletop model. The Digital Crown sweeps a distance dial through it: the
+slice at that distance glows cyan, what lies beyond dims or hides, and anything in the robot's walking path (±35 cm,
+15 cm-1.25 m high) nearer than 0.8 m turns orange, with the distance shown. Freeze and save the frame as a
+floor-frame PLY.
+
+- **The crown:** visionOS gives apps the crown only as the immersion amount of a progressive immersive space
+  (`digitalCrownRotation` is watchOS-only in the SDK), so the dial is that amount, 0.4-12 m on a log scale. The
+  panel's slider sets the same dial.
+- **The same numbers as the bench:** `check.sh` runs the app's depth code on the Mac against `new_models.DP2CoreML`
+  and `floor_scale` on the 2.00 m wall capture. Same 49,122 floor pixels, scale 0.802 vs 0.801, depth within 0.18 %
+  median, wall error 3.4 vs 3.7 %, the nearest thing in the path 1.94 m (wall at 2.00 m).
+- **The path warning on the recording**, at 1 fps: it fires on 34 of 90 s, every time something is really near in
+  the path (chairs, the bin, walls and panelling while turning in the corridor). Two false alarms were fixed first:
+  the lens's black border reads as near (the 6 px next to it are now unknown), and the floor at the bottom edge reads
+  up to 10 cm high (hence the 15 cm floor clearance).
+

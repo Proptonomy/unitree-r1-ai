@@ -1,0 +1,34 @@
+name: R1Depth
+options:
+  bundleIdPrefix: ai.proptonomy
+  deploymentTarget:
+    visionOS: "26.0"
+targets:
+  R1Depth:
+    type: application
+    platform: visionOS
+    sources:
+      - R1Depth
+      - Models
+      - path: Resources
+        buildPhase: resources
+    info:
+      path: R1Depth/Info.plist
+      properties:
+        CFBundleDisplayName: R1 Depth
+        UIFileSharingEnabled: true
+        LSSupportsOpeningDocumentsInPlace: true
+        NSLocalNetworkUsageDescription: Reads the Unitree R1's camera from its bridge on this network.
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true
+          NSAllowsLocalNetworking: true
+        UIApplicationSceneManifest:
+          UIApplicationSupportsMultipleScenes: true
+          UIApplicationPreferredDefaultSceneSessionRole: UIWindowSceneSessionRoleApplication
+          UISceneConfigurations: {}
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: ai.proptonomy.r1depth
+        PRODUCT_NAME: R1Depth
+        SWIFT_VERSION: "5.0"
+        CODE_SIGN_STYLE: Automatic

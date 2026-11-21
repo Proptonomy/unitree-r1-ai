@@ -41,6 +41,7 @@ uv pip install --python .venv/bin/python --no-deps git+https://github.com/micros
 | `dp2_stream_walls.py [sizes]` | Depth Pro 2 streaming vs one frame at a time on the tape-measured walls (a fresh stream per capture, last frame scored); the `dp2_*` models live in `new_models.py` (setup: `git clone https://github.com/apple-aiml-research/ml-depth-pro-2 vendor/ml-depth-pro-2`, `uv pip install --python .venv/bin/python av pillow-heif matplotlib` and `uv pip install --python .venv/bin/python --no-deps -e vendor/ml-depth-pro-2`) |
 | `coreml_timing.py [rounds]` | Depth Pro 2 Core ML packages (`out/coreml`, made by `vendor/ml-depth-pro-2`'s `python -m demo.export stream -m depthpro2-<s|b> -w <1|4> -s 352x544 -o out/coreml`; needs `coremltools==9.0`) on the GPU and the Neural Engine, interleaved, idle and with the GPU busy |
 | `avp_bench/` | the same packages timed on the Vision Pro: `TEAM=<team> avp_bench/build.sh` installs DepthBench (never launches it), open it on the headset, then `avp_bench/build.sh fetch` and `.venv/bin/python avp_bench/compare.py` |
+| `avp_depth/` | R1 Depth, the visionOS app: the robot's camera in 3D with Depth Pro 2 on the headset, the crown as a distance dial (avp_depth/README.md) |
 | `profile_moge.py [frame]` | where MoGe-2 300 spends its time per module, with and without the unused normal/mask heads, and half-precision weights |
 
 ## The NPU build (`rknn/`)

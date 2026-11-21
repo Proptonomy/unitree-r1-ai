@@ -7,7 +7,16 @@ import SwiftUI
 @Observable
 final class AppModel {
     /// What's being demonstrated, in the take's meta.json. A take started from the Mac gets the Mac's instead.
-    static let tasks = ["A feed free", "B feed robot-style", "C move pillow, flat", "C move pillow, turned", "C move pillow, lifted", "D open mouth", "E case off", "room scan", "setup touches", "other"]
+    static let tasks = [
+        "case_swap (short-side hotel)",
+        "case_swap (long-side)",
+        "case_on (short-side hotel)",
+        "case_on (long-side)",
+        "case_off",
+        "duvet cover swap",
+        "room scan",
+        "other",
+    ]
     static let walkModes = ["off", "pad", "steps"]
 
     var macConnected = false
@@ -335,9 +344,18 @@ final class AppModel {
         let f = DateFormatter()
         f.dateFormat = "yyyyMMdd-HHmmss"
         let requested = name ?? f.string(from: Date())
+        let opening: String = if task.contains("long-side") {
+            "long_side"
+        } else if task.contains("short-side") {
+            "short_side"
+        } else {
+            "unspecified"
+        }
         do {
             let dir = try recorder.start(take: requested, meta: ["source": isSynthetic ? "synthetic" : "arkit",
-                                                                 "task_text": task, "started_by": name == nil ? "headset" : "mac",
+                                                                 "task_text": task,
+                                                                 "pillowcase_opening": opening,
+                                                                 "started_by": name == nil ? "headset" : "mac",
                                                                  "record_scene_mesh": recordSceneMesh,
                                                                  "joints": Tracker.joints.map { String(describing: $0) }])
             take = requested

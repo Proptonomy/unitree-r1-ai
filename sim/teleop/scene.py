@@ -188,8 +188,16 @@ SPEC = L.NORDIC
 # cotton on pillow ticking ~0.4-0.6). At 0.8 the case clung to the pillow: a hand on the closed end slid at its 40 N
 # limit and the case came along (inside 1.0 after a 0.4 m pull); at 0.5 one stroke with the hands moving 0.45 m apart
 # takes the pillow out (inside 0.0, on the bed). A roomier case (0.60 m) did worse (sim/teleop/case_bench.py)
-# R1AI_PILLOW=fluffy: the overstuffed fibre pillow (linen.FLUFFY) instead of the memory foam one
-CASE_SPEC = dataclasses.replace(L.FLUFFY if os.environ.get("R1AI_PILLOW") == "fluffy" else L.FOAM, case_friction=0.5)
+# R1AI_PILLOW=foam|foam_long|fluffy|fluffy_long: short-side hotel opening (default) vs long-side domestic opening
+_PILLOW_PRESETS = {
+    "foam": L.FOAM,
+    "short": L.FOAM,
+    "foam_long": L.FOAM_LONG,
+    "long": L.FOAM_LONG,
+    "fluffy": L.FLUFFY,
+    "fluffy_long": L.FLUFFY_LONG,
+}
+CASE_SPEC = dataclasses.replace(_PILLOW_PRESETS.get(os.environ.get("R1AI_PILLOW", "foam").lower(), L.FOAM), case_friction=0.5)
 # (since VERSION 8: linen.FOAM, the pillow and case of the human demonstrations, docs/human-demos.md: a rounded foam
 # pillow and a fine, self-colliding case the pillow cannot pass through; it was linen.S's box and 6 x 8 case)
 

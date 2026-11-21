@@ -123,6 +123,10 @@ FOAM = Spec(pillow_half=(0.16, 0.25, 0.055), pillow_mass=0.9, pillow_round=0.03,
 # mattress, a very soft contact (0.3 s, 18 cm) sank it 7 cm into the bed: firm enough to rest, a few cm of give.
 FLUFFY = replace(FOAM, pillow_half=(0.17, 0.26, 0.075), pillow_mass=0.7, pillow_round=0.05,
                  pillow_solref=(0.06, 1.0), pillow_solimp=(0.6, 0.95, 0.05), pillow_priority=4)
+# Long-side opening pillowcases (domestic / Nordic envelope style: wide 60 cm opening along the long edge, shallow 40 cm
+# insertion depth, vs standard hotel short-side bag cases above which open on the 40 cm short edge with a 60 cm tunnel).
+FOAM_LONG = replace(FOAM, pillow_half=(0.25, 0.16, 0.055), case_size=(0.60, 0.40), case_count=(16, 11))
+FLUFFY_LONG = replace(FLUFFY, pillow_half=(0.26, 0.17, 0.075), case_size=(0.60, 0.40), case_count=(16, 11))
 # (measured with sim/teleop/cloth_bench.py, 2026-11-03: the fully-on cover settles flat, duvet top 0.667 m against
 # 0.643 lying flat, still; a scripted player with honest grips (cover + duvet held together at the head end, the
 # opening's edge pulled 0.3 m a stroke, its two sides taking turns) puts it on, 0.41 -> 0.92 in 10 strokes. Stiffer

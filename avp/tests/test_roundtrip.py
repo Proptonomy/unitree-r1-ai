@@ -139,8 +139,84 @@ def test_hidden_hand_holds_its_last_target():
     assert b.tracked["left"] is False
 
 
+def test_in_bag_corner_pull_bridging_and_causal_observation():
+    """When one hand loses ARKit tracking inside a pillowcase (including ARKit's trailing tracked=False loss packet) while
+    the other hand holds the case corner from outside, export_lerobot keeps observation.state strictly causal (seen=0, no
+    future coordinates) while bridging the supervised action target smoothly with closed grip."""
+    import export_lerobot as EX
+    import g1_live as L
+    import linen
+    import mujoco
+
+    assert linen.FOAM_LONG.case_size == (0.60, 0.40) and linen.FOAM.case_size == (0.40, 0.60)
+    tr = wire.Tracks(source="arkit")
+    ts_h = np.linspace(0.0, 2.0, 61)
+    head = np.tile([0.0, 1.55, 0.0, 0.0, 0.0, 0.0, 1.0], (len(ts_h), 1))
+    tr.t["head"], tr.pose["head"], tr.tracked["head"] = ts_h, head, np.ones(len(ts_h), bool)
+
+    def open_or_pinch(pos_xyz, closed=False):
+        p = np.zeros((27, 7))
+        p[:, :3] = pos_xyz
+        p[:, 6] = 1.0
+        p[J["middleFingerKnuckle"], :3] = np.array(pos_xyz) + [0.0, 0.0, -0.09]
+        p[J["indexFingerKnuckle"], :3] = np.array(pos_xyz) + [-0.03, 0.02, -0.08]
+        p[J["littleFingerKnuckle"], :3] = np.array(pos_xyz) + [0.03, -0.02, -0.08]
+        p[J["thumbTip"], :3] = np.array(pos_xyz) + [0.0, 0.01, -0.09]
+        p[J["indexFingerTip"], :3] = np.array(pos_xyz) + [0.0, (0.015 if closed else 0.095), -0.09]
+        p[J["middleFingerTip"], :3] = np.array(pos_xyz) + [0.0, 0.0, (-0.06 if closed else -0.15)]
+        p[J["forearmArm"], :3] = np.array(pos_xyz) + [0.0, -0.05, 0.18]
+        return p
+
+    # Left outer hand clamps case corner closed throughout [0, 2.0s]
+    tr.t["left"] = ts_h.copy()
+    tr.pose["left"] = np.array([open_or_pinch([-0.22, 1.10, -0.42], closed=True) for _ in ts_h])
+    tr.tracked["left"] = np.ones(len(ts_h), bool)
+    tr.mask["left"] = np.full(len(ts_h), (1 << 27) - 1, np.uint32)
+
+    # Right inner hand enters at t=0.5s (followed by ARKit's tracked=False loss packet at 0.52s), pulls 0.35m down to corner at t=1.5s
+    r_t, r_p, r_tr = [], [], []
+    for t in np.linspace(0.0, 0.5, 16):
+        r_t.append(t); r_p.append(open_or_pinch([0.20, 1.25, -0.35], closed=False)); r_tr.append(True)
+    r_t.append(0.52); r_p.append(np.zeros((27, 7))); r_tr.append(False)  # ARKit loss packet before silence
+    for t in np.linspace(1.5, 2.0, 16):
+        r_t.append(t); r_p.append(open_or_pinch([0.20, 0.90, -0.52], closed=True)); r_tr.append(True)
+    tr.t["right"] = np.array(r_t)
+    tr.pose["right"] = np.array(r_p)
+    tr.tracked["right"] = np.array(r_tr, bool)
+    tr.mask["right"] = np.full(len(r_t), (1 << 27) - 1, np.uint32)
+
+    pulls = L.detect_in_bag_pulls(tr)
+    assert len(pulls["right"]) == 1 and pulls["right"][0]["disp_m"] > 0.30
+
+    m = L.build_scene()
+    ik = L.ArmIK(m)
+    d = mujoco.MjData(m)
+    mujoco.mj_forward(m, d)
+    robot = L.G1M.G1(m)
+    robot.place(d, 0.0, 0.0, 0.0)
+    d.qpos[robot.root_q + 2] = 0.793
+    d.qpos[robot.qadr[:15]] = 0.0
+    standing = d.qpos.copy()
+
+    rows = EX.take_rows(tr, ik, standing, RT.Geometry.human_arm_m, bridge_in_bag=True)
+    mid_idx = 30  # t = 1.0s (mid-occlusion)
+    r_seen_col = EX.state_names().index("right.seen")
+    assert rows["observation.state"][mid_idx, r_seen_col] == 0.0, "observation.state must remain seen=0 during occlusion"
+    assert rows["action"][mid_idx, -2] >= 0.85, "bridged right grip action must stay closed during corner pull"
+
+    # Causality check: changing the future exit pose (t >= 1.5s) MUST NOT change observation.state at t = 1.0s
+    tr2 = wire.Tracks(source="arkit", t={k: v.copy() for k, v in tr.t.items()},
+                      pose={k: v.copy() for k, v in tr.pose.items()},
+                      tracked={k: v.copy() for k, v in tr.tracked.items()},
+                      mask={k: v.copy() for k, v in tr.mask.items()})
+    tr2.pose["right"][-16:, :, :3] += 0.25
+    rows2 = EX.take_rows(tr2, ik, standing, RT.Geometry.human_arm_m, bridge_in_bag=True)
+    assert np.allclose(rows["observation.state"][:40], rows2["observation.state"][:40]), "future exit leaked into causal observation!"
+
+
 if __name__ == "__main__":
     test_mapper_is_left_right_correct()
     test_hidden_hand_holds_its_last_target()
+    test_in_bag_corner_pull_bridging_and_causal_observation()
     test_roundtrip()
     print("OK")

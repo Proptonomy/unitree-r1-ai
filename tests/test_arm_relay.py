@@ -81,3 +81,61 @@ def test_swing_moves_each_arm_with_the_other_leg():
         run(r, c, 0.01)
     assert out[-1][0]["right_shoulder_pitch"] == pytest.approx(off["right_shoulder_pitch"], abs=0.01)
     assert all(math.isfinite(v) for v in out[-1][0].values())
+
+
+def test_dds_wrapper_arm_backend_writes_joints_weight_and_reads_fresh_lowstate(tmp_path):
+    class MotorCmd:
+        def __init__(self):
+            self.q = self.dq = self.tau = self.kp = self.kd = 0.0
+
+    class PubMsg:
+        def __init__(self):
+            self.motor_cmd = [MotorCmd() for _ in range(35)]
+            self.weight = 0.0
+            self.mode_pr = 0
+
+    class FakePub:
+        def __init__(self):
+            self.msg = PubMsg()
+            self.weight = 0.0
+            self.writes = 0
+
+        def write(self):
+            self.writes += 1
+
+    class MotorState:
+        def __init__(self, q=0.0):
+            self.q = q
+
+    class LowStateMsg:
+        def __init__(self):
+            self.tick = 1
+            self.motor_state = [MotorState(0.0) for _ in range(35)]
+
+    class FakeSub:
+        def __init__(self):
+            self.msg = LowStateMsg()
+
+    c = Clock()
+    pub, sub = FakePub(), FakeSub()
+    sub.msg.motor_state[R.IDL_INDEX["left_elbow"]].q = 0.42
+    arm = R.DdsWrapperArm(pub=pub, lowstate_sub=sub, clock=c)
+
+    q0 = arm.read_q()
+    assert q0 is not None and q0["left_elbow"] == pytest.approx(0.42)
+    c.t += 0.5
+    assert arm.read_q() is None  # tick did not advance past STATE_FRESH_S -> marked stale
+    sub.msg.tick = 2
+    assert arm.read_q() is not None
+
+    arm.publish({"left_elbow": 0.75, "right_shoulder_pitch": -0.2}, 0.65)
+    assert pub.writes == 1
+    assert pub.weight == pytest.approx(0.65)
+    assert pub.msg.mode_pr == 65
+    mc = pub.msg.motor_cmd[R.IDL_INDEX["left_elbow"]]
+    assert mc.q == pytest.approx(0.75) and mc.kp == R.ARM_SDK_KP["left_elbow"]
+
+    proc_file = tmp_path / "udp"
+    proc_file.write_text("  sl  local_address rem_address st\n   0: 00000000:22BB 00000000:0000 07\n")
+    assert R.udp_port_bound(8891, str(proc_file)) is True
+    assert R.udp_port_bound(8892, str(proc_file)) is False

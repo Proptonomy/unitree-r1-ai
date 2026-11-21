@@ -85,3 +85,73 @@ def test_targets_stay_finite_and_in_the_arm_limits():
             assert np.isfinite(v)
             lo, hi = SOFT_LIMITS[k]
             assert lo - 1e-6 <= v <= hi + 1e-6, (k, v)
+
+
+def test_stop_tracker_fires_on_increment_and_resets_per_peer():
+    st = T.StopTracker()
+    assert st.check(("10.0.0.5", 5444), 0) is False
+    assert st.check(("10.0.0.5", 5444), 0) is False
+    assert st.check(("10.0.0.5", 5444), 1) is True
+    assert st.check(("10.0.0.5", 5444), 1) is False             # repeated UDP status does not spam /api/stop
+    assert st.check(("10.0.0.5", 5444), 2) is True
+    assert st.check(("10.0.0.9", 5444), 2) is False             # new peer establishes its own baseline
+
+
+def test_headset_walker_pad_and_step_follow_safety():
+    w = T.HeadsetWalker()
+    assert w.step(False, "pad", (0.3, 0.0, 0.0), HEAD, 0.066) is None
+    assert w.step(True, "pad", (float("nan"), 0.0, 0.0), HEAD, 0.066) is None
+    cmd = w.step(True, "pad", (9.0, -9.0, 9.0), HEAD, 0.066)
+    assert cmd == (T.VX_MAX, -T.VY_MAX, T.WZ_MAX)
+
+    # Step-follow: standing still emits nothing; crouching > 12 cm emits nothing; stepping 0.30 m forward (-z ARKit) walks forward
+    assert w.step(True, "steps", (0.0, 0.0, 0.0), HEAD, 0.066) is None
+    assert w.step(True, "steps", (0.0, 0.0, 0.0), HEAD, 0.066) is None
+    crouched = np.array([0.0, 1.35, -0.35, 0, 0, 0, 1], float)  # 20 cm below 1.55 m standing height
+    assert w.step(True, "steps", (0.0, 0.0, 0.0), crouched, 0.066) is None
+    stepped = np.array([0.0, 1.55, -0.32, 0, 0, 0, 1], float)   # 32 cm forward in ARKit (-z)
+    sc = w.step(True, "steps", (0.0, 0.0, 0.0), stepped, 0.066)
+    assert sc is not None and sc[0] > 0.15 and abs(sc[1]) < 1e-6
+
+    # ARKit relocalisation jump (> 0.8 m in one tick) shifts origin instead of commanding a walk
+    jumped = np.array([0.0, 1.55, -1.80, 0, 0, 0, 1], float)
+    assert w.step(True, "steps", (0.0, 0.0, 0.0), jumped, 0.066) is None
+
+
+def test_walk_arm_arbiter_pauses_arms_on_real_r1_air_and_keeps_both_in_sim():
+    sim_arb = T.WalkArmArbiter("auto", backend="sim")
+    tgt, rel = sim_arb.decide(10.0, (0.25, 0.0, 0.0), {"left_elbow": 0.5})
+    assert tgt == {"left_elbow": 0.5} and rel is False
+
+    air_arb = T.WalkArmArbiter("auto", backend="webrtc", settle_s=0.3)
+    tgt, rel = air_arb.decide(10.0, (0.25, 0.0, 0.0), {"left_elbow": 0.5})
+    assert tgt == {} and rel is True                            # releases arms once so FSM 830 can walk
+    tgt2, rel2 = air_arb.decide(10.2, None, {"left_elbow": 0.5})
+    assert tgt2 == {} and rel2 is False                         # still settling
+    tgt3, rel3 = air_arb.decide(11.0, None, {"left_elbow": 0.5})
+    assert tgt3 == {"left_elbow": 0.5} and rel3 is False        # resumes arm tracking after walk settles
+
+
+def test_fpv_relay_serves_headset_and_forbids_unauthorised_peers():
+    import asyncio
+
+    async def go():
+        relay = T.FpvRelay("http://127.0.0.1:1", backend="sim", port=0, allowed_ip_fn=lambda: "10.0.0.77")
+        await relay.start()
+        relay.jpeg = b"\xff\xd8\xff\xd9"
+        relay.telemetry = {"backend": "sim", "mode": "walking", "battery": 91, "tilt_deg": 1.4}
+        try:
+            # Loopback is allowed for local inspection
+            async with httpx.AsyncClient(trust_env=False) as hc:
+                r = await hc.get(f"http://127.0.0.1:{relay.port}/frame.jpg")
+                assert r.status_code == 200 and r.content == b"\xff\xd8\xff\xd9"
+                assert r.headers["X-Robot-Mode"] == "walking" and r.headers["X-Robot-Battery"] == "91"
+                rj = await hc.get(f"http://127.0.0.1:{relay.port}/telemetry.json")
+                assert rj.status_code == 200 and rj.json()["battery"] == 91
+            # Non-loopback IP Check
+            assert relay._ip_allowed("10.0.0.77") is True
+            assert relay._ip_allowed("10.0.0.88") is False
+        finally:
+            await relay.close()
+
+    asyncio.run(go())

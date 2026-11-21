@@ -78,13 +78,67 @@ def build_scene(five: bool = False) -> mujoco.MjModel:
     return spec.compile()
 
 
-class Replay:
-    """A take as a function of time: nearest earlier sample of each stream."""
+def detect_in_bag_pulls(tr: wire.Tracks, min_gap_s: float = 0.20, max_gap_s: float = 8.0, min_disp_m: float = 0.12) -> dict[str, list[dict]]:
+    """Detect bimanual in-bag occlusion intervals (e.g. inner hand reaching inside a pillowcase to grip the pillow and pull
+    it into a corner while the outer anchor hand stays visible and gripping >= 0.45). Offline analysis / action bridging only."""
+    out: dict[str, list[dict]] = {s: [] for s in SIDES}
+    for side in SIDES:
+        ts = tr.t.get(side)
+        poses = tr.pose.get(side)
+        masks = tr.mask.get(side)
+        tracked = tr.tracked.get(side)
+        if ts is None or poses is None or len(ts) < 2:
+            continue
+        other = "left" if side == "right" else "right"
+        ots = tr.t.get(other)
+        oposes = tr.pose.get(other)
+        otracked = tr.tracked.get(other)
+        good = np.flatnonzero(tracked)
+        if len(good) < 2:
+            continue
+        for gi in np.where(np.diff(ts[good]) >= min_gap_s)[0]:
+            i0, i1 = int(good[gi]), int(good[gi + 1])
+            t_in, t_out = float(ts[i0]), float(ts[i1])
+            gap_s = t_out - t_in
+            if gap_s > max_gap_s:
+                continue
+            p_in = wire.without_guessed_forearm(poses[i0], masks[i0])
+            p_out = wire.without_guessed_forearm(poses[i1], masks[i1])
+            disp = float(np.linalg.norm(p_out[0, :3] - p_in[0, :3]))
+            if disp < min_disp_m:
+                continue
+            other_holding = False
+            if ots is not None and oposes is not None and len(ots):
+                span = (ots >= t_in) & (ots <= t_out) & otracked
+                if np.sum(span) >= 3:
+                    ogrips = [RT.pinch_closed(op[:, :3] @ RT.AR2R.T) for op in oposes[span]]
+                    other_holding = float(np.mean(ogrips)) >= 0.45
+            g_in = RT.pinch_closed(p_in[:, :3] @ RT.AR2R.T)
+            g_out = RT.pinch_closed(p_out[:, :3] @ RT.AR2R.T)
+            if other_holding or g_out >= 0.55:
+                out[side].append({
+                    "i": i0,
+                    "t_in": t_in,
+                    "t_out": t_out,
+                    "duration_s": round(gap_s, 3),
+                    "disp_m": round(disp, 3),
+                    "pose_in": p_in,
+                    "pose_out": p_out,
+                    "grip": float(max(g_in, g_out, 0.85)),
+                })
+    return out
 
-    def __init__(self, tracks: wire.Tracks):
+
+class Replay:
+    """A take as a function of time: nearest earlier sample of each stream (`at`, strictly causal), plus optional offline
+    minimum-jerk bridging across detected in-bag corner pulls (`at_bridged`, for action supervision and simulation replay)."""
+
+    def __init__(self, tracks: wire.Tracks, bridge_in_bag: bool = False):
         self.tr = tracks
         self.t0 = min(v[0] for v in tracks.t.values() if len(v))
         self.duration = tracks.duration()
+        self.bridge_in_bag = bridge_in_bag
+        self.in_bag = detect_in_bag_pulls(tracks) if bridge_in_bag else {s: [] for s in SIDES}
 
     def at(self, t: float):
         hands = {}
@@ -100,6 +154,27 @@ class Replay:
         ts = self.tr.t["head"]
         i = max(0, int(np.searchsorted(ts, now, side="right")) - 1)
         return self.tr.pose["head"][i], hands
+
+    def at_bridged(self, t: float) -> tuple[np.ndarray, dict, dict[str, float | None]]:
+        """Offline action-target sample: interpolates detected in-bag corner pulls along minimum-jerk (`3u^2 - 2u^3`) with closed grip."""
+        head, hands = self.at(t)
+        grip_override: dict[str, float | None] = {s: None for s in SIDES}
+        if not self.bridge_in_bag:
+            return head, hands, grip_override
+        now = self.t0 + t
+        for side in SIDES:
+            if hands[side][1]:
+                continue
+            for seg in self.in_bag[side]:
+                if seg["t_in"] <= now <= seg["t_out"]:
+                    u = (now - seg["t_in"]) / max(1e-6, seg["t_out"] - seg["t_in"])
+                    s = u * u * (3.0 - 2.0 * u)   # minimum-jerk profile: zero velocity at entry and exit
+                    interp = seg["pose_in"].copy()
+                    interp[:, :3] = (1.0 - s) * seg["pose_in"][:, :3] + s * seg["pose_out"][:, :3]
+                    hands[side] = (interp, True)
+                    grip_override[side] = seg["grip"]
+                    break
+        return head, hands, grip_override
 
 
 def natural_elbow(shoulder: np.ndarray, wrist: np.ndarray, outward: np.ndarray, upper: float, fore: float) -> np.ndarray:
@@ -397,7 +472,7 @@ class RobotPicture:
 
 def run_replay(args):
     tr = wire.load(Path(args.tracks))
-    rp = Replay(tr)
+    rp = Replay(tr, bridge_in_bag=getattr(args, "bridge_in_bag", False))
     g = RT.Geometry()
     if args.arm:
         g.human_arm_m = args.arm
@@ -413,7 +488,10 @@ def run_replay(args):
     dur = min(rp.duration, args.seconds or rp.duration)
     t0 = time.perf_counter()
     while mirror.t < dur and not mirror.fell():
-        head, hands = rp.at(mirror.t)
+        if rp.bridge_in_bag:
+            head, hands, _ = rp.at_bridged(mirror.t)
+        else:
+            head, hands = rp.at(mirror.t)
         mirror.step(head, hands)
     wall = time.perf_counter() - t0
     mirror.close()
@@ -464,6 +542,7 @@ def main():
     ap.add_argument("--anchor", choices=["start", "head"], default="head")
     ap.add_argument("--no-crouch", action="store_true", help="don't carry the person's bend over to the robot")
     ap.add_argument("--arm", type=float, help="the person's shoulder to wrist length in m (default: fitted from the take)")
+    ap.add_argument("--bridge-in-bag", action="store_true", help="smoothly bridge bimanual occluded in-pillowcase corner pulls")
     ap.add_argument("--port", type=int, default=5444)
     args = ap.parse_args()
     if args.live:

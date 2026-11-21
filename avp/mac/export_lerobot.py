@@ -72,10 +72,11 @@ def body_quat(R: np.ndarray) -> np.ndarray:
     return RT.mat_to_quat_wxyz(R)
 
 
-def take_rows(tr: wire.Tracks, ik: L.ArmIK, standing: np.ndarray, arm_m: float) -> dict:
+def take_rows(tr: wire.Tracks, ik: L.ArmIK, standing: np.ndarray, arm_m: float, bridge_in_bag: bool = True) -> dict:
     g = RT.Geometry(human_arm_m=arm_m)
-    m = RT.Mapper(g, anchor="head")
-    rp = L.Replay(tr)
+    m_obs = RT.Mapper(g, anchor="head")
+    m_act = RT.Mapper(g, anchor="head")
+    rp = L.Replay(tr, bridge_in_bag=bridge_in_bag)
     n = int(rp.duration * FPS)
     arm_q = {s: standing[ik.qa[s]].copy() for s in SIDES}
     S, A, M = [], [], []
@@ -83,9 +84,9 @@ def take_rows(tr: wire.Tracks, ik: L.ArmIK, standing: np.ndarray, arm_m: float) 
     for i in range(n):
         t = i / FPS
         head, hands = rp.at(t)
-        tg = m.update(head, hands, 1.0 / FPS)
-        center, _ = m.shoulder_center(head)
-        Rb = RT.rotz(-m.yaw)
+        _ = m_obs.update(head, hands, 1.0 / FPS)
+        center, _ = m_obs.shoulder_center(head)
+        Rb = RT.rotz(-m_obs.yaw)
         Rh = Rb @ RT.AR2R @ RT.quat_xyzw_to_mat(head[3:7])
         row = list(Rb @ (RT.AR2R @ head[:3] - center)) + list(body_quat(Rh))
         for s in SIDES:
@@ -113,6 +114,11 @@ def take_rows(tr: wire.Tracks, ik: L.ArmIK, standing: np.ndarray, arm_m: float) 
             else:
                 mk += [0.0] * 8
         M.append(mk)
+        head_a, hands_a, grip_override = rp.at_bridged(t)
+        tg = m_act.update(head_a, hands_a, 1.0 / FPS)
+        for s in SIDES:
+            if grip_override[s] is not None:
+                tg.closed[s] = float(grip_override[s])
         wrists = {s: tg.wrist_pose(s) for s in SIDES}
         want = ik.solve(standing, arm_q, wrists, tg.elbow)
         lim = L.MAX_JOINT_SPEED / FPS
@@ -194,7 +200,8 @@ def video_stats(path: Path) -> dict:
     return {"min": shaped(x.min(0)), "max": shaped(x.max(0)), "mean": shaped(x.mean(0)), "std": shaped(x.std(0)), "count": [len(x) // (size * size)]}
 
 
-def export(inputs: list[Path], out: Path, allow: set[str], arm_m: float, videos: bool = False, video_height: int = 480, include_failed: bool = False) -> dict:
+def export(inputs: list[Path], out: Path, allow: set[str], arm_m: float, videos: bool = False, video_height: int = 480,
+           include_failed: bool = False, bridge_in_bag: bool = True) -> dict:
     import pyarrow as pa
     import pyarrow.parquet as pq
 
@@ -245,8 +252,9 @@ def export(inputs: list[Path], out: Path, allow: set[str], arm_m: float, videos:
         raise SystemExit("--videos: no camera is in every take: " + "; ".join(f"{c[1].name}: {sorted(c[5])}" for c in chosen))
     sizes = {k: source_size(chosen[0][5][k]["file"], video_height) for k in keys}
     for path, folder, tr, meta, rep, cams in chosen:
-        A = take_rows(tr, ik, standing, arm_m)
-        t0 = L.Replay(tr).t0
+        A = take_rows(tr, ik, standing, arm_m, bridge_in_bag=bridge_in_bag)
+        rp0 = L.Replay(tr, bridge_in_bag=bridge_in_bag)
+        t0 = rp0.t0
         first, last = 0, len(A["action"])
         cams = {k: cams[k] for k in keys}
         if videos:
@@ -270,7 +278,15 @@ def export(inputs: list[Path], out: Path, allow: set[str], arm_m: float, videos:
                      "task_index": pa.array(np.full(m, ti, np.int64)), "next.done": pa.array(np.arange(m) == m - 1)})
         pq.write_table(pa.table(cols), out / "data/chunk-000" / f"episode_{e:06d}.parquet")
         gi += m
+        pulls_summary = {
+            s: [{"t_in_s": round(seg["t_in"] - float(t0), 3), "t_out_s": round(seg["t_out"] - float(t0), 3),
+                 "duration_s": seg["duration_s"], "disp_m": seg["disp_m"], "grip": round(seg["grip"], 3)}
+                for seg in rp0.in_bag[s]]
+            for s in SIDES if rp0.in_bag[s]
+        }
         ep_meta.append({"episode_index": e, "tasks": [task], "length": m, "source": tr.source, "take": str(folder),
+                        "pillowcase_opening": meta.get("pillowcase_opening", "unspecified"),
+                        "in_bag_pulls": pulls_summary,
                         "outcome": meta.get("outcome"), "note": meta.get("note"), "offset_ms": tr.offset_ms, "lost_packets": tr.lost,
                         "seen": {s: round(float(A["observation.state"][:, state_names().index(f"{s}.seen")].mean()), 3) for s in SIDES},
                         "report": rep["verdict"], "warnings": rep["warnings"], "t0_device_s": float(t0), "first_row_in_take_s": round(first / FPS, 3),
@@ -305,8 +321,10 @@ def main():
     ap.add_argument("--videos", action="store_true", help="add the cameras, cut to the rows by the shared clock")
     ap.add_argument("--video-height", type=int, default=480)
     ap.add_argument("--include-failed", action="store_true", help="also takes the report fails, and takes marked test or bad")
+    ap.add_argument("--no-bridge-in-bag", action="store_true", help="do not bridge bimanual occluded in-pillowcase corner pulls in action targets")
     a = ap.parse_args()
-    print(json.dumps(export([Path(x) for x in a.takes], Path(a.out), set(a.allow_source), a.arm, a.videos, a.video_height, a.include_failed)))
+    print(json.dumps(export([Path(x) for x in a.takes], Path(a.out), set(a.allow_source), a.arm, a.videos, a.video_height,
+                            a.include_failed, bridge_in_bag=not a.no_bridge_in_bag)))
 
 
 if __name__ == "__main__":

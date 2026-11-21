@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import math
 import os
 import shutil
 import subprocess
@@ -193,6 +194,28 @@ class AvpReceiver(asyncio.DatagramProtocol):
             return None
         return bool(self.status.get("teleop"))
 
+    def walk_request(self, max_age: float = 0.85) -> tuple[str, tuple[float, float, float]]:
+        """(walk_mode, (vx, vy, wz)) from fresh headset status; ('off', (0, 0, 0)) when stale or invalid."""
+        if time.monotonic() - self.status_at >= max_age or not self.status.get("teleop"):
+            return "off", (0.0, 0.0, 0.0)
+        mode = str(self.status.get("walk_mode") or "off")
+        if mode not in ("off", "pad", "steps"):
+            mode = "off"
+        raw = self.status.get("walk_cmd")
+        if isinstance(raw, list) and len(raw) == 3:
+            try:
+                vals = (float(raw[0]), float(raw[1]), float(raw[2]))
+                if all(math.isfinite(v) for v in vals):
+                    return mode, vals
+            except (TypeError, ValueError):
+                pass
+        return mode, (0.0, 0.0, 0.0)
+
+    def stop_seq(self) -> int | None:
+        """Monotonic emergency-stop counter from the headset HUD, or None before status arrives."""
+        v = self.status.get("stop_seq")
+        return int(v) if isinstance(v, (int, float)) and math.isfinite(v) else None
+
     def send_robot(self, parents, points, active: bool = False):
         """Draw a simulated robot in the person's room, in AVPCapture's capture space. Sim only: it's a picture."""
         self._send(wire.encode_robot(now_ms(), parents, points, active))
@@ -273,10 +296,13 @@ class AvpReceiver(asyncio.DatagramProtocol):
 
     def line(self) -> str:
         s = self.status
+        mesh = f" mesh={int(s['mesh_faces'])}" if s.get("mesh_faces") else ""
+        tele = " ARMED" if s.get("teleop") else ""
         return (f"{'CONNECTED' if self.connected() else 'waiting  '} {self.peer[0] if self.peer else '-':15s} "
                 f"source={self.source or '-':9s} hands={s.get('hand_hz', 0):>4.0f}/s head={s.get('head_hz', 0):>4.0f}/s "
                 f"seen L{s.get('left_seen', 0):.0%} R{s.get('right_seen', 0):.0%} age={s.get('hand_age_ms', 0):.0f}ms "
-                f"rtt={'-' if self.best_rtt == float('inf') else f'{self.best_rtt:.1f}ms'} packets={self.counts['hand'] + self.counts['head']} bad={self.counts['bad']}")
+                f"rtt={'-' if self.best_rtt == float('inf') else f'{self.best_rtt:.1f}ms'}{mesh}{tele} "
+                f"packets={self.counts['hand'] + self.counts['head']} bad={self.counts['bad']}")
 
 
 async def _main(args):

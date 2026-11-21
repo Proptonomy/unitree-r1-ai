@@ -14,6 +14,8 @@ let stopTrackingAt = Double(env["AVP_FAKE_STOP_TRACKING_AT"] ?? "") ?? .infinity
 let link = MacLink()
 let recorder = TakeRecorder()
 let view = LiveView()
+let scene = SceneStore()
+scene.populateSyntheticRoom()
 TakeRecorder.root = FileManager.default.temporaryDirectory.appending(path: "avp-fake-\(ProcessInfo.processInfo.processIdentifier)")
 final class State: @unchecked Sendable {
     let lock = NSLock()
@@ -26,6 +28,10 @@ final class State: @unchecked Sendable {
     var directories = [String]()
     var teleop = env["AVP_FAKE_TELEOP"] == "1"
     var teleopOffs = 0
+    var robotViews = 0
+    var lastViewPort = 0
+    var walkMode = env["AVP_FAKE_WALK_MODE"] ?? "off"
+    var stopSeq = Int(env["AVP_FAKE_STOP_SEQ"] ?? "") ?? 0
 }
 let state = State()
 
@@ -39,6 +45,10 @@ link.onCommand = { obj in
             if state.teleop { state.teleopOffs += 1 }
             state.teleop = false
         }
+        if cmd == "robot_view" {
+            state.robotViews += 1
+            state.lastViewPort = obj["port"] as? Int ?? 0
+        }
         if cmd == "start" {
             let name = obj["take"] as? String ?? "take"
             if state.recording && name == state.take { return }     // as AppModel: a start that comes again is the same take
@@ -46,7 +56,11 @@ link.onCommand = { obj in
             state.recording = true
             state.take = name
         } else if cmd == "stop" {
-            if state.recording { recorder.stop() }
+            if state.recording {
+                let dir = recorder.directory
+                recorder.stop()
+                if let dir { _ = try? scene.write(to: dir) }
+            }
             state.recording = false
             state.take = ""
         }
@@ -59,10 +73,16 @@ link.onRobot = { picture in
 link.start(manualHost: host)
 
 func sendStatus() {
-    let (recording, take, teleop) = state.lock.withLock { (state.recording, state.take, state.teleop) }
+    let (recording, take, teleop, walkMode, stopSeq) = state.lock.withLock {
+        (state.recording, state.take, state.teleop, state.walkMode, state.stopSeq)
+    }
+    let st = scene.stats()
     let now = CACurrentMediaTime()
     var body: [String: Any] = ["recording": recording, "take": take, "hand_hz": 90.0, "head_hz": 90.0, "packets": recorder.packets,
-                               "space_open": true, "teleop": teleop, "left_seen": view.seenFraction(side: 0, now: now),
+                               "space_open": true, "teleop": teleop, "walk_mode": teleop ? walkMode : "off",
+                               "walk_cmd": (teleop && walkMode == "pad") ? [0.25, 0.0, 0.0] : [0.0, 0.0, 0.0],
+                               "stop_seq": stopSeq, "mesh_anchors": st.anchors, "mesh_faces": st.faces, "mesh_classes": st.classes,
+                               "left_seen": view.seenFraction(side: 0, now: now),
                                "right_seen": view.seenFraction(side: 1, now: now), "link_dropped": link.dropped]
     if let age = view.takeHandAgeMs() { body["hand_age_ms"] = age }
     if let data = try? JSONSerialization.data(withJSONObject: body) {
@@ -119,6 +139,10 @@ let badRobots = [
     Data(encode(Header(kind: .robot), payload: Data([200, 0]))),
     Data(encode(Header(kind: .robot), payload: Data([1, 0, 9, 9] + [UInt8](repeating: 0, count: 12)))),     // a parent beyond the points
 ]
+let sceneTmp = FileManager.default.temporaryDirectory.appending(path: "avp-scene-\(ProcessInfo.processInfo.processIdentifier)")
+try? FileManager.default.createDirectory(at: sceneTmp, withIntermediateDirectories: true)
+let sceneSummary = (try? scene.write(to: sceneTmp)) ?? [:]
+try? FileManager.default.removeItem(at: sceneTmp)
 let out: [String: Any] = [
     "sent": Int(seq), "commands": state.commands, "file": recorder.directory?.path ?? "", "directories": state.directories,
     "robots": state.robots, "robot_points": state.lastRobot.points.count, "robot_parents": state.lastRobot.parents,
@@ -128,5 +152,7 @@ let out: [String: Any] = [
     "folder_traversal": TakeRecorder.folderName("../../etc/x y"), "folder_empty": TakeRecorder.folderName(""),
     "bad_robots_rejected": badRobots.filter { decodeRobot($0) == nil }.count, "bad_robots": badRobots.count,
     "packets_recorded": recorder.packets, "link_dropped": link.dropped, "teleop_offs": state.teleopOffs,
+    "robot_views": state.robotViews, "last_view_port": state.lastViewPort,
+    "scene_faces": sceneSummary["faces"] as? Int ?? 0, "scene_floor_y": sceneSummary["floor_y"] as? Double ?? 999,
 ]
 print(String(data: try! JSONSerialization.data(withJSONObject: out), encoding: .utf8)!)

@@ -27,6 +27,8 @@ final class Tracker: @unchecked Sendable {
     var note: (@Sendable (String) -> Void)?
     /// What the capture space draws and the status reports.
     let live = LiveView()
+    /// Reconstructed 3D room mesh in the exact ARKit world coordinate frame of the hands and head.
+    let scene = SceneStore()
 
     static var handTrackingAvailable: Bool { HandTrackingProvider.isSupported }
 
@@ -51,8 +53,10 @@ final class Tracker: @unchecked Sendable {
     /// One open capture space. New session and providers each time, because a stopped data provider can't run again. Returns when
     /// its task is cancelled (the space closed). Permission denied, or a failed start, returns at once: the next open tries again.
     func run() async {
+        scene.reset()
         guard HandTrackingProvider.isSupported else {
             note?("No hand tracking here (simulator). Streaming SYNTHETIC hands, labelled as such in every packet.")
+            scene.populateSyntheticRoom()
             await runSynthetic()
             return
         }
@@ -66,13 +70,21 @@ final class Tracker: @unchecked Sendable {
         }
         var providers: [any DataProvider] = [hands, world]
         var markers: ImageTrackingProvider?
-        // Markers are extra: without surroundings permission the hands and head still record.
-        if auth[.worldSensing] == .allowed, ImageTrackingProvider.isSupported {
-            let images = Self.referenceImages()
-            if !images.isEmpty {
-                let p = ImageTrackingProvider(referenceImages: images)
-                markers = p
-                providers.append(p)
+        var sceneProvider: SceneReconstructionProvider?
+        // Markers and 3D room mesh are extra: without surroundings permission the hands and head still record.
+        if auth[.worldSensing] == .allowed {
+            if ImageTrackingProvider.isSupported {
+                let images = Self.referenceImages()
+                if !images.isEmpty {
+                    let p = ImageTrackingProvider(referenceImages: images)
+                    markers = p
+                    providers.append(p)
+                }
+            }
+            if SceneReconstructionProvider.isSupported {
+                let sp = SceneReconstructionProvider(modes: [.classification])
+                sceneProvider = sp
+                providers.append(sp)
             }
         }
         do {
@@ -88,6 +100,7 @@ final class Tracker: @unchecked Sendable {
                 group.addTask { await self.headLoop(world) }
                 group.addTask { await self.eventLoop(session) }
                 if let markers { group.addTask { await self.markerLoop(markers) } }
+                if let sceneProvider { group.addTask { await self.sceneLoop(sceneProvider) } }
             }
         } onCancel: {
             session.stop()      // ends the anchor and event sequences, so the loops above can return
@@ -144,6 +157,13 @@ final class Tracker: @unchecked Sendable {
             guard let n = UInt8(a.referenceImage.name ?? "") else { continue }
             emit?(encode(Header(kind: .marker, source: .arkit, side: n, tracked: a.isTracked ? 1 : 0, seq: nextSeq(), t: update.timestamp),
                          payload: floatData(pose7(a.originFromAnchorTransform))))
+        }
+    }
+
+    private func sceneLoop(_ provider: SceneReconstructionProvider) async {
+        for await update in provider.anchorUpdates {
+            if Task.isCancelled { return }
+            scene.apply(update)
         }
     }
 

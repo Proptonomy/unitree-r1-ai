@@ -24,6 +24,10 @@ case "$MODE" in
   device|signed) ;;
   *) echo "usage: build.sh [check|sim|signed]"; exit 2 ;;
 esac
+TEAM="${TEAM:-}"
+if [ -z "$TEAM" ]; then
+  TEAM="$(security find-certificate -a -c "Apple Development" -p 2>/dev/null | openssl x509 -noout -subject 2>/dev/null | sed -n 's/.*OU=\([A-Z0-9]\{10\}\).*/\1/p' | head -1 || true)"
+fi
 : "${TEAM:?Set TEAM to your Apple team id: Xcode > Settings > Accounts}"
 EXTRA=()
 if [ "${AVP_CAMERA:-0}" = "1" ]; then
@@ -42,11 +46,15 @@ if [ "$MODE" = signed ]; then
   exec xcodebuild "${ARGS[@]}" -destination "generic/platform=visionOS" -allowProvisioningUpdates \
     ${KEY_ARGS[@]+"${KEY_ARGS[@]}"} "${SIGN[@]}" ${EXTRA[@]+"${EXTRA[@]}"} build
 fi
-DEVICE="$(xcrun devicectl list devices 2>/dev/null | awk '/Apple Vision Pro|RealityDevice|RealityDevice[0-9]/ {for (i=1;i<=NF;i++) if ($i ~ /^[0-9A-F]{8}-/) print $i}' | head -1)"
-[ -n "$DEVICE" ] || { echo "No Vision Pro paired: Settings > General > Remote Devices on the headset, then Xcode > Window > Devices and Simulators."; xcrun devicectl list devices; exit 1; }
+DEVICE="${DEVICE:-$(xcrun devicectl list devices 2>/dev/null | awk '$NF == "physical" && /Apple Vision Pro|RealityDevice/ {for (i=1;i<=NF;i++) if ($i ~ /^[0-9A-F]{8}-/) {print $i; exit}}')}"
+[ -n "$DEVICE" ] || { echo "No physical Vision Pro paired: Settings > General > Remote Devices on the headset, then Xcode > Window > Devices and Simulators."; xcrun devicectl list devices; exit 1; }
 # A specific destination, so a team with no devices yet can register this headset and get a development profile.
 xcodebuild "${ARGS[@]}" -destination "id=$DEVICE" -allowProvisioningUpdates -allowProvisioningDeviceRegistration \
   ${KEY_ARGS[@]+"${KEY_ARGS[@]}"} "${SIGN[@]}" ${EXTRA[@]+"${EXTRA[@]}"} build
 APP="$OUT/Build/Products/Debug-xros/AVPCapture.app"
-xcrun devicectl device install app --device "$DEVICE" "$APP"
-xcrun devicectl device process launch --device "$DEVICE" "$BUNDLE_ID"
+if ! xcrun devicectl device install app --device "$DEVICE" "$APP"; then
+  echo "Headset $DEVICE is paired, and the signed app is ready at $APP."
+  echo "Wake / put on the Apple Vision Pro on the same Wi-Fi, then re-run: avp/app/build.sh"
+  exit 1
+fi
+xcrun devicectl device process launch --device "$DEVICE" "$BUNDLE_ID" || true

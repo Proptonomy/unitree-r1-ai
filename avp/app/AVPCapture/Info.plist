@@ -10,11 +10,15 @@
 	<key>CFBundleShortVersionString</key><string>0.1</string>
 	<key>CFBundleVersion</key><string>1</string>
 	<key>NSHandsTrackingUsageDescription</key><string>Records your hand and finger motion for robot demonstrations.</string>
-	<key>NSWorldSensingUsageDescription</key><string>Tracks your head position while recording demonstrations.</string>
+	<key>NSWorldSensingUsageDescription</key><string>Reconstructs room geometry and tracks your head position while recording demonstrations.</string>
 	<key>NSMainCameraUsageDescription</key><string>Records what you see while you demonstrate a task, for robot training.</string>
 	<key>NSCameraUsageDescription</key><string>Records video from a connected USB camera while you demonstrate a task.</string>
-	<key>NSLocalNetworkUsageDescription</key><string>Streams hand tracking to your Mac on the same network.</string>
+	<key>NSLocalNetworkUsageDescription</key><string>Streams hand tracking to your Mac and shows the robot camera on the local network.</string>
 	<key>NSBonjourServices</key><array><string>_avpcapture._udp</string></array>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key><true/>
+	</dict>
 	<key>UIFileSharingEnabled</key><true/>
 	<key>LSSupportsOpeningDocumentsInPlace</key><true/>
 	<key>UIApplicationSceneManifest</key>

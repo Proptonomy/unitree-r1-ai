@@ -63,20 +63,21 @@ ON_BED = 0.8                                       # and at least this share of 
 CACHE = L.CACHE.parent / "teleop"
 VERSION = 13          # bump when the scene or the start states change (part of the start-state cache key)
 
-PALM_HALF = (0.05, 0.012, 0.042)    # wrist frame: along the hand, palm normal, across (Dex5 palm ~0.1 x 0.085 m)
+ROBOT_PACE = os.environ.get("R1AI_ROBOT_PACE", "").lower() in ("1", "true", "yes")
+PALM_HALF = (0.055, 0.022, 0.048) if ROBOT_PACE else (0.05, 0.012, 0.042)    # bulky robot hand (~9.6 cm wide x 4.4 cm thick) vs thin default
 PALM_POS = (0.085, 0.03, 0.0)       # palm box centre in the wrist frame (y sign flips to the palm side per hand)
 # the open hand's fingers, straight ahead of the palm (Dex5 fingers ~9 cm); they touch the cloth while the hand is
 # open (closed, they curl to the grasp point and hold through the pinch)
-FINGERS_HALF = (0.045, 0.008, 0.04)
+FINGERS_HALF = (0.050, 0.014, 0.045) if ROBOT_PACE else (0.045, 0.008, 0.04)
 FINGERS_POS = (0.18, 0.026, 0.0)
 # the hands: "dex5" (the robot's five-finger hands, physical) or "boxes" (a palm and a finger box, as before)
 HAND_MODEL = os.environ.get("R1AI_HANDS", "dex5")
 # the arms: "g1" (the G1's meshes on its own joints, by inverse kinematics) or "capsules" (as before)
 ARM_MODEL = os.environ.get("R1AI_ARMS", "g1")
 G1_HAND_KP, G1_HAND_KD = 2.0, 0.05      # g1.HAND_KP / HAND_KD: the Dex hands' PD gains on the bench
-HAND_R = 0.016                       # the hand's two edge capsules for self-collision (palm 0.084 across, 0.024 thick)
-MAX_SPEED = 1.5       # m/s a wrist target may move (a jump of the mouse or the webcam is spread over ticks)
-MAX_TURN = 6.0        # rad/s
+HAND_R = 0.024 if ROBOT_PACE else 0.016   # bulky robot hand edge capsules (4.8 cm dia) keep left/right hands from overlapping
+MAX_SPEED = 0.50 if ROBOT_PACE else 1.5   # m/s wrist speed limit (0.50 m/s realistic humanoid wrist under load vs 1.5 m/s mouse)
+MAX_TURN = 2.4 if ROBOT_PACE else 6.0     # rad/s
 CLEAR = 0.012         # m the palm's lowest corner stays above the mattress (the cloth lies on it)
 GRIP_R = {"hem": 0.22, "cover": 0.14, "duvet": 0.25}   # duvet: duvet_cover's hold_r (its grid is ~0.25 x 0.2 m)
 GRIP_PTS = {"hem": 6, "cover": 4, "duvet": 4}

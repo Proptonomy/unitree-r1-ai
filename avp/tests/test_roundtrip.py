@@ -214,9 +214,57 @@ def test_in_bag_corner_pull_bridging_and_causal_observation():
     assert np.allclose(rows["observation.state"][:40], rows2["observation.state"][:40]), "future exit leaked into causal observation!"
 
 
+def test_bulky_hand_clearance_grip_slew_and_async_arm_fit():
+    g = RT.Geometry.for_bulky_robot(human_arm_m=0.58)
+    m = RT.Mapper(g)
+    head = np.array([0.0, 1.60, 0.0, 0.0, 0.0, 0.0, 1.0], float)
+
+    def hand_at(x, y, z, closed=False):
+        p = np.zeros((27, 7))
+        p[:, :3] = [x, y, z]
+        p[:, 6] = 1.0
+        p[J["middleFingerKnuckle"], :3] = [x, y, z - 0.09]
+        p[J["indexFingerKnuckle"], :3] = [x - 0.02, y + 0.02, z - 0.08]
+        p[J["littleFingerKnuckle"], :3] = [x + 0.02, y - 0.02, z - 0.08]
+        p[J["thumbTip"], :3] = [x, y + 0.01, z - 0.09]
+        p[J["indexFingerTip"], :3] = [x, y + (0.015 if closed else 0.095), z - 0.09]
+        p[J["middleFingerTip"], :3] = [x, y, z - (0.06 if closed else -0.15)]
+        p[J["forearmArm"], :3] = [x, y - 0.04, z + 0.18]
+        return p
+
+    # Two bare human hands 3 cm apart (-0.015 vs +0.015 in ARKit x): bulky robot palms must separate to >= 12.5 cm
+    tg0 = m.update(head, {"left": (hand_at(-0.015, 1.15, -0.40, False), True),
+                          "right": (hand_at(0.015, 1.15, -0.40, False), True)}, dt=0.033)
+    pl = tg0.wrist["left"] + tg0.wrist_R["left"][:, 0] * g.palm_forward_m
+    pr = tg0.wrist["right"] + tg0.wrist_R["right"][:, 0] * g.palm_forward_m
+    assert np.linalg.norm(pl - pr) >= g.min_palm_sep_m - 1e-6
+    assert np.linalg.norm(tg0.wrist["left"] - tg0.wrist["right"]) >= g.min_wrist_sep_m - 1e-6
+
+    # Instantaneous human pinch on next 33 ms tick is slew-limited by grip_rate_s (2.2 * 0.033 = 0.0726, not jumping straight to 1.0)
+    tg1 = m.update(head, {"left": (hand_at(-0.20, 1.15, -0.40, True), True),
+                          "right": (hand_at(0.20, 1.15, -0.40, False), True)}, dt=0.033)
+    assert 0.05 < (tg1.closed["left"] - tg0.closed["left"]) <= g.grip_rate_s * 0.033 + 1e-6
+    assert tg1.closed["left"] < 0.25
+
+    # Asynchronous 120 Hz hands vs 80 Hz head while walking: fit_arm_length_tracks stays accurate (~0.58 m, not 0.80 m)
+    tr = wire.Tracks(source="arkit")
+    th = np.linspace(0.0, 4.0, 321)   # 80 Hz
+    tl = np.linspace(0.0, 4.0, 481)   # 120 Hz
+    tr.t["head"] = th
+    tr.pose["head"] = np.array([[0.3 * t, 1.60, -0.2 * t, 0, 0, 0, 1] for t in th])
+    tr.tracked["head"] = np.ones(len(th), bool)
+    for side, sx in (("left", -0.19), ("right", 0.19)):
+        tr.t[side] = tl
+        tr.pose[side] = np.array([hand_at(0.3 * t + sx, 1.35, -0.2 * t - 0.36) for t in tl])
+        tr.tracked[side] = np.ones(len(tl), bool)
+    fitted = RT.fit_arm_length_tracks(tr)
+    assert 0.52 <= fitted <= 0.60, fitted
+
+
 if __name__ == "__main__":
     test_mapper_is_left_right_correct()
     test_hidden_hand_holds_its_last_target()
     test_in_bag_corner_pull_bridging_and_causal_observation()
+    test_bulky_hand_clearance_grip_slew_and_async_arm_fit()
     test_roundtrip()
     print("OK")

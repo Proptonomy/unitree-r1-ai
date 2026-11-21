@@ -14,6 +14,7 @@ final class MacLink: @unchecked Sendable {
     private var seq: UInt32 = 0
     private var manualHost: String?
     private var endpointName = ""
+    private var resolvedHost = ""
     private var connectedAt = Date.distantPast
     private var nextResult = 0
     private var ready = false
@@ -92,6 +93,12 @@ final class MacLink: @unchecked Sendable {
             switch state {
             case .ready:
                 self.ready = true
+                if case let .hostPort(host, _) = c.currentPath?.remoteEndpoint {
+                    let raw = "\(host)".split(separator: "%").first.map(String.init) ?? ""
+                    if !raw.isEmpty { self.resolvedHost = raw }
+                } else if let typed = self.manualHost?.split(separator: ":").first {
+                    self.resolvedHost = String(typed)
+                }
                 self.sendHello()
             case .waiting(let error):
                 // Local Network refused, or no network. Nothing may queue meanwhile: hands come 180 times a second.
@@ -196,6 +203,9 @@ final class MacLink: @unchecked Sendable {
 
     /// Packets that found no link. Not lost from a take: TakeRecorder writes them first.
     var dropped: Int { queue.sync { droppedPackets } }
+
+    /// Resolved IPv4 address of the connected Mac (from Bonjour path or manual host).
+    var peerHost: String { queue.sync { resolvedHost } }
 }
 
 private extension String { var nilIfEmpty: String? { isEmpty ? nil : self } }

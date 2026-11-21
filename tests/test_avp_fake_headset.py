@@ -27,7 +27,8 @@ A = ROOT / "avp/app/AVPCapture"
 def fake(tmp_path_factory):
     out = tmp_path_factory.mktemp("fake") / "fake_headset"
     subprocess.run(["swiftc", "-swift-version", "5", "-o", str(out), str(ROOT / "avp/app/fake_headset/main.swift"),
-                    *[str(A / f) for f in ("Wire.swift", "MacLink.swift", "TakeRecorder.swift", "Stats.swift")]], check=True, capture_output=True)
+                    *[str(A / f) for f in ("Wire.swift", "MacLink.swift", "TakeRecorder.swift", "Stats.swift", "SceneRecorder.swift")]],
+                   check=True, capture_output=True)
     return out
 
 
@@ -75,6 +76,17 @@ def test_a_take_survives_lost_commands_and_both_copies_agree(fake, tmp_path):
     assert a.statuses and live.statuses                        # both carry the headset's own numbers
     assert live.offset_ms is not None
     assert (Path(out["file"]) / "meta.json").exists()
+    assert (Path(out["file"]) / "scene.ply").exists()
+    assert (Path(out["file"]) / "scene.json").exists()
+    sys.path.insert(0, str(ROOT / "avp/splats"))
+    import avp_scene_to_world
+    world_out = tmp_path / "world_pkg"
+    built = avp_scene_to_world.convert_avp_scene(Path(out["file"]), world_out, world_id="test_room")
+    assert (world_out / "world.json").exists() and (world_out / "scene.xml").exists()
+    assert (world_out / "init.ply").exists() and (world_out / "T_world_from_capture.json").exists()
+    assert built["world"]["rooms"][0]["kind"] == "bedroom"
+    assert any(c["kind"] == "bed" for c in built["registration"]["colliders"])
+    assert built["registration"]["tracks_alignment"]["hands"]["left"]["samples"] > 50
     r = take_report.report(tmp_path / "take")
     assert any("synthetic" in x for x in r["fails"])           # labelled, and never mistaken for a person
     shutil.rmtree(Path(out["file"]).parent, ignore_errors=True)
@@ -123,6 +135,8 @@ def test_the_pure_parts_with_known_answers(fake):
     assert abs(r["stick_length"] - 2) < 1e-5 and abs(r["stick_tip_z"] - 2) < 1e-5 and abs(r["stick_tip_y"] - 1) < 1e-5
     assert "/" not in r["folder_traversal"] and ".." not in r["folder_traversal"]
     assert r["folder_empty"] == "take"
+    assert r["scene_faces"] == 48                              # 4 synthetic room boxes * 12 triangles
+    assert abs(r["scene_floor_y"] - (-0.02)) < 0.03
 
 
 def test_a_link_with_nobody_there_queues_nothing(fake):

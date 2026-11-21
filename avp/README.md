@@ -18,8 +18,9 @@ Mac (`app/fake_headset`) over a real socket. Everything that needs ARKit or Real
 
 | What | Where | State (2026-11-08) |
 |---|---|---|
-| Record hands + head on the headset, room visible | `app/` (AVPCapture, visionOS app) | builds and signs for the device; network and file code run on the fake headset; **not yet on a headset** |
-| See the tracked joints, red when ARKit lost them, and a panel that stays in view | `app/AVPCaptureApp.swift` | **ran on a real headset 2026-11-09** |
+| Record hands + head + 3D room mesh (`scene.ply` + `scene.json`) | `app/` (`AVPCapture`, `SceneRecorder.swift`) | builds and signs for the device; captures ARKit `SceneReconstructionProvider` semantic room mesh (`floor`, `bed`, `table`, `wall`, …) in the exact world frame of `tracks.avp` without needing an enterprise camera licence |
+| Convert AVP room scan / take → MuJoCo world + 3DGS init | `splats/avp_scene_to_world.py` | converts `scene.ply` + `scene.json` into `world.json`, `scene.xml` colliders, `init.ply` Gaussians, and `T_world_from_capture.json` (plus `transforms_nerfstudio.json` when camera JSONL is present) |
+| See the tracked joints + bones, live robot FPV camera, and teleop HUD | `app/AVPCaptureApp.swift`, `app/RobotFeed.swift` | hand skeleton + floating control HUD (`Drive Robot`, `Hold` / `Pad` / `Steps` walk modes, `STOP`) + peer-locked 15 fps robot camera view |
 | Receive and record on the Mac | `mac/receiver.py`, `tools/demo_recorder` | run with the fake headset, commands lost on purpose |
 | One Record button with the cameras | `tools/demo_recorder` | run with the same |
 | Is this take any good? | `mac/take_report.py` | run on EgoDex and made-up takes; thresholds are starting points, **unset by real takes** |
@@ -106,17 +107,32 @@ that nor the cleaner robot mesh has been tried on a real headset.
 
 To see the G1 in your room: the stick figure in AVP Capture worked and was taken out on request; the native app in `avp/native/` is its replacement.
 
-## The R1's arms, simulator
+## Full remote control (arms + walk + robot FPV camera + STOP)
 
 ```bash
 uv run r1ai bridge --backend sim --sim-profile ideal --port 8799 &
-uv run python avp/mac/r1_teleop.py --tracks <take>/avp.tracks.avp    # or --live
+uv run python avp/mac/r1_teleop.py --tracks <take>/avp.tracks.avp    # replay a take
+uv run python avp/mac/r1_teleop.py --live --bridge http://127.0.0.1:8799
 ```
 
-**`--live` can't arm at the moment:** the app's Drive the robot switch was taken out on 2026-11-09, so it sends nothing. To bring it back, restore the switch from git. As built, `--live` sends nothing until that switch is on. Both hands or your head gone for a second, the app gone
-silent, or another device saying hello turns it off, releases the arms, and it stays off until you turn it on again. Targets stop at
-once for a hand ARKit lost or whose forearm it is guessing, and the bridge's own timeout is the last resort. A hidden hand's arm holds
-still at full weight while the other arm goes on. With `--robot` a test stream can't drive it, and `--headset-ip` locks it to your headset.
+`--live` starts the UDP receiver AND a peer-locked read-only HTTP relay (`FpvRelay`) so the Vision Pro displays the robot's head camera (`15 fps`) and live telemetry (`SIM` vs `REAL R1`, mode, battery %, tilt°) inside your room without exposing the bridge's `127.0.0.1` control port on Wi-Fi.
+
+Nothing moves until you tap **Drive Robot** in AVP Capture (`ARMED`). Inside the floating HUD:
+- **Walk modes:** `Hold` (arms only), `Pad` (bounded `0.45 s` directional steps on `↑ ↓ ← → ↶ ↷`), or `Steps` (walk naturally in your room; crouching `> 12 cm` to reach over a bed suppresses walking, and ARKit relocalisation jumps re-centre instead of stepping).
+- **STOP:** tapping the red **STOP** button immediately fires `POST /api/stop` on the bridge and latches teleop off.
+- **Tracking loss:** both hands or head lost for `1.0 s`, closing the capture space, or losing the Mac link disarms and releases the arms until you arm again.
+- **Stock R1 AIR walk+arm arbitration (`--walk-arms-policy auto`):** in `sim` both walk and arms stream simultaneously; on `webrtc` (where stock R1 AIR FSM `831` zeroes walk sticks while `arm_sdk` weight = 1) it automatically pauses/releases arm streaming during each walk step so FSM `830` walks cleanly. On the R1 AIR itself, `src/r1ai/onrobot/arm_relay.py` auto-selects `unitree_dds_wrapper` on Python 3.8 with its `0.3 s` freeze / `1.0 s` release watchdog.
+
+## Room scan to MuJoCo world (no enterprise camera licence required)
+
+Every take (or a standalone **Save room scan** tap in AVP Capture) writes `scene.ply` and `scene.json` from ARKit's `SceneReconstructionProvider` in the same world frame as `tracks.avp`:
+
+```bash
+avp/app/fetch_takes.sh
+uv run python avp/splats/avp_scene_to_world.py sim/household/data/human_demos/avp_device/<take> ~/.cache/r1ai/avp_worlds/<world_id>
+```
+
+This writes `world.json`, `scene.xml` (floor at `z = 0` + clustered `bed`, `table`, `wall`, `cabinet` colliders + clearance spawn), `init.ply` (3DGS init Gaussians), and `T_world_from_capture.json`.
 
 ## Test without a headset
 

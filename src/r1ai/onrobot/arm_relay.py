@@ -175,6 +175,86 @@ class SdkArm:  # pragma: no cover - needs the robot's DDS
         self._pub.Write(self._cmd)
 
 
+class DdsWrapperArm:
+    """rt/arm_sdk and rt/lowstate through unitree_dds_wrapper (Python 3.8 on the R1 AIR)."""
+
+    def __init__(self, pub=None, lowstate_sub=None, clock: Callable[[], float] = time.monotonic) -> None:
+        if pub is None or lowstate_sub is None:  # pragma: no cover - imports on the robot
+            from unitree_dds_wrapper.robots import r1  # type: ignore[import-not-found]
+
+            if pub is None:
+                pub = r1.pub.ArmSdk()
+            if lowstate_sub is None and hasattr(getattr(r1, "sub", None), "LowState"):
+                lowstate_sub = r1.sub.LowState()
+        self._pub = pub
+        self._sub = lowstate_sub
+        self._clock = clock
+        self._last_tick: Optional[int] = None
+        self._last_q: Optional[Dict[str, float]] = None
+        self._last_t: float = -1e9
+
+    def read_q(self) -> Optional[Dict[str, float]]:
+        if self._sub is None:
+            return None
+        msg = getattr(self._sub, "msg", self._sub)
+        ms = getattr(msg, "motor_state", None)
+        if ms is None:
+            return None
+        now = self._clock()
+        tick = getattr(msg, "tick", None)
+        try:
+            q = {n: float(ms[i].q) for n, i in IDL_INDEX.items()}
+        except (IndexError, TypeError, ValueError, AttributeError):
+            return None
+        if tick is not None:
+            if tick != self._last_tick:
+                self._last_tick, self._last_q, self._last_t = int(tick), q, now
+            return self._last_q if (now - self._last_t) <= STATE_FRESH_S else None
+        if self._last_q != q:
+            self._last_q, self._last_t = q, now
+        return self._last_q if (now - self._last_t) <= STATE_FRESH_S else None
+
+    def publish(self, q: Dict[str, float], weight: float) -> None:
+        w = max(0.0, min(1.0, float(weight)))
+        target = getattr(self._pub, "msg", self._pub)
+        for n in ARM_SDK_JOINTS:
+            if n not in q:
+                continue
+            mc = target.motor_cmd[IDL_INDEX[n]]
+            mc.q, mc.dq, mc.tau, mc.kp, mc.kd = float(q[n]), 0.0, 0.0, ARM_SDK_KP[n], ARM_SDK_KD[n]
+        if hasattr(self._pub, "weight"):
+            self._pub.weight = w
+        if hasattr(target, "weight"):
+            target.weight = w
+        if hasattr(target, "mode_pr"):
+            target.mode_pr = max(0, min(100, int(round(w * 100.0))))
+        self._pub.write()
+
+
+def open_arm_backend(iface: str = ""):  # pragma: no cover - selects robot DDS runtime
+    """Prefer unitree_sdk2py when installed (EDU); fall back to unitree_dds_wrapper (R1 AIR Python 3.8)."""
+    try:
+        import unitree_sdk2py  # noqa: F401
+
+        return SdkArm(iface)
+    except ImportError:
+        return DdsWrapperArm()
+
+
+def udp_port_bound(port: int = PORT, proc_udp: str = "/proc/net/udp") -> bool:
+    """True when `port` is already bound in Linux /proc/net/udp (e.g. by a modified arm_server.py)."""
+    hex_port = "%04X" % int(port)
+    try:
+        lines = open(proc_udp, errors="replace").read().splitlines()[1:]
+    except OSError:
+        return False
+    for ln in lines:
+        parts = ln.split()
+        if len(parts) >= 2 and parts[1].endswith(":" + hex_port):
+            return True
+    return False
+
+
 def probe() -> None:  # pragma: no cover - reads the robot's files
     """What the robot's own arm server uses for rt/arm_sdk, so the publisher above can be checked against it."""
     import glob
@@ -182,17 +262,21 @@ def probe() -> None:  # pragma: no cover - reads the robot's files
 
     for f in sorted(glob.glob("/unitree/module/r1_arm_example/scripts/*.py")):
         lines = open(f, errors="replace").read().splitlines()
-        hits = [(i + 1, ln.strip()) for i, ln in enumerate(lines) if re.search(r"import|ArmSdk|weight|mode_pr|motor_cmd\[", ln)]
+        hits = [(i + 1, ln.strip()) for i, ln in enumerate(lines) if re.search(r"import|ArmSdk|weight|mode_pr|motor_cmd\[|8891", ln)]
         if hits:
             print("==", f)
             for i, ln in hits[:60]:
                 print("%5d  %s" % (i, ln))
-    try:
-        import unitree_sdk2py  # noqa: F401
-
-        print("unitree_sdk2py: importable")
-    except ImportError as e:
-        print("unitree_sdk2py: NOT importable (%s)" % e)
+    for mod in ("unitree_sdk2py", "unitree_dds_wrapper"):
+        try:
+            __import__(mod)
+            print("%s: importable" % mod)
+        except ImportError as e:
+            print("%s: NOT importable (%s)" % (mod, e))
+    if udp_port_bound(PORT):
+        print("WARNING: UDP %d is already bound (likely modified arm_server.py without watchdog). Restore arm_server.py.bak or use --port." % PORT)
+    else:
+        print("UDP %d: free" % PORT)
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:  # pragma: no cover - runs on the robot
@@ -216,7 +300,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:  # pragma: no cover - ru
 
         relay = Relay(pub, lambda: None)
     else:
-        arm = SdkArm(a.iface)
+        arm = open_arm_backend(a.iface)
         relay = Relay(arm.publish, arm.read_q)
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.bind(("0.0.0.0", a.port))

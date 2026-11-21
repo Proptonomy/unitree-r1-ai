@@ -1,5 +1,5 @@
 import ARKit
-import AVFoundation
+@preconcurrency import AVFoundation
 import CoreMedia
 import Foundation
 import VisionEntitlementServices
@@ -111,7 +111,7 @@ final class MainCamera: @unchecked Sendable {
                     for (pos, file) in [(CameraFrameProvider.CameraPosition.left, l), (.right, r)] {
                         guard let s = frame.sample(for: pos) else { continue }
                         let k = s.parameters.intrinsics, e = s.parameters.extrinsics
-                        file.append(s.pixelBuffer, time: s.parameters.captureTimestamp, extra: [
+                        let extra: [String: Any] = [
                             "mid_exposure": s.parameters.midExposureTimestamp,
                             "camera_position": pos == .left ? "left" : "right", "width": w, "height": h,
                             "rectification": String(describing: format.cameraRectification),
@@ -119,7 +119,10 @@ final class MainCamera: @unchecked Sendable {
                             "fx": k.columns.0.x, "fy": k.columns.1.y, "cx": k.columns.2.x, "cy": k.columns.2.y,
                             "intrinsics": [k.columns.0, k.columns.1, k.columns.2].flatMap { [$0.x, $0.y, $0.z] },
                             "extrinsics": [e.columns.0, e.columns.1, e.columns.2, e.columns.3].flatMap { [$0.x, $0.y, $0.z, $0.w] },
-                        ])
+                        ]
+                        s.buffer.withUnsafeBuffer { px in
+                            file.append(px, time: s.parameters.captureTimestamp, extra: extra)
+                        }
                     }
                 }
             } catch { note("Camera file: \(error)") }

@@ -926,3 +926,58 @@ different, older Mac, so these rows replace it for comparisons):
 - Not tried: the Core ML export (Apple publishes `apple/DepthPro2-coreml`; Core ML took YOLO from 20 to 7.5 ms, so S
   streaming might go well under 17 ms), the robot's NPU (DINOv3 uses rotary position embeddings, the same kind of op
   that crashed rknn-toolkit2 on DA3), and the robot at the camera's real frame rate.
+
+### Depth Pro 2 on Core ML: GPU vs Neural Engine (2026-11-21)
+
+Apple's own export (`vendor/ml-depth-pro-2/demo/export`: float16, residual stream and attention logits scaled to stay in
+range), S and B, single frame (`w1`) and with a 4-frame state window (`w4`, Apple's default for the released packages),
+at 352 x 544 (sizes must be multiples of 32; the 518 x 336 view is edge-padded, as PyTorch pads it internally). Wrapper
+`new_models.DP2CoreML` (`dp2cml_<s|b>_w<1|4>_<gpu|ane>`). Core ML's compute plan puts **every op on the Neural Engine**
+for all four packages under CPU_AND_NE (nothing falls back to the GPU or CPU).
+
+**Same numbers as PyTorch.** On the 2.00 m wall frame, Core ML S vs PyTorch S: median difference 0.1 % (GPU), 0.2 %
+(Neural Engine). On the tape walls (`dp2_stream_walls.py --models`, last of 12 frames, 0.96-3 m):
+
+| model | wall error | shape |
+|---|---|---|
+| S, PyTorch, one frame | 10.2 % | 4.1 % |
+| S, Core ML w1, GPU and Neural Engine (identical) | 10.0 % | 4.1 % |
+| S, Core ML w4 (PyTorch window 4: 9.4 %) | 9.3 % | 4.2 % |
+| B, Core ML w1 | 6.8 % | 3.8 % |
+| B, Core ML w4 (PyTorch window 4: 6.5 %) | 6.5 % | 3.6 % |
+| (PyTorch window 16, above: S 8.7 %, B 6.3 %) | | |
+
+**Flicker on the recordings** (`video_bench.py`, as above):
+
+| model | flicker while still | near-distance change | ms (wrapper) |
+|---|---|---|---|
+| DA3 Small 336 (live pick) | 1.64 % | 1.63 % | 22 |
+| S, Core ML w1, GPU | 1.85 % | 0.75 % | 8 |
+| **S, Core ML w4, GPU** | **0.69 %** | **0.26 %** | **10** |
+| S, Core ML w4, Neural Engine | 0.70 % | 0.26 % | 28 |
+| B, Core ML w4, GPU | 0.48 % | 0.22 % | 20 |
+| S, PyTorch window 4 / 16 | 0.71 / 0.46 % | 0.29 / 0.20 % | 15 / 17 |
+
+A longer window is steadier (S: 1.85 % alone, 0.69 % with 4 frames, 0.46 % with 16); export with `-w 8` or `-w 16`
+if the extra memory and time are acceptable.
+
+**Speed** (`coreml_timing.py`: interleaved, 40 rounds, M5 Pro; "GPU busy" = a second process doing fp16 matmuls on
+the GPU non-stop, standing in for the Vision Pro's renderer):
+
+| model | idle | GPU busy |
+|---|---|---|
+| S w1, Core ML GPU | 7.1 ms | 54.7 ms |
+| S w1, Core ML Neural Engine | 14.2 ms | **16.6 ms** |
+| S w4, Core ML GPU | 10.2 ms | 84.1 ms |
+| S w4, Core ML Neural Engine | 27.9 ms | **31.2 ms** |
+| B w1, Core ML GPU / Neural Engine | 13.7 / 32.9 ms | 90.9 / 35.6 ms |
+| B w4, Core ML GPU / Neural Engine | 19.9 / 58.9 ms | 120.6 / 63.6 ms |
+| S, PyTorch MPS | 15.7 ms | 111.2 ms |
+| DA3 Small 336, PyTorch MPS (live pick, wrapper) | 24.2 ms | 179.1 ms |
+
+- **On the Mac (the robot's bridge): Core ML on the GPU.** S w4 at 10 ms is 2.4x faster than the live DA3 Small and
+  2.4x steadier, but its walls are worse (9.3 vs 5.6 %). B w4 at 20 ms is as fast as DA3 Small, 3.4x steadier and
+  close on the walls (6.5 vs 5.6 %): the candidate for the live map, with the far cut-off for glass.
+- **On a Vision Pro: the Neural Engine.** Its time barely moves when the GPU is busy (+10 %), while every GPU path
+  slows 6-8x. S w4 on the Neural Engine (28-31 ms, ~30 fps) is the one to run next to rendering.
+- The memory notes in Apple's demo README: S about 1.5 GB at 854 x 480; our 544 x 352 is smaller.

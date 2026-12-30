@@ -64,6 +64,22 @@ and immediately plays it. See [`motions/proptonomy/`](../motions/proptonomy/READ
 YAML, durations, regeneration, and validation limits. These routines have simulator and geometric
 checks; they have not been physically tested on the robot.
 
+## Floor motions through the lie-down slot (2026-12-31)
+
+On the AIR we can also play our own full-body motion, legs included, while the robot lies on its back. The controller's lie-down
+slot (Tangxia, FSM 702) plays a trajectory CSV through a policy ONNX, and it accepts other files in the same format. Measured on
+our robot (firmware 1.4.2):
+
+- 702 is accepted from stance (FSM 4) while the robot lies on the floor. It plays 6.2 s and ends in damping (mode 1).
+- The controller reads the files only when it starts, so a swap needs `mscli restartservice ai_sport`. That takes about 3.6 s and
+  leaves the robot limp in mode 0.
+- The slot's tilt check only looks at how far the head-to-feet axis is from horizontal, so rolling sideways should not trip it
+  (from the decoded firmware and the simulator, not yet seen on the robot).
+- One leg at a time ran on the real robot. The roll onto the stomach has only run in the simulator.
+
+Files, results, the safety steps and the run script: [`tools/floor_motions/`](../tools/floor_motions/README.md). It works over root
+SSH, outside the bridge and its limits, so it is only for a person beside the robot who says go for that run.
+
 ## Step 4: full-body custom RL choreography (legs + arms)
 
 For motions that also move the legs (custom dances, boxing footwork, acrobatics):

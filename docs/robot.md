@@ -30,7 +30,8 @@ and the head camera (1280x720, fisheye) come through.
 ## Driving over Wi-Fi: what we measured (2026-10-24)
 
 - The walking mode on the AIR is `Loco20Dof` (FSM 830). Stand it up with the remote first (L2+UP, R2+A).
-- `SET_VELOCITY` is refused over Wi-Fi (code 127), so the bridge emulates the remote's joystick.
+- `SET_VELOCITY` is refused over Wi-Fi (code 127), so the bridge emulates the remote's joystick. On the robot itself, over DDS, it answers 127 too
+  (2026-12-31); [`tools/onrobot_moves/`](../tools/onrobot_moves/README.md) sends the stick signals there and starts a turn or gesture in under 0.1 s.
 - Turning: 30% stick for 2.0 s turned 68 deg against 69 planned. Short commands lose ~0.25 s to ramp-up.
 - Forward: **30% stick does not start walking at all**; 50% for 1 s walked about 0.3 m. The bridge
   therefore never sends less than 50% forward stick, and shortens the time instead (minimum walking speed

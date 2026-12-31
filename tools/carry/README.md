@@ -1,6 +1,6 @@
 # Fetching a beer
 
-Simulator only so far. The robot walks to a fridge shelf, puts a peg through the loop on a can, lifts it, backs out, walks to the couch and
+Simulator only so far, apart from one small arm test. The robot walks to a fridge shelf, puts a peg through the loop on a can, lifts it, backs out, walks to the couch and
 holds it out. Unitree's leg network keeps the balance; we decide where it walks and what the right arm does.
 
     python fetch.py --net PACK --video trip.mp4              one trip, filmed
@@ -41,7 +41,7 @@ expected are the hardest (2 of 6). The standing pick mostly fails because raisin
 ## Arm moves for the real robot
 
 `robot/arm_moves.py` runs on the robot and plays three fixed moves over `rt/arm_sdk` while it stands: `wiggle`, `offer` (holds the peg out so that someone
-can hang the bottle on it) and `pick_up` (then lifts it 12 cm, holds it, lowers it). Without `--go` it only looks. **It has not run on the robot yet.**
+can hang the bottle on it) and `pick_up` (then lifts it 12 cm, holds it, lowers it). Without `--go` it only looks. **On the robot only `wiggle` has run** (2026-12-31): it took the arm over and handed it back without a safety stop, and the robot kept standing. We didn't measure whether the elbow moved as planned.
 The same script drove the simulated robot, with today's network, through 66 of 66 runs: up to 1 kg on the peg, 11 conditions, bumps up to 0.5 m/s, leaning at
 most 7 degrees. A bump makes it step, up to 1.4 m in all, so keep the space around it free.
 
@@ -60,4 +60,4 @@ most 7 degrees. A bump makes it step, up to 1.4 m in all, so keep the space arou
 ## Not true to life yet
 
 The camera is pretended (5 pictures a second, 0.2 s old, a constant error per trip). The robot's own position is taken as exact. The fridge has no
-door. The shelf, the couch and the can's place are known in advance. Nothing here has run on the robot.
+door. The shelf, the couch and the can's place are known in advance. None of the walking or picking has run on the robot.

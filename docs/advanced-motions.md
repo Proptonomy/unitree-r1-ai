@@ -77,6 +77,8 @@ our robot (firmware 1.4.2):
   included (turning about the vertical is ignored). The CSV's quaternions therefore have to follow the motion.
 - One leg at a time ran on the real robot. The first try at rolling onto the stomach was stopped by that check at 1.02 rad, about a third of
   the way over, because our CSV said "flat on its back" throughout. The corrected roll went all the way over on the second try.
+- New and only tried in the simulator so far: `to_back` turns the robot from its stomach onto its back, so Unitree's get-up can stand it up from almost any
+  fall (1094 of 1100 random falls), and `soft_liedown` lies down with about half the impact of Unitree's own.
 
 Files, results, the safety steps and the run script: [`tools/floor_motions/`](../tools/floor_motions/README.md). It works over root
 SSH, outside the bridge and its limits, so it is only for a person beside the robot who says go for that run.

@@ -1,10 +1,16 @@
 """Plays one of our floor motions on the real robot, timed, and always puts Unitree's own files back.
 
-    run_motion.py legs_lying|roll_left|roll_right          look only: is everything ready?
-    run_motion.py legs_lying|roll_left|roll_right --go     swap files, restart controller, stance, 3-2-1, motion, damping, swap back
+    run_motion.py legs_lying|roll_left|roll_right|to_back          look only: is everything ready?
+    run_motion.py legs_lying|roll_left|roll_right|to_back --go     swap files, restart controller, stance, 3-2-1, motion, damping, swap back
 
-Runs ON the robot (start it with setsid nohup, so a Wi-Fi drop can't leave our files in the lie-down slot). Only with the
-robot on its back, a person beside it with the remote (hold L2 + B > 5 s = emergency stop), and that person's go for this run.
+    run_motion.py soft_liedown              look only
+    run_motion.py soft_liedown --install    robot lying limp: put our softer lie-down in the slot. The person with the remote then stands it up
+                                            (L2 + Up, L2 + X long) and lays it down (L2 + X long); this script never starts that.
+    run_motion.py soft_liedown --watch      follow and time a lie-down that the person starts; sends nothing
+    run_motion.py soft_liedown --restore    robot lying limp: Unitree's own lie-down back
+
+Runs ON the robot (start it with setsid nohup, so a Wi-Fi drop can't leave our files in the lie-down slot). Only with the robot
+on its back (to_back: on its stomach), a person beside it with the remote (hold L2 + B > 5 s = emergency stop), and that person's go for this run.
 """
 import sys, time, math, json, subprocess, filecmp, shutil
 sys.path.insert(0, "/root/r1exp")
@@ -15,11 +21,13 @@ LOG = A + "build/humanoid.INFO"
 ORIG = [(A + "config/trajs/tangxia/r1_air_tangxia_qili.csv", H + "originals/r1_air_tangxia_qili.csv"),
         (A + "net/motions/tangxia/r1_tangxia_qili.onnx", H + "originals/r1_tangxia_qili.onnx")]
 # limits that end the motion in damping. Simulated worst cases: legs 24 % motor and 2.8 rad/s, roll 61 % (37 Nm) and 4.0 rad/s
-LIMITS = {"legs_lying": dict(tau=45, speed=9, turn=20), "roll_left": dict(tau=50, speed=9, turn=None), "roll_right": dict(tau=50, speed=9, turn=None)}
+LIMITS = {"legs_lying": dict(tau=45, speed=9, turn=20), "roll_left": dict(tau=50, speed=9, turn=None), "roll_right": dict(tau=50, speed=9, turn=None),
+          "to_back": dict(tau=55, speed=9, turn=None), "soft_liedown": None}
 name = next((a for a in sys.argv[1:] if a in LIMITS), None)
 if name is None: sys.exit(__doc__)
 go, lim, deg = "--go" in sys.argv, LIMITS[name], math.degrees
-NEW = [(ORIG[0][0], H + "new/%s.csv" % name), (ORIG[1][0], H + "new/%s.onnx" % name)]
+FACE_DOWN = name == "to_back"
+NEW = [(ORIG[0][0], H + "new/%s.csv" % name), (ORIG[1][0], ORIG[1][1] if name == "soft_liedown" else H + "new/%s.onnx" % name)]      # the lie-down keeps Unitree's network
 t_start = time.time()
 r, sport = reader("rt/lowstate", LowState), Api("sport")
 
@@ -74,10 +82,13 @@ def restart():
     raise RuntimeError("controller did not come back within 150 s")
 
 
-def ready():
+def flat(turn, tip): return (abs(turn) > 160 if FACE_DOWN else abs(turn) < 15) and (-25 if FACE_DOWN else -10) < tip < 25
+
+
+def ready(slot=None):
     m, f = state(), fsm(tries=2); turn, tip = lying(m)
-    checks = [("Unitree's own files are in the slot", same(ORIG)), ("our files are on the robot", all(filecmp.cmp(s, s, False) for _, s in NEW)),
-              ("mode is limp, damping or stance (now %s)" % f, f in (0, 1, 4)), ("on its back (turned %.0f deg, head end %.0f deg up)" % (turn, tip), abs(turn) < 15 and -10 < tip < 25),
+    checks = [("Unitree's own files are in the slot", same(ORIG)) if slot is None else slot, ("our files are on the robot", all(filecmp.cmp(s, s, False) for _, s in NEW)),
+              ("mode is limp, damping or stance (now %s)" % f, f in (0, 1, 4)), ("on its %s (turned %.0f deg, head end %.0f deg up)" % ("stomach" if FACE_DOWN else "back", turn, tip), flat(turn, tip)),
               ("lying still", moving(m) < 0.5)]
     for k, v in checks: print("ok  " if v else "NO  ", k, flush=True)
     return all(v for _, v in checks)
@@ -98,7 +109,7 @@ def motion():
         if why: print("STOP:", why, "-> damping", set_fsm(1), flush=True); break
         time.sleep(.003)
     json.dump({"motion": name, "code": code, "stopped": why, "cols": "t turn tip tau speed q0..q28", "log": log}, open(H + "last_%s.json" % name, "w"))
-    side = next((l[0] for l in log if abs(l[1]) > 90), None)
+    side = next((l[0] for l in log if (abs(l[1]) < 90) == FACE_DOWN), None)
     print("          turned from %.0f to %.0f deg (180 = stomach)%s" % (turn0, log[-1][1], ", on its side at %.1f s" % side if side else ""), flush=True)
     try: cut = [l.split("] ")[-1] for l in open(LOG, errors="replace").read().splitlines() if "safety triggered" in l]
     except IOError: cut = []
@@ -106,7 +117,39 @@ def motion():
     print("          strongest leg motor %.0f Nm, fastest joint %.1f rad/s, stopped early: %s" % (peak, max(l[4] for l in log), why), flush=True)
 
 
+def lie_down():
+    if "--watch" in sys.argv: return watch()
+    put_in, back = "--install" in sys.argv, "--restore" in sys.argv
+    if not ready(("our lie-down is in the slot", same(NEW)) if back else None): sys.exit("NOT READY")
+    if not (put_in or back): sys.exit("READY (nothing was moved or changed)")
+    m, f = state(), fsm(tries=2)
+    if f not in (0, 1): sys.exit("NOT READY: it has to be limp or damped, the restart lets go of the motors")
+    t = time.time()
+    try: put(NEW if put_in else ORIG); restart()
+    except BaseException as e: print("PROBLEM:", e, "-> Unitree's own files back"); put(ORIG); restart()
+    step("files swapped, controller restarted", t); print("our lie-down in the slot:", same(NEW), "| Unitree's own:", same(ORIG), "| mode now", fsm(tries=3)); print("DONE", flush=True)
+
+
+def watch(limit=120):
+    """Only reads. Waits until the lie-down runs (mode 702), records it, prints the times."""
+    print("watching for %d s, start the lie-down with the remote" % limit, flush=True); t0 = time.time(); log, start, asked = [], None, 0.0
+    while time.time() - t0 < limit:
+        now = time.time()
+        if start is None or now - start > 6.0:
+            if now - asked > .15:
+                asked = now; f = fsm()
+                if start is None and f == 702: start = now; step("lie-down started", t0)
+                elif start is not None and f not in (702, None): step("lie-down over, mode %s" % f, start); break
+        m = latest(r)
+        if start is None or m is None: time.sleep(.003); continue
+        M = m.motor_state; turn, tip = lying(m); a = m.imu_state.accelerometer; log.append([round(now - start, 4), round(turn, 2), round(tip, 2), round(max(abs(c.tau_est) for c in M[:12]), 2), round(max(abs(c.dq) for c in M[:26]), 3), round(math.sqrt(sum(v * v for v in a)), 2)] + [round(c.q, 4) for c in M[:29]]); time.sleep(.003)
+    if not log: sys.exit("no lie-down seen")
+    json.dump({"motion": name, "cols": "t turn tip tau speed accel q0..q28", "log": log}, open(H + "last_%s.json" % name, "w"))
+    print("          strongest leg motor %.0f Nm, fastest joint %.1f rad/s, hardest bump %.0f m/s2 (9.8 = standing still), ends turned %.0f deg" % (max(l[3] for l in log), max(l[4] for l in log), max(l[5] for l in log), log[-1][1])); print("DONE", flush=True)
+
+
 def main():
+    if name == "soft_liedown": return lie_down()
     t = time.time(); ok = ready(); step("safety check", t)
     if not ok: sys.exit("NOT READY")
     if not go: sys.exit("READY (nothing was moved or changed)")
@@ -114,7 +157,7 @@ def main():
         t = time.time(); put(NEW); step("copy %s in" % name, t)
         t = time.time(); restart(); step("restart controller (limp)", t)
         t = time.time(); turn, tip = lying(state())
-        if abs(turn) > 15 or not -10 < tip < 25: raise RuntimeError("robot is no longer flat on its back")
+        if not flat(turn, tip): raise RuntimeError("robot is no longer flat (turned %.0f deg)" % turn)
         c = None
         for _ in range(8):
             c = set_fsm(4)

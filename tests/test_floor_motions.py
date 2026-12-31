@@ -27,10 +27,13 @@ class Robot:
 
 
 @pytest.fixture
-def rig(tmp_path, monkeypatch):
+def rig(tmp_path, monkeypatch): return build(tmp_path, monkeypatch, "roll_left", "--go")
+
+
+def build(tmp_path, monkeypatch, *argv):
     robot = Robot()
     monkeypatch.setitem(sys.modules, "lowlib", types.SimpleNamespace(reader=lambda *a: None, latest=robot.state, LowState=None, Api=lambda _: robot))
-    monkeypatch.setattr(sys, "argv", ["run_motion.py", "roll_left", "--go"])
+    monkeypatch.setattr(sys, "argv", ["run_motion.py", *argv])
     spec = importlib.util.spec_from_file_location("run_motion", TOOLS / "robot/run_motion.py")
     rm = importlib.util.module_from_spec(spec); spec.loader.exec_module(rm)
     pairs = lambda kind: [(str(tmp_path / f"slot.{e}"), str(tmp_path / f"{kind}.{e}")) for e in ("csv", "onnx")]
@@ -43,7 +46,7 @@ def rig(tmp_path, monkeypatch):
     clock = [0.0]                                                          # no real waiting
     def tick(s=0.003): clock[0] += s
     monkeypatch.setattr(rm, "time", types.SimpleNamespace(time=lambda: (tick(1e-3), clock[0])[1], sleep=tick, strftime=lambda *_: ""))
-    return types.SimpleNamespace(rm=rm, robot=robot, seen=seen, slot=lambda: [(tmp_path / f"slot.{e}").read_text() for e in ("csv", "onnx")], last=tmp_path / "last_roll_left.json")
+    return types.SimpleNamespace(rm=rm, robot=robot, seen=seen, slot=lambda: [(tmp_path / f"slot.{e}").read_text() for e in ("csv", "onnx")], last=tmp_path / f"last_{argv[0]}.json")
 
 
 def test_plays_ours_then_restores(rig):
@@ -70,6 +73,40 @@ def test_refuses_when_not_on_its_back(rig, turn):
     rig.robot.turn = turn
     with pytest.raises(SystemExit, match="NOT READY"): rig.rm.main()
     assert rig.robot.sent == [] and rig.seen == []
+
+
+@pytest.mark.parametrize("turn, plays", [(180, True), (-172, True), (0, False), (90, False), (140, False)])
+def test_to_back_starts_only_on_its_stomach(tmp_path, monkeypatch, turn, plays):
+    rig = build(tmp_path, monkeypatch, "to_back", "--go"); rig.robot.turn = turn
+    if plays:
+        rig.rm.main(); assert rig.robot.sent == [4, 702, 1] and rig.seen == ["ourscsv", "unitreecsv"]
+    else:
+        with pytest.raises(SystemExit, match="NOT READY"): rig.rm.main()
+        assert rig.robot.sent == [] and rig.seen == []
+    assert rig.slot() == ["unitreecsv", "unitreeonnx"]
+
+
+def test_soft_liedown_goes_in_and_out_without_moving(tmp_path, monkeypatch):
+    rig = build(tmp_path, monkeypatch, "soft_liedown", "--install"); rig.rm.main()
+    assert rig.slot()[0] == "ourscsv" and rig.robot.sent == []             # the person starts it with the remote, never the script
+    monkeypatch.setattr(sys, "argv", ["run_motion.py", "soft_liedown", "--restore"]); rig.rm.main()
+    assert rig.slot() == ["unitreecsv", "unitreeonnx"] and rig.robot.sent == []
+
+
+@pytest.mark.parametrize("mode, turn", [(4, 0), (830, 0), (0, 180)])
+def test_soft_liedown_refuses_unless_lying_limp(tmp_path, monkeypatch, mode, turn):
+    rig = build(tmp_path, monkeypatch, "soft_liedown", "--install"); rig.robot.mode, rig.robot.turn = mode, turn
+    with pytest.raises(SystemExit, match="NOT READY"): rig.rm.main()        # restarting lets go of the motors: never while it stands
+    assert rig.slot() == ["unitreecsv", "unitreeonnx"] and rig.seen == []
+
+
+def test_soft_liedown_goes_back_when_the_restart_fails(tmp_path, monkeypatch):
+    rig = build(tmp_path, monkeypatch, "soft_liedown", "--install"); calls = []
+    def flaky():
+        calls.append(1)
+        if len(calls) == 1: raise RuntimeError("lost contact")
+    rig.rm.restart = flaky; rig.rm.main()
+    assert rig.slot() == ["unitreecsv", "unitreeonnx"] and len(calls) == 2
 
 
 def test_look_only_changes_nothing(rig):
@@ -103,3 +140,11 @@ def test_slot_mirror_and_legs(monkeypatch):
     assert not ((knee > 1.0).all(axis=1)).any()                            # never both legs up at once
     keys = json.loads((TOOLS / "roll_keys.json").read_text())
     assert keys["joints"] == slot.J and np.shape(keys["keys"]) == (7, 20)
+
+
+def test_trained_keys_fit_the_slot(monkeypatch):
+    monkeypatch.syspath_prepend(str(TOOLS)); import slot
+    back = json.loads((TOOLS / "to_back_keys.json").read_text()); K = np.array(back["keys"])
+    assert back["joints"] == slot.J and K.shape == (7, 20) and np.isfinite(K).all() and np.abs(K).max() < 3.1
+    lie = np.array(json.loads((TOOLS / "soft_liedown_keys.json").read_text())["keys"])
+    assert lie.shape == (77,) and np.isfinite(lie).all() and np.abs(lie[:70]).max() < 1.6      # changes to Unitree's own file, never the file itself

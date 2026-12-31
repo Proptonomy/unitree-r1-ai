@@ -5,20 +5,26 @@
     body.py --live               stays awake and reads commands from standard input until that closes
 
     turn <degrees>     on the spot, plus = left, 5 to 180, measured with the body's own sense of direction
+    stride <metres>    the same with bigger, quicker steps, for a door sill;  back <metres>  0.2 to 0.5 backwards, blind
+    walk <metres>      straight ahead, 0.2 to 1.0, measured with the legs' own odometry. It can't see: look before every step
     gesture <name>     one of the robot's own arm gestures (GESTURES below)
-    stop               ends a turn at once, lets go of a held gesture and drops what is waiting; a wave plays to its end (tried)
+    stop               ends a turn or a walk at once, lets go of a held gesture and drops what is waiting; a wave plays to its end (tried)
     state              one line about how the body is doing
 
 Every move answers with one line of JSON. Runs ON the robot over root SSH, around the bridge and its limits: only with nobody within arm's reach
-and someone in the room with the remote (hold L2 + B > 5 s = emergency stop). It never changes the mode and never makes the robot walk away.
+and someone in the room with the remote (hold L2 + B > 5 s = emergency stop). It never changes the mode, and one command never walks further than a metre.
 When standard input closes (laptop gone, Wi-Fi gone), the stick is centred and the program ends.
 """
 import collections, json, math, os, signal, sys, threading, time
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from feet import Feet
 
 GESTURES = {"wave": 26, "low_wave": 25, "high_five": 18, "handshake": 27, "hug": 19, "hands_up": 15, "right_hand_up": 23, "hand_on_heart": 33,
             "blow_kiss": 11, "refuse": 22, "emphasize": 35, "arm_forward": 31}
 HOLDS, HOLD_S, RELEASE = {"high_five", "handshake", "hug", "hands_up", "right_hand_up", "arm_forward", "hand_on_heart"}, 3.0, 99     # these stay until let go
 STICK, EVERY, LEAN, WALKING, COAST = .3, .05, 14, 830, .12          # of full stick, s, degrees, mode number, s that a turn runs on (measured)
+STRIDE, STEER, BUMP = .8, .3, 15                                       # stick for big steps, the most it steers while walking, degrees off course that mean it hit something
+TRAIL, FORWARD, GLIDE = os.environ.get("BODY_TRAIL"), .5, .30                                            # stick (below half it doesn't start walking), s that a walk runs on
 wrap = lambda a: (a + 180) % 360 - 180
 
 
@@ -37,13 +43,19 @@ def parse(line):
         except ValueError: d = math.nan
         if math.isfinite(d) and 5 <= abs(d) <= 180: return "turn", d
         raise ValueError("turn takes 5 to 180 degrees, plus = left")
+    if len(w) == 2 and w[0] in ("walk", "stride", "back"):
+        try: d = float(w[1])
+        except ValueError: d = math.nan
+        most = .5 if w[0] == "back" else 1.0
+        if math.isfinite(d) and .2 <= d <= most: return w[0], d
+        raise ValueError("%s takes 0.2 to %.1f metres" % (w[0], most))
     raise ValueError("unknown command: " + line.strip()[:60])
 
 
 class Body:
-    """state(wait) -> newest LowState or an error, stick(rx), mode() -> number, arm(action id, timeout) -> (code, text)."""
-    def __init__(self, state, stick, mode, arm, now=time.time, sleep=time.sleep):
-        self.state, self.stick, self.mode, self.arm, self.now, self.sleep, self.halt = state, stick, mode, arm, now, sleep, threading.Event()
+    """state(wait) -> newest LowState or an error, stick(turn, forward), mode() -> number, arm(action id, timeout) -> (code, text), feet() -> a fresh sense of how far the legs have carried the body."""
+    def __init__(self, state, stick, mode, arm, feet=Feet, now=time.time, sleep=time.sleep):
+        self.state, self.stick, self.mode, self.arm, self.feet, self.now, self.sleep, self.halt = state, stick, mode, arm, feet, now, sleep, threading.Event()
 
     def look(self):
         m = self.state(1.0); t, f = tip(m), self.mode()
@@ -51,7 +63,7 @@ class Body:
         return m, dict(upright=round(t), mode=f, legs=round(moving(m), 2), hottest=max(int(max(c.temperature)) for c in m.motor_state[:29]), ready=not bad, why=", ".join(bad))
 
     def centre(self):
-        for _ in range(12): self.stick(0.0); self.sleep(.04)
+        for _ in range(12): self.stick(0.0, 0.0); self.sleep(.04)
 
     def turn(self, want):
         m, s = self.look()
@@ -65,7 +77,7 @@ class Body:
                 if (want - turned - math.degrees(m.imu_state.gyroscope[2]) * COAST) * math.copysign(1, want) <= 0: break
                 if now - t0 > 9: why = "took too long"; break
                 if now - t0 > 2.5 and abs(turned) < 4: why = "not turning"; break
-                if now - sent > EVERY: sent = now; self.stick(-math.copysign(STICK, want))                                     # right stick to the left = turn left
+                if now - sent > EVERY: sent = now; self.stick(-math.copysign(STICK, want), 0.0)                                # right stick to the left = turn left
                 self.sleep(.01)
         except Exception as e: why = "error: %s" % e
         finally: self.centre()
@@ -73,6 +85,40 @@ class Body:
         try: turned += wrap(yaw(self.state(.5)) - last)
         except Exception: pass
         return dict(done=why == "arrived", why=why, turned=round(turned), leaned=round(worst), seconds=round(self.now() - t0, 1))
+
+    def stride(self, want): return self.walk(want, STRIDE)                   # bigger, quicker steps: over a door sill
+    def back(self, want): return self.walk(want, -FORWARD)                   # it can't see behind itself: only where it just came from
+
+    def walk(self, want, stick=FORWARD):
+        m, s = self.look()
+        if not s["ready"]: return dict(done=False, why=s["why"])
+        t0 = self.now(); lean0, yaw0, worst, sent, why, speed, old, feet, trail = tip(m), yaw(m), 0.0, 0.0, "arrived", 0.0, (t0, 0.0), self.feet(), []
+
+        def feel(m):
+            far = math.hypot(*feet.feel([c.q for c in m.motor_state[:12]], m.imu_state.quaternion)); trail.append([round(self.now() - t0, 3), round(far, 4)]); return far
+        try:
+            while True:
+                m = self.state(.1); now = self.now(); far = feel(m); worst = max(worst, abs(tip(m) - lean0))
+                if now - old[0] > .3: speed = max(0.0, far - old[1]) / (now - old[0]); old = (now, far)
+                if self.halt.is_set(): why = "stopped"; break
+                if worst > LEAN: why = "leaning too much"; break
+                if abs(wrap(yaw(m) - yaw0)) > BUMP: why = "something turned me"; break                                      # a foot or an arm has caught on something
+                if far + speed * GLIDE >= want: break
+                if now - t0 > 1.5 + want / .2: why = "took too long"; break
+                if now - t0 > 2.5 and far < .05: why = "not walking"; break
+                if now - sent > EVERY: sent = now; self.stick(max(-STEER, min(STEER, wrap(yaw(m) - yaw0) * .03)), stick)         # keep the direction
+                self.sleep(.01)
+        except Exception as e: why = "error: %s" % e
+        finally: self.stick(0.0, 0.0)
+        cut, off = round(trail[-1][1], 2) if trail else 0.0, None
+        try:
+            end = self.now() + 1.6                                          # it takes another step or two: keep feeling, and keep the stick centred
+            while self.now() < end: self.stick(0.0, 0.0); m = self.state(.5); far = feel(m); self.sleep(.01)
+            off = round(wrap(yaw(m) - yaw0))
+        except Exception as e: why = "error: %s" % e
+        finally: self.centre()
+        if TRAIL: json.dump(trail, open(TRAIL, "w"))
+        return dict(done=why == "arrived", why=why, walked=trail[-1][1] if trail else None, let_go_at=cut, drifted=off, leaned=round(worst), seconds=round(self.now() - t0, 1))
 
     def gesture(self, name):
         _, s = self.look()
@@ -143,7 +189,8 @@ def connect():
     def mode():
         try: return json.loads(sport.call(7001, timeout=.4, tries=3)[1])["data"]
         except Exception: return None
-    return Body(state, lambda rx: pad.write(WC(lx=0.0, ly=0.0, rx=float(rx), ry=0.0, keys=0)), mode,
+
+    return Body(state, lambda turn, ahead: pad.write(WC(lx=0.0, ly=float(ahead), rx=float(turn), ry=0.0, keys=0)), mode,
                 lambda i, timeout: arm.call(7106, json.dumps({"action_id": i}), timeout=timeout, tries=1))
 
 
@@ -154,6 +201,11 @@ def say(d):
 
 if __name__ == "__main__":
     args = sys.argv[1:]; job = parse(" ".join(args[1:])) if args[:1] == ["--go"] else None
+    if args == ["--live"]:
+        import fcntl
+        lock = open("/tmp/body.lock", "w")
+        try: fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError: say(dict(awake=False, done=False, why="another program is moving this body already")); sys.exit(1)
     body = connect()
     def bye(*_): body.halt.set()
     for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP): signal.signal(s, bye)

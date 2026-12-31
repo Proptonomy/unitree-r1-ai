@@ -4,6 +4,9 @@
 new script needs to connect. A voice assistant can use it for reflexes: people ask, and the robot moves while it answers.
 
     turn 90            on the spot, plus = left, 5 to 180 degrees, measured with the body's own sense of direction
+    walk 0.5           straight ahead, 0.2 to 1.0 m, measured with the legs (feet.py), keeps its direction
+    stride 0.8         the same with bigger, quicker steps, for a door sill
+    back 0.3           backwards, 0.2 to 0.5 m, blind
     gesture wave       also low_wave high_five handshake hug hands_up right_hand_up hand_on_heart blow_kiss refuse emphasize arm_forward
     stop               ends a turn, lets go of a held gesture, drops what is waiting (a wave still plays to its end)
     state              upright, mode, hottest motor, ready or why not
@@ -14,7 +17,7 @@ It runs over root SSH, around the bridge and its limits. Only use it with nobody
 more than 5 s = emergency stop). It can't see: whoever sends the commands has to look first. It is not in the bridge or the MCP tools.
 
 It refuses unless the robot stands upright and still in walking mode (FSM 830), and it never changes the mode. A turn ends if the robot leans more than
-14 degrees, doesn't turn, or takes longer than 9 s. When the connection drops, the stick is centred and the program ends.
+14 degrees, doesn't turn, or takes longer than 9 s. A walk also ends when something turns it more than 15 degrees off course. When the connection drops, the stick is centred and the program ends.
 
 ## Run it
 
@@ -41,9 +44,18 @@ lie-down (FSM 702) from walking mode. The robot goes down backwards, so keep 1.3
 | `stop` 2 s into `gesture wave` | the wave played to its end anyway |
 | `gesture wave`, `gesture hand_on_heart` | 8 to 10 s, arm joints moved up to 144 degrees |
 | `gesture high_five` (three times), `hands_up`, `arm_forward` | 7 to 9 s, arm joints moved up to 87 degrees. One of them was a real high five with a person |
+| `walk`, asked 0.3 to 1.0 m (24 walks that ended by themselves) | the legs measured between 0.05 m less and 0.28 m more than asked |
+| `walk`, direction | with weak steering 1 to 8 degrees off course (8 walks); with the stronger steering that is in now 0 to 3 degrees in 14 of 16 walks, 12 and 18 in the other two, on a round where it also walked into a table |
+| `stride 1.0` over a door sill about a finger high, 1 m run-up | over it, 0 degrees off course, leaned 9 degrees |
+| `walk 0.4` over the same sill from a standstill | caught on it, turned 31 degrees, stayed up |
+| `back 0.3` on a wooden floor, `back 0.2` on tiles | 0.66 and 0.69 m |
+| `back 0.2` on a thick, soft blanket | leaned 14 degrees and stopped itself |
 | `stand.py`, twice | upright 1.0 s after the get-up command, strongest leg motor 60 Nm |
 | `liedown.py`, once | on its back after 4.8 s, strongest leg motor 25 Nm, hardest bump 3.9 g |
 
+- **Distance comes from the legs.** The robot's own odometry (`rt/odommodestate`) read a third to a quarter of the real distance while walking. `feet.py` takes the foot
+  that stands still and follows the joints up to the body. Against the simulator it is 6 % short to 3 % long. On the floor we have only compared it by eye, not with a tape.
+- **It is still blind.** [`tools/floor_check`](../floor_check/README.md) says from one camera picture how far the floor is free. Look before every step.
 - **Turning sends the remote's stick signals** (`rt/wirelesscontroller`, right stick at 0.3). `SET_VELOCITY` (7105) answers 127 on the robot itself too, as it does over Wi-Fi.
 - **Only run what was confirmed.** Fast voice assistants prepare an answer while someone is still talking and often throw it away. Start the move when the
   sentence is confirmed, and only once. Let the word "stop" skip the language model.

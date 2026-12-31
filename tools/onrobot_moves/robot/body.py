@@ -27,6 +27,7 @@ GESTURES = {"wave": 26, "low_wave": 25, "high_five": 18, "handshake": 27, "hug":
 HOLDS, HOLD_S, RELEASE = {"high_five", "handshake", "hug", "hands_up", "right_hand_up", "arm_forward", "hand_on_heart"}, 3.0, 99     # these stay until let go
 STICK, EVERY, LEAN, WALKING, COAST = .3, .05, 14, 830, .12          # of full stick, s, degrees, mode number, s that a turn runs on (measured)
 STRIDE, STEER, BUMP = .8, .3, 15                                       # stick for big steps, the most it steers while walking, degrees off course that mean it hit something
+SWING = 48                                                              # flow: degrees/s my body turns by itself when a side has caught on something
 QUIET, FAR, ASIDE, NEAR = .8, 1.6, 40, .12                            # flow: s without a new line, m the spot may be away, degrees to the side from which it turns on the spot first, m that count as there
 TRAIL, FORWARD, GLIDE = os.environ.get("BODY_TRAIL"), .5, .30                                            # stick (below half it doesn't start walking), s that a walk runs on
 wrap = lambda a: (a + 180) % 360 - 180
@@ -143,7 +144,7 @@ class Body:
         if not s["ready"]: return dict(done=False, why=s["why"])
         why = self.aim(spot)
         if why: return dict(done=False, why=why)
-        t0 = self.now(); lean0, worst, sent, why = tip(m), 0.0, 0.0, "arrived"; _, x0, y0, a0, *_ = self.pose(); gone, last, turn, still = 0.0, (x0, y0), False, (t0, x0, y0, a0)
+        t0 = self.now(); lean0, worst, sent, why = tip(m), 0.0, 0.0, "arrived"; _, x0, y0, a0, *_ = self.pose(); gone, last, turn, still = 0.0, (x0, y0), False, (t0, x0, y0, a0); trail, calm, side = collections.deque(), t0, None
         try:
             while True:
                 m = self.state(.1); now = self.now(); at, x, y, a, *_ = self.pose(); worst = max(worst, abs(tip(m) - lean0)); tx, ty, big, came = self.spot
@@ -154,6 +155,12 @@ class Body:
                 if now - at > .3: why = "lost my sense of place"; break
                 if now - came > QUIET: why = "no new spot"; break
                 if far < NEAR + .4 * GLIDE or far < .35 and abs(off) > 70: break                                          # there, or just past it
+                # something caught my side: my body swings round to that side, faster than I ever steer. Felt within a fifth of a second (31.12.2026: four touches, 49 to 88 degrees/s)
+                trail.append((now, a))
+                while trail[0][0] < now - .2: trail.popleft()
+                swing = wrap(a - trail[0][1]) / max(.05, now - trail[0][0])
+                if turn: calm = now + .8
+                elif now > calm and now - trail[0][0] > .15 and abs(swing) > SWING: why = "something turned me"; side = "left" if swing > 0 else "right"; break
                 if math.hypot(x - still[1], y - still[2]) > .08 or abs(wrap(a - still[3])) > 8: still = (now, x, y, a)
                 elif now - still[0] > 3: why = "not moving"; break
                 if now - sent > EVERY:
@@ -164,7 +171,7 @@ class Body:
         except Exception as e: why = "error: %s" % e
         finally: self.centre()
         self.spot = None; _, x, y, a, *_ = self.pose()
-        return dict(done=why == "arrived", why=why, walked=round(gone, 2), turned=round(wrap(a - a0)), leaned=round(worst), seconds=round(self.now() - t0, 1))
+        return dict(done=why == "arrived", why=why, walked=round(gone, 2), turned=round(wrap(a - a0)), leaned=round(worst), seconds=round(self.now() - t0, 1), **(dict(side=side) if side else {}))
 
     def gesture(self, name):
         _, s = self.look()

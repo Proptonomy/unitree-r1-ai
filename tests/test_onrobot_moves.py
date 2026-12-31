@@ -181,6 +181,15 @@ def test_a_flow_ends_with_the_stick_centred_when_something_goes_wrong(flow, happ
     flow.b.state = state; feed(flow, spots); got = flow.b.do("flow", (1.5, 0.0, False)); assert why in got["why"] and centred(flow.r), got
 
 
+@pytest.mark.parametrize("rate, side", [(70, "left"), (-70, "right")])
+def test_a_flow_feels_which_side_has_caught(flow, rate, side):
+    real, last = flow.r.state, [0.0]
+    def state(w):
+        if 1.5 < flow.r.t < 2.2: flow.r.yaw += rate * (flow.r.t - last[0])
+        last[0] = flow.r.t; return real(w)
+    flow.b.state = state; feed(flow, [(1.5, 0.0)] * 60); got = flow.b.do("flow", (1.5, 0.0, False)); assert got["why"] == "something turned me" and got["side"] == side and flow.r.t < 2.2 and centred(flow.r), got
+
+
 def test_a_spot_too_far_away_is_refused(flow): got = flow.b.do("flow", (2.5, 0.0, False)); assert not got["done"] and "away" in got["why"] and not flow.r.sent
 
 

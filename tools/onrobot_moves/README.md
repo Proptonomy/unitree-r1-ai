@@ -31,7 +31,9 @@ ssh root@<robot> 'cd /root/r1legs && export CYCLONEDDS_URI=/unitree/etc/cycloned
 Then type commands. Without `--live` it only looks; `--go turn 45` does one move. Each answer is a line of JSON.
 
 With `--live` it also prints 20 pose lines a second: `{"pose": [time, x, y, direction, upright, tilt forward, tilt right]}`, in metres and degrees, felt through the legs since the program
-started. The spot of `flow` is in the same frame, at most 1.6 m away. A flow ends at the spot, or by itself when no new line has come for 0.8 s. [`tools/autonomy`](../autonomy/README.md) uses both to find its own way.
+started. The spot of `flow` is in the same frame, at most 1.6 m away. A flow ends at the spot, or by itself when no new line has come for 0.8 s.
+It also ends with "something turned me" and `"side": "left"` or `"right"` when the body swings faster than 48 degrees a second without having been asked to turn, because then that side has caught on something.
+That limit comes from the pose log of four real touches (49 to 88 degrees a second) and has only been tried with a made-up robot. [`tools/autonomy`](../autonomy/README.md) uses both to find its own way.
 
 `robot/stand.py --go` stands the robot up from its back: stance, two seconds, then Unitree's own get-up (FSM 701). It needs
 [`run_motion.py`](../floor_motions/README.md) beside it, and at least 1 m free around the robot. `robot/liedown.py --go` is the way back down: Unitree's own

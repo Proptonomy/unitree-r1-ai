@@ -5,7 +5,7 @@ Our own motions for a robot lying on its back, played by Unitree's controller in
 | Motion | What it does | Simulator | Real robot |
 |---|---|---|---|
 | `legs_lying` | left leg bends, lifts and comes down, then the right | 20 of 42 cases pass every limit; the rest miss only "the resting leg gives less than 0.10 rad" | **ran 2026-12-31**, no safety stop |
-| `roll_left` | rolls over the left side onto the stomach | 77 of 77 cases | **not run yet** |
+| `roll_left` | rolls over the left side onto the stomach | 77 of 77 cases | first try **stopped about a third of the way**; corrected since, not run again yet |
 | `roll_right` | the same, mirrored | 77 of 77 cases | **not run yet** |
 
 Passing in the simulator doesn't prove the real robot does the same.
@@ -15,6 +15,9 @@ Passing in the simulator doesn't prove the real robot does the same.
 The controller's lie-down slot (Tangxia, FSM 702) plays a trajectory CSV through a small policy ONNX at 50 Hz for 6.2 s and
 ends in damping. We copy our CSV and ONNX over Unitree's two files, restart the controller, start 702 and put Unitree's files
 back. Nothing is trained: our ONNX only turns the trajectory into motor targets. `slot.py` has the format and gains.
+
+The slot stops the motion when the robot leans more than 1 rad from the orientation in the CSV. `check_roll.py` therefore writes the
+planned orientation for every tick, and tests each case against the same rule. The largest deviation is 0.29 rad.
 
 The simulator model matters. `air_scene.xml` stands in for the trunk with two boxes, which is wrong for lying. `model.py`
 replaces them with the real shapes, including the metal handle across the upper back and the camera housing on the face.
@@ -71,9 +74,16 @@ the motors with the robot standing, and it would fall.
 After a roll it lies on its stomach. Unitree's get-up (`L2 + X` held, from stance) has a face-down version; we haven't tried it
 after our roll.
 
+## First real try of the roll: 2026-12-31
+
+The robot followed the simulator closely for 2.2 s (48 degrees over, 50 expected). At 2.41 s, about 58 degrees over, the controller's tilt check
+put it in damping and it sank back to 38 degrees. Our CSV had kept "flat on its back" for the whole motion. The strongest leg motor gave 20 Nm,
+the fastest joint moved at 4.5 rad/s, and Unitree's files went back as planned. With the old CSV the corrected simulator now stops at the same
+point (2.28 s). The part from the side to the stomach has not been tried on the robot.
+
 ## First real run: `legs_lying`, 2026-12-31, firmware 1.4.2
 
-21.2 s in total, using an earlier script with the same sequence. `run_motion.py` itself has only done its look-only check.
+21.2 s in total, using an earlier script with the same sequence. `run_motion.py` has since played the first try of the roll and put the files back.
 
 | Step | Time |
 |---|---|

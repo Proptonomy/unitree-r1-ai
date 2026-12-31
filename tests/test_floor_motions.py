@@ -84,6 +84,16 @@ def test_lying_reads_the_turn(rig, turn):
     assert got == pytest.approx(turn, abs=0.01) and tip == pytest.approx(0, abs=0.01)
 
 
+def test_tilt_is_the_robots_own_number(monkeypatch):
+    """The robot's log of 2026-12-31: this IMU reading against "flat on its back" was a tilt error of 1.02046 rad."""
+    monkeypatch.syspath_prepend(str(TOOLS)); import slot
+    flat = slot.gravity(slot.lean(slot.BACK))
+    assert np.allclose(flat, slot.BACK)
+    assert slot.tilt(flat, slot.gravity([0.374096, 0.570545, -0.310505, -0.661905])) == pytest.approx(1.02046, abs=1e-5)
+    g = np.stack([[-math.cos(a), math.sin(a), 0.05] for a in np.linspace(0, 3.2, 311)]); g /= np.linalg.norm(g, axis=1, keepdims=True)
+    assert slot.tilt(slot.gravity(slot.lean(g)), g).max() < 1e-6            # a whole roll survives the trip through the file
+
+
 def test_slot_mirror_and_legs(monkeypatch):
     monkeypatch.syspath_prepend(str(TOOLS))
     import slot, legs

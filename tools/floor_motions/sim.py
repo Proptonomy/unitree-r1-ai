@@ -3,7 +3,7 @@ import shutil, subprocess
 from functools import lru_cache
 import mujoco, numpy as np
 from model import build
-from slot import J, DEF, SCALE, KP, KD, ARM, LIMIT, FPS, N
+from slot import J, DEF, SCALE, KP, KD, ARM, LIMIT, FPS, N, TILT_LIMIT, tilt
 
 # read live on our robot 31.12.2026: stance (FSM 4) on its back, motors holding
 _L = dict(shoulder_pitch=13.40, shoulder_roll=11.16, shoulder_yaw=0.04, elbow=46.38, hip_pitch=-19.9, hip_roll=1.4, hip_yaw=-7.8, knee=20.8, ankle_pitch=-8.0, ankle_roll=-3.5)
@@ -33,7 +33,7 @@ def _gains(m, ids, kp, kd):
 
 
 def run(Q, friction=1.0, mass=1.0, handle=True, soft_floor=False, kp=1.0, delay=0, noise=0.0, seed=0, start=None, lean=0.0,
-        net=None, after=1.5, frames=None, sub=5, view=(120, -28)):
+        net=None, G_ref=None, after=1.5, frames=None, sub=5, view=(120, -28)):
     m, ids = _model(friction, mass, handle, soft_floor, kp); d = mujoco.MjData(m); rng = np.random.default_rng(seed)
     qa, va, act, (lo, hi), floor, part = ids["qa"], ids["va"], ids["act"], ids["lim"], ids["floor"], ids["part"]
     s = np.sqrt(0.5); q = np.zeros(4); mujoco.mju_mulQuat(q, np.array([np.cos(lean / 2), np.sin(lean / 2), 0, 0]), np.array([s, 0, -s, 0]))
@@ -73,7 +73,7 @@ def run(Q, friction=1.0, mass=1.0, handle=True, soft_floor=False, kp=1.0, delay=
         b = min(i / FPS / 0.5, 1.0); tgt = (1 - b) * qm + b * goal
         tick(prev if delay else tgt, True); prev = tgt
         G.append(R.T @ [0, 0, -1]); P.append(d.qpos[qa].copy())
-        if i > 2 and abs(np.arcsin(np.clip(R[2, 2], -1, 1))) > 1.0: damped = i / FPS; break      # firmware's tilt check
+        if G_ref is not None and i > 2 and tilt(G[-1], G_ref[i]) > TILT_LIMIT: damped = i / FPS; break      # the slot's own check
     end = np.abs(d.qvel[va]).max(), np.linalg.norm(d.qvel[3:6])
     n_slot = len(face); _gains(m, ids, KP * 0, np.where(ARM, 4.0, 4.0))                             # slot ends in damping
     for _ in range(int(after * FPS)): tick(d.qpos[qa].copy(), True)

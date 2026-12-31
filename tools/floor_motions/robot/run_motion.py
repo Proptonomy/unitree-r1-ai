@@ -100,6 +100,9 @@ def motion():
     json.dump({"motion": name, "code": code, "stopped": why, "cols": "t turn tip tau speed q0..q28", "log": log}, open(H + "last_%s.json" % name, "w"))
     side = next((l[0] for l in log if abs(l[1]) > 90), None)
     print("          turned from %.0f to %.0f deg (180 = stomach)%s" % (turn0, log[-1][1], ", on its side at %.1f s" % side if side else ""), flush=True)
+    try: cut = [l.split("] ")[-1] for l in open(LOG, errors="replace").read().splitlines() if "safety triggered" in l]
+    except IOError: cut = []
+    if cut: print("          THE CONTROLLER STOPPED IT:", cut[-1], flush=True)
     print("          strongest leg motor %.0f Nm, fastest joint %.1f rad/s, stopped early: %s" % (peak, max(l[4] for l in log), why), flush=True)
 
 

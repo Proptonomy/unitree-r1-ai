@@ -73,9 +73,10 @@ our robot (firmware 1.4.2):
 - 702 is accepted from stance (FSM 4) while the robot lies on the floor. It plays 6.2 s and ends in damping (mode 1).
 - The controller reads the files only when it starts, so a swap needs `mscli restartservice ai_sport`. That takes about 3.6 s and
   leaves the robot limp in mode 0.
-- The slot's tilt check only looks at how far the head-to-feet axis is from horizontal, so rolling sideways should not trip it
-  (from the decoded firmware and the simulator, not yet seen on the robot).
-- One leg at a time ran on the real robot. The roll onto the stomach has only run in the simulator.
+- `TangxiaCore::check_safety` ends the motion in damping when the robot leans more than 1 rad from the orientation in the CSV, sideways
+  included (turning about the vertical is ignored). The CSV's quaternions therefore have to follow the motion.
+- One leg at a time ran on the real robot. The first try at rolling onto the stomach was stopped by that check at 1.02 rad, about a third of
+  the way over, because our CSV said "flat on its back" throughout. The corrected roll has only run in the simulator.
 
 Files, results, the safety steps and the run script: [`tools/floor_motions/`](../tools/floor_motions/README.md). It works over root
 SSH, outside the bridge and its limits, so it is only for a person beside the robot who says go for that run.

@@ -28,19 +28,29 @@ A new starting position for every attempt, none of them used while building it.
 
 | Delivered | Whole trip | Standing pick, today's network |
 |---|---|---|
-| 11 conditions (floor, weight, motors, delay, noise), camera about 1 cm wrong | 57 of 66 | 61 of 66 |
-| Camera exact | 12 of 14 | 14 of 14 |
-| Camera about 1 cm wrong | 11 of 14 | 9 of 14 |
-| Camera about 2 cm wrong | 10 of 14 | 10 of 14 |
-| Camera about 3 cm wrong | 7 of 14 | 8 of 14 |
-| Typical time | 33 to 59 s | 21 s |
+| 11 conditions (floor, weight, motors, delay, noise), camera about 1 cm wrong | 56 of 66 | 47 of 66 |
+| Camera exact | 12 of 14 | 9 of 14 |
+| Camera about 1 cm wrong | 14 of 14 | 12 of 14 |
+| Camera about 2 cm wrong | 11 of 14 | 10 of 14 |
+| Camera about 3 cm wrong | 7 of 14 | 9 of 14 |
+| Typical time | 31 to 45 s | 21 s |
 
-No falls in these 244 attempts; earlier versions fell 3 times. Most failures are a missed loop or a can pushed over on the shelf.
+No falls in these 244 attempts; earlier versions fell a few times. The whole trip fails on a missed loop or a can pushed over; stronger motors than
+expected are the hardest (2 of 6). The standing pick mostly fails because raising the arm makes the robot shuffle out of reach, and there it can't step back in.
+
+## Arm moves for the real robot
+
+`robot/arm_moves.py` runs on the robot and plays three fixed moves over `rt/arm_sdk` while it stands: `wiggle`, `offer` (holds the peg out so that someone
+can hang the bottle on it) and `pick_up` (then lifts it 12 cm, holds it, lowers it). Without `--go` it only looks. **It has not run on the robot yet.**
+The same script drove the simulated robot, with today's network, through 66 of 66 runs: up to 1 kg on the peg, 11 conditions, bumps up to 0.5 m/s, leaning at
+most 7 degrees. A bump makes it step, up to 1.4 m in all, so keep the space around it free.
 
 ## What we learned
 
 - **Small steps don't work.** From standing, the first step takes 0.5 to 2 s to come, and it can't step sideways. One steady walk at 0.5 m/s that
   stops by coasting lands within about 5 cm. If it lands wrong, it backs off half a metre and walks in again.
+- **Feet creep in the simulator.** MuJoCo's soft friction let standing feet slide apart by 1 cm/s on every floor, which ended in the splits after 37 s.
+  `noslip_iterations` fixes it. All numbers here are with the fix; the first ones, without it, were not worth keeping.
 - **Raise the arm before walking in.** Raising it at the shelf makes the body shuffle up to 8 cm. With the arm up, the steps are also more even.
 - **Never act on time, only on what you see.** Lowering the arm after a fixed time put the can back on the shelf when the feet hadn't started.
 - **Lift 10 cm, not 20.** Higher and the knob catches under the shelf above.

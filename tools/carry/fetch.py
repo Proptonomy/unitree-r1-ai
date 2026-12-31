@@ -31,7 +31,7 @@ def room(friction=1.0, mass=1.0, handle=True, soft_floor=False, load=.55):
         c = w.add_body(name="can", pos=[FRIDGE_X + .06, 0, SHELF + CAN["h"] / 2 + .001]); c.add_freejoint(name="can_free"); t = CAN["h"] / 2; W, H, R = LOOP["w"] / 2, LOOP["h"], LOOP["r"]
         c.add_geom(name="can", type=BO, size=[SLEEVE / 2, SLEEVE / 2, t], mass=load, rgba=[.85, .65, .1, 1]) if SLEEVE else c.add_geom(name="can", type=CY, size=[CAN["r"], t, 0], mass=load, rgba=[.85, .65, .1, 1])
         for n, p in (("lo", [0, -W, t + R, 0, W, t + R]), ("l", [0, W, t + R, 0, W, t + H]), ("r", [0, -W, t + R, 0, -W, t + H]), ("top", [0, -W, t + H, 0, W, t + H])): c.add_geom(name="loop_" + n, type=CA, fromto=p, size=[R, 0, 0], mass=.005, rgba=[.1, .1, .1, 1])
-    m = build(friction, mass, handle, soft_floor, extra=add); real = sim.build; sim.build = lambda *a, **k: m
+    m = hold_still(build(friction, mass, handle, soft_floor, extra=add)); real = sim.build; sim.build = lambda *a, **k: m
     try: return sim._model.__wrapped__(friction, mass, handle, soft_floor, 1.0)
     finally: sim.build = real
 

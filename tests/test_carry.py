@@ -56,3 +56,56 @@ def test_carrying_changes_nothing_in_the_floor_motion_model():
     from model import build
     a, b = build(), build(extra=lambda s: None)
     assert a.nbody == b.nbody and np.array_equal(a.body_mass, b.body_mass)
+
+
+# --- the arm moves for the real robot -------------------------------------------------------------------------------------------------
+import importlib.util, math  # noqa: E402
+_s = importlib.util.spec_from_file_location("arm_moves", T / "carry/robot/arm_moves.py"); arm_moves = importlib.util.module_from_spec(_s); _s.loader.exec_module(arm_moves)
+UP = (0.0, 0.0, -1.0)
+
+
+def pose(right=arm_moves.DOWN):
+    q = {f"{s}_{n}": v for s, m in (("left", -1), ("right", 1)) for n, v in zip(arm_moves.JOINTS, (right[0], m * right[1], right[2], right[3]))}
+    return {**q, "left_wrist_roll": 0.0, "right_wrist_roll": 0.0}
+
+
+def play(move, sensed=lambda t, cmd: (cmd, UP, 0.0), dt=.01):
+    log = []; arm = arm_moves.Arm(move, pose(), UP, lambda q, w: log.append((q, w)), lambda s: None); t = 0
+    while arm.step(dt, *sensed(t, dict(arm.cmd))): t += dt; assert t < 90
+    return arm, log
+
+
+@pytest.mark.parametrize("move", arm_moves.MOVES)
+def test_arm_moves_stay_slow_inside_the_limits_and_off_the_body(move):
+    from r1ai.joints import NEUTRAL_POSE, SOFT_LIMITS
+    from r1ai.kinematics import clearance
+    arm, log = play(move); assert arm.why == "done" and log[0][1] <= .011 and log[-1][1] == 0
+    for (a, _), (b, _) in zip(log, log[1:]): assert max(abs(a[n] - b[n]) for n in a) <= arm_moves.SPEED * .01 + 1e-9
+    for q, _ in log[::10]:
+        assert all(SOFT_LIMITS[n][0] <= v <= SOFT_LIMITS[n][1] for n, v in q.items()) and clearance({**NEUTRAL_POSE, **q})[0] > .03
+        assert all(q[n] == pose()[n] for n in q if n.startswith("left_"))        # the left arm is left alone
+    assert all(q == pose() for q, w in log if w < 1 and q != log[-1][0])          # nothing moves until it has taken over fully
+
+
+@pytest.mark.parametrize("bad, why", [(lambda q: (q, UP, .2), "fresh"), (lambda q: (None, UP, 9.0), "fresh"), (lambda q: (q, (math.sin(.3), 0, -math.cos(.3)), 0.0), "leans"),
+                                      (lambda q: ({**q, "right_elbow": q["right_elbow"] + .7}, UP, 0.0), "follow"), (lambda q: ({**q, "right_elbow": math.nan}, UP, 0.0), "number")])
+def test_arm_is_handed_back_when_something_is_wrong(bad, why):
+    arm, log = play("pick_up", lambda t, q: bad(q) if t > 5 else (q, UP, 0.0))
+    assert why in arm.why and log[-1][1] == 0 and len(log) < 5 * 100 + 110        # gone within about a second
+    at = log[505][0]; assert all(q == at for q, _ in log[505:])                   # and the arm doesn't move on while letting go
+
+
+def test_an_error_on_the_way_still_hands_the_arm_back():
+    clock = [0.0]; log = []; arm = arm_moves.Arm("offer", pose(), UP, lambda q, w: log.append(w), lambda s: None)
+    def look():
+        if clock[0] > 3: raise RuntimeError("reader gone")
+        return {"q": dict(arm.cmd), "g": UP, "t": clock[0]}
+    arm_moves.run(arm, look, now=lambda: clock[0], sleep=lambda s: clock.__setitem__(0, clock[0] + .01))
+    assert "reader gone" in arm.why and max(log) == 1 and log[-1] == 0 and clock[0] < 4.2
+
+
+def test_a_closed_log_does_not_stop_the_move(monkeypatch):
+    class Gone:
+        def write(self, *_): raise BrokenPipeError
+        def flush(self): raise BrokenPipeError
+    monkeypatch.setattr(sys, "stdout", Gone()); arm_moves.tell("hello")

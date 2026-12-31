@@ -35,6 +35,11 @@ def fist(m, side="right"):
     return best
 
 
+def hold_still(m):
+    """MuJoCo's soft friction lets standing feet creep apart by 1 cm/s whatever the floor; over half a minute that becomes the splits."""
+    m.opt.noslip_iterations = 5; return m
+
+
 @lru_cache(None)
 def world(load, friction=1.0, mass=1.0, handle=True, soft_floor=False):
     def hang(spec):
@@ -42,7 +47,7 @@ def world(load, friction=1.0, mass=1.0, handle=True, soft_floor=False):
         b = spec.body("right_elbow_link").add_body(name="can", pos=fist(build())); b.add_joint(name="hook", type=mujoco.mjtJoint.mjJNT_BALL, damping=.002)
         b.add_geom(name="strap", type=mujoco.mjtGeom.mjGEOM_CAPSULE, fromto=[0, 0, 0, 0, 0, -CAN["drop"]], size=[.004, 0, 0], mass=.03, contype=0, conaffinity=0, rgba=[.2, .2, .2, 1])
         b.add_geom(name="can", type=mujoco.mjtGeom.mjGEOM_CYLINDER, pos=[0, 0, -CAN["drop"] - CAN["h"] / 2], size=[CAN["r"], CAN["h"] / 2, 0], mass=load, rgba=[.85, .65, .1, 1])
-    m = build(friction, mass, handle, soft_floor, extra=hang)
+    m = hold_still(build(friction, mass, handle, soft_floor, extra=hang))
     real = sim.build; sim.build = lambda *a, **k: m
     try: return sim._model.__wrapped__(friction, mass, handle, soft_floor, 1.0)       # the same motors and limits as the floor motions
     finally: sim.build = real

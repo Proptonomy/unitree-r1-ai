@@ -2,7 +2,8 @@
    Runs on the laptop (Depth Anything V2 Small, two versions). The picture is turned into a flat view looking down and ahead; in such a view an even
    floor is a flat plane in the model's numbers, so whatever stands up from that plane is something it could walk into.
    free.py PICTURE...   test (writes free-NAME with the result drawn in, to $OUT)
-   free.py --serve SOCKET NEWEST.jpg   answers {"free": m, "left": m, "right": m, "fan": {degrees: m}, "at": ms} to every line
+   free.py --serve SOCKET NEWEST.jpg   answers {"free": m, "left": m, "right": m, "fan": {degrees: m}, "at": ms} to every line; a line with "map" in it also gets
+                                    "things" and "bare", the room from above for tools/autonomy/map.mjs
    It does not see: steps down, low edges such as a door sill, and glass."""
 import json, math, os, socket, sys, time
 import cv2, numpy as np
@@ -69,15 +70,23 @@ def look(img, lean=5.0, debug=None):
         c_, s_ = math.cos(math.radians(deg)), math.sin(math.radians(deg)); al, le = ahead * c_ + left * s_, left * c_ - ahead * s_
         m = up & (np.abs(le) < HALF) & (al > .2) & (al < FAR); fan[deg] = FAR if m.sum() < 25 else round(float(np.sort(al[m])[25]), 2)
     r["fan"] = fan
+    # the room from above: which 5 cm squares have something standing on them, and where bare floor is visible (10 cm squares). [ahead, left] in squares.
+    a, l = ahead[up], left[up]; k = (a > .3) & (a < 4.0) & (np.abs(l) < 3.0); ij = np.stack([np.round(a[k] / .05), np.round(l[k] / .05)], 1).astype(int)
+    if len(ij):
+        q, n = np.unique(ij, axis=0, return_counts=True); far2 = (q[:, 0] * .05) ** 2 + (q[:, 1] * .05) ** 2; q = q[n >= np.maximum(4, 40 / np.maximum(far2, .25))]     # single pixels smeared between two things don't count
+        r["things"] = q.tolist()
+    else: r["things"] = []
+    m = seen & ~up & (ahead > .3) & (ahead < 3.6) & (np.abs(left) < 3.0); q, n = np.unique(np.stack([np.round(ahead[m] / .1), np.round(left[m] / .1)], 1).astype(int), axis=0, return_counts=True); r["bare"] = q[n >= 3].tolist()
+    m = up & (np.abs(left) < .24) & (ahead > .3); r["tight"] = FAR if m.sum() < 25 else round(float(np.sort(ahead[m])[min(m.sum() - 1, 25)]), 2)      # the same as free, for a strip just as wide as the body
     if debug:
         o = flat.copy(); o[up] = (.45 * o[up] + .55 * np.array([0, 0, 255])).astype(np.uint8); s = ~up & (np.abs(left) < HALF) & (ahead > .45) & (ahead < r["free"]); o[s] = (.6 * o[s] + .4 * np.array([0, 220, 0])).astype(np.uint8)
-        cv2.putText(o, json.dumps(r), (6, 16), 0, .42, (255, 255, 255), 1); cv2.imwrite(debug, o)
+        cv2.putText(o, json.dumps({k: v for k, v in r.items() if k not in ("things", "bare")}), (6, 16), 0, .42, (255, 255, 255), 1); cv2.imwrite(debug, o)
     return r
 
 if __name__ == "__main__":
     if sys.argv[1] != "--serve":
         for f in sys.argv[1:]:
-            im = cv2.imread(f); im = cv2.resize(im, (1280, 720)); look(im); t = time.time(); r = look(im, debug=os.path.join(os.environ.get("OUT", "/tmp"), "free-" + os.path.basename(f))); print(os.path.basename(f), json.dumps(r), "%.0f ms" % (1000 * (time.time() - t)))
+            im = cv2.imread(f); im = cv2.resize(im, (1280, 720)); look(im); t = time.time(); r = look(im, debug=os.path.join(os.environ.get("OUT", "/tmp"), "free-" + os.path.basename(f))); print(os.path.basename(f), json.dumps({k: v for k, v in r.items() if k not in ("things", "bare")}), "%.0f ms" % (1000 * (time.time() - t)))
         sys.exit()
     path, eye = sys.argv[2:4]
     if os.path.exists(path): os.unlink(path)
@@ -85,7 +94,9 @@ if __name__ == "__main__":
     while True:
         c, _ = s.accept()
         try:
-            f = c.makefile("r"); f.readline(); at = os.path.getmtime(eye); im = cv2.imread(eye)
-            r = look(im) if im is not None and time.time() - at < 1.5 else dict(free=0.0, why="no fresh picture"); r["at"] = int(at * 1000); c.sendall((json.dumps(r) + "\n").encode())
+            f = c.makefile("r"); want = f.readline(); at = os.path.getmtime(eye); im = cv2.imread(eye)
+            r = look(im) if im is not None and time.time() - at < 1.5 else dict(free=0.0, why="no fresh picture"); r["at"] = int(at * 1000)
+            if "map" not in want: r.pop("things", 0); r.pop("bare", 0)
+            c.sendall((json.dumps(r) + "\n").encode())
         except Exception as e: print(repr(e), flush=True)
         finally: c.close()

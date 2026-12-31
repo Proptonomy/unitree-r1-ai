@@ -1,0 +1,8 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import { flowTo } from '../flow.mjs';
+// an open floor with the goal 2 m ahead. After half a second something nobody saw catches my left side (body.py: "something turned me")
+const bare = []; for (let a = 3; a < 36; a++) for (let l = -15; l <= 15; l++) bare.push([a, l]);
+const trip = async (touching) => { const moves = [], said = [], here = { x: 0, y: 0, a: 0 }; let walking = false, touch = null; const body = { get walking() { return walking; }, get touch() { return touch; }, pose: () => here, at: () => here, flow: () => { walking = true; }, stop: () => { walking = false; }, move: async (m) => { moves.push(m); return { done: true }; } };
+  const t = setTimeout(() => { if (touching) { walking = false; touch = { side: 'left', at: Date.now() }; } }, 500);
+  const r = await flowTo('there', { body, look: async () => { await new Promise((d) => setTimeout(d, 40)); return { tight: 3, bare, things: [], at: Date.now() }; }, picture: () => ({ data: 'p', at: Date.now() }), glass: async () => ({ ok: true, where: [] }), decide: async () => { await new Promise((d) => setTimeout(d, 50)); return { do: 'walk', deg: 0, spot: true, metres: 2, see: 'there' }; }, log: (l) => said.push(l), limit: 2500 }); clearTimeout(t); return { r, moves, said }; };
+test('a touch on the left: say so, count it, and first of all get away from it', async () => { const { r, moves, said } = await trip(true); assert.equal(r.touches, 1); assert.match(moves[0] || '', /^(back 0\.2|turn -30)$/); assert.ok(said.some((l) => /touched something on my left/.test(l)), said.join('\n')); });
+test('no touch: none counted', async () => { const { r } = await trip(false); assert.equal(r.touches, 0); });

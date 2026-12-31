@@ -1,0 +1,58 @@
+// "Go to the living room", with a map: my mind says where in the picture the way is, my eyes draw the room from above, and the whole way is planned on that.
+import { walk } from './walk.mjs'; import { beside } from './glass.mjs';
+import { think } from './goto.mjs';
+import { FloorMap, Goal, BODY, wrap } from './map.mjs';
+// Is the floor straight ahead in this one look big enough to lie on? Bare from 0.7 to 1.7 m ahead and 0.4 m to each side, nothing standing in it, and glass well away. Says how much of it I see, or why not.
+export function lieOn(f, half = 0.4, far = 1.7) {
+  if (!f || f.why) return { ok: false, why: f?.why || 'no look' }; if (f.glass?.includes('ahead')) return { ok: false, why: 'glass' };
+  for (const s of f.sides || []) if (beside(f, s, far - 0.4) < half + 0.3) return { ok: false, why: `glass ${s}, ${beside(f, s, far - 0.4)} m` };
+  const n = (f.things || []).filter(([a, l]) => a * 0.05 < far && Math.abs(l * 0.05) < half).length; if (n > 2) return { ok: false, why: `${n * 25} cm2 of things in it` };
+  const bare = new Set((f.bare || []).map(([a, l]) => `${a},${l}`)); let k = 0, all = 0; for (let a = 7; a <= far * 10; a++) for (let l = -half * 10; l <= half * 10; l++) { all++; if (bare.has(`${a},${l}`)) k++; }
+  return { ok: k / all > 0.85, seen: Math.round(k / all * 100) / 100, why: `see ${Math.round(k / all * 100)} % of it bare` };
+}
+// Find floor to lie down on, backwards. One fresh look decides, not a map put together from many turns (that one smears: "too tight" on open floor, 31.12.2026).
+// I look at the spot, turn my back to it, and look once more that there is half a metre in front of me.
+export async function bed({ before, move, alive = () => true, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {} }) {
+  const look = async () => { for (let i = 0; i < 6; i++) { const f = await before(); if (!f.why) return f; await sleep(500); } return null; }, turn = async (d) => { const r = await move(`turn ${Math.round(d)}`); await sleep(800); return r; };
+  for (let tries = 0; tries < 4 && alive(); tries++) {
+    let way = null; for (let i = 0; i < 8 && alive(); i++) {
+      let f = await look(); const b = lieOn(f); log(`bed: ${b.why}${b.ok ? ', good' : ''}`);
+      if (b.ok) { const again = lieOn(await look()); if (again.ok) { const r = await turn(180); if (r?.done === false) return { done: false, why: `could not turn: ${r.why}` }; f = await look(); const front = f ? Math.min(f.free, f.glass?.includes('ahead') ? 0.3 : 9) : 0; if (front >= 0.6 && Math.abs(Math.abs(r?.turned ?? 180) - 180) <= 12) return { done: true, why: 'floor behind me', seen: b.seen, front, turned: r?.turned }; log(`bed: ${front} m in front of me, turned ${r?.turned}`); } }
+      if (f && (!way || f.free > way.free)) way = { free: f.free, i }; if (i < 7) await turn(45); else if (way && way.i !== 7) await turn(wrap((way.i - 7) * 45)); }
+    if (!way) return { done: false, why: 'I cannot see' }; if (!alive()) break; const r = await walk(0.5, { floor: before, before, move, stop: () => move('stop') }); log(`bed: a step on (${r.why || 'ok'})`); await sleep(600);
+  }
+  return { done: false, why: 'no room to lie down here' };
+}
+export async function goTo(goal, { picture, floor, before = floor, people, move, stop, alive = () => true, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, limit = 300000, log = () => {}, home = '', map = new FloorMap(), decide = (g, p, f, past, hint) => think(g, p, f, past, { home, hint }) }) {
+  const t0 = now(), past = [], aim = new Goal(), spots = []; let steps = 0, odd = 0, still = 0, lost = 0, metres = 0;
+  const end = (done, why) => ({ done, why, steps, metres: Math.round(metres * 10) / 10, seconds: Math.round((now() - t0) / 1000), map });
+  const turn = async (d) => { const r = await move(`turn ${Math.round(d)}`); if (r?.done === false && !r.turned) { await sleep(900); return move(`turn ${Math.round(d)}`).then((q) => { map.turned(q?.turned ?? 0); return q; }); } map.turned(r?.turned ?? d); return r; }; // my legs may still be settling: once more
+  const degTo = ([x, y]) => wrap(Math.atan2(y - map.y, x - map.x) * 180 / Math.PI - map.a);
+  while (alive() && now() - t0 < limit) {
+    const pic = picture(); if (!pic) { if (++odd > 8) return end(false, 'no picture'); await sleep(400); continue; }
+    const at0 = aim.at(), hint = at0 ? `I last saw the way about ${Math.abs(Math.round(degTo(at0)))} degrees to my ${degTo(at0) > 0 ? 'left' : 'right'}.` : '';
+    const [f, t] = await Promise.all([before(), decide(goal, pic, {}, past, hint).catch((e) => ({ err: e.message }))]); // look and think at the same time
+    if (f.why || t.err) { if (++odd > 8) return end(false, f.why || `cannot think: ${t.err}`); await sleep(300); continue; } odd = 0; if (!alive()) break;
+    map.look(f);
+    if (t.do === 'arrived') { log(`goto: arrived, ${t.see}`); return end(true, 'there'); }
+    if (t.spot) { aim.saw(map, t.deg, t.metres); lost = 0; }
+    let at = aim.at();
+    if (!t.spot && (!at || ++lost > 2)) { log(`goto: looking around, ${t.see}`); if (lost > 9 || t.do === 'lost') return end(false, 'I cannot find the way'); await turn(75); past.push('turned 75 left to look around'); await sleep(400); lost++; continue; }
+    if (t.door && Math.hypot(at[0] - map.x, at[1] - map.y) < 1.2) { const h = Math.atan2(at[1] - map.y, at[0] - map.x); at = [at[0] + 0.9 * Math.cos(h), at[1] + 0.9 * Math.sin(h)]; } // a doorway is there to go through, not to stand in
+    const direct = Math.hypot(at[0] - map.x, at[1] - map.y), now1 = new FloorMap(); Object.assign(now1, { x: map.x, y: map.y, a: map.a }); now1.look(f); // what I see in this one look is sharper than what I remember
+    let n = t.spot && Math.abs(t.deg) < 60 ? now1.next(at[0], at[1]) : null; if (n && (n.shut || n.left > 1.4 * direct + 0.6)) n = null; const sharp = !!n; n ||= map.next(at[0], at[1]);
+    if (!sharp && t.spot && (n.shut || n.left > 2 * direct + 1.5)) { map.forget(2.2); map.look(f); const m = map.next(at[0], at[1]); if (m.left < n.left - 0.5 || (n.shut && !m.shut)) { log(`goto: ${n.left.toFixed(1)} m round about? I looked again instead of trusting my memory: ${m.left.toFixed(1)} m`); } n = m; }
+    log(`goto: ${t.see}${t.door ? ' (door)' : ''}, ${t.deg}°${t.metres ? ` ${t.metres.toFixed(1)} m` : ""}. My way: ${n.deg}°, ${n.metres.toFixed(1)} of ${n.left.toFixed(1)} m, ${n.room >= 0.5 ? 'plenty of room' : `${Math.round(n.room * 100)} cm at my side`}${n.shut ? ', nothing open yet' : ''}${f.glass ? ` [glass ${f.glass}]` : ''}`);
+    if (Math.abs(n.deg) >= 5) {
+      await turn(n.deg); past.push(`turned ${Math.abs(n.deg)} ${n.deg > 0 ? 'left' : 'right'}`); await sleep(400); if (!alive()) break;
+      if (Math.abs(n.deg) > 25) { const g = await before(); if (g.why) continue; map.look(g); { const m = new FloorMap(); Object.assign(m, { x: map.x, y: map.y, a: map.a }); m.look(g); const q = m.next(at[0], at[1]); n = q.shut || q.left > 1.4 * direct + 0.6 ? map.next(at[0], at[1]) : q; } if (Math.abs(n.deg) > 12) { if (++still > 12) return end(false, 'the way is blocked'); if (Math.abs(n.deg) > 60) continue; await turn(n.deg); await sleep(400); } }
+    }
+    if (n.room < BODY - 0.04) { if (++still > 12) return end(false, 'the way is blocked'); if (still % 4 === 3) { await turn(60); await sleep(400); } continue; }
+    const tight = n.room < 0.36, sill = t.door && tight; // big steps over a door sill
+    const r = await walk(sill ? 1 : Math.max(0.3, n.metres), { floor, before, people, move: (m) => move(sill ? m.replace('walk', 'stride') : m), stop, tight, most: 1 });
+    if (r.walked) { map.walked(r.walked, r.drifted || 0); metres += r.walked; steps++; still = 0; past.push(`walked ${r.walked.toFixed(1)} m${r.done ? '' : ` (${r.why})`}`); }
+    else { log(`goto: could not walk, ${r.why}`); past.push(`could not walk: ${r.why}`); if (/glass/.test(r.why || '')) map.wall(0.9); if (++still > 12) return end(false, r.why); if (still % 3 === 2 && map.fits(-0.35) && map.fits(-0.6)) { const b = await move('back 0.2'); if (b?.walked) map.walked(-b.walked, b.drifted || 0); await sleep(400); } }
+    spots.push([map.x, map.y]);
+  }
+  return end(false, alive() ? 'it took too long' : 'stopped');
+}

@@ -1,0 +1,3 @@
+#!/bin/bash
+# The body: commands in (turn 45, flow 1.2 0.3, stop, state), one line of JSON back for each, and twenty pose lines a second. Ends when the input closes.  ROBOT=<address> ./body.sh
+exec ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=2 -o ServerAliveCountMax=2 -o ControlPath=none -o IPQoS=none "root@${ROBOT:?set ROBOT to the address of your robot}" 'cd /root/r1legs && export CYCLONEDDS_URI=/unitree/etc/cyclonedds_noshm.xml LD_LIBRARY_PATH=/unitree/module/r1_arm_example/lib PYTHONPATH=/unitree/module/r1_arm_example:/unitree/module/r1_arm_example/lib/python3.8/site-packages && exec python3 body.py --live 2>/dev/null'

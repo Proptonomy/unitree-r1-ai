@@ -9,6 +9,9 @@ both ways, and a softer way to lie down. With them the robot can get from any po
 | `roll_left` | rolls over the left side onto the stomach | 77 of 77 cases | **ran 2026-12-31** on the second try, no safety stop |
 | `roll_right` | the same, mirrored | 77 of 77 cases | **not run yet** |
 | `to_back` | from the stomach over the left side onto the back | 151 of 154 cases; all 154 end on the back | **ran 2026-12-31** on the first try, no safety stop |
+| `pushups` | on the stomach: two push-ups from the knees, then flops down | 52 of 55 cases (new, softer ending) | the first version **ran 2026-12-31**: 21 cm up, twice, and two knocks on the face. The softer one is **not run yet** |
+| `spin_left`, `spin_right` | on the back: turns the feet to one side with the legs, 76 to 94 degrees per go | 66 of 66 cases | `spin_left` **ran 2026-12-31**: 105 degrees in one go. `spin_right` **not run yet** |
+| `scoot` | on the back: slides 49 cm towards the head | 66 of 66 cases | **not run yet** |
 | `soft_liedown` | from standing down onto the back, softer than Unitree's own | 125 of 154 cases (Unitree's own: 0); all 154 end on the back | **not run yet** |
 
 Passing in the simulator doesn't prove the real robot does the same.
@@ -65,6 +68,49 @@ the face at 178 N (limit 170), one joint slightly over 6 rad/s, and limbs touchi
 `train.py` finds `to_back` by changing seven keyframes and scoring every try on the floor model (CMA-ES). It starts from the roll that worked on the
 robot, played backwards, and trains on 458 stomach positions that random falls ended in. The conditions change every round: friction, weight, motor
 strength, delay, sensor noise, soft floor. `check_moves.py` then plays the finished files from positions the training never used.
+
+## Two push-ups
+
+`pushups.py` trains and checks them: four poses (reach, low, up, flop), the same left and right, and a fixed timetable in which the second one is slower.
+CMA-ES scored the height of the shoulders, the hips leaving the floor, a low bottom between the two, and the force on the face. It took 8 minutes on 32 rented cores.
+
+```bash
+py pushups.py check --video out/pushups.mp4                     # writes out/pushups.*, needs out/bank.npz
+UNITREE=~/r1-originals py pushups.py chain                      # back -> roll_left -> pushups -> to_back -> standing: 33 of 33 in the simulator
+```
+
+On the robot, one after the other with one controller restart in between (50 s in all, `run_motion.py` puts Unitree's files back at the end or as soon as a step goes wrong):
+
+```bash
+python3 run_motion.py roll_left pushups to_back --go
+```
+
+| First real run, 2026-12-31 | Simulator | Robot |
+|---|---|---|
+| Shoulders up, first and second (from the joint angles) | 27 and 27 cm | 21 and 21 cm |
+| Head end up at the top | 16 and 16 deg | 9 and 10 deg |
+| Strongest arm motor / leg motor | 16 / 20 Nm | 14 / 11 Nm |
+| Fastest joint | 3.9 rad/s | 3.6 rad/s |
+
+**Standing up afterwards failed.** The robot was upright after 1.0 s, stood for about 1.5 s with its shins against a daybed and a blanket under its feet, and fell over
+backwards; the controller let go at its tilt limit. Nothing was wrong with the motions. On the floor it had turned about 45 degrees towards the furniture, and nobody
+had checked which way it would face. The simulator had it too, had we looked: the push-ups alone turn the robot by about 30 degrees, in every world we tried.
+So the space to keep free is a circle, about 1.7 m around the place where it lies down, and the direction needs a look before the get-up.
+
+**It also knocked its face on the floor, twice.** A film from beside the robot showed it, our numbers did not. The motions themselves press the face down with about 110 N.
+But each motion ends with the arms stretched forward, and the stance after it (all joints to the standing pose, stiff) sweeps the arms back to the sides. That lifts the chest
+about 20 cm and drops the face: 900 to 2,000 N in the simulator once we looked at the seconds *between* the motions too. The new `pushups.py` and `roll_soft.py` bring the arms
+back before the end and count the force in the stance that follows: at most 137 N in the motion and 138 N after it. Check what happens between two motions, not only the motions.
+
+## Getting up when something is in the way
+
+`shift.py` trains and checks `spin_left` (mirrored: `spin_right`) and `scoot`, for a robot on its back whose feet point at furniture. On 2026-12-31, 18 minutes after the
+fall above, the robot turned itself 105 degrees on the floor (21 Nm in the legs, 9 Nm in the arms, 24 s with both restarts) and stood up with nobody helping.
+
+```bash
+UNITREE=~/r1-originals py shift.py check spin_left
+python3 run_motion.py spin_left spin_left spin_left --turn 60 --go      # on the robot: up to three goes, stops when it has turned far enough
+```
 
 ## A softer lie-down
 

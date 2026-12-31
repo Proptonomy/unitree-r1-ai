@@ -1,7 +1,7 @@
 """The lens, the flat view of the floor, and broken pictures: the part of ground.py that needs no model."""
 import math
 import numpy as np
-F, UP, W, H, VIEW, PITCH, CAM = 640 / math.radians(73), 1.115, 518, 392, 250.0, 34.0, 17.16      # my lens, eye height; the flat view: size, focal length, degrees down; how far my eyes look down when I am upright
+F, UP, W, H, VIEW, PITCH, CAM = 1.02 * 640 / math.radians(73), 1.115, 518, 392, 250.0, 34.0, 17.16      # my lens, eye height; the flat view: size, focal length, degrees down; how far my eyes look down when I am upright
 u, v = np.meshgrid(np.arange(W, dtype=np.float64), np.arange(H, dtype=np.float64)); X, Y = (u - W / 2) / VIEW, (v - H / 2) / VIEW; pr = math.radians(PITCH)
 def geometry(pitch, roll):                                                          # for each pixel of the flat view: where to look in my picture, and the floor there (ahead, left)
     A, D = np.cos(pr) - Y * np.sin(pr), np.sin(pr) + Y * np.cos(pr); p, r, c = math.radians(pitch), math.radians(roll), math.radians(CAM)

@@ -12,13 +12,13 @@ Answer with one line of JSON and nothing else: {"see":"what in the picture tells
 - door is true when a doorway or door sill is on the way and less than about 1.5 metres away.
 - arrived: for a thing or a person, when it is within about one metre. For a room, only when you stand inside it, past the doorway.
 - lost: after several looks all around without any hint of the way.`;
-export async function think(goal, picture, f, past, { ask = complete, ms = 4000, home = '', hint = '' } = {}) {
+export async function think(goal, picture, f, past, { ask = complete, ms = 4000, home = '', hint = '', lean } = {}) {
   const free = Object.entries(f.fan || {}).map(([d, m]) => [Number(d), m]).sort((a, b) => b[0] - a[0]).map(([d, m]) => `${d > 0 ? `${d} left` : d < 0 ? `${-d} right` : 'ahead'}: ${m} m`).join(', ');
   const { text } = await ask([{ role: 'system', content: home ? `${RULES}\n\n${home}` : RULES }, { role: 'user', content: [{ type: 'image_url', image_url: { url: `data:image/jpeg;base64,${picture}` } },
     { type: 'text', text: `Goal: ${goal}\nFree floor in each direction: ${free || 'unknown'}\nMy last moves: ${past.length ? past.slice(-8).join('; ') : 'none yet'}${hint ? `\n${hint}` : ''}` }] }], { maxTokens: 400, temperature: 0.2, signal: AbortSignal.timeout(ms) });
   const j = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)), x = Number(j.x), y = Number(j.y), spot = Number.isFinite(x) && Number.isFinite(y) && x >= 0 && x <= 1000 && y >= 0 && y <= 1000;
   const deg = j.do === 'go' && spot ? Math.round(direction(x / 1000, y / 1000)) : 0, what = j.do === 'go' ? (!spot ? 'turn' : Math.abs(deg) > 32 ? 'turn' : 'walk') : ['arrived', 'lost'].includes(j.do) ? j.do : 'turn';
-  return { see: String(j.see || '').slice(0, 120), do: what, deg: what === 'turn' && !deg ? 75 : deg, spot: j.do === 'go' && spot, metres: j.do === 'go' && spot ? Math.min(6, floorAt(x / 1000, y / 1000)?.metres || 0) || undefined : undefined, door: j.door === true, round: ['left', 'right'].includes(j.round) ? j.round : null };
+  return { see: String(j.see || '').slice(0, 120), do: what, deg: what === 'turn' && !deg ? 75 : deg, spot: j.do === 'go' && spot, metres: j.do === 'go' && spot ? Math.min(6, floorAt(x / 1000, y / 1000, lean)?.metres || 0) || undefined : undefined, door: j.door === true, round: ['left', 'right'].includes(j.round) ? j.round : null };
 }
 const NEED = 0.95; // metres of free floor before a direction counts as open
 export async function goTo(goal, { picture, floor, before = floor, move, stop, alive = () => true, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, limit = 360000, log = () => {}, home = '', decide = (g, p, f, past, hint) => think(g, p, f, past, { home, hint }) }) {

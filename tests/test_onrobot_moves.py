@@ -9,7 +9,7 @@ B = importlib.util.module_from_spec(_s); _s.loader.exec_module(B)
 
 class Robot:
     """Turns at 40 deg/s and walks at 0.4 m/s while the stick is out, 0.2 s late; the arm swings while a gesture plays. Time only passes when the code waits."""
-    def __init__(self): self.t, self.yaw, self.lean, self.mode, self.sent, self.arm, self.rate, self.gone, self.busy, self.after, self.ahead, self.x, self.pace = 0.0, 170.0, 0.0, 830, [], [], 40.0, False, 0.0, None, [], 0.0, .4
+    def __init__(self): self.t, self.yaw, self.lean, self.mode, self.left, self.sent, self.arm, self.rate, self.gone, self.busy, self.after, self.ahead, self.x, self.pace = 0.0, 170.0, 0.0, 830, [], [], [], 40.0, False, 0.0, None, [], 0.0, .4
 
     def sleep(self, s):
         end = self.t + s
@@ -28,7 +28,7 @@ class Robot:
         spin = -math.copysign(math.radians(self.rate), late[-1]) if late and late[-1] else 0.0
         return types.SimpleNamespace(imu_state=types.SimpleNamespace(quaternion=quat, gyroscope=[0, 0, spin]), motor_state=[leg] * 12 + [arm] * 23)
 
-    def stick(self, rx, ly): self.sent.append((self.t, rx)); self.ahead.append((self.t, ly))
+    def stick(self, rx, ly, lx=0.0): self.sent.append((self.t, rx)); self.ahead.append((self.t, ly)); self.left.append((self.t, lx))
     def feet(self): x0 = self.x; return types.SimpleNamespace(feel=lambda q, quat: ((self.x - x0) * .6, (self.x - x0) * .8))
     def gesture(self, i, _timeout): self.arm.append(i); self.busy = self.t + (2.0 if i != 99 else .5); return 0, ""
 
@@ -190,6 +190,14 @@ def test_a_flow_feels_which_side_has_caught(flow, rate, side):
     flow.b.state = state; feed(flow, [(1.5, 0.0)] * 60); got = flow.b.do("flow", (1.5, 0.0, False)); assert got["why"] == "something turned me" and got["side"] == side and flow.r.t < 2.2 and centred(flow.r), got
 
 
+def test_steering_hard_towards_the_spot_is_no_touch(flow):                              # 31.12.2026 14:16, first real try: the spot was 38 degrees to the side, I swung towards it and called it a touch
+    real, last = flow.r.state, [0.0]
+    def state(w):
+        if .6 < flow.r.t < 1.2: flow.r.yaw += 45 * (flow.r.t - last[0])
+        last[0] = flow.r.t; return real(w)
+    flow.b.state = state; feed(flow, [(1.2, .85)] * 60); got = flow.b.do("flow", (1.2, .85, False)); assert got["done"], got
+
+
 def test_a_spot_too_far_away_is_refused(flow): got = flow.b.do("flow", (2.5, 0.0, False)); assert not got["done"] and "away" in got["why"] and not flow.r.sent
 
 
@@ -208,3 +216,17 @@ def test_stop_ends_a_flow_and_new_spots_do_not_queue(flow):
     # the listener thread moves the spot; here it is called directly
     flow.b.spot = None; q.put("flow 1 0"); r.after = (1.0, lambda: flow.b.halt.set()); q.put(None); feed_on = flow.b.aim
     got = flow.b.do("flow", (1.0, 0.0, False)); assert not got["done"] and centred(r)
+
+
+def test_a_nudge_is_a_push_and_a_counter_push_and_then_nothing(rig):
+    got = rig.b.do(*B.parse("nudge -0.5 0.2 0.3 0.2")); a = rig.r.ahead; assert got["done"] and got["why"] == "arrived" and centred(rig.r)
+    push = [t for t, v in a if v == -.5]; brake = [t for t, v in a if v == .5]; assert .2 < push[-1] - push[0] < .35 and .1 < brake[-1] - brake[0] < .25 and brake[0] > push[-1]
+    assert {v for _, v in rig.r.left} == {.2, -.2, 0.0}
+
+
+@pytest.mark.parametrize("line", ["nudge", "nudge 0.9 0 0.3", "nudge 0.5 0 2", "nudge 0 0 0.3", "nudge 0.5 nan 0.3", "nudge 0.5 0 0.3 1"])
+def test_refuses_a_nudge_that_is_too_much_or_nothing(line):
+    with pytest.raises(ValueError): B.parse(line)
+
+
+def test_a_nudge_stops_when_i_lean_too_much(rig): rig.r.after = (.2, lambda: setattr(rig.r, "lean", 20.0)); got = rig.b.do("nudge", (-.5, 0.0, 1.0, 0.0)); assert not got["done"] and "leaning" in got["why"] and centred(rig.r)

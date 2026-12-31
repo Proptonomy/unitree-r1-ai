@@ -7,6 +7,8 @@
     turn <degrees>     on the spot, plus = left, 5 to 180, measured with the body's own sense of direction
     stride <metres>    the same with bigger, quicker steps, for a door sill;  back <metres>  0.2 to 0.5 backwards, blind
     walk <metres>      straight ahead, 0.2 to 1.0, measured with the legs' own odometry. It can't see: look before every step
+    nudge <ahead> <left> <seconds> [brake]    a short push of the stick, then let go: for the last centimetres in front of a chair or a table. ahead and left are parts of
+                       full stick, -0.8 to 0.8 (below about half it only marches), 0.05 to 1 s; brake = seconds of the opposite push. Says how far it really went
     flow <x> <y> [big] walk towards a spot and keep going: every new flow line moves the spot while it walks, so it goes in curves without stopping.
                        x, y are metres in the frame of the pose lines. It ends at the spot, or by itself when no new line has come for 0.8 s
     gesture <name>     one of the robot's own arm gestures (GESTURES below)
@@ -56,6 +58,11 @@ def parse(line):
         most = .5 if w[0] == "back" else 1.0
         if math.isfinite(d) and .2 <= d <= most: return w[0], d
         raise ValueError("%s takes 0.2 to %.1f metres" % (w[0], most))
+    if len(w) in (4, 5) and w[0] == "nudge":
+        try: v = [float(x) for x in w[1:]] + [0.0] * (5 - len(w))
+        except ValueError: v = [math.nan] * 4
+        if all(map(math.isfinite, v)) and max(abs(v[0]), abs(v[1])) <= .8 and max(abs(v[0]), abs(v[1])) > 0 and .05 <= v[2] <= 1 and 0 <= v[3] <= .6: return "nudge", tuple(v)
+        raise ValueError("nudge takes ahead and left (-0.8 to 0.8), 0.05 to 1 seconds and up to 0.6 seconds of brake")
     if w and w[0] == "flow" and (len(w) == 3 or len(w) == 4 and w[3] == "big"):
         try: x, y = float(w[1]), float(w[2])
         except ValueError: x = y = math.nan
@@ -98,6 +105,25 @@ class Body:
         try: turned += wrap(yaw(self.state(.5)) - last)
         except Exception: pass
         return dict(done=why == "arrived", why=why, turned=round(turned), leaned=round(worst), seconds=round(self.now() - t0, 1))
+
+    def nudge(self, how):
+        """ahead and left: parts of full stick, for `s` seconds, then the opposite for `brake` seconds, then nothing. Measured until the legs stand still again."""
+        ahead, left, s, brake = how; m, st = self.look()
+        if not st["ready"]: return dict(done=False, why=st["why"])
+        t0 = self.now(); lean0, yaw0, worst, sent, why, feet, x, y, still = tip(m), yaw(m), 0.0, 0.0, "arrived", self.feet(), 0.0, 0.0, None
+        try:
+            while True:
+                m = self.state(.1); now = self.now(); t = now - t0; x, y = feet.feel([c.q for c in m.motor_state[:12]], m.imu_state.quaternion); worst = max(worst, abs(tip(m) - lean0))
+                if self.halt.is_set(): why = "stopped"; break
+                if worst > LEAN: why = "leaning too much"; break
+                k = 1 if t < s else -1 if t < s + brake else 0
+                if not k: still = (still or now) if moving(m) < .5 else None
+                if t > s + brake + 5 or still and now - still > .3 and t > s + brake + .8: break
+                if now - sent > EVERY: sent = now; self.stick(max(-STEER, min(STEER, wrap(yaw(m) - yaw0) * .03)) if k else 0.0, k * ahead, k * left)
+                self.sleep(.01)
+        except Exception as e: why = "error: %s" % e
+        finally: self.centre()
+        a = math.radians(yaw0); return dict(done=why == "arrived", why=why, ahead=round(x * math.cos(a) + y * math.sin(a), 3), left=round(y * math.cos(a) - x * math.sin(a), 3), turned=round(wrap(yaw(m) - yaw0), 1), leaned=round(worst), seconds=round(self.now() - t0, 1))
 
     def stride(self, want): return self.walk(want, STRIDE)                   # bigger, quicker steps: over a door sill
     def back(self, want): return self.walk(want, -FORWARD)                   # it can't see behind itself: only where it just came from
@@ -144,7 +170,7 @@ class Body:
         if not s["ready"]: return dict(done=False, why=s["why"])
         why = self.aim(spot)
         if why: return dict(done=False, why=why)
-        t0 = self.now(); lean0, worst, sent, why = tip(m), 0.0, 0.0, "arrived"; _, x0, y0, a0, *_ = self.pose(); gone, last, turn, still = 0.0, (x0, y0), False, (t0, x0, y0, a0); trail, calm, side = collections.deque(), t0, None
+        t0 = self.now(); lean0, worst, sent, why = tip(m), 0.0, 0.0, "arrived"; _, x0, y0, a0, *_ = self.pose(); gone, last, turn, still = 0.0, (x0, y0), False, (t0, x0, y0, a0); trail, calm, side, pull = collections.deque(), t0, None, {True: -9.0, False: -9.0}
         try:
             while True:
                 m = self.state(.1); now = self.now(); at, x, y, a, *_ = self.pose(); worst = max(worst, abs(tip(m) - lean0)); tx, ty, big, came = self.spot
@@ -155,12 +181,13 @@ class Body:
                 if now - at > .3: why = "lost my sense of place"; break
                 if now - came > QUIET: why = "no new spot"; break
                 if far < NEAR + .4 * GLIDE or far < .35 and abs(off) > 70: break                                          # there, or just past it
-                # something caught my side: my body swings round to that side, faster than I ever steer. Felt within a fifth of a second (31.12.2026: four touches, 49 to 88 degrees/s)
+                # something caught my side: my body swings round to that side, away from the spot I head for. Felt within a fifth of a second (31.12.2026: four touches, 49 to 88 degrees/s)
                 trail.append((now, a))
+                if abs(off) > 12: pull[off > 0] = now                                                                  # I am steering to that side myself: a swing that way is mine, also just after
                 while trail[0][0] < now - .2: trail.popleft()
                 swing = wrap(a - trail[0][1]) / max(.05, now - trail[0][0])
                 if turn: calm = now + .8
-                elif now > calm and now - trail[0][0] > .15 and abs(swing) > SWING: why = "something turned me"; side = "left" if swing > 0 else "right"; break
+                elif now > calm and now - trail[0][0] > .15 and abs(swing) > SWING and now - pull[swing > 0] > .5: why = "something turned me"; side = "left" if swing > 0 else "right"; break
                 if math.hypot(x - still[1], y - still[2]) > .08 or abs(wrap(a - still[3])) > 8: still = (now, x, y, a)
                 elif now - still[0] > 3: why = "not moving"; break
                 if now - sent > EVERY:
@@ -259,7 +286,7 @@ def connect():
         try: return json.loads(sport.call(7001, timeout=.4, tries=3)[1])["data"]
         except Exception: return None
 
-    b = Body(state, lambda turn, ahead: pad.write(WC(lx=0.0, ly=float(ahead), rx=float(turn), ry=0.0, keys=0)), mode,
+    b = Body(state, lambda turn, ahead, left=0.0: pad.write(WC(lx=-float(left), ly=float(ahead), rx=float(turn), ry=0.0, keys=0)), mode,
                 lambda i, timeout: arm.call(7106, json.dumps({"action_id": i}), timeout=timeout, tries=1))
     r2 = reader("rt/lowstate", LowState); b.pose = place(lambda: latest(r2), Feet()); return b
 

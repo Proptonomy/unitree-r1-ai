@@ -1,12 +1,13 @@
 // What my eyes see right now: people and faces, five times a second, as directions from my body (+ = left, like a turn).
 import { spawn } from 'node:child_process';
 import readline from 'node:readline';
-const W = 1280, H = 720, F = (W / 2) / (73 * Math.PI / 180), DOWN = 17.16 * Math.PI / 180, DEG = 180 / Math.PI, FRESH = 1500; // the head camera's lens and tilt (docs/robot.md)
+const W = 1280, H = 720, F = 1.02 * (W / 2) / (73 * Math.PI / 180), DOWN = 17.16 * Math.PI / 180, DEG = 180 / Math.PI, FRESH = 1500; // the head camera's lens and tilt (docs/robot.md)
 export function direction(u, v) { // a spot in the picture (0..1) -> degrees to the left of straight ahead
   const x = u * W - W / 2, y = v * H - H / 2, r = Math.hypot(x, y) || 1e-9, s = Math.sin(r / F), xc = s * x / r, yc = s * y / r, zc = Math.cos(r / F);
   return Math.atan2(-xc, zc * Math.cos(DOWN) - yc * Math.sin(DOWN)) * DEG;
 }
-export function floorAt(u, v, lean = 3) { // the same spot as a place on the floor: { ahead, left, metres }, or null when it is not below the horizon (eyes/floor.py)
+export const LEAN = -3.5; // degrees forward, only for when nobody measured it. Standing, it was anything from -4 to +9 on 31.12.2026: pass the lean of the picture itself. With a wrong one a goal 3 m away was put at 2.1 m
+export function floorAt(u, v, lean = LEAN) { // the same spot as a place on the floor: { ahead, left, metres }, or null when it is not below the horizon (eyes/floor.py)
   const x = u * W - W / 2, y = v * H - H / 2, r = Math.hypot(x, y) || 1e-9, s = Math.sin(r / F), xc = s * x / r, yc = s * y / r, zc = Math.cos(r / F), p = DOWN + lean / DEG, up = -zc * Math.sin(p) - yc * Math.cos(p);
   if (up > -0.1) return null; const ahead = (zc * Math.cos(p) - yc * Math.sin(p)) * 1.115 / -up, left = -xc * 1.115 / -up; return { ahead, left, metres: Math.hypot(ahead, left) };
 }

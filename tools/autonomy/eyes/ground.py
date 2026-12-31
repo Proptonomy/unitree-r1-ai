@@ -34,12 +34,13 @@ def look(im, pitch=4.0, roll=0.0, debug=None):
         al2, le2 = A_ * z, -X * z
     else: r["one_witness"] = True
     # witness 1: not floor. In each direction only the nearest edge counts: what lies behind it I can't place by its feet
-    no = seen & ~fl & (gone < 6); no = cv2.morphologyEx(no.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)).astype(bool); az = np.degrees(np.arctan2(side, gone)); dist = np.hypot(gone, side); b_ = np.clip(np.round(az).astype(int) + 90, 0, 180); first = np.full(181, 99.0)
+    no = seen & ~fl & (gone < 6) & (mv < 704); no = cv2.morphologyEx(no.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)).astype(bool); az = np.degrees(np.arctan2(side, gone)); dist = np.hypot(gone, side); b_ = np.clip(np.round(az).astype(int) + 90, 0, 180); first = np.full(181, 99.0)
     for q in np.unique(b_[no]): w = np.sort(dist[no & (b_ == q)]); first[q] = w[min(len(w) - 1, 6)]
     pane = np.full(181, 99.0)
     for q in np.unique(b_[glass]): w = np.sort(dist[glass & (b_ == q)]); pane[q] = w[len(w) // 20] if len(w) > 12 else 99
     fl = fl & (dist < pane[b_] + .1); edge = no & (dist < first[b_] + .12); k = np.ones_like(gone)
     for i, h in OVER.items(): k[cls == i] = 1 - h / UP
+    if "one_witness" not in r: m = k < 1; k[m] = np.clip(np.hypot(al2[m], le2[m]) / np.maximum(dist[m], .1), k[m], 1)      # how far the top really is says the depth; its legs stand on the floor (31.12.2026: a small table 3 m away counted as 1.4 m)
     pts = [np.stack([gone[edge] * k[edge], side[edge] * k[edge]], 1)]; m = rises & (al2 > .15) & (al2 < 5) & (np.abs(le2) < 3); pts.append(np.stack([al2[m], le2[m]], 1)); n1 = len(pts[0])
     P = np.concatenate(pts); own = np.hypot(*P.T) < .28; P = P[~own]                 # my own arm at the edge of the picture
     def strip(half, deg=0.0, lo=.2, few=20, Q=P):
@@ -62,9 +63,12 @@ if __name__ == "__main__":
         sys.exit()
     path, eye = sys.argv[2:4]
     if os.path.exists(path): os.unlink(path)
-    s = socket.socket(socket.AF_UNIX); s.bind(path); s.listen(4); print("ready", flush=True)
+    s = socket.socket(socket.AF_UNIX); s.bind(path); s.listen(4); print("ready", flush=True); s.settimeout(5)
     while True:
-        c, _ = s.accept()
+        try: c, _ = s.accept()
+        except TimeoutError:
+            if os.getppid() == 1: sys.exit()                                        # whoever started me is gone
+            continue
         try:
             c.settimeout(2); want = c.makefile("r").readline().split(); at = os.path.getmtime(eye); im = cv2.imread(eye); num = [float(x) for x in want[1:3]] + [4.0, 0.0][len(want[1:3]):]
             r = look(im, *num) if im is not None and time.time() - at < 1.0 else dict(free=0.0, why="no fresh picture"); r["at"] = int(at * 1000)

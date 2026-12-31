@@ -27,3 +27,6 @@ avp/native/G1Sim.xcodeproj/project.xcworkspace/
 # enterprise licence (never commit the issued licence file)
 avp/app/AVPCapture/Enterprise.license
 MUJOCO_LOG.TXT
+
+# floor motions (tools/floor_motions): written by legs.py and check_roll.py
+tools/floor_motions/out/

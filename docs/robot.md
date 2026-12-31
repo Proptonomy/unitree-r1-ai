@@ -186,6 +186,14 @@ Although `GET_ARM_SDK_STATUS` over WebRTC returns `3203`, the R1 AIR **does** ha
 
 ### Audio & speaker playback on the robot
 - `audio_player_service.py` plays `.wav` files from `/unitree/data/audio_hub/audiolib/audiofiles/<uuid>.wav` via `rt/api/voice/request` (`VOICE_SERVICE_API_ID_PLAY_WAV_FILE = 1009`, `STOP_PLAYING = 1004`), and `megaphone.py` (`api_id` `4001` enter, `4002` exit, `4003` upload base64 WAV chunks) streams audio directly through `pyaudio` to the default ALSA output device.
+- Measured 2026-12-31: `rt/api/voice/request` `1005` reads and `1006` sets the volume (`{"volume": 80}`; it was 20), and `1009` plays any path
+  (`{"path": "/root/x.wav"}`, mono 16 kHz). ALSA `default` is a 16 kHz `dmix` shared by root's processes, so our own player and the voice service can
+  both use the speaker. [`tools/onrobot_audio/`](../tools/onrobot_audio/README.md) has a player and an AirPlay receiver for playing Spotify from a Mac.
+- Microphones: `arecord -D r1-record-card -f S16_LE -r 16000 -c 6`, channels 0 to 3 are the four microphones. `vui_service` holds them all the time, so
+  pause it first (`mscli stopservice vui_service`, then `startservice`). Its own listening mode (`L1 + L2` on the remote) wakes on "robot" and also takes
+  spoken commands, so we don't switch it on. [`tools/onrobot_audio/talk.py`](../tools/onrobot_audio/README.md) uses this to hold a spoken conversation.
+- `Unitree.local` can resolve to the cable (`192.168.123.161`), Wi-Fi and hotspot (`192.168.12.1`) addresses at once. Anything the robot announces on
+  the network should be tied to `wlan0`, or other devices may try an address they can't reach.
 
 ### On-robot building blocks for autonomy (measured 2026-10-30 over SSH, robot hanging in damping)
 - **Odometry exists on the robot**: `state_estimator_service` publishes `rt/odommodestate` (≈90 Hz) and `rt/lf/odommodestate`

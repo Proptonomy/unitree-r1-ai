@@ -64,6 +64,25 @@ and immediately plays it. See [`motions/proptonomy/`](../motions/proptonomy/READ
 YAML, durations, regeneration, and validation limits. These routines have simulator and geometric
 checks; they have not been physically tested on the robot.
 
+## Floor motions through the lie-down slot (2026-12-31)
+
+On the AIR we can also play our own full-body motion, legs included, while the robot lies on its back. The controller's lie-down
+slot (Tangxia, FSM 702) plays a trajectory CSV through a policy ONNX, and it accepts other files in the same format. Measured on
+our robot (firmware 1.4.2):
+
+- 702 is accepted from stance (FSM 4) while the robot lies on the floor. It plays 6.2 s and ends in damping (mode 1).
+- The controller reads the files only when it starts, so a swap needs `mscli restartservice ai_sport`. That takes about 3.6 s and
+  leaves the robot limp in mode 0.
+- `TangxiaCore::check_safety` ends the motion in damping when the robot leans more than 1 rad from the orientation in the CSV, sideways
+  included (turning about the vertical is ignored). The CSV's quaternions therefore have to follow the motion.
+- One leg at a time ran on the real robot. The first try at rolling onto the stomach was stopped by that check at 1.02 rad, about a third of
+  the way over, because our CSV said "flat on its back" throughout. The corrected roll went all the way over on the second try.
+- New and only tried in the simulator so far: `to_back` turns the robot from its stomach onto its back, so Unitree's get-up can stand it up from almost any
+  fall (1094 of 1100 random falls), and `soft_liedown` lies down with about half the impact of Unitree's own.
+
+Files, results, the safety steps and the run script: [`tools/floor_motions/`](../tools/floor_motions/README.md). It works over root
+SSH, outside the bridge and its limits, so it is only for a person beside the robot who says go for that run.
+
 ## Step 4: full-body custom RL choreography (legs + arms)
 
 For motions that also move the legs (custom dances, boxing footwork, acrobatics):

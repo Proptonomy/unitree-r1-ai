@@ -12,7 +12,7 @@ pipe = { name = "$C/pcm"; };
 sessioncontrol = { session_timeout = 20; };
 CONF
     systemctl stop $U 2>/dev/null; systemctl reset-failed $U 2>/dev/null
-    systemd-run --quiet --unit $U -p Restart=on-failure -p RestartSec=3 /bin/bash -c "aplay -q -t raw -f S16_LE -r 44100 -c 2 --buffer-time=300000 0<>$C/pcm & exec setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs env LD_LIBRARY_PATH=$D/root/usr/lib/aarch64-linux-gnu $D/root/usr/bin/shairport-sync -u -c $D/shairport.conf" ;;
+    systemd-run --quiet --unit $U -p Restart=on-failure -p RestartSec=3 /bin/bash -c "while :; do python3 $D/duck.py $C/pcm | aplay -q -t raw -f S16_LE -r 44100 -c 2 --buffer-time=150000; sleep .5; done & exec setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs env LD_LIBRARY_PATH=$D/root/usr/lib/aarch64-linux-gnu $D/root/usr/bin/shairport-sync -u -c $D/shairport.conf" ;;
   stop) systemctl stop $U ;;
   *) systemctl is-active $U; journalctl -u $U -n 12 --no-pager -o cat ;;
 esac

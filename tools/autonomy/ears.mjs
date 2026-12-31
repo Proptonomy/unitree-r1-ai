@@ -6,9 +6,11 @@ function fft(re, im) { const n = re.length; for (let i = 1, j = 0; i < n; i++) {
   for (let l = 2; l <= n; l <<= 1) { const w = -2 * Math.PI / l, h = l >> 1; for (let k = 0; k < h; k++) { const c = Math.cos(w * k), s = Math.sin(w * k); for (let i = k; i < n; i += l) { const j = i + h, x = re[j] * c - im[j] * s, y = re[j] * s + im[j] * c; re[j] = re[i] - x; im[j] = im[i] - y; re[i] += x; im[i] += y; } } } }
 const WIN = Float64Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N)), LO = Math.round(400 * N / FS), HI = Math.round(5000 * N / FS);
 // who should I look at? where: what my ears say ({ left, sure } or null), seen: people in view ({ left, face }), known: people I remember ({ left, metres }). Degrees to turn, or 0
+// Measured on 31.12.2026 over 33 voices: from 8 up the direction was right within 15 degrees, below 6 often wrong by 90 and more (my own echo once turned me away from the chair I was backing into)
+const SURE = 8;
 export function lookAt(where, seen, known = []) {
   const faces = seen.filter((p) => p.face), off = (a, b) => Math.abs(((a - b + 540) % 360) - 180); let to = null;
-  if (where && where.sure >= 3) { const near = [...seen, ...known].filter((p) => off(p.left, where.left) < 35).sort((a, b) => off(a.left, where.left) - off(b.left, where.left))[0]; to = near ? near.left : where.left; }
+  if (where && where.sure >= 3) { const near = [...seen, ...known].filter((p) => off(p.left, where.left) < 35).sort((a, b) => off(a.left, where.left) - off(b.left, where.left))[0]; to = near ? near.left : where.sure >= SURE ? where.left : null; }
   else if (faces.length === 1 && seen.length === 1) to = faces[0].left; // the only one here
   return to === null || Math.abs(to) < 20 ? 0 : Math.round(to);
 }

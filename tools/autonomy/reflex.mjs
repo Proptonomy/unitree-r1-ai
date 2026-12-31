@@ -15,6 +15,7 @@ export class Reflex {
   }
   // they really said this, to me
   heard(text, aside = false) {
+    if (/\b(stop|pause|turn off|kill|cut)\b[^.?!]{0,20}\b(music|song|track|tune)\b/i.test(text)) this.send('music pause'); // "stop" also stops my legs, below
     if (STOP.test(text)) { this.planned.clear(); this.turn = null; this.send('stop'); return; }
     const t = tidy(text); if (!t || aside) { this.planned.clear(); return; }
     this.turn = { text: t, at: this.now(), done: false };

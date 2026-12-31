@@ -4,7 +4,7 @@ const WAVE = 'Sure! <move>gesture wave</move>';
 test('prepared while they spoke, runs when the turn is theirs', () => { const { r, out } = rig(); assert.equal(r.reply('Can you wave?', WAVE), 'Sure!'); assert.deepEqual(out, []); r.heard('can you wave'); assert.deepEqual(out, ['gesture wave']); });
 test('answer comes after the turn', () => { const { r, out } = rig(); r.heard('Can you wave?'); r.reply('Hello. Can you wave?', WAVE); assert.deepEqual(out, ['gesture wave']); });
 test('two answers to one turn move once', () => { const { r, out } = rig(); r.reply('wave', WAVE); r.heard('wave'); r.reply('wave', WAVE); assert.equal(out.length, 1); });
-test('they went on talking: the early answer is not used', () => { const { r, out } = rig(); r.reply('Can you wave', WAVE); r.heard('Can you wave tomorrow when the guests are here?'); assert.deepEqual(out, []); });
+test('they went on talking: the early answer is not used', () => { const { r, out } = rig(); r.reply('Can you wave', WAVE); r.heard('Can you wave tomorrow when Mum is here?'); assert.deepEqual(out, []); });
 test('people talking to each other move nothing', () => { const { r, out } = rig(); r.reply('wave', WAVE); r.heard('wave', true); r.heard('hello'); assert.deepEqual(out, []); });
 test('stop goes first and drops what waits', () => { const { r, out } = rig(); r.reply('no stop', WAVE); r.heard('No, stop!'); assert.deepEqual(out, ['stop']); });
 test('old plans are not used', () => { const { r, out, wait } = rig(); r.reply('wave', WAVE); wait(9); r.heard('wave'); assert.deepEqual(out, []); });

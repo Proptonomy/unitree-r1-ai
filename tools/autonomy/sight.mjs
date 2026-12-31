@@ -12,7 +12,7 @@ export function floorAt(u, v, lean = LEAN) { // the same spot as a place on the 
   if (up > -0.1) return null; const ahead = (zc * Math.cos(p) - yc * Math.sin(p)) * 1.115 / -up, left = -xc * 1.115 / -up; return { ahead, left, metres: Math.hypot(ahead, left) };
 }
 export class Sight {
-  constructor(now = Date.now, { guests = null, pose = () => null } = {}) { this.now = now; this.frames = []; this.side = 1; this.guests = guests; this.pose = pose; }
+  constructor(now = Date.now, { guests = null, pose = () => null, who = () => null } = {}) { this.who = who; this.now = now; this.frames = []; this.side = 1; this.guests = guests; this.pose = pose; }
   see(f) {
     const people = f.people.filter((b) => b[4] > 0.5).map((b) => ({ box: b, face: null })), size = (b) => (b[2] - b[0]) * (b[3] - b[1]);
     for (const b of f.faces.filter((x) => x[4] > 0.5)) { const x = (b[0] + b[2]) / 2, y = (b[1] + b[3]) / 2, p = people.find((q) => !q.face && x > q.box[0] && x < q.box[2] && y > q.box[1] && y < q.box[3]); if (p) p.face = b; else people.push({ box: b, face: b }); }
@@ -31,8 +31,8 @@ export class Sight {
   say() {
     if (!this.on) return 'MY EYES: off right now.';
     const where = (a) => (Math.abs(a) < 12 ? 'straight ahead' : `${Math.abs(a) < 35 ? 'a little ' : ''}to my ${a > 0 ? 'left' : 'right'}`), p = this.people;
-    const me = this.guests && this.pose(this.now()), unseen = me ? this.guests.around(me).filter((g) => Math.abs(g.left) > 60 && g.ago < 45000) : [], back = unseen.length ? ` Outside my view I remember ${unseen.map((g) => `someone ${Math.abs(g.left) > 135 ? 'behind me' : `to my ${g.left > 0 ? 'left' : 'right'}`}, about ${Math.max(1, Math.round(g.metres))} m`).join('; ')}.` : '';
-    return `MY EYES, live: ${p.length ? p.map((q) => `a person ${where(q.left)}${q.metres ? `, about ${q.metres < 0.75 ? 'half a metre' : q.metres < 1.75 ? Math.round(q.metres * 2) / 2 + ' metre' + (q.metres < 1.25 ? '' : 's') : Math.round(q.metres) + ' metres'} away, face towards me` : ''}`).join('; ') : 'nobody in view'}.${back} (Who it is does not show here.)`;
+    const me = this.guests && this.pose(this.now()), unseen = me ? this.guests.around(me).filter((g) => Math.abs(g.left) > 60 && g.ago < 45000) : [], back = unseen.length ? ` Outside my view I remember ${unseen.map((g) => `${g.name || 'someone'} ${Math.abs(g.left) > 135 ? 'behind me' : `to my ${g.left > 0 ? 'left' : 'right'}`}, about ${Math.max(1, Math.round(g.metres))} m`).join('; ')}.` : '';
+    return `MY EYES, live: ${p.length ? p.map((q) => `${this.who(q.left) || 'a person'} ${where(q.left)}${q.metres ? `, about ${q.metres < 0.75 ? 'half a metre' : q.metres < 1.75 ? Math.round(q.metres * 2) / 2 + ' metre' + (q.metres < 1.25 ? '' : 's') : Math.round(q.metres) + ' metres'} away, face towards me` : ''}`).join('; ') : 'nobody in view'}.${back} (${p.some((q) => this.who(q.left)) ? '"A person" is somebody whose face I do not know, or cannot make out from here.' : 'I know none of these faces, or cannot make them out from here.'})`;
   }
 }
 // Turn until the nearest person is straight ahead; look around when nobody is in view. move(m) -> a promise for the body's answer.

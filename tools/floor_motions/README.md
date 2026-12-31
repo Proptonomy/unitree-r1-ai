@@ -112,6 +112,37 @@ UNITREE=~/r1-originals py shift.py check spin_left
 python3 run_motion.py spin_left spin_left spin_left --turn 60 --go      # on the robot: up to three goes, stops when it has turned far enough
 ```
 
+## An armchair: sitting down, using the arms, getting up
+
+`chair.py` trains sitting down backwards into an armchair and getting out of it, `chair_gestures.py` makes arm gestures for a robot that sits, and `robot/chair_motion.py` runs them.
+State on 2026-12-31, one real robot and one real chair (seat edge 44 cm high, 60 cm between the armrests, a cushion that gives way about 10 cm):
+
+| | In the simulator | On the real robot |
+|---|---|---|
+| Sitting down | sits in 11 different worlds, but throws its feet up; judged on that too, 14 of 55 pass | done on the first try: 7.5 s, motors up to 30 Nm, 3.8 g. It toppled the last part with arms and legs in the air. A calmer version is in training |
+| Wave, cheer, toast from the chair | no contact with the face in 34 cases each | done, 3 to 6 rad/s at the hand's joints, no sliding in the seat |
+| Getting up | the files stand up in 163 of 176 cases | done on the first try: a 3.5 s motion, motors up to 47 Nm and 18.0 rad/s, 3.4 g. It ended leaning 6 degrees back and the walking controller took over. One try, so not proof that it always works |
+
+What the real chair taught us:
+
+- **The controller takes a motion only from stance.** From limp or damping the answer is error 1001. Stance itself straightens the legs in about two seconds and pushes the robot off the seat, so `door()` asks
+  for the motion in the same moment stance is accepted (40 ms). Every second time stance goes on instead and the mode reads as a nonsense number (-1879064568 and others). Then: damping at once, and again. All 18 tries we watched alternated like that; we do not know why.
+- **A seated gesture is a whole-body motion.** The arm service is off when the robot is limp, so the legs are told to hold the pose it sits in and only the arms move. Read that pose from the robot first.
+- **Hands start in the lap.** Raised straight from the side they hook under the armrest and spring loose at 12 rad/s in the simulator. In first, then up.
+- **Train from the pose the robot really ends in.** A get-up trained on the simulator's own seats passed 4 of 66 from the real pose (leaning back 42 degrees, 25 cm deep, on a cushion that gives way).
+- **It gets up the way people leave a deep armchair:** legs up, rock forward on the swing, stand. That needs speed: our limit of 7 rad/s ruled it out, while Unitree's own get-up reaches 11.6.
+- **Judge the way, not only the end.** The first sitting-down scored well because only the final pose counted.
+- **Test the files, not the plan.** The plan passed and the files failed 176 of 176: numpy forgot the balance reflex on the way to the worker processes, so the reference tilt in the file came from a robot without it. `tests/test_chair.py` covers it.
+
+```bash
+SEATS=out/seats_real.npz py chair.py train rise --minutes 15 --out out/rise.npz      # 16 cores; one try takes about 0.3 s
+py chair_gestures.py pose.txt                  # pose.txt: the joints and the IMU of the robot as it sits
+python3 chair_motion.py put wave --yes         # on the robot, sitting limp: the wave goes into the lie-down slot (the controller restarts, 4 s)
+python3 chair_motion.py gesture wave --go      # waves, ends limp and seated
+```
+
+While one of these files is in a slot, the remote's L2 + X and Unitree's lie-down start **ours**. `chair_motion.py restore --yes` puts Unitree's files back; the robot must sit or lie limp for that.
+
 ## A softer lie-down
 
 Unitree's network keeps the balance; we only change the poses and the timing it follows, so the file that differs is the CSV. The CSV is made from

@@ -17,6 +17,10 @@ scp tools/onrobot_audio/airplay.sh root@<robot>:/opt/r1airplay/
 ssh root@<robot> '/opt/r1airplay/airplay.sh start'
 ```
 
+Music drowns the robot's own voice, because both use one speaker. `duck.py` (copy it beside `airplay.sh`) sits between AirPlay and the speaker and plays the music as loud as the number in `/run/r1airplay/duck` says: our voice writes 0.15 before it speaks and 1 afterwards.
+A Mac connects only while something is already playing: start the music first, then choose "R1 robot" in the sound menu. "Connected" does not mean that sound arrives, so check that the number of bytes in the pipe grows.
+
+
 Start the music first, then pick "R1 robot" in the Mac's Sound menu. If it is picked while nothing plays, the link goes idle, drops,
 and the Mac says it could not connect. Tried from a Mac on 2026-12-31: a steady 176 kB/s reached the speaker, which is full rate.
 

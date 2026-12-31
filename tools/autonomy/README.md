@@ -129,6 +129,34 @@ It touched something with its sides four times: a table or bench, a door frame, 
 
 So the new one is better in the worst cases and no better in the middle.
 
+## Remembering people
+
+`people/faces.py` learns a face when somebody says their own name, and says the name when it sees that face again. `heard.mjs` finds the name in what was heard, `memory.mjs` connects the two, `guests.mjs` keeps the name on a person who looks away for a moment.
+
+- **It asks first.** It learns only from people who tell the robot their name, and "forget me" erases them. It stores 128 numbers per look, never a picture, in `known.json`. That file is personal data: it is ignored by git and belongs on your computer only. Check what the law where you live says about face data before you use this with guests.
+- It needs two model files from the [OpenCV model zoo](https://github.com/opencv/opencv_zoo) in `people/models/`: YuNet as `yunet.onnx` and SFace as `sface.onnx`, and `opencv-python` and `numpy` in `people/env`.
+- The robot is 1.2 m tall, so a standing adult's face is in view only from about 1.5 m away, and it is just 45 to 60 pixels wide there. One look at that size is not enough; eight looks together are.
+
+What went wrong on the first evening with several guests, and what we changed:
+
+| What happened | Why | Now |
+|---|---|---|
+| A guest left, and the cook behind them was called by the guest's name | the name stayed with the direction | a face that is looked at five times and not known takes the name away; so do 20 to 40 seconds without seeing the face |
+| Somebody said their name in a full room and was not learnt | learning waited for the robot's own answer, which never came | the name is taken from the heard sentence itself |
+| A guest got another guest's name | the robot turned while it was learning, so the looks came from two people | looks must agree with each other (300 of 300 made-up blends refused), and there is no second try after the robot has moved |
+| The robot answered itself | its own voice came back through the microphones | a sentence that repeats its last words is ignored |
+
+Tested in one evening only. We know of the wrong names above because we read the log; there may have been more.
+
+## A lap around something
+
+`lap.mjs` lays a curve around a box (a kitchen island) and `flow.mjs` walks it without stopping. `sim/lap.sim.mjs LAPS ERR_CM` practises it: 20 of 20 laps without touching, about 25 s and 3 stops each, when pictures arrive within 0.6 s.
+**Not walked on the real robot yet.** Our first real lap was called off before the start: the curve would have passed within about a metre of a glass door, and the limit is 1.5 m.
+
+## Smaller pictures
+
+`eyes/look.py` makes the camera picture smaller on the robot before it goes over Wi-Fi (300 kB to about 95 kB at quality 88). At quality 75 the age of a picture when it is used fell from 545 to 318 ms (median), and the worst from 1483 to 576 ms. Quality 88 is the compromise for faces; its delay has not been measured yet.
+
 ## Exams
 
 `evals/` holds what we test with. None of our pictures, film or logs are in the repo, so bring your own.

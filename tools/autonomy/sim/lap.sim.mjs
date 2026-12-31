@@ -1,0 +1,9 @@
+// Laps around the practice island: node lap.sim.mjs [laps] [measuring error, cm]
+import { ring, overhang } from '../lap.mjs'; const N = Number(process.argv[2] || 30), ERR = Number(process.argv[3] ?? 4) / 100, v = process.argv[4]; process.argv[2] = process.env.SEED || '7'; process.argv[1] = 'x'; process.argv[4] = process.env.BAD || '1'; const { trip } = await import('./flow.sim.mjs');
+// the island is x 1.7..3.4, y 1.7..2.6; the narrow side (0.7 m) is on its right. I stand below it near the counter, looking right along it
+const all = [], stand = {}; for (let i = 0; i < N; i++) { let P, B; all.push(await trip({ why: stand, start: (r) => [2.0 + r() * 0.4, 1.1 + (r() - 0.5) * 0.2, (r() - 0.5) * 40],
+  trail: (p, r) => { const e = () => (r() - 0.5) * 2 * ERR; P = { x: p.x, y: p.y, a: (r() - 0.5) * 2 * (ERR * 50) }; B = { near: 1.7 - p.x + e(), far: 3.4 - p.x + e(), right: 1.7 - p.y + e(), left: 2.6 - p.y + e() }; return ring(P, B, { right: 0.5, far: 0.35, left: 0.6, near: 0.6 }, { bend: 0.6 }); }, look: (f, then) => overhang(f, then, P, B) })); }
+const ok = all.filter((r) => r.done), med = (k) => { const s = ok.map((r) => r[k]).sort((a, b) => a - b); return `${s[s.length >> 1]} (worst ${s.at(-1)})`; }; const why = {}; for (const r of all) if (!r.done) why[r.why] = (why[r.why] || 0) + 1;
+console.log(`laps ${ok.length} of ${N}, touched ${all.filter((r) => r.hits).length}, seconds ${med('s')}, stops ${med('stops')}, standing ${med('stood')} s`, why, 'stops because', stand); if (v) { const r = all.find((q) => !q.done || q.hits || q.stops > 2); if (r) console.log(r.moved.toFixed(1), "m", r.path.filter((_, i) => i % 40 === 0).slice(0, 40).map((p) => p.map((v) => v.toFixed(1)).join(",")).join(" "), r.why, r.log.slice(-400).join('\n')); }
+
+if (process.env.WHAT) { const c = {}; for (const r of all) for (const l of r.log) { const k = (l.split('flow: ')[1] || l).replace(/[-\d.]+/g, 'N'); c[k] = (c[k] || 0) + 1; } console.log(c); }

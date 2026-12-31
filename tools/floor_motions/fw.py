@@ -86,7 +86,8 @@ class Robot:
             s["face"] = max(s["face"], fa); s["handle"] = max(s["handle"], ha); s["floor"] = max(s["floor"], tot)
         s["tau"] = max(s["tau"], (np.abs(d.actuator_force[a]) / LIMIT).max()); s["speed"] = max(s["speed"], np.abs(d.qvel[self.ids["va"]]).max()); s["spin"] = max(s["spin"], np.linalg.norm(d.qvel[3:6]))
         lo, hi = self.ids["lim"]; q = d.qpos[self.ids["qa"]]; s["gap"] = min(s["gap"], (q - lo).min(), (hi - q).min()); s["fall"] = max(s["fall"], -d.qvel[2])
-        if self.frames is not None:
+        self.n = getattr(self, 'n', -1) + 1
+        if self.frames is not None and self.n % getattr(self, 'every', 1) == 0:      # every: draw only every n-th step
             if not hasattr(self, "ren"): self.ren = mujoco.Renderer(m, 540, 960); self.cam = mujoco.MjvCamera(); self.cam.distance = 2.6; self.cam.azimuth, self.cam.elevation = 120, -20
             self.cam.lookat[:] = [d.qpos[0], d.qpos[1], .3]; self.ren.update_scene(d, self.cam); self.frames.append(self.ren.render())
 

@@ -61,8 +61,9 @@ export class FloorMap {
     const w = Math.hypot(a[0] - b[0], a[1] - b[1]); if (w < 0.4 || w > 1.1) return null; const nx = (a[1] - b[1]) / w, ny = -(a[0] - b[0]) / w, s = nx * Math.cos(go) + ny * Math.sin(go) < 0 ? -1 : 1; return { x: (a[0] + b[0]) / 2, y: (a[1] + b[1]) / 2, nx: nx * s, ny: ny * s, wide: w };
   }
   // the first straight piece of that way: { deg from where I look, metres, room at its narrowest, left: metres of the whole way, shut: it leads through something }
-  next(gx, gy, most = 1.0) {
+  next(gx, gy, most = 1.0, direct = 0) { // direct: on a drawn curve (lap.mjs) go straight for the point ahead when the way there has this much room
     const { path, clear, shut } = this.plan(gx, gy), line = ([x, y]) => { const l = Math.hypot(x - this.x, y - this.y); let n = 1; for (let r = 0.15; r <= l; r += CELL / 2) n = Math.min(n, clear(this.x + (x - this.x) * r / l, this.y + (y - this.y) * r / l)); return n; };
+    if (direct) { const n = line([gx, gy]), m = Math.hypot(gx - this.x, gy - this.y); if (n >= direct && m > 0.28) return { x: gx, y: gy, deg: Math.round(wrap(Math.atan2(gy - this.y, gx - this.x) / RAD - this.a)), metres: m, room: n, left: m, shut: false }; }
     let to = path[Math.min(path.length - 1, 4)], room = line(to), left = 0; for (let i = 1; i < path.length; i++) left += Math.hypot(path[i][0] - path[i - 1][0], path[i][1] - path[i - 1][1]);
     let own = 1; for (const p of path) { const l = Math.hypot(p[0] - this.x, p[1] - this.y); if (l > most) break; if (l > 0.15) own = Math.min(own, clear(...p)); if (l < 0.25) continue; const n = line(p); if (n >= BODY && (n >= Math.min(0.36, own - 0.04) || room < BODY)) { to = p; room = n; } } // a short cut only when it leaves as much room as the way itself: no corner is cut
     if (Math.hypot(to[0] - this.x, to[1] - this.y) < 0.26 && left > 0.3) { // so near that my legs call it arrived and stand still: the roomiest spot a real step away instead, or say how little room there is

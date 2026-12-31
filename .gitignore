@@ -38,3 +38,9 @@ tools/autonomy/eyes/eye.jpg*
 tools/autonomy/eyes/REC
 tools/autonomy/home.txt
 tools/autonomy/trail.json
+# faces of people who told the robot their name: personal data, never in git; and the model files
+tools/autonomy/people/known.json*
+tools/autonomy/people/selfies/
+tools/autonomy/people/models/
+tools/autonomy/people/env/
+tools/autonomy/people/*.txt

@@ -7,6 +7,7 @@ new script needs to connect. A voice assistant can use it for reflexes: people a
     walk 0.5           straight ahead, 0.2 to 1.0 m, measured with the legs (feet.py), keeps its direction
     stride 0.8         the same with bigger, quicker steps, for a door sill
     back 0.3           backwards, 0.2 to 0.5 m, blind
+    flow 1.2 0.3       walk towards a spot and keep going: every new flow line moves the spot, so it goes in curves without stopping ("big" at the end: big steps)
     gesture wave       also low_wave high_five handshake hug hands_up right_hand_up hand_on_heart blow_kiss refuse emphasize arm_forward
     stop               ends a turn, lets go of a held gesture, drops what is waiting (a wave still plays to its end)
     state              upright, mode, hottest motor, ready or why not
@@ -28,6 +29,9 @@ ssh root@<robot> 'cd /root/r1legs && export CYCLONEDDS_URI=/unitree/etc/cycloned
 ```
 
 Then type commands. Without `--live` it only looks; `--go turn 45` does one move. Each answer is a line of JSON.
+
+With `--live` it also prints 20 pose lines a second: `{"pose": [time, x, y, direction, upright, tilt forward, tilt right]}`, in metres and degrees, felt through the legs since the program
+started. The spot of `flow` is in the same frame, at most 1.6 m away. A flow ends at the spot, or by itself when no new line has come for 0.8 s. [`tools/autonomy`](../autonomy/README.md) uses both to find its own way.
 
 `robot/stand.py --go` stands the robot up from its back: stance, two seconds, then Unitree's own get-up (FSM 701). It needs
 [`run_motion.py`](../floor_motions/README.md) beside it, and at least 1 m free around the robot. `robot/liedown.py --go` is the way back down: Unitree's own
@@ -51,12 +55,13 @@ lie-down (FSM 702) from walking mode. The robot goes down backwards, so keep 1.3
 | `back 0.3` on a wooden floor, `back 0.2` on tiles | 0.66 and 0.69 m |
 | `back 0.2` on a thick, soft blanket | leaned 14 degrees and stopped itself |
 | `stand.py`, twice | upright 1.0 s after the get-up command, strongest leg motor 60 Nm |
-| `liedown.py`, once | on its back after 4.8 s, strongest leg motor 25 Nm, hardest bump 3.9 g |
+| `liedown.py`, the first time | on its back after 4.8 s, strongest leg motor 25 Nm, hardest bump 3.9 g |
+| `liedown.py`, later the same day | on its back after 4.7 s, hardest bump 4.2 to 4.3 g |
 
 - **Distance comes from the legs.** The robot's own odometry (`rt/odommodestate`) read a third to a quarter of the real distance while walking. `feet.py` takes the foot
   that stands still and follows the joints up to the body. Against the simulator it is 6 % short to 3 % long. On the floor we have only compared it by eye, not with a tape.
-- **It is still blind.** [`tools/floor_check`](../floor_check/README.md) says from one camera picture how far the floor is free. Look before every step.
+- **It is still blind.** [`ground.py`](../autonomy/README.md) says from one camera picture how far the floor is free. Look before every step.
 - **Turning sends the remote's stick signals** (`rt/wirelesscontroller`, right stick at 0.3). `SET_VELOCITY` (7105) answers 127 on the robot itself too, as it does over Wi-Fi.
 - **Only run what was confirmed.** Fast voice assistants prepare an answer while someone is still talking and often throw it away. Start the move when the
   sentence is confirmed, and only once. Let the word "stop" skip the language model.
-- **Not tried yet on the robot:** the gestures not in the table, and losing the connection in the middle of a turn. The tests cover the second with a stand-in robot.
+- **Not tried yet on the robot:** `flow`, the gestures not in the table, and losing the connection in the middle of a turn. The tests cover the second with a stand-in robot.

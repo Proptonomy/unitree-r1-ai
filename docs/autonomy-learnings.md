@@ -1,0 +1,139 @@
+# What we learned about walking to another room without help
+
+One day of work with our R1 AIR, 2026-12-31. The code is in [`tools/autonomy`](../tools/autonomy/README.md), what others do is in [autonomy-research.md](autonomy-research.md).
+
+**In short.** The robot walked three times between two rooms with nobody steering, one step at a time, and touched something with its sides four times. A version that walks without stopping arrives in
+69 of 70 trips there and back in a simulator and had not walked on the real robot when this was written. The two biggest surprises were pictures that came late without anyone noticing, and a floor check that could be completely wrong.
+
+## What worked
+
+| What | Evidence |
+|---|---|
+| A map from above and one plan for the whole way, instead of rules for each step | same made-up kitchen, 64 cm doorway: rules only 0 of 200 trips, with the map 599 of 600 |
+| The model says where the way is, the floor check says how far | the model points 50 to 240 pixels wrong, which is a few degrees of direction but up to a metre of distance at 3 m |
+| Two looks from different places cross where the goal is | needs no depth; used as soon as the directions differ by more than 12 degrees |
+| The newest look is trusted before the map | a long way round can come from an old, smeared part of the map, so it looks again before it takes one |
+| Asking the model about glass, and counting no answer as glass | 20 pictures, each asked twice: 20 of 20 questions with glass answered right, no false alarm in the others, 0.74 s in the middle. Small, and from one home |
+| A door sill with a run-up of 1 m and big steps | over it, leaned 9 degrees. From a standstill it caught on the sill |
+| Steering all the time while walking | 0 to 3 degrees off course in 14 of 16 walks |
+| Following its own trail back (simulator) | 20 s, against 32 s for finding the way (22 to 30 s against about 50 s before the last two bugs were fixed) |
+| Fixed reflexes for short moves, a slower mind for the rest | an answer in 0.58 s in the middle |
+
+## What went wrong, why, and what we changed
+
+| What happened | Cause | Fix |
+|---|---|---|
+| Walked into a table top | The floor goes on under a table, so measuring where things meet the floor puts it too far away | Work out the real height and distance of everything up to 1.30 m; table tops count as nearer than the floor behind them |
+| "3 m free" with a sofa back 1 m ahead | `free.py` takes the largest flat plane near the feet for the floor, and the sofa back was the largest | `ground.py`: a model first says which pixels are floor, and the plane is fitted only to those. Little floor right in front of the feet means 0.3 m free |
+| Turned on the spot beside an obstacle for two minutes | Every look chose a side again | Pick a side and stay on it (165 of 200 trips in an earlier, easier practice kitchen), take the side with more floor (174 of 200), and then the map (599 of 600 in the present one) |
+| Touched a glass cabinet, or the post beside it, with 25 cm to spare | The rule about glass only looked straight ahead | 45 cm to the side as well. Floor beside glass that was not seen counts as glass |
+| Touched a table or bench, a door frame and a post | Not proven. The sums point at late pictures and a fixed tilt, which together need about 40 cm of room at the side | Stamped pictures, the real tilt, and a plan of its own for doorways (in the simulator, touches at the posts went from 5 in 120 trips to 1 in 75). Not tried on the robot yet |
+| Kept pushing after a touch, for up to two seconds | Nothing felt it. The pose log did show it: at all four touches the body swung round at 49 to 88 degrees a second without having been asked to turn | `flow` stops when the body swings faster than 48 degrees a second by itself, and says which side. The unseen thing goes on the map there, then a step back and round it. Tried with a made-up robot only, and a hard step could look the same |
+| Things on the map were turned or shifted | Pictures are about 0.3 s old, but one in ten turns was seen 1.4 s late or more. They were dated on arrival, so a late one looked fresh | The robot stamps each picture. Older than 0.5 s: stand still |
+| The simulator said all was well | It used one fixed delay, so the worst problem could not show | Late bursts of 1.4 s in the simulator |
+| One look at a distance is often 10 to 20 % off | We first blamed the lean, because the code always assumed 5 degrees and the robot leans 1 to 9. The real tilt gave no clear gain on 5 walks, and the lens, camera tilt and leg distance turned out right (see "Calibration"). What is left is scatter: about 12 % for one look at one floor edge | `ground.py` gets the real tilt anyway, and the map puts several looks together |
+| About 1.5 % of the pictures are broken: black or in wrong colours from some row down | Cause unknown. The first check looked for green areas and found none of 19 | The break always comes after a multiple of 16 rows, so look for a jump there (`eyes/picture.py`) |
+| Stepped back for no reason after every long turn (simulator) | The clock for "I stand still for no reason" kept running during turns | Start it again after each turn |
+| Stood in front of open floor until it gave up (simulator) | The plan could name a next spot 12 cm away, which the legs count as already there | The next spot is at least 28 cm away when the way is longer than 30 cm |
+| "Too tight" to lie down on an open floor | A map put together while turning smears | One fresh look decides whether the floor is free, a second look confirms it |
+| Said "I'm standing" while lying on the floor, and did not know its battery | The model behind the voice was never told | One line with posture, current move and battery in every question |
+| Answered from what it saw a minute ago | An older line in the talk won over the new picture | The picture and the state of the body go last, right beside what was just said |
+| A move ran for a sentence that was not finished | Fast answers are prepared while people still talk, and are often thrown away | A move runs only when its sentence is confirmed, and once |
+| A planned step was wrong because a reflex had turned the robot in between | Two minds with one body | One program sends all moves and refuses a plan older than the last reflex |
+| A second gesture was refused | The arms are busy (mode 831) until the first one is over | Gestures wait in line, at most 9 s |
+| The walking code did not parse for about seven minutes, and all tests were green | A `//` comment put into a long line swallowed the end of it. No test loaded that file | A test that walks three practice trips, and one that loads every script. Lines this long make the mistake easy, so comments inside them have to be `/* */` |
+
+## Limits we measured
+
+| What | Measured |
+|---|---|
+| Battery | 37 % to 20 % in 29 minutes of walking, standing and talking, about 0.6 % a minute, also when it only stands |
+| Room at the side | passing something 25 cm from the middle of the body touches it with the arm or hand |
+| Where 119 s went on the first trip | walking 37 s, turning 28 s, standing still 53 s |
+| Narrowest openings it went through | a doorway of about 60 cm, a gap of about 63 cm between two pieces of furniture |
+| Nothing to see right in front of the feet | nearer than about 0.5 m; the first floor `ground.py` judges is 0.6 to 0.7 m ahead |
+| Thick, soft blanket | forwards fine, leaned 7 degrees. Backwards it leaned 14 and stopped itself |
+| Lying down with Unitree's own FSM 702 | 4.7 s, hardest bump 4.2 to 4.3 g, most likely when the trunk falls back at the end |
+| Getting up with FSM 701 | upright 1.0 s after the command |
+| Exploring a room alone | 4.4 m in 80 s with one bump (the table top), then 5.1 m in 64 s without |
+
+### Calibration
+
+From a film of the robot's own walking and its pose log ([`calibrate_turns.py`, `calibrate_eyes.py`](../tools/autonomy/README.md#exams)). The film is not in the repo.
+
+| What | Measured |
+|---|---|
+| Lens (equidistant, 502 pixels per radian) | right within 1 to 3 %, depending on how the turns are averaged: 26 pairs of pictures from about 14 turns, with the robot at rest before and after. The picture turned as far as the legs felt |
+| Camera tilt | about 17.6 degrees; the code assumes 17.16. Single turns scatter by about 2.5 degrees |
+| Picture delay, taken to arrived | 0.26 to 0.28 s, without the late bursts |
+| Distance felt by the legs | fits the floor edges best when multiplied by 1.00 to 1.05, so no constant error found |
+| One look at one floor edge | scatters by 12 % of its distance, about 20 cm at 1.6 m |
+
+Two attempts failed. Fitting delay, tilt, legs and lens all at once gave different answers on the two halves of the film (3.0 and 4.5 degrees of extra tilt, and 7.5 on all of it), so we believe none of them.
+And as long as the error was counted in metres, the best fit simply shrank the world, because in a smaller world every error is smaller. It has to be divided by the distance.
+
+Not measured: the highest step, stairs, slopes, wet floor, outdoors, how far one battery reaches, carrying something while finding the way. No distance has been held against a tape; "metres" are what the legs felt.
+
+## Exams
+
+The same questions are asked after a change, and only what measures better stays.
+
+| Exam | Result |
+|---|---|
+| Conversation, 78 answers, before it had pictures | 95 %, 0.26 s in the middle |
+| Conversation, 106 answers, first with pictures | 91 %, 0.30 s |
+| Conversation, 126 answers, with walking and following | 97 %, 0.43 s |
+| Conversation, 246 answers, with several people talking to each other | 92 %, those cases 95 %, 0.58 s |
+| Glass, 40 answers about 20 pictures | none missed, no false alarm, 0.74 s |
+| Distance, old check | 0.25 m wrong in the middle, 1.09 m in the worst tenth, 9 of 41 walks more than half a metre |
+| Distance, new check | 0.26 m, 0.57 m, 4 of 23 |
+
+- The new questions came in with the new abilities, so the percentages of two rows can't be compared directly.
+- The new distance check is better in the worst cases and not in the middle. It was judged on fewer walks, because the exam only counts a walk when the check answers and sees something within 2.9 m.
+- The public [`mind_exam.mjs`](../tools/autonomy/evals/mind_exam.mjs) has the same kinds of questions without our prompt and pictures, so it will not give these numbers.
+
+## The ladder
+
+The far goal is a trip to a shop and back. A rung counts when it has passed three times in a row.
+
+| Rung | Passes when | State |
+|---|---|---|
+| 1 See, talk and move as one | conversation exam 95 %, answers within 0.6 s, never claims a move it did not make | 92 %, 0.58 s |
+| 2 Walk where it means to | within 10 cm and 5 degrees over 1 m, with a tape | direction mostly, distance 5 cm short to 28 cm too far by the legs |
+| 3 Explore a room | 10 minutes without a touch, never near glass | one minute |
+| 4 Doors and door sills | through every open door of a home | one sill, one narrow doorway |
+| 5 Know the way at home | "go to the kitchen" from any room | three trips between two rooms, with touches |
+| 6 Follow someone through two rooms | 10 m | simulator only |
+| 7 Carry something | a drink from one room to another | the hands are fists; see [`tools/carry`](../tools/carry/README.md) |
+| 8 Outside, with someone beside it | pavement, gravel, snow, slopes, kerbs | never tried |
+| 9 Traffic, with someone beside it | ten crossings without a mistake | never tried |
+| 10 The shop, together, then alone | in, find one thing, pay, home on one battery | never tried |
+
+## Open questions
+
+- Why are pictures late? The robot's stamps now say when a picture was asked for, when it was answered and how long the way took, so the next recorded walk can tell.
+- Does walking without stopping hold up on the real robot? The simulator has no balance, no people and no glass, and its body is a little too narrow.
+- Is the new floor check right by a tape, at 0.8, 1.5 and 2.5 m?
+- Do the microphones tell where a voice comes from in a real room with an echo? `ears.mjs` has only heard made-up voices.
+- How much room do people want? Studies say about 0.9 m between middles when passing; we have not asked anyone.
+- Does the swing of the body really tell a touch from a hard step? The limit of 48 degrees a second comes from only four touches, and it knows nothing about a touch from the front. Nobody has looked at the motors for it yet.
+
+## Ideas
+
+Tried since, at least in the simulator: walking in curves, thinking about the next step during this one, waiting for a sharp picture instead of a fixed time, reading a doorway exactly, stepping back out of a corner,
+noticing that it stands still for no reason, feeling a touch at the side.
+
+Not tried:
+
+- Keep the map, with its rooms, doors and glass, from one day to the next. The trail is only good for three minutes after a restart, because the legs count from zero again.
+- Recognise places from pictures, so it knows where it is after being carried or switched off ([research, 11](autonomy-research.md)).
+- Choose among curves with the real stopping distance and a margin that grows with the age of the picture ([research, 2.2](autonomy-research.md)).
+- Measure things at its sides from how they move in the picture while it walks ([research, 1.5](autonomy-research.md)).
+- Faster half turns, and fewer small turns in a row.
+- Hold the arms close to the body in narrow places. They are Unitree's while it walks.
+- Measure the legs on the way back: the same door, seen twice.
+- Ask someone the way after a minute without progress.
+- Turn back in time for the battery to last.
+- Say one short thing on the way, never the same twice, and look at people it passes.
+- Replay the film of every trip against the plan and let it find its own mistakes while it charges.
+- A softer lie-down: stretch the last fall back from 0.5 to 1.0 s ([research, 10.2](autonomy-research.md)).

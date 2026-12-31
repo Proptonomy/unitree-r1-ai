@@ -4,6 +4,8 @@
 and [separate experiments for program search, human-data transfer and Gaussian splats](nvidia-gear-experiments.md).
 These are proposed next steps, not new completed milestones.
 
+2026-12-31: walking to another room by itself on the real R1 AIR is a separate, smaller thing: [what we learned](autonomy-learnings.md), [code](../tools/autonomy/README.md).
+
 Mathias, 2026-11-05: the goal is not a hand-written sequence of moves. Given the task "change bed linen", the robot
 walks to the bed, finds the pillows wherever they are, and plans and controls its arms and body itself: it plans its
 motions, acts, and keeps evaluating and re-planning from its cameras, hand telemetry and other senses. We simulate

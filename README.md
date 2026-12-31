@@ -295,6 +295,12 @@ before each bounded move and uses the selected object's current map bearing and 
 STOP ends the run. Each run allows up to 5 m of forward travel; a longer route may need another run.
 Resetting memory or changing map views clears the selected target.
 
+## Finding its own way (experiment)
+
+[`tools/autonomy`](tools/autonomy/README.md) walks the robot to a place you name, with nobody steering. It goes around the bridge over root SSH, so read its safety notes first.
+On 2026-12-31 the stop-and-go version walked three trips between two rooms (up to 14.3 m) and touched something with its sides four times. The version that walks without stopping has only run in a simulator.
+Mistakes, limits and ideas: [docs/autonomy-learnings.md](docs/autonomy-learnings.md). Papers and models we looked at: [docs/autonomy-research.md](docs/autonomy-research.md).
+
 ## 3D map
 
 ![The 3D map page on a recorded simulator walk: a rough point cloud from monocular depth, the path and the keyframe cameras](docs/img/map3d.jpg)

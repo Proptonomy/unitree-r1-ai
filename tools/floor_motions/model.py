@@ -22,7 +22,7 @@ def _thin(v, n=160):
     return v[np.unique((v @ a.T).argmax(0))]
 
 
-def build(friction=1.0, mass=1.0, handle=True, soft_floor=False, timestep=0.002):
+def build(friction=1.0, mass=1.0, handle=True, soft_floor=False, timestep=0.002, extra=None):
     spec = mujoco.MjSpec.from_file(str(SCENE))
     plain = spec.copy().compile()
     root = plain.body(plain.jnt_bodyid[plain.joint("floating_base_joint").id]).name
@@ -54,6 +54,7 @@ def build(friction=1.0, mass=1.0, handle=True, soft_floor=False, timestep=0.002)
     for s in ("left", "right"):
         spec.add_exclude(bodyname1=root, bodyname2=f"{s}_hip_yaw_link"); spec.add_exclude(bodyname1=root, bodyname2=f"{s}_hip_roll_link")
         spec.add_exclude(bodyname1=f"{s}_hip_pitch_link", bodyname2=f"{s}_hip_yaw_link"); spec.add_exclude(bodyname1=root, bodyname2=f"{s}_shoulder_roll_link")
+    if extra: extra(spec)                                                  # e.g. something the robot carries (tools/carry)
     m = spec.compile()
     m.opt.timestep = timestep; m.vis.global_.offwidth = 960; m.vis.global_.offheight = 540
     f = m.geom("floor").id; m.geom_friction[f, 0] = friction; m.geom_priority[f] = 1

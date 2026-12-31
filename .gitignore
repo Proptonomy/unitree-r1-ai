@@ -30,3 +30,4 @@ MUJOCO_LOG.TXT
 
 # floor motions (tools/floor_motions): written by legs.py and check_roll.py
 tools/floor_motions/out/
+tools/carry/out/

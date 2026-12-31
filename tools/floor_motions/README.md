@@ -8,7 +8,7 @@ both ways, and a softer way to lie down. With them the robot can get from any po
 | `legs_lying` | left leg bends, lifts and comes down, then the right | 20 of 42 cases pass every limit; the rest miss only "the resting leg gives less than 0.10 rad" | **ran 2026-12-31**, no safety stop |
 | `roll_left` | rolls over the left side onto the stomach | 77 of 77 cases | **ran 2026-12-31** on the second try, no safety stop |
 | `roll_right` | the same, mirrored | 77 of 77 cases | **not run yet** |
-| `to_back` | from the stomach over the left side onto the back | 151 of 154 cases; all 154 end on the back | **not run yet** |
+| `to_back` | from the stomach over the left side onto the back | 151 of 154 cases; all 154 end on the back | **ran 2026-12-31** on the first try, no safety stop |
 | `soft_liedown` | from standing down onto the back, softer than Unitree's own | 125 of 154 cases (Unitree's own: 0); all 154 end on the back | **not run yet** |
 
 Passing in the simulator doesn't prove the real robot does the same.
@@ -55,7 +55,7 @@ and from the stomach it presses the face into the floor with up to 414 N. `to_ba
 1. `L2 + Up` (stance). As the joints straighten, the robot nearly always tips flat: 1091 of 1100 random falls.
 2. Still on its side: let it go limp and press stance again.
 3. On its stomach: `run_motion.py to_back`.
-4. On its back: `L2 + Up`, then hold `L2 + X`. It stands up.
+4. On its back: `L2 + Up`, then hold `L2 + X`, or run [`stand.py`](../onrobot_moves/README.md). It stands up.
 
 In the simulator 1094 of 1100 random falls end standing this way (`check_moves.py recover`): all 457 from the stomach, all 9 that stayed on the
 side, and 628 of 634 from the back. In the six misses Unitree's own get-up fell. `to_back` presses the face down with at most 178 N (it weighs about 100 N
@@ -126,6 +126,15 @@ back whether the motion worked or not. If the robot loses power halfway, copy `o
 the motors with the robot standing, and it would fall.
 
 After a roll it lies on its stomach. `to_back` turns it back, see "From any fall to standing".
+
+## Stomach to standing on the real robot: 2026-12-31
+
+`to_back` worked on the first try. The robot turned from -178 to 0 degrees and was on its side at 3.5 s. The strongest leg motor gave 32 Nm and the fastest
+joint moved at 5.8 rad/s. The whole run, with both restarts and the countdown, took 23.5 s.
+
+Three minutes later it stood up with Unitree's get-up, started over the sport API instead of the remote
+([`stand.py`](../onrobot_moves/README.md)): stance (FSM 4), two seconds, then 701. It was upright after 1.0 s, with 60 Nm in the strongest leg motor. That is
+one run of the chain from the stomach, on one wooden floor, starting flat.
 
 ## First real roll: 2026-12-31, second try
 

@@ -9,6 +9,7 @@ The crouch and the lean in a crouch are calculated (poses.py): soles flat, weigh
 
 python posture.py build UNITREE.onnx OUT.onnx     python posture.py check UNITREE.onnx OUT.onnx       for FSM 830 (locomotion_20dofs)
 python posture.py arms ARMSDK.onnx OUT.onnx       python posture.py armcheck OUT.onnx                  for FSM 833 (locomotion_armsdk_gait): another program moves the arms.
+python posture.py adapt NET.onnx OUT.onnx         any network in the 830 format (../posture_rl) for 833
     833 is the only mode that passes the three numbers on AND leaves the arms free (831 zeroes them). Unitree's arm-mode network (locomotion_armsdk) goes in; the walk network falls when the arms are moved.
 """
 import sys
@@ -55,7 +56,7 @@ def build(src, out):
     k = op("Mul", op("Mul", small, op("MatMul", c("prev", prev), small)), op("Div", cmd, c("full", FULL)))
     k = op("Min", op("Max", k, c("lo", [-1, -1, 0])), c("hi", [1, 1, 1]))
     M = np.zeros((10, 10)); [M.__setitem__((r, slice(max(1, r - W + 1), r + 1)), 1 / len(range(max(1, r - W + 1), r + 1))) for r in range(1, 10)]; M[0] = M[1]
-    K = op("MatMul", c("mean", M), k); l, y = op("Max", cut(K, 0, 1), c("none", 0.0)), cut(K, 1, 2); d = op("Max", cut(K, 2, 3), op("Neg", cut(K, 0, 1))); one = "p_one"; dd = op("Mul", d, d); ddd = op("Mul", dd, d); deep = op("Mul", l, op("Add", one, op("Mul", ddd, c("deep", DEEP))))      # parts(), in ONNX
+    K = op("MatMul", c("mean", M), k); l, y = op("Max", cut(K, 0, 1), c("none", 0.0)), cut(K, 1, 2); d = op("Min", op("Add", cut(K, 2, 3), op("Max", op("Neg", cut(K, 0, 1)), c("none2", 0.0))), c("top", 1.0)); one = "p_one"; dd = op("Mul", d, d); ddd = op("Mul", dd, d); deep = op("Mul", l, op("Add", one, op("Mul", ddd, c("deep", DEEP))))      # parts(), in ONNX
     free = op("Max", op("Sub", op("Sub", one, l), op("Add", d, d)), c("zero", 0.0)); off = op("MatMul", op("Concat", d, dd, ddd, op("Mul", l, op("Sub", one, d)), op("Mul", deep, d), op("Mul", y, free), axis=1), c("B", B))
     a = op("Mul", deep, c("tip", LEAN)); cs, sn = op("Cos", a), op("Sin", a)
     gx2, gz2 = op("Add", op("Mul", cs, gx), op("Mul", sn, gz)), op("Sub", op("Mul", cs, gz), op("Mul", sn, gx))
@@ -67,10 +68,15 @@ def build(src, out):
 
 
 def arms(src, out):
-    """The same for FSM 833: 10 frames of 75 in Y order (the last six, a step clock, are not used) in, answers in Y order out."""
+    """Arm-mode network with the postures, for FSM 833."""
+    build(src, out); return adapt(out, out)
+
+
+def adapt(src, out):
+    """830 format -> 833 format: 10 frames of 75 in Y order (the last six, a step clock, are not used) in, answers in Y order out."""
     import onnx
     from onnx import helper as h, numpy_helper as nh, TensorProto as T
-    m = build(src, out); g = m.graph; i, o = g.input[0].name, g.output[0].name; I = np.arange(9).tolist() + [b + int(a) for b in (9, 29, 49) for a in A]
+    m = onnx.load(src); g = m.graph; i, o = g.input[0].name, g.output[0].name; I = np.arange(9).tolist() + [b + int(a) for b in (9, 29, 49) for a in A]
     for n in g.node: n.input[:] = ["q_obs" if x == i else x for x in n.input]; n.output[:] = ["q_act" if x == o else x for x in n.output]
     k = lambda name, v: (g.initializer.append(nh.from_array(np.asarray(v, np.int64), name)), name)[1]
     front = [h.make_node("Reshape", [i, k("q_s", [10, 75])], ["q_h"]), h.make_node("Gather", ["q_h", k("q_i", I)], ["q_f"], axis=1), h.make_node("Reshape", ["q_f", k("q_r", [1, 690])], ["q_obs"])]
@@ -127,11 +133,11 @@ def play(f, plan, seed=0, **world):
 def _one(a):
     path, name, go, want, world, seed = a; from sim import WORLDS; import poses
     w = (Walk if seed is None else Armed)(net(path), seed or 0, **WORLDS[world]); k = np.zeros(3); R = []
-    for i in range(400):
-        k = k + np.clip((np.array(want, float) if 50 <= i < 300 else 0) - k, -1 / 75, 1 / 75); u = np.array([-k[2], k[1], 0]) if go[2] else k; ok = w.step(np.where(np.asarray(go) != 0, go, u * FULL) if 125 <= i < 300 else u * FULL); g, F = w.r.g, w.r.d.xpos[poses.F]
+    for i in range(700):                                                          # 11 s: a deep crouch looked fine for 2.5 s and fell after 6
+        k = k + np.clip((np.array(want, float) if 50 <= i < 600 else 0) - k, -1 / 75, 1 / 75); u = np.array([-k[2], k[1], 0]) if go[2] else k; ok = w.step(np.where(np.asarray(go) != 0, go, u * FULL) if 125 <= i < 600 else u * FULL); g, F = w.r.g, w.r.d.xpos[poses.F]
         R.append((w.r.height, np.degrees(np.arctan2(g[0], -g[2])), w.r.d.qpos[1] - F[:, 1].mean(), *F[:, :2].ravel()))
         if not ok: break
-    R = np.array(R); m = R[150:300] if len(R) > 160 else R[-5:]; return name, world, len(R) == 400, 100 * (.73 - m[:, 0].mean()), m[:, 1].mean(), 100 * m[:, 2].mean(), 100 * np.abs(R[:, 3:] - R[min(30, len(R) - 1), 3:]).max(), 100 * w.r.stat["tau"], w.r.stat["speed"]
+    R = np.array(R); m = R[150:600] if len(R) > 160 else R[-5:]; return name, world, len(R) == 700, 100 * (.73 - m[:, 0].mean()), m[:, 1].mean(), 100 * m[:, 2].mean(), 100 * np.abs(R[:, 3:] - R[min(30, len(R) - 1), 3:]).max(), 100 * w.r.stat["tau"], w.r.stat["speed"]
 
 
 Z = (0, 0, 0); SIX = ("normal", "slippery", "heavier", "20 ms late", "sensor noise", "weak motors")
@@ -157,4 +163,4 @@ def check(src, out):
 def armcheck(out): table([(out, n, go, k, w, s) for n, go, k in [("stand", Z, Z)] + CASES[:7] + [("walk", (.4, 0, 0), Z), ("turn", (0, 0, .8), Z)] for s, w in enumerate(SIX)])
 
 
-if __name__ == "__main__": {"build": build, "check": check, "arms": arms, "armcheck": armcheck}[sys.argv[1]](*sys.argv[2:4])
+if __name__ == "__main__": {"build": build, "check": check, "arms": arms, "adapt": adapt, "armcheck": armcheck}[sys.argv[1]](*sys.argv[2:4])

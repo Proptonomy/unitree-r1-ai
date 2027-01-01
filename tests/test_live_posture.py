@@ -58,7 +58,7 @@ def test_crouch_keeps_soles_flat_and_weight_over_the_feet(monkeypatch):
 
 @pytest.fixture
 def live(tmp_path, monkeypatch):
-    clock = [0.]; sent = []; mode = [830]; arm = []; motor = types.SimpleNamespace(q=0., dq=0., tau_est=5.); pad = [0] * 40
+    clock = [0.]; sent = []; have = ["trained"]; mode = [830]; arm = []; motor = types.SimpleNamespace(q=0., dq=0., tau_est=5.); pad = [0] * 40
     def body(): clock[0] += 1e-4; return types.SimpleNamespace(imu_state=types.SimpleNamespace(quaternion=[1, 0, 0, 0]), motor_state=[motor] * 35, wireless_remote=pad)
     made = lambda **k: types.SimpleNamespace(**k); api = types.SimpleNamespace(Request_=made, RequestHeader_=made, RequestIdentity_=made, RequestLease_=made, RequestPolicy_=made)
     R = types.SimpleNamespace(r=None, state=body, latest=lambda _: body(), fsm=lambda tries=1: mode[0], set_fsm=lambda i: mode.__setitem__(0, {811: 830}.get(i, i)), moving=lambda m: 0., sport=types.SimpleNamespace(w=types.SimpleNamespace(write=sent.append)))
@@ -69,11 +69,11 @@ def live(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, "unitree_dds_wrapper.robots.r1.r1_pub", types.SimpleNamespace(ArmSdk=ArmSdk)); monkeypatch.setitem(sys.modules, "run_motion", R); monkeypatch.setitem(sys.modules, "lowlib", types.SimpleNamespace(api=api)); monkeypatch.setattr(sys, "argv", ["live_posture.py", "--go"])
     spec = importlib.util.spec_from_file_location("live_posture", TOOLS / "robot/live_posture.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     def sleep(s): clock[0] += s
-    monkeypatch.setattr(m, "time", types.SimpleNamespace(time=lambda: clock[0], sleep=sleep)); monkeypatch.setattr(m, "HERE", str(tmp_path) + "/"); monkeypatch.setattr(m, "which", lambda n=0: "ours")
-    import json; return types.SimpleNamespace(m=m, mode=mode, arm=arm, motor=motor, pad=pad, v=lambda: np.array([json.loads(q.parameter)["velocity"] for q in sent]), clock=clock)
+    monkeypatch.setattr(m, "time", types.SimpleNamespace(time=lambda: clock[0], sleep=sleep)); monkeypatch.setattr(m, "HERE", str(tmp_path) + "/"); monkeypatch.setattr(m, "which", lambda n=0: have[0])
+    import json; return types.SimpleNamespace(m=m, have=have, mode=mode, arm=arm, motor=motor, pad=pad, v=lambda: np.array([json.loads(q.parameter)["velocity"] for q in sent]), clock=clock)
 
 
-@pytest.mark.parametrize("step", ["crouch=1.5 2", "walk=0.05 2", "walk=0.3 lean=0.2 2", "turn=0.5 crouch=0.3 lean=0.2 2", "ease=0.2 crouch=1 2", "turn=0.5 crouch=0.4 2", "walk=0.3 crouch=0.6 2", "jump=1 2"])
+@pytest.mark.parametrize("step", ["crouch=1.5 2", "walk=0.05 2", "walk=0.3 lean=0.2 2", "turn=0.5 crouch=0.3 lean=0.2 2", "ease=0.2 crouch=1 2", "turn=0.5 crouch=0.4 2", "walk=0.3 crouch=0.6 2", "lift_left=1 crouch=0.3 2", "lift_left=1 lift_right=1 2", "lift_right=1 ease=0.8 2", "jump=1 2"])
 def test_impossible_steps_are_refused(live, step):
     with pytest.raises(SystemExit): live.m.parse(step)
 
@@ -84,7 +84,25 @@ def test_a_crouch_is_eased_in_and_he_comes_back_up(live):
 
 
 def test_turning_in_a_crouch_sends_the_crouch_on_the_forward_axis(live):
-    live.m.main([live.m.parse("crouch=0.2 turn=0.6 1")]); v = live.v(); t = v[v[:, 2] == .6]; assert abs(t[:, 0].min() + .004) < 1e-9 and t[:, 0].max() <= 0 and (v[-1] == 0).all()
+    live.have[0] = "plain"; live.m.main([live.m.parse("crouch=0.2 turn=0.6 1")]); v = live.v(); t = v[v[:, 2] == .6]; assert abs(t[:, 0].min() + .004) < 1e-9 and t[:, 0].max() <= 0 and (v[-1] == 0).all()
+
+
+@pytest.mark.parametrize("foot, side", [("lift_right", 1), ("lift_left", -1)])
+def test_a_lifted_foot_puts_the_weight_on_the_other(live, foot, side):
+    live.m.main([live.m.parse(foot + "=1 1")]); v = live.v(); i = v[:, 2].argmin()
+    assert abs(v[i, 2] + .02) < 1e-9 and abs(v[i, 1] - side * .02) < 1e-9 and np.abs(np.diff(v, axis=0)).max() < .02 / 75 + 1e-9 and (v[-1] == 0).all()
+
+
+@pytest.mark.parametrize("step, have", [("lift_left=1 1", "plain"), ("crouch=0.5 sway=1 1", "plain"), ("crouch=0.8 1", "plain"), ("turn=0.5 crouch=0.2 1", "trained")])
+def test_a_step_his_files_do_not_know_is_refused(live, step, have):
+    live.have[0] = have
+    with pytest.raises(SystemExit) as e: live.m.main([live.m.parse(step)])
+    assert "needs the" in str(e.value) and len(live.arm) == 0
+
+
+def test_he_turns_only_when_he_is_out_of_the_deep_crouch(live):
+    live.have[0] = "plain"; live.m.main([live.m.parse("crouch=0.5 lean=1 1"), live.m.parse("crouch=0.2 turn=0.6 1"), live.m.parse("lean=1 1")]); v = live.v(); i = np.flatnonzero(v[:, 2] == .6)
+    assert np.allclose(v[i[0] - 1], (0, 0, .004)) and np.allclose(v[i[0]], (-.004, 0, .6)) and 45 < len(i) < 56 and np.allclose(v[i[-1] + 1:i[-1] + 35, 0], 0) and v[i[-1] + 60:, 0].max() > .0199
 
 
 def test_he_comes_up_when_somebody_takes_the_remote(live, capsys):
@@ -106,6 +124,25 @@ def test_arms_are_given_back_after_an_error(live, monkeypatch):
     monkeypatch.setattr(live.m, "beat", lambda t, sec, b: 1 / 0 if t is not None and live.clock[0] < 6 else (0., 0., 0.))
     with pytest.raises(ZeroDivisionError): live.m.main([live.m.parse("elbow=0.3 9")])
     assert live.arm[-1][0] == 0 and live.mode == [830]
+
+
+def test_a_foot_comes_down_before_the_other_goes_up(live):
+    live.m.main([live.m.parse("lift_right=1 1"), live.m.parse("lift_left=1 1")]); v = live.v(); a, b = np.flatnonzero((v[:, 1] > .0199))[-1], np.flatnonzero(v[:, 1] < -.0199)[0]; assert (np.abs(v[a:b]).max(1) < 1e-9).sum() >= 30
+
+
+@pytest.mark.parametrize("ticks, stops", [(3, False), (40, True)])
+def test_one_hard_footstep_does_not_stop_him_a_lasting_load_does(live, capsys, ticks, stops):
+    state, n = live.m.R.latest, [0]
+    def heavy(_): n[0] += 1; live.motor.tau_est = 58. if 100 <= n[0] < 100 + ticks else 5.; return state(_)
+    live.m.R.latest = heavy; live.m.main([live.m.parse("crouch=0.5 4")]); assert ("STOP: leg motor" in capsys.readouterr().out) == stops
+
+
+def test_a_lost_connection_brings_him_up_and_gives_the_arms_back(live, capsys):
+    import os, signal
+    state = live.m.R.latest
+    def dropped(_): live.clock[0] > 3 and not done and (done.append(1), os.kill(os.getpid(), signal.SIGHUP)); return state(_)
+    done = []; live.m.R.latest = dropped; live.m.main([live.m.parse("crouch=1 elbow=0.3 15")])
+    assert "STOP: asked to stop" in capsys.readouterr().out and live.arm[-1][0] == 0 and live.mode == [830] and (live.v()[-1] == 0).all() and live.clock[0] < 8
 
 
 @pytest.mark.parametrize("step", ["right_shoulder_roll=1.0 2", "elbow=2.6 2"])

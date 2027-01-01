@@ -285,18 +285,19 @@ live_posture.py "crouch=0.5 2" "lean=1 crouch=1 2" "crouch=0.3 walk=0.3 2" "boun
 live_posture.py "crouch=0.5 right_shoulder_pitch=-1.2 3" --go          arms too, in mode 833
 ```
 
-Simulator only so far (1 January 2027), 6 worlds (slippery, heavier, 20 ms late, sensor noise, 20 % weaker motors), 2.5 s hold:
+Two sets of files. **plain**: Unitree's network plus the calculated pose. **trained**: the same with a small trained correction (`../posture_rl`). Simulator only so far (1 January 2027),
+ten seconds in each posture, normal / 20 ms late / heavier / 20 % weaker motors:
 
-| Arms by the network (830) | Stayed up | Feet | Strongest motor |
-|---|---|---|---|
-| Crouch, hips 24 cm lower | 6 of 6 | moved 2 to 8 cm | 59 % |
-| Crouch + lean 22 degrees | 6 of 6 | 2 cm | 37 % |
-| Half crouch + lean 17 degrees | 6 of 6 | 2 cm | 33 % |
-| Lean 19 degrees standing tall | 6 of 6 | 2 cm, steps with weak motors | 76 % |
-| Sway 10 cm to either side | 12 of 12 | 2 cm, steps with weak motors | 66 % |
+| | plain | trained |
+|---|---|---|
+| Half a crouch | stays up, creeps and steps after about 10 s | no creep |
+| Full crouch, hips 21 to 24 cm lower | **fell in 2 of 4 after 7 s** | 4 of 4, feet in place, 44 % motor |
+| Full crouch + full lean | 4 of 4 | 4 of 4, feet in place, 38 % |
+| Full lean, full sway | 4 of 4, steps in some | 4 of 4, feet in place, 37 % |
+| Crouch + sway | not possible | 4 of 4, feet in place, 48 % |
+| One leg, other foot 14 cm up | not possible | 4 of 4 on either leg, 59 % |
+| One leg, arms moved slowly at random (833) | not possible | stays up, but a step in 2 of 8 |
 
-Walking works down to a third of a crouch (hips 12 cm lower), sidestepping to a quarter, turning to a fifth; half a crouch while turning fell in 3 of 6.
-A full crouch takes half a second at the fastest (`ease=0.5`) with the feet in place.
-
-With the arms moved at random (833) he stood, crouched, leaned, swayed, walked and turned in 6 of 6, but he takes steps to keep up, and crouch + full lean fell in 2 of 6.
-Not possible this way: crouch + sway (fell, so sway fades out) and standing on one leg (he steps). `limbs.py` writes lying and sitting motions by joint name, without training.
+The first check held a posture for 2.5 s only and missed that the plain full crouch falls. Walking works down to a third of a crouch, sidestepping to a quarter, turning to a fifth (plain files only).
+Arms thrown around fast while he is on one leg: 30 of 36. `rehearse.py` runs the unchanged robot program against the simulated robot: use it on every new sequence before it goes to him.
+`limbs.py` writes lying and sitting motions by joint name, without training.

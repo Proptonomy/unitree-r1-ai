@@ -49,7 +49,7 @@ def rehearse(files, steps, world="normal", arms=False, where=None):
     mods = {"run_motion": R, "lowlib": types.SimpleNamespace(api=types.SimpleNamespace(Request_=made, RequestHeader_=made, RequestIdentity_=made, RequestLease_=made, RequestPolicy_=made)), "unitree_dds_wrapper.robots.r1.r1_pub": types.SimpleNamespace(ArmSdk=ArmSdk)}
     mods.update({n: types.ModuleType(n) for n in ("unitree_dds_wrapper", "unitree_dds_wrapper.robots", "unitree_dds_wrapper.robots.r1")}); sys.modules.update(mods); argv, sys.argv = sys.argv, ["live_posture.py", "--go"] + ["--arms"] * arms
     spec = importlib.util.spec_from_file_location("live_posture", Path(__file__).parent / "robot/live_posture.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m); sys.argv = argv
-    m.time = types.SimpleNamespace(time=lambda: r.t, sleep=r.sleep); m.HERE = (where or tempfile.mkdtemp()) + "/"; m.which = lambda n=0: "trained" if "trained" in str(files[n]) or "rl" in str(files[n]) else "plain"; out = io.StringIO()
+    m.time = types.SimpleNamespace(time=lambda: r.t, sleep=r.sleep); m.HERE = (where or tempfile.mkdtemp()) + "/"; m.which = lambda n=0: "free" if "free" in str(files[n]) else "trained" if "trained" in str(files[n]) or "rl" in str(files[n]) else "plain"; out = io.StringIO()
     with contextlib.redirect_stdout(out): m.main([m.parse(s) for s in steps])
     for _ in range(50): r.sleep(.02)
     return out.getvalue().strip(), r

@@ -162,3 +162,45 @@ def test_limbs_plans_only_what_the_motors_can_follow(monkeypatch):
     pytest.importorskip("mujoco"); monkeypatch.syspath_prepend(str(TOOLS)); import limbs
     Q, G = limbs.plan(["1.0 shoulder_pitch=0.9", "2.5 elbow=0.3"]); assert Q.shape == (311, 20) and G.shape == (311, 3) and np.abs(np.diff(Q, axis=0)).max() * 50 < 3.6
     with pytest.raises(SystemExit): limbs.plan(["0.1 shoulder_pitch=-2.5"])
+
+
+def decoded(v):
+    """What his file reads from the forward number while a foot is up (posture_rl/common.py): joint -> its last value."""
+    out = {}
+    for x in v[v[:, 2] < -.0004, 0]: u = -6 * x / .02; out[int(u)] = (u - int(u) - .5) / .4
+    return [out[j] for j in range(6)]
+
+
+def test_each_joint_of_a_lifted_leg_goes_where_it_was_told(live):
+    live.have[0] = "free"; live.m.main([live.m.parse("lift_right=1 1"), live.m.parse("lift_right=1 hip=20 out=10 knee=-30 toes=5 1")]); v = live.v(); up = v[:, 2] <= -.02 + 1e-9; best = decoded(v[up][:-50])
+    assert np.allclose(np.degrees(np.array(best) * [.7, .35, .5, .9, .45, .25]), [-20, -10, 0, -30, -5, 0], atol=.1)      # right leg: forward is a negative hip, out a negative roll, toes up a negative ankle
+    assert (v[:, 0] <= 0).all() and v[:, 0].min() >= -.02 and (v[-1] == 0).all() and np.allclose(decoded(v[v[:, 2] > -.019]), 0, atol=1e-6)      # back in the lifted pose before the foot comes down
+
+
+def test_the_leg_moves_at_the_speed_asked(live):
+    def ticks(speed): n = len(live.v()); live.m.main([live.m.parse("lift_left=1 .1"), live.m.parse("lift_left=1 knee=25.8 speed=%s .1" % speed)]); return len(live.v()) - n
+    live.have[0] = "free"; slow, fast = ticks(.5), ticks(2); assert slow - fast == pytest.approx(25 * 1.5, abs=3)      # half the reach: 50 ticks against 12.5; the way back always at 1
+
+
+@pytest.mark.parametrize("have", ["trained", "plain"])
+def test_the_leg_needs_the_file_that_knows_it(live, have):
+    live.have[0] = have
+    with pytest.raises(SystemExit) as e: live.m.main([live.m.parse("lift_right=1 knee=10 1")])
+    assert "needs the free files" in str(e.value) and len(live.v() if live.clock[0] > 1 else []) == 0
+
+
+def test_without_that_file_a_lifted_foot_is_asked_for_as_before(live):
+    live.m.main([live.m.parse("lift_right=1 1")]); assert (live.v()[:, 0] == 0).all()
+
+
+@pytest.mark.parametrize("step", ["knee=10 1", "lift_right=.5 knee=10 1", "lift_right=1 knee=60 1", "lift_right=1 knee=10 speed=9 1", "lift_right=1 knee=10 elbow=.3 1"])
+def test_leg_steps_that_make_no_sense_are_refused(live, step):
+    with pytest.raises(SystemExit): live.m.parse(step)
+
+
+@pytest.mark.parametrize("steps, why", [(["lift_right=1 hip=-25 out=-20 twist=28 1"], "legs come within"), (["lift_left=1 hip=-25 out=-20 twist=28 1"], "legs come within"), (["lift_left=1 edge=-10 1"], "edge goes past"), (["lift_right=1 toes=25 1"], "toes goes past"), (["lift_right=1 knee=-51 hip=-25 1"], "foot is only"),
+                                        (["lift_right=1 out=20 1", "lift_right=1 hip=-25 out=-20 twist=28 1", "lift_right=1 1"], "legs come within")])
+def test_a_leg_pose_that_hits_something_is_refused_before_he_moves(live, steps, why):
+    live.have[0] = "free"
+    with pytest.raises(SystemExit) as e: live.m.main([live.m.parse(s) for s in steps])
+    assert why in str(e.value)

@@ -322,4 +322,28 @@ floor, 20 ms delay) explains the four real lifts better than the model as it is.
 **Larger errors in training made one leg worse.** With the balance point up to 2 cm off and the tilt sensor up to 2 degrees wrong in training, the new walk file held 11 of 126 lifts in `one_leg_exam.py`'s one-leg part, against 93
 for the file it started from. It had learned to hop on the standing foot, with about 50 Nm instead of 35. It coped slightly better with a moved balance point (28 of 48 against 25). Hopping was too cheap in the reward.
 
+Punishing hopping harder (and smaller errors) gave 86 of 126, so that file is not used either.
+
+### The lifted leg, joint by joint (simulator only, not on the robot yet)
+
+With a foot up, the walk file `walk_free.onnx` lets us place all six joints of that leg while the network balances on the other one. No restart and no other mode: a lifted foot doesn't use the forward number,
+so it carries one joint per tick, each joint about 8 times a second (`common.free` and `pack` in `../posture_rl`). The network was trained with that leg moved at random and isn't told where the leg is, only what we asked for.
+
+```
+live_posture.py install free --go
+live_posture.py "lift_right=1 ease=3 1" "lift_right=1 hip=20 knee=-30 2" "lift_right=1 out=15 speed=2 2" "lift_right=1 1" --go      degrees from the lifted pose
+```
+
+`robot/leg_reach.py` works out where knee, foot and sole end up, and the program refuses a pose, or a way to it, that brings the legs within 13 cm, the foot under 5 cm or a joint to its end (same verdict as MuJoCo in 3000 of 3000 poses).
+
+| Simulator, 1 January 2027 | file he has now | `walk_free` |
+|---|---|---|
+| Leg moved one joint at a time, and kicks (144 runs: firm, 20 ms late, thin blanket) | 55 | 138 |
+| The same with new random numbers, plus whole-leg poses | - | 203 of 216 |
+| Plain one-leg lifts on seven floors (126) | 93 | 100 |
+| Four random leg poses after each other through the robot program, five floors | - | 98 of 120 (left leg 57 of 60, right 41 of 60) |
+
+The joints end up 1 to 3 degrees from where they were asked to be. Crouch, lean, walk, turn and sidestep passed on all six floors tried. The two best checkpoints were compared on the 144 runs, so that number flatters the chosen one a little.
+Plain lifts only work that well when the joint numbers are sent too, which the program does by itself: without them the same file held 70 of 126.
+
 `limbs.py` writes lying and sitting motions by joint name, without training.

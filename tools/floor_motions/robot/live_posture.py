@@ -6,6 +6,10 @@ live_posture.py restore [--go]          Unitree's own two files back, same rule
 live_posture.py "crouch=0.3 2" "lean=0.5 1.5" "crouch=0.3 walk=0.3 2" "bounce=0.5 swing=0.4 hz=0.7 8" [--go]
     each step: posture (crouch 0..1, lean 0..1, sway -1..1 with + = hips to his left), walk / left / turn in m/s and rad/s, then the seconds it holds.
     lift_left / lift_right (0..1, 1 = foot 15 cm up; the weight goes over the other foot by itself) and more than half a crouch need the trained files (plain ones creep and fall after some seconds); turn in a crouch needs the plain ones.
+    While a foot is up (lift 0.9 or more) each joint of that leg goes where we say, in degrees from the lifted pose: hip (+ = leg forward, 40), out (+ = away from the other leg, 20), twist (+ = toes outward, 28),
+    knee (+ = bend more, 51), toes (+ = up, 17; down 25), edge (outer edge up, 0..14; it cannot go further the other way): "lift_right=1 ease=3 2" "lift_right=1 hip=20 knee=-30 2" "lift_right=1 2". speed=1 (0.2..3) is how fast: the whole reach of a joint per second.
+    leg_reach.py works out where foot and knee end up: a pose, or a way to it, that brings the legs together, the foot near the floor or a joint to its end is refused before anything moves.
+    That needs the file walk_free.onnx (install free): six joints through the forward number, one per tick, which a lifted foot does not use. Mode 830 only.
     bounce (0..0.5, down and up) and swing (0..0.5, side to side) go to a beat of hz a second (0.2..2), on top of the posture.
     A full posture takes 1.5 s (ease=0.5 to 3 in a step: that many seconds), and he always comes back up at the end, also after an error. walk needs lean=0, left needs sway=0,
     turn in a crouch needs lean=0 and walk=0: they share an axis.
@@ -17,13 +21,14 @@ Stops and comes up when he leans 25 deg further than asked, somebody takes the r
 import hashlib, json, math, os, shutil, signal, struct, sys, time
 GO, ARMS = "--go" in sys.argv, "--arms" in sys.argv; args = [a for a in sys.argv[1:] if a not in ("--go", "--arms")]; sys.argv = ["run_motion.py", "legs_lying"]
 import run_motion as R
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import leg_reach
 NET, HERE = "/unitree/module/ai_sport/net/motions/", os.path.dirname(os.path.abspath(__file__)) + "/"
-SLOTS = [(NET + "locomotion_20dofs/20500amp6_26to20_rough.onnx", HERE + "originals/20500amp6_26to20_rough.onnx", {"plain": HERE + "new/walk_posture.onnx", "trained": HERE + "new/walk_trained.onnx"}, "61e709ef6ee951d4a055"),      # slot, safe copy, ours, Unitree's checksum
-         (NET + "locomotion_armsdk_gait/policy.onnx", HERE + "originals/armsdk_gait_policy.onnx", {"plain": HERE + "new/arms_posture.onnx", "trained": HERE + "new/arms_trained.onnx"}, "ee9586e8c6ee9aabfc51")]
+SLOTS = [(NET + "locomotion_20dofs/20500amp6_26to20_rough.onnx", HERE + "originals/20500amp6_26to20_rough.onnx", {"plain": HERE + "new/walk_posture.onnx", "trained": HERE + "new/walk_trained.onnx", "free": HERE + "new/walk_free.onnx"}, "61e709ef6ee951d4a055"),      # slot, safe copy, ours, Unitree's checksum
+         (NET + "locomotion_armsdk_gait/policy.onnx", HERE + "originals/armsdk_gait_policy.onnx", {"plain": HERE + "new/arms_posture.onnx", "trained": HERE + "new/arms_trained.onnx", "free": HERE + "new/arms_trained.onnx"}, "ee9586e8c6ee9aabfc51")]
 ARM, ARM_JOINTS = 1.5, {s + n: b + i for s, b in (("left_", 15), ("right_", 22)) for i, n in enumerate(("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow"))}
 ARM_LO = {"left_shoulder_roll": -.2, "right_shoulder_roll": -2.4, "shoulder_pitch": -3.0, "shoulder_yaw": -1.8, "elbow": -.9}; ARM_HI = {"left_shoulder_roll": 2.4, "right_shoulder_roll": .2, "shoulder_pitch": 2.0, "shoulder_yaw": 1.8, "elbow": 2.1}
 LOST, QUICK = 11.5, .5      # a foot up and leaning further than this: he is going over the outer edge. 2027-01-01 the program went on asking for the lift for 2.7 s after that; he hopped sideways and fell
-FULL, LIMIT, LEAN = 0.02, dict(tau=55, speed=12), math.degrees(0.30); AXIS = ("lean", "sway", "crouch"); GO_ON = ("walk", "left", "turn"); BEAT = ("bounce", "swing", "hz", "ease")
+FULL, LIMIT, LEAN = 0.02, dict(tau=55, speed=12), math.degrees(0.30); AXIS = ("lean", "sway", "crouch"); GO_ON = ("walk", "left", "turn"); LEG = {"hip": (.7, -1, -1), "out": (.35, 1, -1), "twist": (.5, 1, -1), "knee": (.9, 1, 1), "toes": (.45, -1, -1), "edge": (.25, 1, -1)}; BEAT = ("bounce", "swing", "hz", "ease")
 sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()[:20] if os.path.exists(p) else None
 
 
@@ -47,11 +52,19 @@ def swap(ours):
     print("walk file: %s, arm-mode file: %s | mode %s | %.1f s\nDONE" % (which(0), which(1), R.fsm(tries=3), time.time() - t))
 
 
+def pack(j, v): return -(j + .5 + .4 * max(-1, min(1, v))) / 6      # as in ../../posture_rl/common.py: joint j (0..5) of the lifted leg at v of its reach, on the forward axis
+
+
 def parse(a):
-    d = dict.fromkeys(AXIS + GO_ON + BEAT + ("lift_left", "lift_right"), 0.0); d['hz'], d['ease'] = 1.0, 1.5; *kv, sec = a.split(); arms = {}
+    d = dict.fromkeys(AXIS + GO_ON + BEAT + ("lift_left", "lift_right"), 0.0); d['hz'], d['ease'] = 1.0, 1.5; *kv, sec = a.split(); arms = {}; leg = {}; speed = 1.0
     for x in kv:
         k, v = x.split("="); v = float(v)
         if k in d: d[k] = v; continue
+        if k == "speed": speed = v if .2 <= v <= 3 else sys.exit("speed=%s is outside (0.2, 3)" % v); continue
+        if k in LEG:
+            leg[k] = math.radians(v) / LEG[k][0]
+            if abs(leg[k]) > 1.001: sys.exit("%s=%s is outside (at most %.0f degrees)" % (k, v, math.degrees(LEG[k][0])))
+            continue
         both = ["left_" + k, "right_" + k] if "left_" + k in ARM_JOINTS else [k] if k in ARM_JOINTS else sys.exit("unknown: " + k)
         for n in both:
             q = -v if len(both) == 2 and n[0] == "r" and ("roll" in n or "yaw" in n) else v; b = n.split("_", 1)[1]
@@ -65,7 +78,9 @@ def parse(a):
         if (d["lift_left"] and d["lift_right"]) or any(d[x] for x in AXIS + GO_ON + BEAT[:2]): sys.exit("a lifted foot goes with nothing else in that step")
         if d["ease"] < 1.5: sys.exit("a foot needs ease=1.5 or slower")                                    # simulator: faster, and the foot came down again
         d["sway"], d["crouch"] = 1.0 if d["lift_right"] else -1.0, -lift                                   # the network reads a negative crouch as a lifted foot, sway says which
-    need = "trained" if lift or (d["sway"] or d["swing"]) and (d["crouch"] or d["bounce"]) or d["crouch"] > .5 else "plain" if d["turn"] and (d["crouch"] or d["bounce"]) else None
+    if leg and lift < .9: sys.exit("the leg can only be moved while its foot is up (lift 0.9 or more)")
+    if leg and arms: sys.exit("leg and arms together: the arm-mode file does not know the leg")
+    need = "free" if leg else "trained" if lift or (d["sway"] or d["swing"]) and (d["crouch"] or d["bounce"]) or d["crouch"] > .5 else "plain" if d["turn"] and (d["crouch"] or d["bounce"]) else None
     if d["turn"] and (d["crouch"] or d["bounce"]) and (d["lean"] or d["walk"]): sys.exit("turn in a crouch needs lean=0 and walk=0")
     deep = d["crouch"] + d["bounce"]; most = .2 if d["turn"] else .25 if d["left"] else .35 if d["walk"] else 1                  # simulator: he fell turning in half a crouch
     if deep > most: sys.exit("a crouch of %.2f is too deep for that step (at most %.2f)" % (deep, most))
@@ -74,7 +89,7 @@ def parse(a):
     for p, g in zip(AXIS[:2], GO_ON):
         if (d[p] or d[dict(sway="swing").get(p, p)]) and d[g]: sys.exit("%s and %s share an axis" % (p, g))
         if d[g] and abs(d[g]) < .1: sys.exit("%s=%s is too small to walk on" % (g, d[g]))
-    return [d[k] for k in AXIS], [d[k] for k in GO_ON], min(float(sec), 20.0), [d[k] for k in BEAT], arms, need
+    return [d[k] for k in AXIS], [d[k] for k in GO_ON], min(float(sec), 20.0), [d[k] for k in BEAT], arms, need, ([leg.get(n, 0.0) * LEG[n][1 if d["lift_left"] else 2] for n in LEG], speed)
 
 
 def beat(t, sec, b):
@@ -89,13 +104,19 @@ def upright(m): w, x, y, z = m.imu_state.quaternion; g = (2 * (w * y - x * z), -
 def main(plan):
     m = R.state(); ahead, side = upright(m); mode = R.fsm(tries=3); bad = []; streaming = any(p[4] for p in plan); arms = ARMS or streaming
     have = which(1 if arms else 0)
-    if have not in ("plain", "trained"): bad.append("our file is not in (%s)" % have)
-    bad += ["this needs the %s files, the %s ones are in" % (p[5], have) for p in plan if p[5] and p[5] != have and have in ("plain", "trained")][:1]
+    if have not in ("plain", "trained", "free"): bad.append("our file is not in (%s)" % have)
+    bad += ["this needs the %s files, the %s ones are in" % (p[5], have) for p in plan if p[5] and p[5] != have and (p[5], have) != ("trained", "free") and have in ("plain", "trained", "free")][:1]
     if mode != 830: bad.append("mode %s, not 830" % mode)
     if max(abs(ahead), abs(side)) > 12: bad.append("does not stand upright (%.0f ahead, %.0f to the side)" % (ahead, side))
+    before = (None, [0.0] * 6)
+    for p in plan:                                                                          # every leg pose and the way there, from the lifted pose and back to it
+        side = None if p[0][2] > -.9 else "right" if p[0][1] > 0 else "left"; ways = [(before[0], before[1], [0.0] * 6)] if side != before[0] else []; ways.append((side, before[1] if side == before[0] else [0.0] * 6, p[6][0]))
+        bad += ["leg pose: " + x for x in (leg_reach.way(*w) for w in ways if w[0] and any(w[1] + w[2])) if x]; before = (side, p[6][0])
+    if before[0] and any(before[1]): bad += ["leg pose: " + x for x in [leg_reach.way(before[0], before[1], [0.0] * 6)] if x]
     if R.moving(m) > .5: bad.append("legs are moving")
     if bad: sys.exit("NOT READY: " + "; ".join(bad))
     if not GO: sys.exit("READY (nothing was moved)")
+    legs = have == "free" and not arms; leg, legto, tick = [0.0] * 6, ([0.0] * 6, 1.0), [0]
     k, log, why, top, t0, rid, seen, hard = [0.0] * 3, [], None, dict(tau=0.0, speed=0.0, ahead=0.0, side=0.0), time.time(), [0], [time.time()], [0]
     from lowlib import api
     asked = []; old = {s: signal.signal(s, lambda *_: asked.append(1)) for s in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}      # never die halfway: come up, give the arms back
@@ -121,10 +142,13 @@ def main(plan):
         t1 = nxt = time.time(); arrived = None
         while True:
             move = go if arrived else [0.0] * 3; rate = 1 / (50 * b[3]); k[:] = [a + max(-rate, min(rate, b_ - a)) for a, b_ in zip(k, want)]; on = [a + x for a, x in zip(k, beat(None if arrived is None else time.time() - arrived, sec, b))]; hold(True)
-            low = [-on[2], on[1], 0.0] if move[2] and on[2] > 0 else on; send([g if g else max(-1, min(1, a)) * FULL for a, g in zip(low, move)], .5); new = R.latest(R.r); now = time.time(); m, seen[0] = (new, now) if new is not None else (m, seen[0])
+            low = [-on[2], on[1], 0.0] if move[2] and on[2] > 0 else on; goal = legto[0] if k[2] < -.9 else [0.0] * 6
+            if legs: leg[:] = [a + max(-.02 * legto[1], min(.02 * legto[1], b_ - a)) for a, b_ in zip(leg, goal)]; tick[0] += 1
+            if legs and k[2] < -.02: low = [pack(tick[0] % 6, leg[tick[0] % 6]), on[1], on[2]]
+            send([g if g else max(-1, min(1, a)) * FULL for a, g in zip(low, move)], .5); new = R.latest(R.r); now = time.time(); m, seen[0] = (new, now) if new is not None else (m, seen[0])
             ahead, side = upright(m); tau, sp = max(abs(c.tau_est) for c in m.motor_state[:12]), max(abs(c.dq) for c in m.motor_state[:12])
             for n, v in (("tau", tau), ("speed", sp), ("ahead", abs(ahead)), ("side", abs(side))): top[n] = max(top[n], v)
-            log.append([round(now - t0, 3), *[round(x, 3) for x in on], *move, round(ahead, 1), round(side, 1), *[round(c.q, 3) for c in m.motor_state[:12]], round(tau, 1), round(sp, 1)])
+            log.append([round(now - t0, 3), *[round(x, 3) for x in on], *move, round(ahead, 1), round(side, 1), *[round(c.q, 3) for c in m.motor_state[:12]], round(tau, 1), round(sp, 1), *[round(x, 3) for x in leg]])
             pad = bytes(bytearray(m.wireless_remote)); stick = max(abs(struct.unpack("<f", pad[i:i + 4])[0]) for i in (4, 8, 12, 20))
             hard[0] = hard[0] + 1 if tau > LIMIT["tau"] else 0
             if not back:
@@ -135,19 +159,24 @@ def main(plan):
                 elif asked: why = "asked to stop"
                 elif now - seen[0] > .2: why = "no news from his body for 0.2 s"
                 if why: return
-            if k == list(map(float, want)) and (out is None or (weight == 1 and all(abs(aim[n] - now_at[n]) < 1e-6 for n in aim))): arrived = arrived or now
+            if k == list(map(float, want)) and (not legs or k[2] >= -.9 or leg == list(map(float, goal))) and (out is None or (weight == 1 and all(abs(aim[n] - now_at[n]) < 1e-6 for n in aim))): arrived = arrived or now
             if arrived and now - arrived > sec or now - t1 > sec + 5: return
             nxt += .02; time.sleep(max(0, nxt - time.time()))
     try:
         if arms and not switch(833, 833, 2): why = "he did not go into mode 833"
-        for want, go, sec, b, a, _ in plan:
+        for want, go, sec, b, a, _, l in plan:
             if why: break
+            if any(leg) and (want[2] > -.9 or want[1] * k[1] < 0): legto = ([0.0] * 6, 1.0); run(list(k), [0.0] * 3, .2)      # the leg back to the lifted pose before the foot comes down
+            if why: break
+            legto = l
             if k[2] < 0 and (want[2] >= 0 or want[1] * k[1] < 0): run([0, 0, 0], [0.0] * 3, .6)           # foot down and settled before anything else: straight to the other foot he slipped
             if why: break
             aim.update(a); run(want, go, sec, b)
             if any(go) and not why: run(want, [0.0] * 3, .8)
     finally:
         aim.update(a0)
+        if any(leg) and not why: legto = ([0.0] * 6, 1.0); run(list(k), [0.0] * 3, .2)
+        legto = ([0.0] * 6, 2.0)
         try: run([0, 0, 0], [0, 0, 0], .8, (0, 0, 1, QUICK if why and k[2] < 0 else 1.5), back=True)
         finally:
             while out is not None and weight > 0: hold(False); time.sleep(.02)

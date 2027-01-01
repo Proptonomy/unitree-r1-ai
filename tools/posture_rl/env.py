@@ -77,7 +77,7 @@ class Posture(mjx_env.MjxEnv):
         goal, sp, t = self._arm(k[3]); moved = (jax.random.bernoulli(k[4], .5) | (not self.hide)).astype(jp.float32); want, rate, _, _ = self._want(k[5])
         info = dict(rng=k[6], want=want * 0, k=jp.zeros(3), rate=rate, timer=jax.random.randint(k[7], (), 15, 60), armgoal=goal, armspeed=sp, armtimer=t, armq=q[self.qa][AI], moved=moved, delay=jax.random.randint(k[8], (), 0, 6).astype(jp.float32), level=jax.random.uniform(k[9]),
                     bias=jp.array([.01] * 20 + [.015] * 2) * (2 * jax.random.uniform(k[10], (22,)) - 1), pushtimer=jax.random.randint(k[11], (), 100, 400), push=jp.zeros(2), last=jp.zeros(20), target=q[self.qa], res=jp.zeros(20), sole=data.site_xpos[self.site],
-                    leg=jp.zeros(6), leggoal=jp.zeros(6), legspeed=jp.ones(()), legtimer=jax.random.randint(k[13], (), 0, 60), legon=jax.random.bernoulli(k[14], .7).astype(jp.float32), turn6=jp.zeros((), jp.int32))
+                    leg=jp.zeros(6), leggoal=jp.zeros(6), legspeed=jp.ones(()), legtimer=jax.random.randint(k[13], (), 0, 60), legon=jax.random.bernoulli(k[14], .95).astype(jp.float32), turn6=jp.zeros((), jp.int32))
         f, clean = self._frame(data, info["k"], info["last"], k[12], info["level"], info["bias"], (0., 0., 0.)); info["H"] = jp.tile(f, (10, 1)); obs = self._see(data, info, clean)
         metrics = {"reward/" + n: jp.zeros(()) for n in W}; metrics.update({n: jp.zeros(()) for n in ("lift_cm", "lift_on", "height_err", "stray_steps")}); return mjx_env.State(data, obs, jp.zeros(()), jp.zeros(()), metrics, info)
 

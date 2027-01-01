@@ -1,0 +1,3 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import { introduced } from '../heard.mjs';
+test('a name somebody gives for themselves', () => { for (const [h, n] of [['My name is Tom.', ['Tom']], ["Hi! You're Marta. Yeah, I'm Marta. Nice to meet you.", ['Marta']], ['Hei, jeg heter Øystein', ['Øystein']], ["I'm Paul, the one who created you.", ['Paul']], ['Jeg er Siri.', ['Siri']]]) assert.deepEqual(introduced(h), n, h); });
+test('and what is no introduction', () => { for (const h of ["Yeah, I'm sorry. I'm the joker, I'm the joker.", "I'm ready. Are you ready?", 'This is Emma.', "I'm Norwegian.", "You're Marta.", "I'm Proppy.", "I'm feeling very festive.", "I'm Emma's brother"]) assert.deepEqual(introduced(h), [], h); });

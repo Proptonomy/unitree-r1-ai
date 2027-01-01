@@ -1,0 +1,3 @@
+#!/bin/bash
+# The eyes: one line of JSON for each picture; the newest picture is in eye.jpg, a small copy in eye.jpg.small.  ROBOT=<address> ./stream.sh   (first: swiftc -O find.swift -o find)
+H=$(cd "$(dirname "$0")" && pwd); ssh -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=3 -o ServerAliveCountMax=2 -o IPQoS=none "root@${ROBOT:?set ROBOT to the address of your robot}" 'export CYCLONEDDS_URI=/unitree/etc/cyclonedds_noshm.xml LD_LIBRARY_PATH=/unitree/module/r1_arm_example/lib PYTHONPATH=/unitree/module/r1_arm_example:/unitree/module/r1_arm_example/lib/python3.8/site-packages; exec nice -n 10 python3 /root/r1legs/look.py 2>/dev/null' | "$H/find" "${1:-$H/eye.jpg}"

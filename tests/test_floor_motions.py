@@ -39,7 +39,8 @@ def build(tmp_path, monkeypatch, *argv):
     pairs = lambda kind: [(str(tmp_path / f"slot.{e}"), str(tmp_path / f"{kind}.{e}")) for e in ("csv", "onnx")]
     for e in ("csv", "onnx"):
         for f, text in (("slot", "unitree"), ("orig", "unitree"), ("new", "ours")): (tmp_path / f"{f}.{e}").write_text(text + e)
-    rm.ORIG, rm.NEW, rm.H = pairs("orig"), pairs("new"), str(tmp_path) + "/"
+    for e in ("csv", "onnx"): (tmp_path / f"up.{e}").write_text("unitree's get-up"); (tmp_path / f"up_orig.{e}").write_text("unitree's get-up")
+    rm.ORIG, rm.H, rm.files = pairs("orig"), str(tmp_path) + "/", lambda name: pairs("new"); rm.UP = [(str(tmp_path / f"up.{e}"), str(tmp_path / f"up_orig.{e}")) for e in ("csv", "onnx")]; rm.use(rm.names[0])
     seen = []
     def restart(): seen.append((tmp_path / "slot.csv").read_text()); robot.mode = 0
     rm.restart = restart
@@ -75,7 +76,7 @@ def test_refuses_when_not_on_its_back(rig, turn):
     assert rig.robot.sent == [] and rig.seen == []
 
 
-@pytest.mark.parametrize("turn, plays", [(180, True), (-172, True), (0, False), (90, False), (140, False)])
+@pytest.mark.parametrize("turn, plays", [(180, True), (-172, True), (0, False), (90, False), (120, False)])
 def test_to_back_starts_only_on_its_stomach(tmp_path, monkeypatch, turn, plays):
     rig = build(tmp_path, monkeypatch, "to_back", "--go"); rig.robot.turn = turn
     if plays:
@@ -84,6 +85,67 @@ def test_to_back_starts_only_on_its_stomach(tmp_path, monkeypatch, turn, plays):
         with pytest.raises(SystemExit, match="NOT READY"): rig.rm.main()
         assert rig.robot.sent == [] and rig.seen == []
     assert rig.slot() == ["unitreecsv", "unitreeonnx"]
+
+
+def test_leaning_on_an_arm_is_fine_only_if_stance_lays_it_flat(tmp_path, monkeypatch):
+    rig = build(tmp_path, monkeypatch, "to_back", "--go"); rig.robot.turn = 140; rig.rm.main()
+    assert 702 not in rig.robot.sent and rig.robot.sent[-1] == 1 and rig.slot() == ["unitreecsv", "unitreeonnx"]
+    rig = build(tmp_path, monkeypatch, "to_back", "--go"); rig.robot.turn, send = 140, rig.robot.call
+    def call(api, data="", timeout=0, tries=1):
+        if "4" in str(data): rig.robot.turn = 178                           # stance presses the arms down
+        return send(api, data, timeout, tries)
+    rig.robot.call = call; rig.rm.main(); assert rig.robot.sent == [4, 702, 1]
+
+
+def test_two_motions_in_a_row_and_one_way_back(tmp_path, monkeypatch):
+    rig = build(tmp_path, monkeypatch, "spin_left", "spin_left", "--go"); rig.rm.main()
+    assert rig.robot.sent == [4, 702, 1, 4, 702, 1] and rig.seen == ["ourscsv", "ourscsv", "unitreecsv"] and rig.slot() == ["unitreecsv", "unitreeonnx"]
+
+
+def test_the_rest_is_off_when_one_was_stopped(tmp_path, monkeypatch):
+    rig = build(tmp_path, monkeypatch, "spin_left", "spin_left", "--go"); rig.robot.tau = 80; rig.rm.main()
+    assert rig.robot.sent.count(702) == 1 and rig.slot() == ["unitreecsv", "unitreeonnx"]
+
+
+def test_refuses_while_another_motion_is_in_the_get_up_slot(tmp_path, monkeypatch):
+    rig = build(tmp_path, monkeypatch, "roll_left", "--go"); (tmp_path / "up.csv").write_text("getting off the chair")
+    with pytest.raises(SystemExit, match="NOT READY"): rig.rm.main()
+    assert rig.robot.sent == [] and rig.seen == []
+
+
+# The chair: two of our files in two slots, one after the other. A mix-up would lie it down where there is no floor, so every step looks first.
+
+def chair(tmp_path, monkeypatch, robot, *argv):
+    rig = build(tmp_path, monkeypatch, "legs_lying"); rm, d = rig.rm, tmp_path
+    if not (d / "new").exists():
+        (d / "new").mkdir(); [(d / f"new/chair_{n}.{e}").write_text(n) for n in ("sit", "rise") for e in ("csv", "onnx")]
+        (d / "kept").mkdir(); [(d / "kept" / f"{f}.{e}").write_text((d / f"{f}.{e}").read_text()) for f in ("slot", "up") for e in ("csv", "onnx")]
+    for f in ("slot", "up"):                                                # build() made fresh ones: put back what the last step left
+        for e in ("csv", "onnx"): (d / f"{f}.{e}").write_text((d / "kept" / f"{f}.{e}").read_text())
+    monkeypatch.setitem(sys.modules, "lowlib", types.SimpleNamespace(reader=lambda *a: None, latest=robot.state, LowState=None, Api=lambda _: robot))
+    rm.reader, rm.state = None, robot.state; rm.set_fsm = lambda n, timeout=0: (robot.sent.append(n), setattr(robot, "mode", n), (0, ""))[2]; rm.fsm = lambda tries=1: robot.mode
+    def restart(): robot.mode = 0; robot.restarts = getattr(robot, "restarts", 0) + 1
+    rm.restart = restart; monkeypatch.setitem(sys.modules, "run_motion", rm); monkeypatch.setattr(sys, "argv", ["chair_motion.py", *argv])
+    monkeypatch.setitem(sys.modules, "time", rm.time); spec = importlib.util.spec_from_file_location("chair_motion", TOOLS / "robot/chair_motion.py"); m = importlib.util.module_from_spec(spec); refused = False
+    try: spec.loader.exec_module(m)
+    except SystemExit as e: refused = "NOT READY" in str(e)
+    [(d / "kept" / f"{f}.{e}").write_text((d / f"{f}.{e}").read_text()) for f in ("slot", "up") for e in ("csv", "onnx")]
+    return refused, (d / "slot.csv").read_text(), (d / "up.csv").read_text()
+
+
+def test_the_chair_goes_in_order(tmp_path, monkeypatch):
+    r = Robot(); go = lambda *a: chair(tmp_path, monkeypatch, r, *a); own = ("unitreecsv", "unitree's get-up")
+    assert go("sit", "--go") == (True, *own) and go("rise", "--go") == (True, *own) and r.sent == []      # nothing loaded, lying down
+    assert go("load", "--yes") == (False, "sit", own[1]) and r.restarts == 1
+    assert go("ready", "--yes")[0] and r.restarts == 1                      # lying, not sitting: getting off stays out
+    assert go("rise", "--go")[0] and r.sent == []
+    assert go("restore", "--yes") == (False, *own) and r.restarts == 2
+
+
+@pytest.mark.parametrize("step", ["load", "ready", "restore"])
+def test_the_chair_never_swaps_files_while_it_stands(tmp_path, monkeypatch, step):
+    r = Robot(); r.mode = 830; refused, *slots = chair(tmp_path, monkeypatch, r, step, "--yes")      # a restart lets go of every motor
+    assert refused and slots == ["unitreecsv", "unitree's get-up"] and not hasattr(r, "restarts") and r.sent == []
 
 
 def test_soft_liedown_goes_in_and_out_without_moving(tmp_path, monkeypatch):

@@ -1,0 +1,8 @@
+import test from 'node:test'; import assert from 'node:assert/strict'; import { flowTo } from '../flow.mjs';
+// an open floor with the goal 2 m ahead; only the answer about glass changes. In real time, a second and a half each
+const bare = []; for (let a = 3; a < 36; a++) for (let l = -15; l <= 15; l++) bare.push([a, l]);
+const trip = async (glass, things = []) => { const spots = [], here = { x: 0, y: 0, a: 0 }; let walking = false; const body = { get walking() { return walking; }, pose: () => here, at: () => here, flow: (x, y) => { walking = true; spots.push([x, y]); }, stop: () => { walking = false; }, move: async () => ({ done: true }) };
+  const r = await flowTo('there', { body, look: async () => { await new Promise((d) => setTimeout(d, 40)); return { tight: 3, bare, things, at: Date.now() }; }, picture: () => ({ data: 'p', at: Date.now() }), glass: async () => { await new Promise((d) => setTimeout(d, 60)); return glass; }, decide: async () => { await new Promise((d) => setTimeout(d, 50)); return { do: 'walk', deg: 0, spot: true, metres: 2, see: 'there' }; }, limit: 1500 }); return { r, spots }; };
+test('no glass: it sets off', async () => { const { spots } = await trip({ ok: true, where: [] }); assert.ok(spots.length > 0); });
+test('no answer about glass: it never sets off', async () => { const { r, spots } = await trip({ ok: false, where: ['left', 'ahead', 'right'], why: 'timeout' }); assert.equal(spots.length, 0); assert.equal(r.done, false); });
+test('glass ahead: never a spot straight ahead', async () => { const { spots } = await trip({ ok: true, where: ['ahead'] }, Array.from({ length: 9 }, (_, i) => [24, i - 4])); for (const [x, y] of spots) assert.ok(Math.abs(Math.atan2(y, x)) * 180 / Math.PI > 17, `${x} ${y}`); });

@@ -9,6 +9,9 @@ both ways, and a softer way to lie down. With them the robot can get from any po
 | `roll_left` | rolls over the left side onto the stomach | 77 of 77 cases | **ran 2026-12-31** on the second try, no safety stop |
 | `roll_right` | the same, mirrored | 77 of 77 cases | **not run yet** |
 | `to_back` | from the stomach over the left side onto the back | 151 of 154 cases; all 154 end on the back | **ran 2026-12-31** on the first try, no safety stop |
+| `pushups` | on the stomach: two push-ups from the knees, then flops down | 149 of 154 cases (softer ending) | the first version **ran 2026-12-31**: 21 cm up, twice, and two knocks on the face. The softer one **ran the same evening**, see below |
+| `spin_left`, `spin_right` | on the back: turns the feet to one side with the legs, 76 to 94 degrees per go | 66 of 66 cases | `spin_left` **ran 2026-12-31**: 105 degrees in one go. `spin_right` **not run yet** |
+| `scoot` | on the back: slides 49 cm towards the head | 66 of 66 cases | **not run yet** |
 | `soft_liedown` | from standing down onto the back, softer than Unitree's own | 125 of 154 cases (Unitree's own: 0); all 154 end on the back | **not run yet** |
 
 Passing in the simulator doesn't prove the real robot does the same.
@@ -65,6 +68,92 @@ the face at 178 N (limit 170), one joint slightly over 6 rad/s, and limbs touchi
 `train.py` finds `to_back` by changing seven keyframes and scoring every try on the floor model (CMA-ES). It starts from the roll that worked on the
 robot, played backwards, and trains on 458 stomach positions that random falls ended in. The conditions change every round: friction, weight, motor
 strength, delay, sensor noise, soft floor. `check_moves.py` then plays the finished files from positions the training never used.
+
+## Two push-ups
+
+`pushups.py` trains and checks them: four poses (reach, low, up, flop), the same left and right, and a fixed timetable in which the second one is slower.
+CMA-ES scored the height of the shoulders, the hips leaving the floor, a low bottom between the two, and the force on the face. It took 8 minutes on 32 rented cores.
+
+```bash
+py pushups.py check --video out/pushups.mp4                     # writes out/pushups.*, needs out/bank.npz
+UNITREE=~/r1-originals py pushups.py chain                      # back -> roll_left -> pushups -> to_back -> standing: 33 of 33 in the simulator
+```
+
+On the robot, one after the other with one controller restart in between (50 s in all, `run_motion.py` puts Unitree's files back at the end or as soon as a step goes wrong):
+
+```bash
+python3 run_motion.py roll_left pushups to_back --go
+```
+
+| First real run, 2026-12-31 | Simulator | Robot |
+|---|---|---|
+| Shoulders up, first and second (from the joint angles) | 27 and 27 cm | 21 and 21 cm |
+| Head end up at the top | 16 and 16 deg | 9 and 10 deg |
+| Strongest arm motor / leg motor | 16 / 20 Nm | 14 / 11 Nm |
+| Fastest joint | 3.9 rad/s | 3.6 rad/s |
+
+**Standing up afterwards failed.** The robot was upright after 1.0 s, stood for about 1.5 s with its shins against a daybed and a blanket under its feet, and fell over
+backwards; the controller let go at its tilt limit. Nothing was wrong with the motions. On the floor it had turned about 45 degrees towards the furniture, and nobody
+had checked which way it would face. The simulator had it too, had we looked: the push-ups alone turn the robot by about 30 degrees, in every world we tried.
+So the space to keep free is a circle, about 1.7 m around the place where it lies down, and the direction needs a look before the get-up.
+
+**It also knocked its face on the floor, twice.** A film from beside the robot showed it, our numbers did not. The motions themselves press the face down with about 110 N.
+But each motion ends with the arms stretched forward, and the stance after it (all joints to the standing pose, stiff) sweeps the arms back to the sides. That lifts the chest
+about 20 cm and drops the face: 900 to 2,000 N in the simulator once we looked at the seconds *between* the motions too. The new `pushups.py` and `roll_soft.py` bring the arms
+back before the end and count the force in the stance that follows: at most 137 N in the motion and 138 N after it. Check what happens between two motions, not only the motions.
+
+## Getting up when something is in the way
+
+`shift.py` trains and checks `spin_left` (mirrored: `spin_right`) and `scoot`, for a robot on its back whose feet point at furniture. On 2026-12-31, 18 minutes after the
+fall above, the robot turned itself 105 degrees on the floor (21 Nm in the legs, 9 Nm in the arms, 24 s with both restarts) and stood up with nobody helping.
+
+```bash
+UNITREE=~/r1-originals py shift.py check spin_left
+python3 run_motion.py spin_left spin_left spin_left --turn 60 --go      # on the robot: up to three goes, stops when it has turned far enough
+```
+
+## An armchair: sitting down, using the arms, getting up
+
+`chair.py` trains sitting down backwards into an armchair and getting out of it, `chair_gestures.py` makes arm gestures for a robot that sits, and `robot/chair_motion.py` runs them.
+State on 2026-12-31, one real robot and one real chair (seat edge 44 cm high, 60 cm between the armrests, a cushion that gives way about 10 cm):
+
+| | In the simulator | On the real robot |
+|---|---|---|
+| Sitting down | sits in 11 different worlds, but throws its feet up; judged on that too, 14 of 55 pass | done on the first try: 7.5 s, motors up to 30 Nm, 3.8 g. It toppled the last part with arms and legs in the air. A calmer version is in training |
+| Wave, cheer, toast from the chair | no contact with the face in 34 cases each | done, 3 to 6 rad/s at the hand's joints, no sliding in the seat |
+| Getting up | the files stand up in 163 of 176 cases | done on the first try: a 3.5 s motion, motors up to 47 Nm and 18.0 rad/s, 3.4 g. It ended leaning 6 degrees back and the walking controller took over. One try, so not proof that it always works |
+
+What the real chair taught us:
+
+- **The controller takes a motion only from stance.** From limp or damping the answer is error 1001. Stance itself straightens the legs in about two seconds and pushes the robot off the seat, so `door()` asks
+  for the motion in the same moment stance is accepted (40 ms). Every second time stance goes on instead and the mode reads as a nonsense number (-1879064568 and others). Then: damping at once, and again. All 18 tries we watched alternated like that; we do not know why.
+- **A seated gesture is a whole-body motion.** The arm service is off when the robot is limp, so the legs are told to hold the pose it sits in and only the arms move. Read that pose from the robot first.
+- **Hands start in the lap.** Raised straight from the side they hook under the armrest and spring loose at 12 rad/s in the simulator. In first, then up.
+- **Train from the pose the robot really ends in.** A get-up trained on the simulator's own seats passed 4 of 66 from the real pose (leaning back 42 degrees, 25 cm deep, on a cushion that gives way).
+- **It gets up the way people leave a deep armchair:** legs up, rock forward on the swing, stand. That needs speed: our limit of 7 rad/s ruled it out, while Unitree's own get-up reaches 11.6.
+- **Judge the way, not only the end.** The first sitting-down scored well because only the final pose counted.
+- **Test the files, not the plan.** The plan passed and the files failed 176 of 176: numpy forgot the balance reflex on the way to the worker processes, so the reference tilt in the file came from a robot without it. `tests/test_chair.py` covers it.
+
+```bash
+SEATS=out/seats_real.npz py chair.py train rise --minutes 15 --out out/rise.npz      # 16 cores; one try takes about 0.3 s
+py chair_gestures.py pose.txt                  # pose.txt: the joints and the IMU of the robot as it sits
+python3 chair_motion.py put wave --yes         # on the robot, sitting limp: the wave goes into the lie-down slot (the controller restarts, 4 s)
+python3 chair_motion.py gesture wave --go      # waves, ends limp and seated
+```
+
+While one of these files is in a slot, the remote's L2 + X and Unitree's lie-down start **ours**. `chair_motion.py restore --yes` puts Unitree's files back; the robot must sit or lie limp for that.
+
+## The softer push-ups, for real
+
+Run once, 2026-12-31 in the evening, as `roll_left pushups to_back`: 48.7 s in all, no safety stop, nothing stopped early.
+
+| | First version | Softer version |
+|---|---|---|
+| Fastest change of the trunk's tilt | 91 degrees/s, when it dropped at the end | 46 degrees/s |
+| Strongest arm motor | 14 Nm | 11 Nm |
+| The face | two knocks | in the head camera's pictures (five a second) it stays off the floor between the push-ups and is laid down over about a second at the end |
+
+The robot has no sensor in its face, so the force was not measured; the simulator says 173 N at most in 154 cases. The series turned the feet by 85 degrees, so look again before it stands up.
 
 ## A softer lie-down
 

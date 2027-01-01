@@ -31,3 +31,16 @@ MUJOCO_LOG.TXT
 # floor motions (tools/floor_motions): written by legs.py and check_roll.py
 tools/floor_motions/out/
 tools/carry/out/
+
+# finding its own way (tools/autonomy): the built picture finder, and pictures and notes from someone's home
+tools/autonomy/eyes/find
+tools/autonomy/eyes/eye.jpg*
+tools/autonomy/eyes/REC
+tools/autonomy/home.txt
+tools/autonomy/trail.json
+# faces of people who told the robot their name: personal data, never in git; and the model files
+tools/autonomy/people/known.json*
+tools/autonomy/people/selfies/
+tools/autonomy/people/models/
+tools/autonomy/people/env/
+tools/autonomy/people/*.txt

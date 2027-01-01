@@ -7,6 +7,7 @@
   Everything runs on the laptop; nothing is installed on the robot. After changing dependencies: `uv lock` and commit `uv.lock`.
 - Our robot is an R1 AIR driven over Wi-Fi (`--backend webrtc`); see docs/robot.md for what was measured.
   The cable/SDK backend (`--backend unitree`) and the arm/head paths only work on an R1 EDU.
+- `tools/onrobot_moves` and `tools/autonomy` move the real robot over root SSH, around the bridge. Never start them from a session unless the user asks for that run, and never add them to the bridge or the MCP tools.
 - `CLAUDE.md` is for sessions that drive the real robot through the MCP tools; keep it in line with docs/robot.md.
 - Safety invariants (keep them):
   - every command goes through the bridge; limits are enforced there, not in prompts;

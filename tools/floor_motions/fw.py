@@ -28,7 +28,8 @@ class Robot:
     """One robot on the floor model. World options as in sim.WORLDS."""
     def __init__(self, friction=1.0, mass=1.0, handle=True, soft_floor=False, kp=1.0, delay=0, noise=0.0, seed=0):
         self.m, self.ids = _model(friction, mass, handle, soft_floor, 1.0); self.d = mujoco.MjData(self.m); self.k, self.delay, self.noise = kp, delay, noise
-        self.rng = np.random.default_rng(seed); self.base = self.m.jnt_bodyid[0]; self.frames = None; self.f6 = np.zeros(6); self.lift = np.zeros(self.m.ngeom); self.kind = [self._kind(g) for g in range(self.m.ngeom)]; self.reset_stats()
+        self.rng = np.random.default_rng(seed); self.base = self.m.jnt_bodyid[0]; self.frames = None; self.cg = ()      # cg: furniture
+        self.f6 = np.zeros(6); self.lift = np.zeros(self.m.ngeom); self.kind = [self._kind(g) for g in range(self.m.ngeom)]; self.reset_stats()
 
     def _kind(self, g):
         n, b = self.m.geom(g).name, self.m.body(self.m.geom_bodyid[g]).name
@@ -53,7 +54,7 @@ class Robot:
         """Put the lowest contact shape 3 mm above the floor."""
         m, d = self.m, self.d; mujoco.mj_forward(m, d); lo = 1e9
         for g in range(m.ngeom):
-            if g == self.ids["floor"] or not (m.geom_contype[g] or m.geom_conaffinity[g]): continue
+            if g == self.ids["floor"] or g in self.cg or not (m.geom_contype[g] or m.geom_conaffinity[g]): continue
             R = d.geom_xmat[g].reshape(3, 3); p = d.geom_xpos[g]; t = m.geom_type[g]; s = m.geom_size[g]
             if t == mujoco.mjtGeom.mjGEOM_MESH: k = m.geom_dataid[g]; v = m.mesh_vert[m.mesh_vertadr[k]:m.mesh_vertadr[k] + m.mesh_vertnum[k]]; h = (v @ R[2]).min() + p[2]
             elif t == mujoco.mjtGeom.mjGEOM_SPHERE: h = p[2] - s[0]
@@ -75,7 +76,7 @@ class Robot:
                     mujoco.mj_contactForce(m, d, i, self.f6); g = c.geom2 if c.geom1 == fl else c.geom1; tot += self.f6[0]; now.add(g)
                     if part[g] == 1: fa += self.f6[0]
                     elif part[g] == 2: ha += self.f6[0]
-                elif c.dist < -0.001: s["selfc"] += min(-c.dist, .02)
+                elif c.dist < -0.001 and c.geom1 not in self.cg and c.geom2 not in self.cg: s["selfc"] += min(-c.dist, .02)
             if self.z is not None:                      # how fast each part comes down on the floor
                 for g in now - self.down:
                     k = self.kind[g]; v = (self.z[g] - z[g]) / .01
@@ -85,7 +86,8 @@ class Robot:
             s["face"] = max(s["face"], fa); s["handle"] = max(s["handle"], ha); s["floor"] = max(s["floor"], tot)
         s["tau"] = max(s["tau"], (np.abs(d.actuator_force[a]) / LIMIT).max()); s["speed"] = max(s["speed"], np.abs(d.qvel[self.ids["va"]]).max()); s["spin"] = max(s["spin"], np.linalg.norm(d.qvel[3:6]))
         lo, hi = self.ids["lim"]; q = d.qpos[self.ids["qa"]]; s["gap"] = min(s["gap"], (q - lo).min(), (hi - q).min()); s["fall"] = max(s["fall"], -d.qvel[2])
-        if self.frames is not None:
+        self.n = getattr(self, 'n', -1) + 1
+        if self.frames is not None and self.n % getattr(self, 'every', 1) == 0:      # every: draw only every n-th step
             if not hasattr(self, "ren"): self.ren = mujoco.Renderer(m, 540, 960); self.cam = mujoco.MjvCamera(); self.cam.distance = 2.6; self.cam.azimuth, self.cam.elevation = 120, -20
             self.cam.lookat[:] = [d.qpos[0], d.qpos[1], .3]; self.ren.update_scene(d, self.cam); self.frames.append(self.ren.render())
 

@@ -21,11 +21,12 @@ for base, hide in (("unitree_walk", True), ("arms831", False)):
     export.build("runs/rand.pkl", "runs/t.onnx", C.HERE / ("private/%s.onnx" % base), hide); s = ort.InferenceSession("runs/t.onnx", providers=["CPUExecutionProvider"]); uni = C.unitree(jp, [jp.array(w) for w in C.weights(C.HERE / ("private/%s.onnx" % base))], jax.nn.elu)
     @jax.jit
     def trained(H):
-        au, ot, g, obs, K = C.front(jp, H, uni, hide); out = nets.policy_network.apply(norm, pp, {"state": (obs - norm.mean["state"]) / norm.std["state"]}); a = out[0] if isinstance(out, tuple) else out[..., :20]; return au + ot + g * C.RES * jp.tanh(a) / .25, jp.abs(jp.tanh(a)).max() * g
+        au, ot, g, obs, K, (use, ours, off) = C.front(jp, H, uni, hide); out = nets.policy_network.apply(norm, pp, {"state": (obs - norm.mean["state"]) / norm.std["state"]}); a = out[0] if isinstance(out, tuple) else out[..., :20]; return (1 - ours) * (au + g * C.RES * jp.tanh(a) / .25) + ot + ours * off / .25, jp.abs(jp.tanh(a)).max() * g
     worst = big = 0
     for t in range(300):
         H = rng.normal(0, .3, (10, 69)).astype(np.float32); H[:, 5] -= 1; H[:, 6:9] = np.clip(np.cumsum(rng.normal(0, .05, (10, 3)), 0) + rng.uniform(-1, 1, 3), -1.2, 1.2) * .02
         if t % 5 == 0: H[5:, 6] = .3
+        if t % 3 == 1: H[:, 6] = [.02 * C.pack((t + r) % 6, rng.uniform(-1, 1)) for r in range(10)]; H[:, 7], H[:, 8] = .02 * rng.choice([-1, 1]), -.02 * min(1, .4 + t / 300)      # a lifted leg that we move
         a, g = trained(H); b = s.run(None, {"obs": H.reshape(1, 690)})[0][0]; worst = max(worst, float(np.abs(a - b).max())); big = max(big, float(g))
     print("%-13s ONNX against training code: largest difference %.1e (correction up to %.2f of its range)" % (base, worst, big))
 import onnx; m = onnx.load("runs/t.onnx"); print("ir", m.ir_version, "opset", m.opset_import[0].version, [(i.name, [d.dim_value for d in i.type.tensor_type.shape.dim]) for i in list(m.graph.input) + list(m.graph.output)])

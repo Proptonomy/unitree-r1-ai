@@ -41,17 +41,22 @@ def build(params, out, src=C.HERE / "private/unitree_walk.onnx", hide=True):
     gate = op("Mul", op("MatMul", C.GW[None], op("Min", op("Mul", op("ReduceMax", op("Abs", p), axes=[1], keepdims=1), 50.), 1.)), op("Max", op("Sub", 1., op("MatMul", C.GW[None], walk)), 0.))
     q, dq, last = op("Sub", cut(H, 9, 29), oq), cut(H, 29, 49), cut(H, 49, 69)
     if hide: y = op("Mul", gate, C.ARM.astype(np.float32)[None]); n = op("Sub", 1., y); q, dq = op("Add", op("Mul", n, q), op("Mul", y, op("Mul", last, .25))), op("Mul", n, dq)
+    # the lifted leg joint by joint (common.free)
+    u = op("Mul", -6., clip(op("Div", op("Mul", op("Mul", cut(small, 0, 1), op("MatMul", C.PREV, cut(small, 0, 1))), cut(cmd, 0, 1)), C.FULL), -1., 0.)); ok = op("Mul", op("Min", op("Mul", 50., op("Add", left, right)), 1.), op("Min", op("Mul", op("Max", op("Sub", u, .05), 0.), 1e4), 1.))
+    fl = op("Min", op("Floor", u), 5.); hit = op("Mul", ok, op("Max", op("Sub", 1., op("Abs", op("Sub", fl, np.arange(6, dtype=np.float32)[None]))), 0.)); v = clip(op("Div", op("Sub", op("Sub", u, fl), .5), .4), -1., 1.)
+    v = op("Div", op("MatMul", op("Transpose", op("Mul", C.AGE[:, None], v), perm=[1, 0]), hit), op("Max", op("MatMul", C.AGE[None], hit), 1e-3)); up3, up4 = cut(cut(P, 3, 4), 9, 10, 0), cut(cut(P, 4, 5), 9, 10, 0); use = op("Mul", op("Min", op("Div", op("ReduceSum", hit, axes=[0, 1], keepdims=1), 6.), 1.), clip(op("Div", op("Sub", op("Add", up3, up4), .5), .3), 0., 1.))
+    d = op("Mul", 50., op("Sub", up3, up4)); l, r = clip(d, 0., 1.), clip(op("Neg", d), 0., 1.); ours = op("Mul", use, op("Add", op("Mul", l, C.ONLY[0].sum(0)[None]), op("Mul", r, C.ONLY[1].sum(0)[None]))); off = op("Div", op("MatMul", op("Mul", v, C.REACH[None]), op("Add", op("Mul", l, C.ONLY[0]), op("Mul", r, C.ONLY[1]))), .25); his = op("Sub", 1., ours)
     F = cat(cut(H, 0, 3), op("Add", op("Mul", cs, gx), op("Mul", sn, gz)), gy, op("Sub", op("Mul", cs, gz), op("Mul", sn, gx)), op("Mul", cmd, op("Sub", 1., small)),
-            q, dq, op("Sub", last, op("MatMul", C.PREV, ot)))
-    N.append(h.make_node("Reshape", [F, c([1, 690], np.int64)], ["p_obs"])); first = N[:]; N.clear(); add = cut(ot, 9, 10, 0)
+            op("Mul", his, q), op("Mul", his, dq), op("Mul", his, op("Sub", last, op("MatMul", C.PREV, ot))))
+    N.append(h.make_node("Reshape", [F, c([1, 690], np.int64)], ["p_obs"])); first = N[:]; N.clear(); add = op("Add", cut(ot, 9, 10, 0), op("Mul", ours, off)); act = op("Mul", his, "p_act")
     if params:
         new = cut(H, 10 - C.FR, 10, 0); mean, std, L = policy(params)
-        x = cat(op("Reshape", cat(cut(new, 0, 6), cut(new, 9, 69)), c([1, C.FR * 66], np.int64)), cut(P, 9, 10, 0), cut(p, 9, 10, 0), gate, "p_act"); x = op("Div", op("Sub", x, mean[None]), std[None])
+        x = cat(op("Reshape", cat(cut(new, 0, 6), cut(new, 9, 69)), c([1, C.FR * 66], np.int64)), cut(P, 9, 10, 0), cut(p, 9, 10, 0), gate, act, op("Mul", use, v), use); x = op("Div", op("Sub", x, mean[None]), std[None])
         for j, (w, b) in enumerate(L):
             x = op("Gemm", x, w, b)
             if j < len(L) - 1: x = op("Mul", x, op("Sigmoid", x))
-        add = op("Add", add, op("Mul", gate, op("Mul", op("Tanh", x), C.RES[None] / .25)))
-    nodes = first + list(g.node) + N + [h.make_node("Add", ["p_act", add], [o])]; del g.node[:]; g.node.extend(nodes); g.initializer.extend(K)
+        add = op("Add", add, op("Mul", op("Mul", his, gate), op("Mul", op("Tanh", x), C.RES[None] / .25)))
+    nodes = first + list(g.node) + N + [h.make_node("Add", [act, add], [o])]; del g.node[:]; g.node.extend(nodes); g.initializer.extend(K)
     onnx.checker.check_model(m); onnx.save(m, str(out)); return m
 
 

@@ -14,10 +14,15 @@ export function lieOn(f, half = 0.4, far = 1.7) {
 // I look at the spot, turn my back to it, and look once more that there is half a metre in front of me.
 export async function bed({ before, move, alive = () => true, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {} }) {
   const look = async () => { for (let i = 0; i < 6; i++) { const f = await before(); if (!f.why) return f; await sleep(500); } return null; }, turn = async (d) => { const r = await move(`turn ${Math.round(d)}`); await sleep(800); return r; };
+  const turnBack = async () => { const r = await turn(180); if (r?.done === false) return { done: false, why: `could not turn: ${r.why}` }; const f = await look(), front = f ? Math.min(f.free, f.glass?.includes('ahead') ? 0.3 : 9) : 0, straight = Math.abs(Math.abs(r?.turned ?? 180) - 180) <= 12, good = front >= 0.6 && straight; log(`bed: ${front} m in front of me, turned ${r?.turned}`); return good ? { done: true, good, why: 'floor behind me', front, turned: r?.turned } : { good, front, straight }; };
   for (let tries = 0; tries < 4 && alive(); tries++) {
     let way = null; for (let i = 0; i < 8 && alive(); i++) {
       let f = await look(); const b = lieOn(f); log(`bed: ${b.why}${b.ok ? ', good' : ''}`);
-      if (b.ok) { const again = lieOn(await look()); if (again.ok) { const r = await turn(180); if (r?.done === false) return { done: false, why: `could not turn: ${r.why}` }; f = await look(); const front = f ? Math.min(f.free, f.glass?.includes('ahead') ? 0.3 : 9) : 0; if (front >= 0.6 && Math.abs(Math.abs(r?.turned ?? 180) - 180) <= 12) return { done: true, why: 'floor behind me', seen: b.seen, front, turned: r?.turned }; log(`bed: ${front} m in front of me, turned ${r?.turned}`); } }
+      if (b.ok && lieOn(await look()).ok) { let t = await turnBack(); if (t.done === false) return t; if (t.good) return { ...t, seen: b.seen };
+        // good floor, but a table right in front of me (on the robot: 25 cm, and it went looking elsewhere for a minute): face the spot again, step further in, and turn my back to it once more
+        if (t.straight && t.front > 0) { const step = Math.min(0.6, Math.max(0.3, 0.75 - t.front)); log(`bed: good floor, only ${t.front} m in front of me: ${step.toFixed(1)} m further in`); await turn(180); const more = lieOn(await look(), 0.4, 1.7 + step);
+          if (more.ok && alive()) { const r = await walk(step, { floor: before, before, move, stop: () => move('stop') }); await sleep(800); const still = lieOn(await look()); log(`bed: a step in (${r.why || 'ok'}), ${still.why}`); if (still.ok && alive()) { t = await turnBack(); if (t.done === false) return t; if (t.good) return { ...t, seen: still.seen }; await turn(180); } } else log(`bed: no further in: ${more.why}`); } else await turn(180);
+        f = await look(); }
       if (f && (!way || f.free > way.free)) way = { free: f.free, i }; if (i < 7) await turn(45); else if (way && way.i !== 7) await turn(wrap((way.i - 7) * 45)); }
     if (!way) return { done: false, why: 'I cannot see' }; if (!alive()) break; const r = await walk(0.5, { floor: before, before, move, stop: () => move('stop') }); log(`bed: a step on (${r.why || 'ok'})`); await sleep(600);
   }

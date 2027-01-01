@@ -336,14 +336,17 @@ live_posture.py "lift_right=1 ease=3 1" "lift_right=1 hip=20 knee=-30 2" "lift_r
 
 `robot/leg_reach.py` works out where knee, foot and sole end up, and the program refuses a pose, or a way to it, that brings the legs within 13 cm, the foot under 5 cm or a joint to its end (same verdict as MuJoCo in 3000 of 3000 poses).
 
-| Simulator, 1 January 2027 | file he has now | `walk_free` |
-|---|---|---|
-| Leg moved one joint at a time, and kicks (144 runs: firm, 20 ms late, thin blanket) | 55 | 138 |
-| The same with new random numbers, plus whole-leg poses | - | 203 of 216 |
-| Plain one-leg lifts on seven floors (126) | 93 | 100 |
-| Four random leg poses after each other through the robot program, five floors | - | 98 of 120 (left leg 57 of 60, right 41 of 60) |
+| Simulator, 1 and 2 January 2027 | file he has now | first training | **second training, used** |
+|---|---|---|---|
+| Leg moved one joint at a time, kicks, whole-leg poses (216, random numbers not used for choosing) | - | 203 | **213** |
+| Plain one-leg lifts on seven floors (126) | 93 | 100 | **123** |
+| Four random leg poses after each other through the robot program, five floors (120) | - | 98 | **114** |
+| The planned first try on him, both legs, eight floors, three starts (144) | - | 118 | **144** |
 
-The joints end up 1 to 3 degrees from where they were asked to be. Crouch, lean, walk, turn and sidestep passed on all six floors tried. The two best checkpoints were compared on the 144 runs, so that number flatters the chosen one a little.
-Plain lifts only work that well when the joint numbers are sent too, which the program does by itself: without them the same file held 70 of 126.
+The joints end up 1 to 3 degrees from where they were asked to be. Crouch, lean, walk, turn and sidestep passed on all six floors tried, and the normal walk still answers like Unitree's. Two of the last four checkpoints of the second training
+were compared on the 120 runs, so that number flatters the chosen one a little. In the first training plain lifts only worked that well with the joint numbers sent too (70 of 126 without), so the program always sends them while a foot is up.
+
+**Measured on the real motors** (2 January, lying down): the torque they report is the stiffness times the angle error minus the damping, with the gains we send and 6 to 8 ms late, as the simulator assumes. The ankles need 2 to 3 Nm before they move; the
+simulator has 0.1. With 2.5 Nm in the simulated ankles the lifts went as well as before (31 of 36 against 30 for the file he has, 36 against 35 for the new one), so neither explains why he hops on one leg in reality.
 
 `limbs.py` writes lying and sitting motions by joint name, without training.

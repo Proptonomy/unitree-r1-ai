@@ -42,7 +42,7 @@ class Posture(mjx_env.MjxEnv):
     def _frame(self, data, k, last, rng, level, bias):
         q, dq = data.qpos[self.qa], data.qvel[self.va]; w, x, y, z = data.qpos[3:7]; g = -jp.stack([2 * (x * z - w * y), 2 * (y * z + w * x), 1 - 2 * (x * x + y * y)]); n = 2 * jax.random.uniform(rng, (46,)) - 1; n = n * level
         clean = jp.concatenate([data.qvel[3:6], g, k * C.FULL, q - C.REST, dq, last])
-        return clean.at[0:3].add(.1 * n[:3]).at[3:6].add(.02 * n[3:6]).at[9:29].add(.015 * n[6:26] + bias).at[29:49].add(.4 * n[26:46]), clean
+        return clean.at[0:3].add(.1 * n[:3]).at[3:6].set(g + jp.cross(jp.array([bias[20], bias[21], 0.]), g) + .02 * n[3:6]).at[9:29].add(.015 * n[6:26] + bias[:20]).at[29:49].add(.4 * n[26:46]), clean
 
     def _see(self, data, info, clean):
         au, ot, gate, obs, K = C.front(jp, info["H"], self.uni, self.hide); info.update(au=au, ot=ot, gate=gate, K=K); s = data.site_xpos[self.site]; z = data.geom_xpos[self.balls][..., 2] - .01; com = data.subtree_com[self.root]
@@ -57,7 +57,7 @@ class Posture(mjx_env.MjxEnv):
         data = mjx_env.make_data(self._m, qpos=q, qvel=v, ctrl=q[self.qa], impl=self._mjx_model.impl.value, naconmax=self._config.naconmax, njmax=self._config.njmax); data = mjx.forward(self._mjx_model, data)
         goal, sp, t = self._arm(k[3]); moved = (jax.random.bernoulli(k[4], .5) | (not self.hide)).astype(jp.float32); want, rate, _, _ = self._want(k[5])
         info = dict(rng=k[6], want=want * 0, k=jp.zeros(3), rate=rate, timer=jax.random.randint(k[7], (), 15, 60), armgoal=goal, armspeed=sp, armtimer=t, armq=q[self.qa][AI], moved=moved, delay=jax.random.randint(k[8], (), 0, 6).astype(jp.float32), level=jax.random.uniform(k[9]),
-                    bias=.01 * (2 * jax.random.uniform(k[10], (20,)) - 1), pushtimer=jax.random.randint(k[11], (), 100, 400), push=jp.zeros(2), last=jp.zeros(20), target=q[self.qa], res=jp.zeros(20), sole=data.site_xpos[self.site])
+                    bias=jp.array([.01] * 20 + [.035] * 2) * (2 * jax.random.uniform(k[10], (22,)) - 1), pushtimer=jax.random.randint(k[11], (), 100, 400), push=jp.zeros(2), last=jp.zeros(20), target=q[self.qa], res=jp.zeros(20), sole=data.site_xpos[self.site])
         f, clean = self._frame(data, info["k"], info["last"], k[12], info["level"], info["bias"]); info["H"] = jp.tile(f, (10, 1)); obs = self._see(data, info, clean)
         metrics = {"reward/" + n: jp.zeros(()) for n in W}; metrics.update({n: jp.zeros(()) for n in ("lift_cm", "lift_on", "height_err", "stray_steps")}); return mjx_env.State(data, obs, jp.zeros(()), jp.zeros(()), metrics, info)
 
@@ -84,12 +84,14 @@ class Posture(mjx_env.MjxEnv):
 
 
 def randomize(model, rng):
-    """Friction .5 to 1.3, mass +-12 %, motor strength .8 to 1.2, centre of mass +-1.5 cm, joint friction.
-    Floor: a third hard and flat, the rest from firm to a quilted blanket (on the real one his loaded foot tips 2 to 4 degrees, 10 on a fold), half of those with up to 4 mm under single corners of a foot."""
-    m = mujoco.MjModel.from_xml_path(str(XML)); root = m.jnt_bodyid[0]
+    """Friction .5 to 1.3, mass +-12 %, motor strength .8 to 1.2, centre of mass of the whole robot +-1.5 cm lengthwise, 2 cm sideways, 1 cm up and down, joint friction.
+    Floor: a quarter hard and flat, a fifth springy, the rest a soft layer of 5 to 16 mm on a hard floor: 12 mm made the simulated foot roll over as his did on the blanket (22 and 23 degrees).
+    Half of the soft ones have up to 4 mm more under single corners of a foot."""
+    m = mujoco.MjModel.from_xml_path(str(XML)); root = m.jnt_bodyid[0]; shift = jp.array([.015, .02, .01]) * m.body_subtreemass[root] / m.body_mass[root]      # the trunk is a third of him, so it moves three times as far
     @jax.vmap
     def one(rng):
-        k = jax.random.split(rng, 12); soft = jax.random.bernoulli(k[8], .67); tc = jp.where(soft, jp.exp(jax.random.uniform(k[9], minval=jp.log(.02), maxval=jp.log(.08))), model.pair_solref[0, 0]); bump = soft * jax.random.bernoulli(k[10], .5) * jax.random.uniform(k[11], model.pair_margin.shape, maxval=.004); f = model.pair_friction.at[:, 0:2].set(jax.random.uniform(k[0], minval=.5, maxval=1.3)); s = jax.random.uniform(k[1], minval=.88, maxval=1.12); each = jax.random.uniform(k[2], (model.nbody,), minval=.95, maxval=1.05)
+        k = jax.random.split(rng, 16); kind = jax.random.choice(k[8], 3, p=jp.array([.25, .2, .55])); tc = jp.select([kind == 1, kind == 2], [jp.exp(jax.random.uniform(k[9], minval=jp.log(.02), maxval=jp.log(.06))), jax.random.uniform(k[9], minval=.01, maxval=.02)], model.pair_solref[0, 0])
+        d0 = jp.where(kind == 2, jax.random.uniform(k[12], minval=.03, maxval=.35), model.pair_solimp[0, 0]); wide = jp.where(kind == 2, jax.random.uniform(k[13], minval=.005, maxval=.016), model.pair_solimp[0, 2]); bump = (kind > 0) * jax.random.bernoulli(k[10], .5) * jax.random.uniform(k[11], model.pair_margin.shape, maxval=.004); f = model.pair_friction.at[:, 0:2].set(jax.random.uniform(k[0], minval=.5, maxval=1.3)); s = jax.random.uniform(k[1], minval=.88, maxval=1.12); each = jax.random.uniform(k[2], (model.nbody,), minval=.95, maxval=1.05)
         p = jax.random.uniform(k[3], minval=.8, maxval=1.2) * jax.random.uniform(k[4], (20,), minval=.95, maxval=1.05); d = jax.random.uniform(k[5], (20,), minval=.9, maxval=1.1)
-        return f, model.body_mass * s * each, model.body_inertia * s, model.body_ipos.at[root].add(jax.random.uniform(k[6], (3,), minval=-.015, maxval=.015)), model.actuator_gainprm.at[:, 0].multiply(p), model.actuator_biasprm.at[:, 1].multiply(p).at[:, 2].multiply(d), model.dof_frictionloss.at[6:].multiply(jax.random.uniform(k[7], (20,), minval=.5, maxval=3.)), model.pair_solref.at[:, 0].set(tc), model.pair_margin + bump
-    v = dict(zip(("pair_friction", "body_mass", "body_inertia", "body_ipos", "actuator_gainprm", "actuator_biasprm", "dof_frictionloss", "pair_solref", "pair_margin"), one(rng))); ax = jax.tree_util.tree_map(lambda x: None, model).tree_replace({n: 0 for n in v}); return model.tree_replace(v), ax
+        return f, model.body_mass * s * each, model.body_inertia * s, model.body_ipos.at[root].add((2 * jax.random.uniform(k[6], (3,)) - 1) * shift), model.actuator_gainprm.at[:, 0].multiply(p), model.actuator_biasprm.at[:, 1].multiply(p).at[:, 2].multiply(d), model.dof_frictionloss.at[6:].multiply(jax.random.uniform(k[7], (20,), minval=.5, maxval=3.)), model.pair_solref.at[:, 0].set(tc), model.pair_solimp.at[:, 0].set(d0).at[:, 2].set(wide), model.pair_margin + bump
+    v = dict(zip(("pair_friction", "body_mass", "body_inertia", "body_ipos", "actuator_gainprm", "actuator_biasprm", "dof_frictionloss", "pair_solref", "pair_solimp", "pair_margin"), one(rng))); ax = jax.tree_util.tree_map(lambda x: None, model).tree_replace({n: 0 for n in v}); return model.tree_replace(v), ax

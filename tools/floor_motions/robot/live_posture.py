@@ -22,6 +22,7 @@ SLOTS = [(NET + "locomotion_20dofs/20500amp6_26to20_rough.onnx", HERE + "origina
          (NET + "locomotion_armsdk_gait/policy.onnx", HERE + "originals/armsdk_gait_policy.onnx", {"plain": HERE + "new/arms_posture.onnx", "trained": HERE + "new/arms_trained.onnx"}, "ee9586e8c6ee9aabfc51")]
 ARM, ARM_JOINTS = 1.5, {s + n: b + i for s, b in (("left_", 15), ("right_", 22)) for i, n in enumerate(("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow"))}
 ARM_LO = {"left_shoulder_roll": -.2, "right_shoulder_roll": -2.4, "shoulder_pitch": -3.0, "shoulder_yaw": -1.8, "elbow": -.9}; ARM_HI = {"left_shoulder_roll": 2.4, "right_shoulder_roll": .2, "shoulder_pitch": 2.0, "shoulder_yaw": 1.8, "elbow": 2.1}
+LOST, QUICK = 11.5, .5      # a foot up and leaning further than this: he is going over the outer edge. 2027-01-01 the program went on asking for the lift for 2.7 s after that; he hopped sideways and fell
 FULL, LIMIT, LEAN = 0.02, dict(tau=55, speed=12), math.degrees(0.30); AXIS = ("lean", "sway", "crouch"); GO_ON = ("walk", "left", "turn"); BEAT = ("bounce", "swing", "hz", "ease")
 sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()[:20] if os.path.exists(p) else None
 
@@ -128,6 +129,7 @@ def main(plan):
             hard[0] = hard[0] + 1 if tau > LIMIT["tau"] else 0
             if not back:
                 if abs(ahead - k[0] * LEAN * (1 + .4 * max(0, k[2]) ** 3)) > 25 or abs(side) > 25: why = "leans %.0f ahead, %.0f to the side" % (ahead, side)
+                elif k[2] < 0 and abs(side) > LOST: why = "lost his balance on one leg (%.0f deg to the side), both feet down" % side
                 elif hard[0] >= 5 or sp > LIMIT["speed"]: why = "leg motor %.0f Nm, %.1f rad/s" % (tau, sp)
                 elif pad[2] or pad[3] or stick > .1: why = "somebody uses the remote"
                 elif asked: why = "asked to stop"
@@ -146,7 +148,7 @@ def main(plan):
             if any(go) and not why: run(want, [0.0] * 3, .8)
     finally:
         aim.update(a0)
-        try: run([0, 0, 0], [0, 0, 0], .8, back=True)
+        try: run([0, 0, 0], [0, 0, 0], .8, (0, 0, 1, QUICK if why and k[2] < 0 else 1.5), back=True)
         finally:
             while out is not None and weight > 0: hold(False); time.sleep(.02)
             if out is not None:

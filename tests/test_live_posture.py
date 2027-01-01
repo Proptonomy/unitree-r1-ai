@@ -137,6 +137,14 @@ def test_one_hard_footstep_does_not_stop_him_a_lasting_load_does(live, capsys, t
     live.m.R.latest = heavy; live.m.main([live.m.parse("crouch=0.5 4")]); assert ("STOP: leg motor" in capsys.readouterr().out) == stops
 
 
+@pytest.mark.parametrize("step, stops", [("lift_right=1 ease=1.5 3", True), ("sway=1 3", False)])
+def test_he_puts_both_feet_down_fast_when_he_tips_on_one_leg_only(live, capsys, step, stops):
+    state, n, h = live.m.R.latest, [0], np.radians(13) / 2
+    def tips(_): n[0] += 1; b = state(_); b.imu_state.quaternion = [np.cos(h), np.sin(h), 0, 0] if n[0] >= 150 else [1, 0, 0, 0]; return b
+    live.m.R.latest = tips; live.m.main([live.m.parse(step)]); v = live.v(); assert ("STOP: lost his balance on one leg" in capsys.readouterr().out) == stops
+    if stops: assert len(v) < 220 and np.abs(v[150 + 27:]).max() < 1e-9      # back on both feet half a second later, not 1.5
+
+
 def test_a_lost_connection_brings_him_up_and_gives_the_arms_back(live, capsys):
     import os, signal
     state = live.m.R.latest

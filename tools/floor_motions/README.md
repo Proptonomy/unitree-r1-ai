@@ -10,7 +10,7 @@ both ways, and a softer way to lie down. With them the robot can get from any po
 | `roll_right` | the same, mirrored | 77 of 77 cases | **not run yet** |
 | `to_back` | from the stomach over the left side onto the back | 151 of 154 cases; all 154 end on the back | **ran 2026-12-31** on the first try, no safety stop |
 | `pushups` | on the stomach: two push-ups from the knees, then flops down | 149 of 154 cases (softer ending) | the first version **ran 2026-12-31**: 21 cm up, twice, and two knocks on the face. The softer one **ran the same evening**, see below |
-| `spin_left`, `spin_right` | on the back: turns the feet to one side with the legs, 76 to 94 degrees per go | 66 of 66 cases | `spin_left` **ran 2026-12-31**: 105 degrees in one go. `spin_right` **not run yet** |
+| `spin_left`, `spin_right` | on the back: turns the feet to one side with the legs, 76 to 94 degrees per go | 66 of 66 cases | `spin_left` **ran 2026-12-31**: 105 degrees in one go. `spin_right` **ran 2027-01-01**: about 90 degrees |
 | `scoot` | on the back: slides 49 cm towards the head | 66 of 66 cases | **not run yet** |
 | `pull_free` | half sitting against something and unable to lie flat: digs in the heels and pulls itself forward, about 40 cm per go | one go 30 of 66 cases, two goes 64 of 66 | **ran 2027-01-01** on the first try: from 59 to 6 degrees in 6.4 s, 24 Nm, no safety stop |
 | `soft_liedown` | from standing down onto the back, softer than Unitree's own | 125 of 154 cases (Unitree's own: 0); all 154 end on the back | **not run yet** |
@@ -300,4 +300,23 @@ ten seconds in each posture, normal / 20 ms late / heavier / 20 % weaker motors:
 
 The first check held a posture for 2.5 s only and missed that the plain full crouch falls. Walking works down to a third of a crouch, sidestepping to a quarter, turning to a fifth (plain files only).
 Arms thrown around fast while he is on one leg: 30 of 36. `rehearse.py` runs the unchanged robot program against the simulated robot: use it on every new sequence before it goes to him.
+
+On the real robot, evening of 1 January 2027 (trained files, on a quilted blanket unless it says floor). One run each unless it says more:
+
+| | real robot |
+|---|---|
+| Full crouch for 6 s | still, 23 to 29 Nm |
+| Full lean | 17.1 degrees (simulator 17.2) |
+| Full crouch + full lean, 5 s | 16.5 degrees, 22 Nm |
+| Crouch while another program moves the right arm (833) | no step, 20 Nm |
+| Floor reach: crouch 1, lean 1, both arms | 24 Nm |
+| Bounce 0.5 | 25 Nm at 0.5 Hz, 25 to 35 at 0.7, grows from 24 to 57 at 1 Hz: bounce times hz is limited to 0.35 |
+| One leg, first files | up 1 s on the blanket. On the floor he lost it after 1.8 s, the program kept asking for the lift and he **fell forwards** |
+| One leg, files trained on soft floors (`lift_right=1 ease=1.5 3`, floor) | foot up 4.8 s, about 18 cm, while he turned 65 degrees and moved about 30 cm; second try 3.1 s |
+| One leg, the same, left foot | 1.7 s |
+
+Since the fall the program lets go by itself: over 11.5 degrees to the side with a foot up, both feet are down half a second later. It was needed in two of the three lifts after that and he stayed
+on his feet both times. The simulator never fell in these lifts, with or without the rule, so it can't say how much the rule helps. No single error in the model (balance point, tilt sensor, motors, grip,
+floor, 20 ms delay) explains the four real lifts better than the model as it is.
+
 `limbs.py` writes lying and sitting motions by joint name, without training.

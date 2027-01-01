@@ -147,7 +147,9 @@ def motion():
 
 def lie_down():
     if "--watch" in sys.argv: return watch()
+    global FACE_DOWN
     put_in, back = "--install" in sys.argv, "--restore" in sys.argv
+    if back: FACE_DOWN = abs(lying(state())[0]) > 90      # after a fall forwards he lies on his stomach, and to_back needs Unitree's own file in the slot first
     if not ready(("our lie-down is in the slot", same(NEW)) if back else None): sys.exit("NOT READY")
     if not (put_in or back): sys.exit("READY (nothing was moved or changed)")
     m, f = state(), fsm(tries=2)

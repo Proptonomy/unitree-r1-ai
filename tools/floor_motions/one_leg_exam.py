@@ -2,7 +2,7 @@
 import json, sys, tempfile
 import rehearse as Q
 from concurrent.futures import ProcessPoolExecutor
-F = sys.argv[1:3]; W = ["normal", "soft floor", "blanket", "thick blanket", "slippery", "20 ms late", "weak motors"]
+F = sys.argv[1:3]; W = ["normal", "soft floor", "thin blanket", "blanket", "thick blanket", "slippery", "20 ms late", "weak motors"]
 PRE = {"standing": [], "after a turn": ["turn=0.6 1.5"], "after a walk": ["walk=0.4 1.5"]}; WAY = {"1.5 s": (1.5, []), "3 s": (3, []), "sway first": (1.5, ["sway=1 ease=1.5 1"])}
 OTHER = [["crouch=1 ease=1 4"], ["lean=1 crouch=1 ease=1 4"], ["sway=1 ease=1.5 2", "sway=-1 ease=2 2"], ["bounce=0.5 hz=0.7 5"], ["walk=0.5 3"], ["turn=0.8 3"], ["left=0.3 3"], ["crouch=0.25 walk=0.25 2"], ["crouch=0.3 right_shoulder_pitch=-1.2 3"], ["lift_right=0.6 right_shoulder_pitch=-0.5 left_shoulder_roll=0.6 3"]]
 def go(steps, world): w = tempfile.mkdtemp(); words, r = Q.rehearse(F, steps, world, where=w); return words, r, json.load(open(w + "/last_posture.json"))["log"]

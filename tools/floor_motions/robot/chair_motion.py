@@ -48,10 +48,13 @@ def swap(low, up, where):
 
 def door(slot, tries=5):
     """Starts a slot from the chair. The controller takes a motion only from stance (from limp or damping: error 1001), and stance straightens the legs within two seconds and pushes me off the
-    seat. So: stance, and in the same moment the motion. Measured on 2026-12-31 in 18 tries: every second time the motion has the legs after 40 ms; the other times stance goes on and the mode is a
-    nonsense number. Then: damping at once (the legs have moved less than 0.1 rad) and again."""
+    seat. So: stance, and the motion as soon as it is real. The controller keeps a flag for this. With the flag off, asking for stance turns it on and starts a hidden slow mode that drops every
+    motion and reads as a nonsense number; damping cuts that short and leaves the flag on. With the flag on, stance is real at once. So when the mode is not 4 right away: damping, stance, motion.
+    Tried lying on the floor on 2027-01-01: in 9 times out of 9, 40 to 125 ms after asking; the motion straight after stance came in only every second time."""
     for k in range(tries):
-        a, b_, t = R.set_fsm(4, timeout=.5)[0], R.set_fsm(slot, timeout=.3)[0], time.time()
+        a = R.set_fsm(4, timeout=.5)[0]
+        if R.fsm() != 4: R.set_fsm(1, timeout=.5); a = R.set_fsm(4, timeout=.5)[0]
+        b_, t, f = R.set_fsm(slot, timeout=.3)[0], time.time(), None
         while time.time() - t < .16:
             f = R.fsm()
             if f == slot: print("in at try %d" % (k + 1), flush=True); return True

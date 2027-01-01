@@ -3,10 +3,11 @@
 live_posture.py                         look only: which walk file is in, how he stands
 live_posture.py install [--go]          our two walk files in, controller restarted (limp about 4 s: only while he lies down)
 live_posture.py restore [--go]          Unitree's own two files back, same rule
-live_posture.py "crouch=0.3 2" "lean=0.5 1.5" "crouch=0.4 walk=0.3 2" "bounce=0.5 swing=0.4 hz=1 8" [--go]
+live_posture.py "crouch=0.3 2" "lean=0.5 1.5" "crouch=0.3 walk=0.3 2" "bounce=0.5 swing=0.4 hz=1 8" [--go]
     each step: posture (crouch 0..1, lean 0..1, sway -1..1 with + = hips to his left), walk / left / turn in m/s and rad/s, then the seconds it holds.
     bounce (0..0.5, down and up) and swing (0..0.5, side to side) go to a beat of hz a second (0.2..2), on top of the posture.
-    A full posture takes 1.5 s, and he always comes back up at the end, also after an error. walk needs lean=0, left needs sway=0, turn needs crouch=0: they share an axis.
+    A full posture takes 1.5 s (ease=0.5 to 3 in a step: that many seconds), and he always comes back up at the end, also after an error. walk needs lean=0, left needs sway=0,
+    turn in a crouch needs lean=0 and walk=0: they share an axis.
     Naming an arm joint ("crouch=0.5 right_shoulder_pitch=-1.2 elbow=0.3 3"; without left_/right_ both, mirrored), or --arms, does it all in mode 833: in from 830, arms taken over
     from where they are within 1 s, at most ARM rad/s, given back at the end, then back to 830. A silent sender would keep the arms up for 25 s, so the release is always sent.
 Stops and comes up when he leans 25 deg further than asked, somebody takes the remote, his body goes silent, or the legs go past LIMIT.
@@ -19,7 +20,7 @@ SLOTS = [(NET + "locomotion_20dofs/20500amp6_26to20_rough.onnx", HERE + "origina
          (NET + "locomotion_armsdk_gait/policy.onnx", HERE + "originals/armsdk_gait_policy.onnx", HERE + "new/arms_posture.onnx", "ee9586e8c6ee9aabfc51")]
 ARM, ARM_JOINTS = 1.5, {s + n: b + i for s, b in (("left_", 15), ("right_", 22)) for i, n in enumerate(("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow"))}
 ARM_LO = {"left_shoulder_roll": -.2, "right_shoulder_roll": -2.4, "shoulder_pitch": -3.0, "shoulder_yaw": -1.8, "elbow": -.9}; ARM_HI = {"left_shoulder_roll": 2.4, "right_shoulder_roll": .2, "shoulder_pitch": 2.0, "shoulder_yaw": 1.8, "elbow": 2.1}
-FULL, RATE, LIMIT, LEAN = 0.02, 1 / 75, dict(tau=55, speed=12), math.degrees(0.30); AXIS = ("lean", "sway", "crouch"); GO_ON = ("walk", "left", "turn"); BEAT = ("bounce", "swing", "hz")
+FULL, LIMIT, LEAN = 0.02, dict(tau=55, speed=12), math.degrees(0.30); AXIS = ("lean", "sway", "crouch"); GO_ON = ("walk", "left", "turn"); BEAT = ("bounce", "swing", "hz", "ease")
 sha = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()[:20] if os.path.exists(p) else None
 
 
@@ -44,7 +45,7 @@ def swap(ours):
 
 
 def parse(a):
-    d = dict.fromkeys(AXIS + GO_ON + BEAT, 0.0); d['hz'] = 1.0; *kv, sec = a.split(); arms = {}
+    d = dict.fromkeys(AXIS + GO_ON + BEAT, 0.0); d['hz'], d['ease'] = 1.0, 1.5; *kv, sec = a.split(); arms = {}
     for x in kv:
         k, v = x.split("="); v = float(v)
         if k in d: d[k] = v; continue
@@ -53,11 +54,14 @@ def parse(a):
             q = -v if len(both) == 2 and n[0] == "r" and ("roll" in n or "yaw" in n) else v; b = n.split("_", 1)[1]
             if not ARM_LO.get(n, ARM_LO.get(b, 0)) <= q <= ARM_HI.get(n, ARM_HI.get(b, 0)): sys.exit("%s=%s is outside his reach" % (n, q))
             arms[n] = q
-    lo = dict(crouch=(0, 1), lean=(0, 1), sway=(-1, 1), walk=(-.4, .6), left=(-.4, .4), turn=(-1, 1), bounce=(0, .5), swing=(0, .5), hz=(.2, 2))
+    lo = dict(crouch=(0, 1), lean=(0, 1), sway=(-1, 1), walk=(-.4, .6), left=(-.4, .4), turn=(-1, 1), bounce=(0, .5), swing=(0, .5), hz=(.2, 2), ease=(.5, 3))
     for k, v in d.items():
         if not lo[k][0] <= v <= lo[k][1]: sys.exit("%s=%s is outside %s" % (k, v, lo[k]))
-    for p, g in zip(AXIS, GO_ON):
-        if (d[p] or d[dict(sway="swing", crouch="bounce").get(p, p)]) and d[g]: sys.exit("%s and %s share an axis" % (p, g))
+    if d["turn"] and (d["crouch"] or d["bounce"]) and (d["lean"] or d["walk"]): sys.exit("turn in a crouch needs lean=0 and walk=0")
+    deep = d["crouch"] + d["bounce"]; most = .2 if d["turn"] else .25 if d["left"] else .35 if d["walk"] else 1                  # simulator: he fell turning in half a crouch
+    if deep > most: sys.exit("a crouch of %.2f is too deep for that step (at most %.2f)" % (deep, most))
+    for p, g in zip(AXIS[:2], GO_ON):
+        if (d[p] or d[dict(sway="swing").get(p, p)]) and d[g]: sys.exit("%s and %s share an axis" % (p, g))
         if d[g] and abs(d[g]) < .1: sys.exit("%s=%s is too small to walk on" % (g, d[g]))
     return [d[k] for k in AXIS], [d[k] for k in GO_ON], min(float(sec), 20.0), [d[k] for k in BEAT], arms
 
@@ -99,12 +103,12 @@ def main(plan):
             if R.fsm(tries=1) == want: return True
             R.set_fsm(ask); time.sleep(.15)
         return R.fsm(tries=3) == want
-    def run(want, go, sec, b=(0, 0, 1), back=False):
+    def run(want, go, sec, b=(0, 0, 1, 1.5), back=False):
         nonlocal m, why
         t1 = nxt = time.time(); arrived = None
         while True:
-            k[:] = [a + max(-RATE, min(RATE, b_ - a)) for a, b_ in zip(k, want)]; on = [a + x for a, x in zip(k, beat(None if arrived is None else time.time() - arrived, sec, b))]; hold(True)
-            send([g if g else max(-1, min(1, a)) * FULL for a, g in zip(on, go)], .5); new = R.latest(R.r); now = time.time(); m, seen[0] = (new, now) if new is not None else (m, seen[0])
+            rate = 1 / (50 * b[3]); k[:] = [a + max(-rate, min(rate, b_ - a)) for a, b_ in zip(k, want)]; on = [a + x for a, x in zip(k, beat(None if arrived is None else time.time() - arrived, sec, b))]; hold(True)
+            low = [-on[2], on[1], 0.0] if go[2] else on; send([g if g else max(-1, min(1, a)) * FULL for a, g in zip(low, go)], .5); new = R.latest(R.r); now = time.time(); m, seen[0] = (new, now) if new is not None else (m, seen[0])
             ahead, side = upright(m); tau, sp = max(abs(c.tau_est) for c in m.motor_state[:12]), max(abs(c.dq) for c in m.motor_state[:12])
             for n, v in (("tau", tau), ("speed", sp), ("ahead", abs(ahead)), ("side", abs(side))): top[n] = max(top[n], v)
             log.append([round(now - t0, 3), *[round(x, 3) for x in on], *go, round(ahead, 1), round(side, 1), *[round(c.q, 3) for c in m.motor_state[:12]], round(tau, 1), round(sp, 1)])

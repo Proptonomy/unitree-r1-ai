@@ -2,6 +2,7 @@
 
 The walk network gets three live numbers 50 times a second: forward, left, turn. Values up to 0.02 are far too small to walk on, and SetVelocity (sport 7105)
 passes them on untouched, so they carry the posture: forward axis = lean (0..1), left axis = sway (-1..1, + = hips to his left), turn axis = crouch (0..1), each times 0.02.
+A crouch can also come as a negative forward value, so that he can turn in a crouch.
 `build` wraps Unitree's own network: it is told that its joints (and the floor) are where they would be without the posture, and the posture is added to what it answers.
 Without posture values the answers are the same numbers as Unitree's. One axis can walk while another holds a posture (walk forward in a crouch).
 The crouch and the lean in a crouch are calculated (poses.py): soles flat, weight over the feet. That is why they hold together. Sway fades out as he crouches or leans: crouch + sway fell.
@@ -52,9 +53,9 @@ def build(src, out):
     small = op("Cast", op("Less", op("Abs", cmd), c("small", SMALL)), to=T.FLOAT); walk = op("Mul", cmd, op("Sub", c("one", 1.0), small))
     prev = np.eye(10, k=-1); prev[0, 0] = 1                                                                # a posture counts only when the step before was small too: the last step of braking is not one
     k = op("Mul", op("Mul", small, op("MatMul", c("prev", prev), small)), op("Div", cmd, c("full", FULL)))
-    k = op("Min", op("Max", k, c("lo", [0, -1, 0])), c("hi", [1, 1, 1]))
+    k = op("Min", op("Max", k, c("lo", [-1, -1, 0])), c("hi", [1, 1, 1]))
     M = np.zeros((10, 10)); [M.__setitem__((r, slice(max(1, r - W + 1), r + 1)), 1 / len(range(max(1, r - W + 1), r + 1))) for r in range(1, 10)]; M[0] = M[1]
-    K = op("MatMul", c("mean", M), k); l, y, d = cut(K, 0, 1), cut(K, 1, 2), cut(K, 2, 3); one = "p_one"; dd = op("Mul", d, d); ddd = op("Mul", dd, d); deep = op("Mul", l, op("Add", one, op("Mul", ddd, c("deep", DEEP))))      # parts(), in ONNX
+    K = op("MatMul", c("mean", M), k); l, y = op("Max", cut(K, 0, 1), c("none", 0.0)), cut(K, 1, 2); d = op("Max", cut(K, 2, 3), op("Neg", cut(K, 0, 1))); one = "p_one"; dd = op("Mul", d, d); ddd = op("Mul", dd, d); deep = op("Mul", l, op("Add", one, op("Mul", ddd, c("deep", DEEP))))      # parts(), in ONNX
     free = op("Max", op("Sub", op("Sub", one, l), op("Add", d, d)), c("zero", 0.0)); off = op("MatMul", op("Concat", d, dd, ddd, op("Mul", l, op("Sub", one, d)), op("Mul", deep, d), op("Mul", y, free), axis=1), c("B", B))
     a = op("Mul", deep, c("tip", LEAN)); cs, sn = op("Cos", a), op("Sin", a)
     gx2, gz2 = op("Add", op("Mul", cs, gx), op("Mul", sn, gz)), op("Sub", op("Mul", cs, gz), op("Mul", sn, gx))
@@ -127,14 +128,14 @@ def _one(a):
     path, name, go, want, world, seed = a; from sim import WORLDS; import poses
     w = (Walk if seed is None else Armed)(net(path), seed or 0, **WORLDS[world]); k = np.zeros(3); R = []
     for i in range(400):
-        k = k + np.clip((np.array(want, float) if 50 <= i < 300 else 0) - k, -1 / 75, 1 / 75); ok = w.step(np.where(np.asarray(go) != 0, go, k * FULL) if 125 <= i < 300 else k * FULL); g, F = w.r.g, w.r.d.xpos[poses.F]
+        k = k + np.clip((np.array(want, float) if 50 <= i < 300 else 0) - k, -1 / 75, 1 / 75); u = np.array([-k[2], k[1], 0]) if go[2] else k; ok = w.step(np.where(np.asarray(go) != 0, go, u * FULL) if 125 <= i < 300 else u * FULL); g, F = w.r.g, w.r.d.xpos[poses.F]
         R.append((w.r.height, np.degrees(np.arctan2(g[0], -g[2])), w.r.d.qpos[1] - F[:, 1].mean(), *F[:, :2].ravel()))
         if not ok: break
     R = np.array(R); m = R[150:300] if len(R) > 160 else R[-5:]; return name, world, len(R) == 400, 100 * (.73 - m[:, 0].mean()), m[:, 1].mean(), 100 * m[:, 2].mean(), 100 * np.abs(R[:, 3:] - R[min(30, len(R) - 1), 3:]).max(), 100 * w.r.stat["tau"], w.r.stat["speed"]
 
 
 Z = (0, 0, 0); SIX = ("normal", "slippery", "heavier", "20 ms late", "sensor noise", "weak motors")
-CASES = [("crouch", Z, (0, 0, 1)), ("half a crouch", Z, (0, 0, .5)), ("lean", Z, (1, 0, 0)), ("crouch + lean", Z, (1, 0, 1)), ("half crouch + lean", Z, (1, 0, .5)), ("sway left", Z, (0, 1, 0)), ("sway right", Z, (0, -1, 0)), ("walk in half a crouch", (.4, 0, 0), (0, 0, .5))]
+CASES = [("crouch", Z, (0, 0, 1)), ("half a crouch", Z, (0, 0, .5)), ("lean", Z, (1, 0, 0)), ("crouch + lean", Z, (1, 0, 1)), ("half crouch + lean", Z, (1, 0, .5)), ("sway left", Z, (0, 1, 0)), ("sway right", Z, (0, -1, 0)), ("walk in a third of a crouch", (.4, 0, 0), (0, 0, .33)), ("turn in a light crouch", (0, 0, .8), (0, 0, .2)), ("sidestep in a light crouch", (0, .3, 0), (0, 0, .25))]
 
 
 def table(T):
@@ -142,7 +143,7 @@ def table(T):
     out = {}
     with Pool(4) as p:
         for r in p.imap(_one, T, chunksize=2): out.setdefault(r[0], []).append(r[2:])
-    for n, v in out.items(): v = np.array(v, float); print("%-22s stayed up %d of %d | hips %5.1f cm lower | leans %5.1f deg | hips %5.1f cm to his left | feet moved %s cm | strongest motor %3.0f%%, %4.1f rad/s" % (n, v[:, 0].sum(), len(v), *v[:, 1:4].mean(0), " ".join("%3.0f" % x for x in v[:, 4]), v[:, 5].max(), v[:, 6].max()))
+    for n, v in out.items(): v = np.array(v, float); print("%-31s stayed up %d of %d | hips %5.1f cm lower | leans %5.1f deg | hips %5.1f cm to his left | feet moved %s cm | strongest motor %3.0f%%, %4.1f rad/s" % (n, v[:, 0].sum(), len(v), *v[:, 1:4].mean(0), " ".join("%3.0f" % x for x in v[:, 4]), v[:, 5].max(), v[:, 6].max()))
 
 
 def check(src, out):

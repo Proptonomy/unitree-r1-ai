@@ -295,5 +295,8 @@ Simulator only so far (1 January 2027), 6 worlds (slippery, heavier, 20 ms late,
 | Lean 19 degrees standing tall | 6 of 6 | 2 cm, steps with weak motors | 76 % |
 | Sway 10 cm to either side | 12 of 12 | 2 cm, steps with weak motors | 66 % |
 
+Walking works down to a third of a crouch (hips 12 cm lower), sidestepping to a quarter, turning to a fifth; half a crouch while turning fell in 3 of 6.
+A full crouch takes half a second at the fastest (`ease=0.5`) with the feet in place.
+
 With the arms moved at random (833) he stood, crouched, leaned, swayed, walked and turned in 6 of 6, but he takes steps to keep up, and crouch + full lean fell in 2 of 6.
 Not possible this way: crouch + sway (fell, so sway fades out) and standing on one leg (he steps). `limbs.py` writes lying and sitting motions by joint name, without training.

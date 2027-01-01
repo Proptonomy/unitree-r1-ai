@@ -36,6 +36,10 @@ def test_the_network_does_not_notice_a_held_crouch(nets):
     assert np.allclose(b(y.reshape(1, 690)), a(x.reshape(1, 690)) + off / .25, atol=1e-4)
 
 
+def test_a_crouch_on_the_forward_axis_is_the_same_crouch(nets):
+    p, _, b = nets; one, two = history((0, 0, .7 * p.FULL)), history((-.7 * p.FULL, 0, 0)); assert np.allclose(b(one.reshape(1, 690)), b(two.reshape(1, 690)), atol=1e-4)
+
+
 def test_sway_fades_out_in_a_crouch(nets):
     p, _, b = nets; one = history((0, 0, p.FULL)); two = one.copy(); two[:, 7] = p.FULL; assert np.allclose(b(one.reshape(1, 690)), b(two.reshape(1, 690)), atol=1e-4)
 
@@ -69,7 +73,7 @@ def live(tmp_path, monkeypatch):
     import json; return types.SimpleNamespace(m=m, mode=mode, arm=arm, motor=motor, pad=pad, v=lambda: np.array([json.loads(q.parameter)["velocity"] for q in sent]), clock=clock)
 
 
-@pytest.mark.parametrize("step", ["crouch=1.5 2", "walk=0.05 2", "walk=0.3 lean=0.2 2", "turn=0.5 bounce=0.3 2", "jump=1 2"])
+@pytest.mark.parametrize("step", ["crouch=1.5 2", "walk=0.05 2", "walk=0.3 lean=0.2 2", "turn=0.5 crouch=0.3 lean=0.2 2", "ease=0.2 crouch=1 2", "turn=0.5 crouch=0.4 2", "walk=0.3 crouch=0.6 2", "jump=1 2"])
 def test_impossible_steps_are_refused(live, step):
     with pytest.raises(SystemExit): live.m.parse(step)
 
@@ -77,6 +81,10 @@ def test_impossible_steps_are_refused(live, step):
 def test_a_crouch_is_eased_in_and_he_comes_back_up(live):
     live.m.main([live.m.parse("crouch=0.5 1")]); v = live.v()
     assert abs(v[:, 2].max() - .01) < 1e-9 and np.abs(np.diff(v[:, 2])).max() < .02 / 75 + 1e-9 and (v[-1] == 0).all() and np.abs(v).max() <= .02
+
+
+def test_turning_in_a_crouch_sends_the_crouch_on_the_forward_axis(live):
+    live.m.main([live.m.parse("crouch=0.2 turn=0.6 1")]); v = live.v(); t = v[v[:, 2] == .6]; assert abs(t[:, 0].min() + .004) < 1e-9 and t[:, 0].max() <= 0 and (v[-1] == 0).all()
 
 
 def test_he_comes_up_when_somebody_takes_the_remote(live, capsys):

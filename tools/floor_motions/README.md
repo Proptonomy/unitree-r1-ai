@@ -12,6 +12,7 @@ both ways, and a softer way to lie down. With them the robot can get from any po
 | `pushups` | on the stomach: two push-ups from the knees, then flops down | 149 of 154 cases (softer ending) | the first version **ran 2026-12-31**: 21 cm up, twice, and two knocks on the face. The softer one **ran the same evening**, see below |
 | `spin_left`, `spin_right` | on the back: turns the feet to one side with the legs, 76 to 94 degrees per go | 66 of 66 cases | `spin_left` **ran 2026-12-31**: 105 degrees in one go. `spin_right` **not run yet** |
 | `scoot` | on the back: slides 49 cm towards the head | 66 of 66 cases | **not run yet** |
+| `pull_free` | half sitting against something and unable to lie flat: digs in the heels and pulls itself forward, about 40 cm per go | one go 30 of 66 cases, two goes 64 of 66 | **ran 2027-01-01** on the first try: from 59 to 6 degrees in 6.4 s, 24 Nm, no safety stop |
 | `soft_liedown` | from standing down onto the back, softer than Unitree's own | 125 of 154 cases (Unitree's own: 0); all 154 end on the back | **not run yet** |
 
 Passing in the simulator doesn't prove the real robot does the same.
@@ -110,6 +111,14 @@ fall above, the robot turned itself 105 degrees on the floor (21 Nm in the legs,
 ```bash
 UNITREE=~/r1-originals py shift.py check spin_left
 python3 run_motion.py spin_left spin_left spin_left --turn 60 --go      # on the robot: up to three goes, stops when it has turned far enough
+```
+
+`pull_free.py` is for the other way of being stuck: on 2027-01-01 the robot stepped back too far, lay down against a chair and ended up half sitting, with a table at its right shoulder, where
+Unitree's get-up would have hit the table. It pulled itself forward and lay flat after one go, with nobody helping. `robot/pull_free.py` swaps the files in, runs it and puts Unitree's back.
+
+```bash
+UNITREE=~/r1-originals py pull_free.py check          # writes out/pull_free.*: copy both to new/ on the robot
+python3 pull_free.py --times 2 --go                    # on the robot; without --go it only looks
 ```
 
 ## An armchair: sitting down, using the arms, getting up

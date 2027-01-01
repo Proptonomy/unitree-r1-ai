@@ -19,7 +19,7 @@ A = sys.argv[1:]; sys.argv = ["run_motion.py", "legs_lying"]; sys.path.insert(0,
 
 UP = R.UP
 ours = lambda rows, name: [(rows[0][0], R.H + "new/%s.csv" % name), (rows[1][0], R.H + "new/%s.onnx" % name)]
-SIT, RISE = ours(R.ORIG, "chair_sit"), ours(UP, "chair_rise"); LIM = dict(gesture=dict(tau=45, speed=11), sit=dict(tau=58, speed=10), rise=dict(tau=80, speed=18), up=dict(tau=99, speed=30))      # the trained motions stay well under this
+SIT, RISE = ours(R.ORIG, "chair_sit"), ours(UP, "chair_rise"); LIM = dict(gesture=dict(tau=45, speed=11), sit=dict(tau=58, speed=10), rise=dict(tau=80, speed=18, arms=40), up=dict(tau=99, speed=30))      # the trained motions stay well under this. rise, arms: the walking controller snaps the arms home at 18.0 rad/s when it takes over, and a stop there would drop a robot that already stands
 
 
 same = R.same
@@ -66,10 +66,10 @@ def follow(what, slot, over, most, started=False):
     while time.time() - t < most:
         m = R.latest(R.r)
         if m is None: time.sleep(.003); continue
-        now = time.time() - t; M = m.motor_state; b, s = lean(m); a = m.imu_state.accelerometer; g = sum(x * x for x in a) ** .5 / 9.81; bump = max(bump, g); tau = max(abs(c.tau_est) for c in M[:12]); v = max(abs(M[i].dq) for i in list(range(12)) + R.ARMS)
-        log.append([round(now, 3), round(b, 1), round(s, 1), round(tau, 1), round(v, 2), round(g, 2)] + [round(c.q, 4) for c in M[:29]])
+        now = time.time() - t; M = m.motor_state; b, s = lean(m); a = m.imu_state.accelerometer; g = sum(x * x for x in a) ** .5 / 9.81; bump = max(bump, g); tau = max(abs(c.tau_est) for c in M[:12]); v, va = max(abs(M[i].dq) for i in range(12)), max(abs(M[i].dq) for i in R.ARMS)
+        log.append([round(now, 3), round(b, 1), round(s, 1), round(tau, 1), round(max(v, va), 2), round(g, 2)] + [round(c.q, 4) for c in M[:29]])
         if f == slot or f is None:
-            why = "motor force %.0f Nm" % tau if tau > L["tau"] else "joint speed %.1f rad/s" % v if v > L["speed"] else "leans %.0f deg to the side" % s if abs(s) > 35 and what != "up" else None
+            why = "motor force %.0f Nm" % tau if tau > L["tau"] else "leg joint speed %.1f rad/s" % v if v > L["speed"] else "arm joint speed %.1f rad/s" % va if va > L.get("arms", L["speed"]) else "leans %.0f deg to the side" % s if abs(s) > 35 and what != "up" else None
             if why: print("STOP:", why, "-> damping", R.set_fsm(1), flush=True); break
         if what == "rise" and now > 3.3 and abs(b) > 25:      # the walking controller takes over now, and it must never start walking half seated or falling
             why = "leans %.0f deg when I should stand" % b; print("STOP:", why, "-> damping", R.set_fsm(1), flush=True); break

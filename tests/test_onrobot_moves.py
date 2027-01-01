@@ -1,5 +1,5 @@
 """The standing robot's quick moves: refuse a bad start, always centre the stick, 'stop' overtakes everything (no robot, no simulator)."""
-import importlib.util, json, math, queue, threading, types
+import importlib.util, json, math, struct, queue, threading, types
 from pathlib import Path
 import pytest
 
@@ -44,7 +44,27 @@ def centred(r): return [x for _, x in r.sent[-12:]] == [0.0] * 12 == [x for _, x
 @pytest.mark.parametrize("want", [45, -45, 90, -180])
 def test_turns_as_far_as_asked_also_past_180(rig, want):
     got = rig.b.do("turn", want); assert got["done"] and abs(got["turned"] - want) < 12 and centred(rig.r)
-    assert all(x == 0 or math.copysign(1, x) == -math.copysign(1, want) and abs(x) <= .3 for _, x in rig.r.sent)
+    push = [-x * math.copysign(1, want) for _, x in rig.r.sent if x]; assert set(push) == {.5, .3} and push == sorted(push, reverse=True)      # quick first, slow for the last bit, never the other way
+
+
+@pytest.mark.parametrize("facing, off, ahead, left", [(0, (.1, 0), -1, 0), (0, (0, .1), 0, -1), (90, (.1, 0), 0, 1), (90, (0, .1), -1, 0), (180, (.1, 0), 1, 0)])
+def test_a_turn_steps_back_to_the_spot_it_drifts_off(rig, facing, off, ahead, left):
+    rig.r.yaw = float(facing); rig.r.feet = lambda: types.SimpleNamespace(feel=lambda q, quat: off); b = B.Body(rig.r.state, rig.r.stick, lambda: 830, rig.r.gesture, rig.r.feet, now=lambda: rig.r.t, sleep=rig.r.sleep); b.do("turn", 45)
+    sign = lambda v: 0 if abs(v) < .02 else math.copysign(1, v); assert (sign(rig.r.ahead[0][1]), sign(rig.r.left[0][1])) == (ahead, left) and centred(rig.r)
+    assert max(abs(v) for _, v in rig.r.ahead + rig.r.left) <= B.PULL
+
+
+def remote(buttons=(0, 0), stick=0.0): return types.SimpleNamespace(wireless_remote=list(b"\x55\x51" + bytes(buttons) + struct.pack("<f", stick) + bytes(32)))
+def test_feels_a_hand_on_the_remote(): assert not B.hand(remote()) and not B.hand(remote(stick=.03)) and B.hand(remote((0, 1))) and B.hand(remote(stick=-.5))
+def test_no_remote_means_no_hand(): assert not B.hand(types.SimpleNamespace(wireless_remote=[0] * 40)) and not B.hand(types.SimpleNamespace(wireless_remote=[0, 0, 9, 9] + [70] * 36))
+
+
+@pytest.mark.parametrize("move", [("turn", 90), ("walk", .8), ("nudge", (.5, 0.0, 1.0, 0.0))])
+def test_somebody_with_the_remote_always_wins(rig, move):
+    def grab():
+        def taken(_wait): raise B.Taken("somebody steers me with the remote")
+        rig.b.state = taken
+    rig.r.after = (.6, grab); got = rig.b.do(*move); assert not got["done"] and got["why"] == "somebody steers me with the remote" and centred(rig.r)
 
 
 @pytest.mark.parametrize("change, why", [(dict(lean=30.0), "upright"), (dict(mode=4), "mode"), (dict(mode=None), "mode")])
@@ -126,7 +146,13 @@ def test_stride_and_back_use_their_own_stick(rig):
     got = rig.b.do("stride", .8); assert max(a for _, a in rig.r.ahead) == .8 and centred(rig.r)
 
 
-def test_back_goes_backwards(rig): rig.b.do("back", .3); assert min(a for _, a in rig.r.ahead) == -.5 and centred(rig.r)
+@pytest.mark.parametrize("want, most", [(.2, .66), (.3, .79), (.5, 1.05)])
+def test_back_is_a_short_timed_push(rig, want, most):
+    rig.r.feet = lambda: types.SimpleNamespace(feel=lambda q, quat: (-.1, 0.0)); rig.b.feet = rig.r.feet; got = rig.b.do("back", want); out = [t for t, a in rig.r.ahead if a]; assert got["done"] and centred(rig.r)
+    assert min(a for _, a in rig.r.ahead) == -B.BACK and max(a for _, a in rig.r.ahead) == 0 and most - .15 < out[-1] - out[0] < most
+
+
+def test_back_says_when_the_legs_did_not_carry_it(rig): rig.r.pace = 0.0; got = rig.b.do("back", .3); assert got["why"] == "not walking" and not got["done"] and centred(rig.r)
 
 
 @pytest.mark.parametrize("line", ["back 0.6", "back -0.3", "back nan", "stride 1.1", "stride 0.1", "stride"])

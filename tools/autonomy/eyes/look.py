@@ -8,7 +8,9 @@ try: from PIL import Image
 except ImportError: Image = None
 def small(b):
     """The camera's own JPEG is 300 kB; five of those a second waited in line on the Wi-Fi (31.12.2026: half of them older than 0.55 s). The same picture at 88 % is about 90 kB and costs 18 ms; at 75 % small faces lost too much (people/small.py)."""
-    try: o = io.BytesIO(); Image.open(io.BytesIO(b)).save(o, "JPEG", quality=88); return o.getvalue()
+    try:
+        im = Image.open(io.BytesIO(b)); g = im.resize((32, 18)).convert("L").tobytes(); dark = sum(g) / len(g) < 60      # in a dark room the extra sharpness shows only grain
+        o = io.BytesIO(); im.save(o, "JPEG", quality=68 if dark else 88); return o.getvalue()
     except Exception: return b
 a = Api("videohub")
 while True:

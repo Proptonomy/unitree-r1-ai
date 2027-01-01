@@ -18,7 +18,7 @@ ssh root@<robot> '/opt/r1airplay/airplay.sh start'
 ```
 
 Music drowns the robot's own voice, because both use one speaker. `duck.py` (copy it beside `airplay.sh`) sits between AirPlay and the speaker and plays the music as loud as the number in `/run/r1airplay/duck` says: our voice writes 0.15 before it speaks and 1 afterwards.
-A Mac connects only while something is already playing: start the music first, then choose "R1 robot" in the sound menu. "Connected" does not mean that sound arrives, so check that the number of bytes in the pipe grows.
+A Mac connects only while something is already playing: start the music first, then choose "R1 robot" in the sound menu. "Connected" does not mean that sound arrives, and neither does a growing number of bytes: a muted Mac sends silence at full speed. `loud.py`, run on the robot, measures how loud the music data is and ends with an error when it is silent.
 
 
 Start the music first, then pick "R1 robot" in the Mac's Sound menu. If it is picked while nothing plays, the link goes idle, drops,

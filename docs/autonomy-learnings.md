@@ -1,6 +1,6 @@
 # What we learned about walking to another room without help
 
-One day of work with our R1 AIR, 2026-12-31. The code is in [`tools/autonomy`](../tools/autonomy/README.md), what others do is in [autonomy-research.md](autonomy-research.md).
+One day and a party with our R1 AIR, 2026-12-31 and the night after. The code is in [`tools/autonomy`](../tools/autonomy/README.md), what others do is in [autonomy-research.md](autonomy-research.md).
 
 **In short.** The robot walked three times between two rooms with nobody steering, one step at a time, and touched something with its sides four times. A version that walks without stopping arrives in
 69 of 70 trips there and back in a simulator and had not walked on the real robot when this was written. The two biggest surprises were pictures that came late without anyone noticing, and a floor check that could be completely wrong.
@@ -48,12 +48,24 @@ One day of work with our R1 AIR, 2026-12-31. The code is in [`tools/autonomy`](.
 | The pictures came late again | The laptop was indexing files, with 20 processes waiting for the processor. A video conversion made it worse | Look at the load before a walk; do heavy work on another machine |
 | A second gesture was refused | The arms are busy (mode 831) until the first one is over | Gestures wait in line, at most 9 s |
 | The walking code did not parse for about seven minutes, and all tests were green | A `//` comment put into a long line swallowed the end of it. No test loaded that file | A test that walks three practice trips, and one that loads every script. Lines this long make the mistake easy, so comments inside them have to be `/* */` |
+| Said the music was playing while the room heard nothing, for about ten minutes | The laptop was muted, and a muted laptop sends silence at full speed. We had counted bytes | Measure how loud the data is ([`loud.py`](../tools/onrobot_audio/README.md)) |
+| The voice did not come back after the robot had been switched off and on, until we started it by hand a quarter of an hour later | The program gave up after four tries while the robot was off. Later it died with the terminal window it ran in | It waits for the robot as long as it takes, and runs without a window |
+| Called by name three times, no answer | The small model took "Hey, Prophy." for people talking to each other | `calls()` in `heard.mjs`: the name and little else always gets an answer |
+| Answered its own voice | The ears wrote "apologize" for "apologise", so the line did not count as its own | One letter may differ in words of five letters or more. **Not solved:** outside, with weak Wi-Fi, a sentence came back 22 s later and was answered |
+| Its speech broke up in a full house | Gaps of up to 0.65 s in the Wi-Fi | `pace.mjs`: speech goes half a second ahead, silence never does, so answers start as fast as before |
+| The note about its own state said "lying on the floor" while it stood, twice | People had switched it off, moved it and stood it up. The note was what we wrote last | Read posture and mode from the body at every start, before the first word. Still done by hand |
+| No pictures for two minutes, outside on wet stone | The head camera dropped off USB for a moment and came back as `/dev/video1`; Unitree's program only opens `/dev/video0`. Why it dropped off is unknown: water, or a plug loosened by a fall | `eyes/camera_again.sh`, about 10 s |
+| On the ground outside at least twice, and we can't say whether it fell or was laid down | Somebody steered it with the remote, and nothing on the robot kept the seconds before | Not done: keep the last ten seconds of tilt, mode and remote keys on the robot |
+| Apologised aloud every half hour that its voice had dropped out, also at two in the morning | The speech service ends each session after 30 minutes | A planned restart comes back with a small sound, a real failure still says sorry. Tested on made-up logs only |
 
 ## Limits we measured
 
 | What | Measured |
 |---|---|
 | Battery | 37 % to 20 % in 29 minutes of walking, standing and talking, about 0.6 % a minute, also when it only stands |
+| Battery, other states | standing still 0.5 % a minute, sitting limp 0.45 % (59 % to 20 % in 86 minutes), walking and dancing outside about 1 %. Switching off camera, voice and music changed nothing we could measure: 1.7 A before and after. So rest means the button on the battery |
+| Pictures in the dark | at quality 68 instead of 88 the traffic fell from 552 to 328 kB/s and the average ping from 254 to 140 ms |
+| Unitree's twist (mode 604) | 29 s; its motion file stays within 31 cm of where it starts. We leave 1 m free all round |
 | Room at the side | passing something 25 cm from the middle of the body touches it with the arm or hand |
 | Where 119 s went on the first trip | walking 37 s, turning 28 s, standing still 53 s |
 | Narrowest openings it went through | a doorway of about 60 cm, a gap of about 63 cm between two pieces of furniture |
@@ -78,7 +90,7 @@ From a film of the robot's own walking and its pose log ([`calibrate_turns.py`, 
 Two attempts failed. Fitting delay, tilt, legs and lens all at once gave different answers on the two halves of the film (3.0 and 4.5 degrees of extra tilt, and 7.5 on all of it), so we believe none of them.
 And as long as the error was counted in metres, the best fit simply shrank the world, because in a smaller world every error is smaller. It has to be divided by the distance.
 
-Not measured: the highest step, stairs, slopes, wet floor, outdoors, how far one battery reaches, carrying something while finding the way. No distance has been held against a tape; "metres" are what the legs felt.
+Not measured: the highest step, stairs, slopes, how far one battery reaches, carrying something while finding the way. No distance has been held against a tape; "metres" are what the legs felt.
 
 ## Exams
 
@@ -111,7 +123,7 @@ The far goal is a trip to a shop and back. A rung counts when it has passed thre
 | 5 Know the way at home | "go to the kitchen" from any room | three trips between two rooms, with touches |
 | 6 Follow someone through two rooms | 10 m | simulator only |
 | 7 Carry something | a drink from one room to another | the hands are fists; see [`tools/carry`](../tools/carry/README.md) |
-| 8 Outside, with someone beside it | pavement, gravel, snow, slopes, kerbs | never tried |
+| 8 Outside, with someone beside it | pavement, gravel, snow, slopes, kerbs | about 20 minutes on wet stone at night, steered by a person with the remote, on the ground at least twice. Never by itself |
 | 9 Traffic, with someone beside it | ten crossings without a mistake | never tried |
 | 10 The shop, together, then alone | in, find one thing, pay, home on one battery | never tried |
 

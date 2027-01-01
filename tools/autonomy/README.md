@@ -52,9 +52,12 @@ Every question sends a picture of the room to the model you choose.
 | `walk.mjs` | one step with a look before and during it; follow a person; explore a room |
 | `glass.mjs` | the question about glass, and 45 cm of room beside it |
 | `sight.mjs`, `guests.mjs`, `ears.mjs` | people in the picture, people in the room, who is talking |
+| `heard.mjs` | what was heard: a name somebody gives, the robot's own voice coming back, being called by name |
+| `pace.mjs` | sends speech half a second ahead, so that gaps in the Wi-Fi are not heard |
 | `reflex.mjs`, `posture.mjs` | the line to the body, moves out of a spoken answer, "I am lying down" and the battery in words |
 | `model.mjs` | the chat call; the address, key and model name come from the environment |
 | `eyes/floor.py`, `eyes/picture.py` | the lens in formulas, and the check for broken pictures |
+| `eyes/camera_again.sh` | on the robot: brings the head camera back after it dropped off USB |
 | `eyes/slam.py` | draws a home from above out of film and poses, afterwards. The walking does not use it |
 
 ## Simulator and tests (no robot, no model, no key)

@@ -9,7 +9,7 @@ both ways, and a softer way to lie down. With them the robot can get from any po
 | `roll_left` | rolls over the left side onto the stomach | 77 of 77 cases | **ran 2026-12-31** on the second try, no safety stop |
 | `roll_right` | the same, mirrored | 77 of 77 cases | **not run yet** |
 | `to_back` | from the stomach over the left side onto the back | 151 of 154 cases; all 154 end on the back | **ran 2026-12-31** on the first try, no safety stop |
-| `pushups` | on the stomach: two push-ups from the knees, then flops down | 52 of 55 cases (new, softer ending) | the first version **ran 2026-12-31**: 21 cm up, twice, and two knocks on the face. The softer one is **not run yet** |
+| `pushups` | on the stomach: two push-ups from the knees, then flops down | 149 of 154 cases (softer ending) | the first version **ran 2026-12-31**: 21 cm up, twice, and two knocks on the face. The softer one **ran the same evening**, see below |
 | `spin_left`, `spin_right` | on the back: turns the feet to one side with the legs, 76 to 94 degrees per go | 66 of 66 cases | `spin_left` **ran 2026-12-31**: 105 degrees in one go. `spin_right` **not run yet** |
 | `scoot` | on the back: slides 49 cm towards the head | 66 of 66 cases | **not run yet** |
 | `soft_liedown` | from standing down onto the back, softer than Unitree's own | 125 of 154 cases (Unitree's own: 0); all 154 end on the back | **not run yet** |
@@ -142,6 +142,18 @@ python3 chair_motion.py gesture wave --go      # waves, ends limp and seated
 ```
 
 While one of these files is in a slot, the remote's L2 + X and Unitree's lie-down start **ours**. `chair_motion.py restore --yes` puts Unitree's files back; the robot must sit or lie limp for that.
+
+## The softer push-ups, for real
+
+Run once, 2026-12-31 in the evening, as `roll_left pushups to_back`: 48.7 s in all, no safety stop, nothing stopped early.
+
+| | First version | Softer version |
+|---|---|---|
+| Fastest change of the trunk's tilt | 91 degrees/s, when it dropped at the end | 46 degrees/s |
+| Strongest arm motor | 14 Nm | 11 Nm |
+| The face | two knocks | in the head camera's pictures (five a second) it stays off the floor between the push-ups and is laid down over about a second at the end |
+
+The robot has no sensor in its face, so the force was not measured; the simulator says 173 N at most in 154 cases. The series turned the feet by 85 degrees, so look again before it stands up.
 
 ## A softer lie-down
 

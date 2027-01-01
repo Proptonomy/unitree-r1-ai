@@ -1,10 +1,10 @@
 // The floor I have seen, as a map: where my middle can stand (free), where something stops me (blocked), and the rest (unknown). Positions in metres and degrees since the map began, felt through my legs.
 const CELL = 0.05, RAD = Math.PI / 180, OFF = 2000, key = (i, j) => (i + OFF) * 4096 + j + OFF, cell = (v) => Math.round(v / CELL);
-export const GLASS = 0.2; // so much further away I stay from glass
+export const GLASS = 0.2, DOOR = 0.05; // so much further away I stay from a window, and from a door with a pane in it or a glass cabinet
 export const BODY = 0.24, EASY = 0.45; // half my width with a little to spare; the room at my side I like to have
 export const wrap = (a) => ((a + 180) % 360 + 360) % 360 - 180;
 export class FloorMap {
-  constructor() { this.x = 0; this.y = 0; this.a = 0; this.c = new Map(); this.panes = new Set(); }
+  constructor() { this.x = 0; this.y = 0; this.a = 0; this.c = new Map(); this.panes = new Set(); this.doors = new Set(); }
   place(p) { this.x = p.x; this.y = p.y; this.a = p.a; return this; }
   turned(d) { this.a = wrap(this.a + d); }
   walked(m, drift = 0) { const h = (this.a + drift / 2) * RAD; for (let r = 0; r <= m; r += CELL / 2) { const k = key(cell(this.x + r * Math.cos(h)), cell(this.y + r * Math.sin(h))); this.c.set(k, -3); } // where I walked there is floor
@@ -16,6 +16,7 @@ export class FloorMap {
     for (const [a, l] of f.bare || []) for (const p of [-0.036, 0, 0.036]) for (const q of [-0.036, 0, 0.036]) votes.set(at(a * 0.1 + p, l * 0.1 + q), -1);
     for (const [a, l] of f.things || []) votes.set(at(a * 0.05, l * 0.05), 2);
     for (const [a, l] of f.panes || []) this.panes.add(at(a * 0.05, l * 0.05)); // things my mind calls glass
+    for (const [a, l] of f.doors || []) this.doors.add(at(a * 0.05, l * 0.05));
     for (const [k, v] of votes) { const old = this.c.get(k) || 0; if (old < 9) this.c.set(k, Math.max(-3, Math.min(4, old + v))); } // 9 = glass, looking doesn't wipe it out
   }
   // my eyes outrank my memory: drop what I remember around me, so the next look decides
@@ -37,7 +38,7 @@ export class FloorMap {
   // how far every square is from the nearest thing, up to half a metre
   room(lo, hi) {
     const W = hi[0] - lo[0] + 1, H = hi[1] - lo[1] + 1, d = new Float32Array(W * H).fill(11 * CELL);
-    for (const [k, v] of this.c) { if (v <= 0) continue; const i = Math.floor(k / 4096) - OFF - lo[0], j = k % 4096 - OFF - lo[1], far = v >= 9 || this.panes.has(k) ? GLASS : 0, R = 10 + Math.round(far / CELL); for (let p = -R; p <= R; p++) for (let q = -R; q <= R; q++) { const x = i + p, y = j + q; if (x < 0 || y < 0 || x >= W || y >= H) continue; const e = Math.max(0, Math.hypot(p, q) * CELL - far), n = y * W + x; if (e < d[n]) d[n] = e; } }
+    for (const [k, v] of this.c) { if (v <= 0) continue; const i = Math.floor(k / 4096) - OFF - lo[0], j = k % 4096 - OFF - lo[1], far = v >= 9 || this.panes.has(k) ? GLASS : this.doors.has(k) ? DOOR : 0, R = 10 + Math.round(far / CELL); for (let p = -R; p <= R; p++) for (let q = -R; q <= R; q++) { const x = i + p, y = j + q; if (x < 0 || y < 0 || x >= W || y >= H) continue; const e = Math.max(0, Math.hypot(p, q) * CELL - far), n = y * W + x; if (e < d[n]) d[n] = e; } }
     return { d, W, H };
   }
   // the cheapest way to a point. Closer than my body to a thing is as good as shut, unseen floor costs double. The goal moves to the nearest place where I can stand.

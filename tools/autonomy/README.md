@@ -50,7 +50,7 @@ Every question sends a picture of the room to the model you choose.
 | `map.mjs` | the floor seen so far, the cheapest way over it, doorways, and where the goal must be |
 | `trail.mjs` | the ways it has walked, and back along them without asking the model |
 | `walk.mjs` | one step with a look before and during it; follow a person; explore a room |
-| `glass.mjs` | the question about glass, and 45 cm of room beside it |
+| `glass.mjs` | two questions about glass: is there any, and is it a window or only an inner door or a cabinet; 45 cm of room beside a window, 30 beside the others |
 | `sight.mjs`, `guests.mjs`, `ears.mjs` | people in the picture, people in the room, who is talking |
 | `heard.mjs` | what was heard: a name somebody gives, the robot's own voice coming back, being called by name |
 | `pace.mjs` | sends speech half a second ahead, so that gaps in the Wi-Fi are not heard |
@@ -66,12 +66,13 @@ Every question sends a picture of the room to the model you choose.
 node --test test/*.test.mjs             # about 12 s
 node sim/flow.sim.mjs 7 5 1 t           # without stopping: seed, trips, size of the errors, show what went wrong
 BACK=1 node sim/flow.sim.mjs 7 5 1 t    # there, and back along its own trail; the seconds are those of the way back
+PANE=soft AIM=2 node sim/flow.sim.mjs 11 9   # the open door has a pane in it (PANE=hard: it counts as a window); AIM: degrees my mind points too far to the right
 sim/sims.sh                             # 800 stop-and-go trips, a bit over a minute
 uv run pytest tests/test_autonomy.py    # from the root of the repo: the same node tests, and the eyes without their models
 ```
 
 The practice kitchen is made up: an island, an open door leaf and a doorway of 64 cm. For `flow.sim.mjs` pictures are 0.3 s late and in bursts 1.4 s, thinking takes 0.6 to 1.4 s,
-and the legs measure up to 5 % wrong. It is a drawing on a flat floor: it has no balance, no people and no glass, and a touch counts from 20 cm around the middle of the body, which is less than the real robot needs.
+and the legs measure up to 5 % wrong. It is a drawing on a flat floor: it has no balance and no people, glass only as a pane in the open door (`PANE`), and a touch counts from 20 cm around the middle of the body, which is less than the real robot needs.
 
 ## On the robot
 

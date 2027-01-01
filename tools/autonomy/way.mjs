@@ -3,27 +3,33 @@ import { walk } from './walk.mjs'; import { beside } from './glass.mjs';
 import { think } from './goto.mjs';
 import { FloorMap, Goal, BODY, wrap } from './map.mjs';
 // Is the floor straight ahead in this one look big enough to lie on? Bare from 0.7 to 1.7 m ahead and 0.4 m to each side, nothing standing in it, and glass well away. Says how much of it I see, or why not.
-export function lieOn(f, half = 0.4, far = 1.7) {
-  if (!f || f.why) return { ok: false, why: f?.why || 'no look' }; if (f.glass?.includes('ahead')) return { ok: false, why: 'glass' };
-  for (const s of f.sides || []) if (beside(f, s, far - 0.4) < half + 0.3) return { ok: false, why: `glass ${s}, ${beside(f, s, far - 0.4)} m` };
-  const n = (f.things || []).filter(([a, l]) => a * 0.05 < far && Math.abs(l * 0.05) < half).length; if (n > 2) return { ok: false, why: `${n * 25} cm2 of things in it` };
-  const bare = new Set((f.bare || []).map(([a, l]) => `${a},${l}`)); let k = 0, all = 0; for (let a = 7; a <= far * 10; a++) for (let l = -half * 10; l <= half * 10; l++) { all++; if (bare.has(`${a},${l}`)) k++; }
+// deg: the same question for a direction to the left (+) or right (-) of where I look: one look covers 130 degrees of the room
+export function lieOn(f, half = 0.4, far = 1.7, deg = 0) {
+  if (!f || f.why) return { ok: false, why: f?.why || 'no look' }; if (!deg && f.glass?.includes('ahead')) return { ok: false, why: 'glass' };
+  const c = Math.cos(deg * Math.PI / 180), s = Math.sin(deg * Math.PI / 180), turned = ([a, l], k) => [(a * c + l * s) * k, (l * c - a * s) * k];
+  if (!deg) { for (const s of f.sides || []) if (beside(f, s, far - 0.4) < half + 0.3) return { ok: false, why: `glass ${s}, ${beside(f, s, far - 0.4)} m` }; } else if (f.glass) { // to the side of a window I only lie down when I look straight that way and ask again
+    const near = f.sides?.includes(deg > 0 ? 'left' : 'right'); if (near) return { ok: false, why: `glass ${deg > 0 ? 'left' : 'right'}` }; }
+  const close = [...(f.panes || []), ...(f.doors || [])].map((t) => turned(t, 0.05)).filter(([a, l]) => a > 0 && a < far + 0.2 && Math.abs(l) < half + 0.2).length; if (close > 2) return { ok: false, why: 'a glass door or cabinet beside it' };
+  const n = (f.things || []).map((t) => turned(t, 0.05)).filter(([a, l]) => a > 0 && a < far && Math.abs(l) < half).length; if (n > 2) return { ok: false, why: `${n * 25} cm2 of things in it` };
+  const bare = new Set((f.bare || []).map(([a, l]) => `${a},${l}`)); let k = 0, all = 0; for (let a = 7; a <= far * 10; a++) for (let l = -half * 10; l <= half * 10; l++) { all++; if (bare.has(`${Math.round(a * c - l * s)},${Math.round(a * s + l * c)}`)) k++; }
   return { ok: k / all > 0.85, seen: Math.round(k / all * 100) / 100, why: `see ${Math.round(k / all * 100)} % of it bare` };
 }
+// the direction in this one look with the most floor to lie on, straight ahead first
+export const lieWhere = (f) => { if (!f || f.why) return null; let best = null; for (const deg of [0, 15, -15, 30, -30, 45, -45]) { const b = lieOn(f, 0.4, 1.7, deg); if (b.ok && (!best || b.seen > best.seen + 0.05)) best = { deg, ...b }; } return best; };
 // Find floor to lie down on, backwards. One fresh look decides, not a map put together from many turns (that one smears: "too tight" on open floor, 31.12.2026).
 // I look at the spot, turn my back to it, and look once more that there is half a metre in front of me.
 export async function bed({ before, move, alive = () => true, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), log = () => {} }) {
   const look = async () => { for (let i = 0; i < 6; i++) { const f = await before(); if (!f.why) return f; await sleep(500); } return null; }, turn = async (d) => { const r = await move(`turn ${Math.round(d)}`); await sleep(800); return r; };
   const turnBack = async () => { const r = await turn(180); if (r?.done === false) return { done: false, why: `could not turn: ${r.why}` }; const f = await look(), front = f ? Math.min(f.free, f.glass?.includes('ahead') ? 0.3 : 9) : 0, straight = Math.abs(Math.abs(r?.turned ?? 180) - 180) <= 12, good = front >= 0.6 && straight; log(`bed: ${front} m in front of me, turned ${r?.turned}`); return good ? { done: true, good, why: 'floor behind me', front, turned: r?.turned } : { good, front, straight }; };
   for (let tries = 0; tries < 4 && alive(); tries++) {
-    let way = null; for (let i = 0; i < 8 && alive(); i++) {
-      let f = await look(); const b = lieOn(f); log(`bed: ${b.why}${b.ok ? ', good' : ''}`);
+    let way = null; for (let i = 0; i < 5 && alive(); i++) {
+      let f = await look(); const w = lieWhere(f); if (w?.deg) { log(`bed: good floor ${Math.abs(w.deg)} degrees to my ${w.deg > 0 ? 'left' : 'right'}`); await turn(w.deg); f = await look(); } const b = lieOn(f); log(`bed: ${b.why}${b.ok ? ', good' : ''}`);
       if (b.ok && lieOn(await look()).ok) { let t = await turnBack(); if (t.done === false) return t; if (t.good) return { ...t, seen: b.seen };
         // good floor, but a table right in front of me (on the robot: 25 cm, and it went looking elsewhere for a minute): face the spot again, step further in, and turn my back to it once more
         if (t.straight && t.front > 0) { const step = Math.min(0.6, Math.max(0.3, 0.75 - t.front)); log(`bed: good floor, only ${t.front} m in front of me: ${step.toFixed(1)} m further in`); await turn(180); const more = lieOn(await look(), 0.4, 1.7 + step);
           if (more.ok && alive()) { const r = await walk(step, { floor: before, before, move, stop: () => move('stop') }); await sleep(800); const still = lieOn(await look()); log(`bed: a step in (${r.why || 'ok'}), ${still.why}`); if (still.ok && alive()) { t = await turnBack(); if (t.done === false) return t; if (t.good) return { ...t, seen: still.seen }; await turn(180); } } else log(`bed: no further in: ${more.why}`); } else await turn(180);
         f = await look(); }
-      if (f && (!way || f.free > way.free)) way = { free: f.free, i }; if (i < 7) await turn(45); else if (way && way.i !== 7) await turn(wrap((way.i - 7) * 45)); }
+      if (f && (!way || f.free > way.free)) way = { free: f.free, i }; if (i < 4) await turn(75); else if (way && way.i !== 4) await turn(wrap((way.i - 4) * 75)); }
     if (!way) return { done: false, why: 'I cannot see' }; if (!alive()) break; const r = await walk(0.5, { floor: before, before, move, stop: () => move('stop') }); log(`bed: a step on (${r.why || 'ok'})`); await sleep(600);
   }
   return { done: false, why: 'no room to lie down here' };

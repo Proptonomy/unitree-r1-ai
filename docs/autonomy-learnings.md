@@ -130,6 +130,35 @@ The far goal is a trip to a shop and back. A rung counts when it has passed thre
 | 9 Traffic, with someone beside it | ten crossings without a mistake | never tried |
 | 10 The shop, together, then alone | in, find one thing, pay, home on one battery | never tried |
 
+## Too careful: rugs, doors and tables (1 January 2027)
+
+Asked to lie down in a room with three metres of empty rug in front of it, the robot turned on the spot 49 times and walked one step in five minutes. In two days of walking it had touched something with its sides four times, lightly, so its caution cost far more than it saved.
+Replaying the stored pictures showed five mistakes. None of them was about balance or legs.
+
+| What went wrong | Why | Now |
+|---|---|---|
+| A white rug was "a thing, 30 cm ahead" | the model that names things said "bed"; the depth model measured it at floor height, but was only ever asked about things that rise | what measures within 4.5 cm of the floor is floor, unless it is glass, a person, a wall, a door or stairs |
+| "Glass left, 0 m" on open floor | leaning back, the camera sees the floor only from 0.8 or 0.9 m on, and floor it does not see counted as glass | rows it cannot see yet are skipped; a window whose floor it never sees stays closed |
+| An inner door with a pane in it was a window | one question, "glass left, ahead or right?", closed a whole direction | a second question at the same time names the kind. A window, garden door or mirror closes the direction as before. An inner door or a cabinet is a thing that stands where the floor check measures it |
+| It headed for the door post | the language model is right about what it sees, but points up to a tenth of the picture too far to the right, always in the same way | measured with a red ball at 96 known places and straightened: at nine real doorways the error fell from 9 % of the picture (13 degrees) to 1.6 % (2 degrees) in the middle |
+| It walked round a table instead of up to it | the goal lay on or behind the table, so the way led round it | it heads for the floor in front of the first thing on the line, and stops 30 to 50 cm from the edge. Not for rooms and doorways: there it does go round |
+
+Also new: after four big turns without a step it faces the goal, forgets its map and looks afresh; the search for a place to lie down uses the whole width of each look (five looks for a full turn, not eight); and a crash in one of the three loops stops the other two and the legs.
+
+Measured on stored pictures and in the simulator, **not yet on the robot**:
+
+| What | Before | After |
+|---|---|---|
+| 48 looks of that evening: a good place to lie down found in | 0 | 13, the first at the second look |
+| The same looks: may take a step | 4 | 21 |
+| Real windows and garden doors let through, 6 pictures, 30 looks | not run again | 0 |
+| Simulator, an open door with a pane in it | 0 of 10 trips | 28 of 30, no touches |
+| Simulator, the same door without a pane | 30 of 30, 1 touch | 40 of 40, no touches |
+| Simulator, 800 stop-and-go trips | 799, no touches | 800, 1 touch |
+| Distance by eye against distance by legs, 39 walks | 0.22 m off in the middle | the same |
+
+A narrower strip for the free distance (28 instead of 33 cm to each side) was tried as well and dropped: twice as many walks were off by more than half a metre.
+
 ## Open questions
 
 - Why are pictures late? The robot's stamps now say when a picture was asked for, when it was answered and how long the way took, so the next recorded walk can tell.

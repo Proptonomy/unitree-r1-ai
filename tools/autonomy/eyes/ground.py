@@ -9,6 +9,8 @@ os.environ.setdefault("HF_HUB_OFFLINE", "1")
 import torch
 from transformers import AutoModelForDepthEstimation, UperNetForSemanticSegmentation
 RISE, TALL, HALF, FAR = .7, 1.30, .33, 3.0
+NEVER = (0, 2, 5, 12, 14, 53, 59, 121)                                              # wall, sky, ceiling, person, door, stairs, stairway, step: never floor, however low they measure
+LOW = .045                                                                          # this close to the height of the floor counts as floor: the rug measured -3 to +5 cm, the lowest furniture starts at 5
 GLASS = (8, 27, 147)                                                                # window, mirror, glass: floor seen in the same direction further away is behind it
 FLOOR, OVER = (3, 28), {15: .74, 33: .74, 70: .9, 64: .45, 45: .9, 73: .9}          # floor, rug; tops that hang over their feet and how high (table, desk, countertop, coffee table, ...): their edge is nearer than the floor behind it looks
 DEV = "mps" if torch.backends.mps.is_available() else "cpu"; HALF_ = torch.float16 if DEV == "mps" else torch.float32      # half precision: three times faster, the same floor (docs/autonomy-research.md 9.1)
@@ -32,6 +34,8 @@ def look(im, pitch=4.0, roll=0.0, debug=None):
     if s > 0 and fit < .06:
         z = 1 / np.maximum((d - o) / s, 1e-3); A_ = np.cos(pr) - Y * np.sin(pr); high = UP - D * z; rises = seen & (high > .08) & (high < TALL) & (z < 8) & (z > .2) & ~solid; rises = cv2.morphologyEx(rises.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)).astype(bool)
         al2, le2 = A_ * z, -X * z
+        # the other way round too: what lies exactly as high as the floor IS floor, whatever the first witness calls it (1.1.2027: three metres of white rug were "a bed" 30 cm in front of me, and I turned on the spot for four minutes). Never glass, never a person; thin things (cables, feet) stay what they are
+        flat_ = (seen & ~fl & ~np.isin(cls, GLASS + NEVER) & (np.abs(high) < LOW) & (gone < 4)).astype(np.uint8); flat_ = cv2.morphologyEx(flat_, cv2.MORPH_OPEN, np.ones((15, 15), np.uint8)).astype(bool); r["rug"] = round(float(flat_[(gone > .6) & (gone < 1.6) & (np.abs(side) < .5) & seen].mean()), 2); fl = fl | flat_
     else: r["one_witness"] = True
     # witness 1: not floor. In each direction only the nearest edge counts: what lies behind it I can't place by its feet
     no = seen & ~fl & (gone < 6) & (mv < 704); no = cv2.morphologyEx(no.astype(np.uint8), cv2.MORPH_OPEN, np.ones((5, 5), np.uint8)).astype(bool); az = np.degrees(np.arctan2(side, gone)); dist = np.hypot(gone, side); b_ = np.clip(np.round(az).astype(int) + 90, 0, 180); first = np.full(181, 99.0)

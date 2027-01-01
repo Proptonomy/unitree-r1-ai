@@ -281,7 +281,7 @@ arm-mode network (the one from 831) with the same postures on top: with the arms
 python posture.py build WALK.onnx walk_posture.onnx;  python posture.py check WALK.onnx walk_posture.onnx
 python posture.py arms ARMSDK.onnx arms_posture.onnx; python posture.py armcheck arms_posture.onnx
 live_posture.py install --go            on the robot, lying down; `restore --go` puts Unitree's files back
-live_posture.py "crouch=0.5 2" "lean=1 crouch=1 2" "crouch=0.3 walk=0.3 2" "bounce=0.5 hz=1 8" --go
+live_posture.py "crouch=0.5 2" "lean=1 crouch=1 2" "crouch=0.3 walk=0.3 2" "bounce=0.5 hz=0.7 8" --go
 live_posture.py "crouch=0.5 right_shoulder_pitch=-1.2 3" --go          arms too, in mode 833
 ```
 

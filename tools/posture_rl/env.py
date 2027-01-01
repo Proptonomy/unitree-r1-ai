@@ -34,7 +34,7 @@ class Posture(mjx_env.MjxEnv):
         one = jp.stack([some * .5 * u[0], sg * jp.where(full, 1., .6 + .4 * u[1]), -jp.where(full, 1., .3 + .7 * u[2])])
         sway = jp.stack([some * u[0], sg * jp.where(full, 1., u[1]), jp.where(full, .6, u[2])]); deep = jp.stack([jp.where(full, 1., u[0]), 0., jp.where(full, 1., u[2])]); single = jp.array([1., 0, 0]) * (u[3] < .5) + jp.array([0, 0, 1.]) * (u[3] >= .5)
         r = jax.random.choice(k[4], 5, p=jp.array([self._config.one] + [(1 - self._config.one) * x for x in (.38, .23, .1, .29)])); want = jp.stack([one, sway, deep, single, jp.zeros(3)])[r]
-        dead = jax.random.bernoulli(k[5], .12); want = jp.where(dead, 0., want); return want, 1 / (50 * jax.random.uniform(k[6], minval=.5, maxval=1.5)), jax.random.randint(k[7], (), 125, 350), dead
+        dead = jax.random.bernoulli(k[5], .12); want = jp.where(dead, 0., want); return want, 1 / (50 * jax.random.uniform(k[6], minval=.5, maxval=3.)), jax.random.randint(k[7], (), 125, 350), dead
 
     def _arm(self, rng):
         k = jax.random.split(rng, 4); g = C.REST[AI] + jax.random.uniform(k[0]) * (jax.random.uniform(k[1], (8,), minval=ALO, maxval=AHI) - C.REST[AI]); return g, jax.random.uniform(k[2], minval=.4, maxval=4.), jax.random.randint(k[3], (), 15, 150)
@@ -67,13 +67,13 @@ class Posture(mjx_env.MjxEnv):
         res = jp.tanh(action); raw = jp.clip(I["au"] + I["ot"] + I["gate"] * C.RES * res / .25, -100, 100); own = C.REST + .25 * raw
         I["armq"] = I["armq"] + jp.clip(I["armgoal"] - I["armq"], -I["armspeed"] * .02, I["armspeed"] * .02); target = jp.where(I["moved"] > 0, own.at[AI].set(I["armq"]), own); before = I["target"]
         def sub(d, i): return mjx.step(self._mjx_model, d.replace(ctrl=jp.where(i < I["delay"], before, target))), None
-        data = jax.lax.scan(sub, data, jp.arange(self.n_substeps))[0]; sole = data.site_xpos[self.site]; vel = (sole - I["sole"]) / .02; z = data.geom_xpos[self.balls][..., 2] - .01; low = z.min(-1); touch = low < .003; K = I["K"]
+        data = jax.lax.scan(sub, data, jp.arange(self.n_substeps))[0]; sole = data.site_xpos[self.site]; vel = (sole - I["sole"]) / .02; z = data.geom_xpos[self.balls][..., 2] - .01; low = z.min(-1); touch = low < .006; K = I["K"]
         w, x, y, zz = data.qpos[3:7]; gx, gy, gz = -2 * (x * zz - w * y), -2 * (y * zz + w * x), -(1 - 2 * (x * x + y * y)); pitch = jp.arctan2(gx, -gz); h = data.qpos[2]; up = K[3:5]; lifted = up > .05; ground = 1. - (up > .02); any_up = lifted.any().astype(jp.float32)
         mid = sole[:, :2].mean(0); side = jp.where(K[2] > 0, sole[0, :2], sole[1, :2]); aim = mid + jp.abs(K[2]) * (side - mid); com = data.subtree_com[self.root][:2]; tau = jp.abs(data.actuator_force) / C.LIMIT; q = data.qpos[self.qa]; leg = ~C.ARM; own_arm = jp.where(I["moved"] > 0, leg, True)
         fall = (gz > -.6) | (h < .35) | jp.isnan(data.qpos).any() | jp.isnan(data.qvel).any(); d = sole[0, :2] - sole[1, :2]
         bent = (q - C.REST - C.basis(jp, K) @ C.CQ) * leg * I["gate"]                                          # how far the legs are from the calculated pose
         r = dict(pose=jp.sum(jp.square(bent)), alive=1., height=jp.exp(-jp.square((h - (H0 - DROP * K[1] - .025 * K[2] ** 2)) / (.03 + .02 * any_up))), lean=jp.exp(-jp.square((pitch - .3 * K[0]) / .1)), com=jp.exp(-jp.sum(jp.square(com - aim)) / .0016),
-                 foot=jp.sum(lifted * jp.exp(-jp.square((low - UP * up) / .04))), foot_lin=jp.sum(lifted * jp.clip(low / (UP * up + 1e-3), 0, 1)), swing_touch=jp.sum(lifted * touch), off_floor=jp.sum(ground * ~touch), slip=jp.sum(ground * jp.clip(jp.linalg.norm(vel, axis=-1), 0, 2)), flat=jp.sum(ground * (z > .003).mean(-1)),
+                 foot=jp.sum(lifted * jp.exp(-jp.square((low - UP * up) / .04))), foot_lin=jp.sum(lifted * jp.clip(low / (UP * up + 1e-3), 0, 1)), swing_touch=jp.sum(lifted * touch), off_floor=jp.sum(ground * ~touch), slip=jp.sum(ground * jp.clip(jp.linalg.norm(vel, axis=-1), 0, 2)), flat=jp.sum(ground * (z > .006).mean(-1)),
                  roll=jp.square(gy), spin=jp.sum(jp.square(data.qvel[3:5])), yaw=jp.square(data.qvel[5]), torque=jp.sum(jp.square(tau) * leg), torque_peak=jp.sum(jp.clip(tau - .6, 0, None) * leg), rate=jp.sum(jp.square(own - I["own"]) * own_arm) if "own" in I else jp.sum(jp.square(target - before) * own_arm), res=jp.sum(jp.square(res)),
                  speed=jp.sum(jp.square(data.qvel[self.va]) * leg), limits=jp.sum((jp.clip(C.LO + .02 - q, 0, None) + jp.clip(q - C.HI + .02, 0, None)) * leg), feet_close=jp.clip(.15 - jp.sqrt(jp.sum(d * d) + 1e-6), 0, None), fall=fall.astype(jp.float32))
         r = {n: jp.nan_to_num(v * W[n]) for n, v in r.items()}; reward = jp.clip(sum(r.values()) * .02, -5, 5); M = dict(state.metrics); M.update({"reward/" + n: v for n, v in r.items()}); M.update(lift_cm=jp.nan_to_num(jp.sum(lifted * low) * 100), lift_on=any_up, height_err=jp.nan_to_num(jp.abs(h - (H0 - DROP * K[1]))), stray_steps=jp.sum(ground * ~touch).astype(jp.float32))
@@ -84,11 +84,12 @@ class Posture(mjx_env.MjxEnv):
 
 
 def randomize(model, rng):
-    """Friction .5 to 1.3, mass +-12 %, motor strength .8 to 1.2, centre of mass +-1.5 cm, joint friction."""
+    """Friction .5 to 1.3, mass +-12 %, motor strength .8 to 1.2, centre of mass +-1.5 cm, joint friction.
+    Floor: a third hard and flat, the rest from firm to a quilted blanket (on the real one his loaded foot tips 2 to 4 degrees, 10 on a fold), half of those with up to 4 mm under single corners of a foot."""
     m = mujoco.MjModel.from_xml_path(str(XML)); root = m.jnt_bodyid[0]
     @jax.vmap
     def one(rng):
-        k = jax.random.split(rng, 8); f = model.pair_friction.at[:, 0:2].set(jax.random.uniform(k[0], minval=.5, maxval=1.3)); s = jax.random.uniform(k[1], minval=.88, maxval=1.12); each = jax.random.uniform(k[2], (model.nbody,), minval=.95, maxval=1.05)
+        k = jax.random.split(rng, 12); soft = jax.random.bernoulli(k[8], .67); tc = jp.where(soft, jp.exp(jax.random.uniform(k[9], minval=jp.log(.02), maxval=jp.log(.08))), model.pair_solref[0, 0]); bump = soft * jax.random.bernoulli(k[10], .5) * jax.random.uniform(k[11], model.pair_margin.shape, maxval=.004); f = model.pair_friction.at[:, 0:2].set(jax.random.uniform(k[0], minval=.5, maxval=1.3)); s = jax.random.uniform(k[1], minval=.88, maxval=1.12); each = jax.random.uniform(k[2], (model.nbody,), minval=.95, maxval=1.05)
         p = jax.random.uniform(k[3], minval=.8, maxval=1.2) * jax.random.uniform(k[4], (20,), minval=.95, maxval=1.05); d = jax.random.uniform(k[5], (20,), minval=.9, maxval=1.1)
-        return f, model.body_mass * s * each, model.body_inertia * s, model.body_ipos.at[root].add(jax.random.uniform(k[6], (3,), minval=-.015, maxval=.015)), model.actuator_gainprm.at[:, 0].multiply(p), model.actuator_biasprm.at[:, 1].multiply(p).at[:, 2].multiply(d), model.dof_frictionloss.at[6:].multiply(jax.random.uniform(k[7], (20,), minval=.5, maxval=3.))
-    v = dict(zip(("pair_friction", "body_mass", "body_inertia", "body_ipos", "actuator_gainprm", "actuator_biasprm", "dof_frictionloss"), one(rng))); ax = jax.tree_util.tree_map(lambda x: None, model).tree_replace({n: 0 for n in v}); return model.tree_replace(v), ax
+        return f, model.body_mass * s * each, model.body_inertia * s, model.body_ipos.at[root].add(jax.random.uniform(k[6], (3,), minval=-.015, maxval=.015)), model.actuator_gainprm.at[:, 0].multiply(p), model.actuator_biasprm.at[:, 1].multiply(p).at[:, 2].multiply(d), model.dof_frictionloss.at[6:].multiply(jax.random.uniform(k[7], (20,), minval=.5, maxval=3.)), model.pair_solref.at[:, 0].set(tc), model.pair_margin + bump
+    v = dict(zip(("pair_friction", "body_mass", "body_inertia", "body_ipos", "actuator_gainprm", "actuator_biasprm", "dof_frictionloss", "pair_solref", "pair_margin"), one(rng))); ax = jax.tree_util.tree_map(lambda x: None, model).tree_replace({n: 0 for n in v}); return model.tree_replace(v), ax

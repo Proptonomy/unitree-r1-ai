@@ -58,6 +58,6 @@ def build(friction=1.0, mass=1.0, handle=True, soft_floor=False, timestep=0.002,
     m = spec.compile()
     m.opt.timestep = timestep; m.vis.global_.offwidth = 960; m.vis.global_.offheight = 540
     f = m.geom("floor").id; m.geom_friction[f, 0] = friction; m.geom_priority[f] = 1
-    if soft_floor: m.geom_solref[f] = [0.04, 1.0]
+    if soft_floor: m.geom_solref[f] = [0.04 if soft_floor is True else soft_floor, 1.0]      # True: his foot tips 2 to 3 degrees under his weight, as on the quilted blanket
     m.body_mass *= mass; m.body_inertia *= mass
     return m

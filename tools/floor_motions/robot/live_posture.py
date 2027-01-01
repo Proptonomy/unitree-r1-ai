@@ -3,7 +3,7 @@
 live_posture.py                         look only: which walk file is in, how he stands
 live_posture.py install [--go]          our two trained walk files in (../../posture_rl), or the calculated ones with install plain; controller restarted (limp about 4 s: only while he lies down)
 live_posture.py restore [--go]          Unitree's own two files back, same rule
-live_posture.py "crouch=0.3 2" "lean=0.5 1.5" "crouch=0.3 walk=0.3 2" "bounce=0.5 swing=0.4 hz=1 8" [--go]
+live_posture.py "crouch=0.3 2" "lean=0.5 1.5" "crouch=0.3 walk=0.3 2" "bounce=0.5 swing=0.4 hz=0.7 8" [--go]
     each step: posture (crouch 0..1, lean 0..1, sway -1..1 with + = hips to his left), walk / left / turn in m/s and rad/s, then the seconds it holds.
     lift_left / lift_right (0..1, 1 = foot 15 cm up; the weight goes over the other foot by itself) and more than half a crouch need the trained files (plain ones creep and fall after some seconds); turn in a crouch needs the plain ones.
     bounce (0..0.5, down and up) and swing (0..0.5, side to side) go to a beat of hz a second (0.2..2), on top of the posture.
@@ -68,6 +68,8 @@ def parse(a):
     if d["turn"] and (d["crouch"] or d["bounce"]) and (d["lean"] or d["walk"]): sys.exit("turn in a crouch needs lean=0 and walk=0")
     deep = d["crouch"] + d["bounce"]; most = .2 if d["turn"] else .25 if d["left"] else .35 if d["walk"] else 1                  # simulator: he fell turning in half a crouch
     if deep > most: sys.exit("a crouch of %.2f is too deep for that step (at most %.2f)" % (deep, most))
+    if d["bounce"] * d["hz"] > .35: sys.exit("bounce=%.2f at hz=%.1f is too quick: on the real robot he rocked further with every bend, 24 to 57 Nm in six bends (bounce times hz at most 0.35)" % (d["bounce"], d["hz"]))
+    if d["lean"] + d["crouch"] > 1.5 and d["ease"] < 1: sys.exit("deep crouch and lean together need ease=1 or slower: 51 Nm on the real robot at 0.7")
     for p, g in zip(AXIS[:2], GO_ON):
         if (d[p] or d[dict(sway="swing").get(p, p)]) and d[g]: sys.exit("%s and %s share an axis" % (p, g))
         if d[g] and abs(d[g]) < .1: sys.exit("%s=%s is too small to walk on" % (g, d[g]))

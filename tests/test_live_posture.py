@@ -73,7 +73,7 @@ def live(tmp_path, monkeypatch):
     import json; return types.SimpleNamespace(m=m, have=have, mode=mode, arm=arm, motor=motor, pad=pad, v=lambda: np.array([json.loads(q.parameter)["velocity"] for q in sent]), clock=clock)
 
 
-@pytest.mark.parametrize("step", ["crouch=1.5 2", "walk=0.05 2", "walk=0.3 lean=0.2 2", "turn=0.5 crouch=0.3 lean=0.2 2", "ease=0.2 crouch=1 2", "turn=0.5 crouch=0.4 2", "walk=0.3 crouch=0.6 2", "lift_left=1 crouch=0.3 2", "lift_left=1 lift_right=1 2", "lift_right=1 ease=0.8 2", "jump=1 2"])
+@pytest.mark.parametrize("step", ["crouch=1.5 2", "walk=0.05 2", "walk=0.3 lean=0.2 2", "turn=0.5 crouch=0.3 lean=0.2 2", "ease=0.2 crouch=1 2", "turn=0.5 crouch=0.4 2", "walk=0.3 crouch=0.6 2", "lift_left=1 crouch=0.3 2", "lift_left=1 lift_right=1 2", "lift_right=1 ease=0.8 2", "jump=1 2", "bounce=0.5 hz=1 5", "crouch=1 lean=1 ease=0.7 2"])
 def test_impossible_steps_are_refused(live, step):
     with pytest.raises(SystemExit): live.m.parse(step)
 
@@ -110,7 +110,7 @@ def test_he_comes_up_when_somebody_takes_the_remote(live, capsys):
 
 
 def test_the_beat_starts_and_ends_at_zero(live):
-    b = live.m.parse("bounce=0.5 swing=0.4 hz=1 4")[3]; r = np.array([live.m.beat(t, 4., b) for t in np.arange(0, 4.001, .02)])
+    b = live.m.parse("bounce=0.5 swing=0.4 hz=0.7 4")[3]; r = np.array([live.m.beat(t, 4., b) for t in np.arange(0, 4.001, .02)])
     assert np.abs(r[0]).max() == 0 and np.abs(r[-1]).max() < 1e-9 and .45 < r[:, 2].max() <= .5 and .35 < r[:, 1].max() <= .4
 
 

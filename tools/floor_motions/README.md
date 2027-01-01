@@ -13,7 +13,7 @@ both ways, and a softer way to lie down. With them the robot can get from any po
 | `spin_left`, `spin_right` | on the back: turns the feet to one side with the legs, 76 to 94 degrees per go | 66 of 66 cases | `spin_left` **ran 2026-12-31**: 105 degrees in one go. `spin_right` **ran 2027-01-01**: about 90 degrees |
 | `scoot` | on the back: slides 49 cm towards the head | 66 of 66 cases | **not run yet** |
 | `pull_free` | half sitting against something and unable to lie flat: digs in the heels and pulls itself forward, about 40 cm per go | one go 30 of 66 cases, two goes 64 of 66 | **ran 2027-01-01** on the first try: from 59 to 6 degrees in 6.4 s, 24 Nm, no safety stop |
-| `soft_liedown` | from standing down onto the back, softer than Unitree's own | 125 of 154 cases (Unitree's own: 0); all 154 end on the back | **not run yet** |
+| `soft_liedown` | from standing down onto the back, softer than Unitree's own | 125 of 154 cases (Unitree's own: 0); all 154 end on the back | **ran 2027-01-01**: 3.4 g, Unitree's own 3.6. Hardly softer: the bump is when it sits down |
 
 Passing in the simulator doesn't prove the real robot does the same.
 
@@ -318,5 +318,8 @@ On the real robot, evening of 1 January 2027 (trained files, on a quilted blanke
 Since the fall the program lets go by itself: over 11.5 degrees to the side with a foot up, both feet are down half a second later. It was needed in two of the three lifts after that and he stayed
 on his feet both times. The simulator never fell in these lifts, with or without the rule, so it can't say how much the rule helps. No single error in the model (balance point, tilt sensor, motors, grip,
 floor, 20 ms delay) explains the four real lifts better than the model as it is.
+
+**Larger errors in training made one leg worse.** With the balance point up to 2 cm off and the tilt sensor up to 2 degrees wrong in training, the new walk file held 11 of 126 lifts in `one_leg_exam.py`'s one-leg part, against 93
+for the file it started from. It had learned to hop on the standing foot, with about 50 Nm instead of 35. It coped slightly better with a moved balance point (28 of 48 against 25). Hopping was too cheap in the reward.
 
 `limbs.py` writes lying and sitting motions by joint name, without training.

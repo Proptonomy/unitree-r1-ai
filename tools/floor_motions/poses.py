@@ -1,5 +1,5 @@
 """Postures with his weight over his feet: hips, knees and ankles solved so that the soles stay flat where they are, the body leans as asked and the centre of mass stays over the feet (or over one foot)."""
-import sys, numpy as np, mujoco; sys.path.insert(0, "/Users/njaleliasson/projects/unitree-r1-ai-floor/tools/floor_motions"); import fw; from posture import REST, legs; from slot import J
+import os, sys, numpy as np, mujoco; sys.path.insert(0, os.path.dirname(os.path.abspath(__file__))); import fw; from posture import REST, legs; from slot import J
 from scipy.optimize import least_squares
 r = fw.Robot(); m, d, qa = r.m, r.d, r.ids["qa"]; F = [m.body(s + "_ankle_roll_link").id for s in ("left", "right")]; LEG = [i for i, n in enumerate(J) if "hip" in n or "knee" in n or "ankle" in n]; lo, hi = r.ids["lim"]; root = m.jnt_bodyid[0]
 def pose(pitch, xyz, q):

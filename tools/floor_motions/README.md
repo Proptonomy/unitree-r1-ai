@@ -267,3 +267,20 @@ point (2.28 s).
 
 Each leg reached 75 degrees at the hip and 105 at the knee, about 1 s up and 1 s down. The resting leg moved 5 degrees at most.
 The strongest motor gave 20 Nm and the fastest joint moved at 2.5 rad/s.
+
+## Live posture on his own walk (`posture.py`, `robot/live_posture.py`)
+
+The slot motions above play one file and need a controller restart (4 s, limp) for the next. The walk (FSM 830) is different: its network gets forward, left and
+turn 50 times a second, and `SetVelocity` (sport 7105) passes values far too small to walk on through untouched. `posture.py build` wraps Unitree's own network so that
+those small values steer crouch, lean and sway while it keeps the balance. Without them it answers like Unitree's. Install it once while he lies down, then no restart between moves.
+
+```
+python posture.py build UNITREE.onnx walk_posture.onnx; python posture.py check UNITREE.onnx walk_posture.onnx
+live_posture.py install --go            on the robot, lying down; `restore --go` puts Unitree's file back
+live_posture.py "crouch=0.5 2" "lean=0.5 1.5" "crouch=0.4 walk=0.3 2" "bounce=0.5 swing=0.4 hz=1 8" --go
+```
+
+Simulator only so far (1 January 2027), standing still, 6 worlds: crouch 21 cm, lean 19 degrees, hips 9.5 cm to either side, walking in a half crouch. All 42 runs stayed up.
+With 20 % weaker motors a full sway makes him step, and with 20 ms extra delay a full crouch does (32 cm). A half crouch can bounce twice a second with the feet in place.
+Together the three never add up to more than one full posture, because deep crouch plus full lean fell. Not possible this way: standing on one leg (he steps), and posture while
+the arms are streamed (FSM 831 gives its network no command). `limbs.py` writes lying and sitting motions by joint name, without training.

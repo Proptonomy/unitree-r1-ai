@@ -32,25 +32,41 @@ def test_the_last_step_of_braking_is_not_a_posture(nets):
 
 
 def test_the_network_does_not_notice_a_held_crouch(nets):
-    p, a, b = nets; x = history((0, 0, 0)); y = x.copy(); y[:, 6:9] = (0, 0, p.FULL); off = p.B[2]; y[:, 9:29] += off; y[:, 49:69] += off / .25
+    p, a, b = nets; x = history((0, 0, 0)); y = x.copy(); y[:, 6:9] = (0, 0, p.FULL); off = (p.parts([(0, 0, 1)])[0] @ p.B)[0]; y[:, 9:29] += off; y[:, 49:69] += off / .25
     assert np.allclose(b(y.reshape(1, 690)), a(x.reshape(1, 690)) + off / .25, atol=1e-4)
 
 
-def test_together_never_more_than_one_full_posture(nets):
-    p, _, b = nets; one = history((p.FULL / 2, 0, p.FULL / 2)); two = one.copy(); two[:, 6:9] = (p.FULL, 0, p.FULL); assert np.allclose(b(one.reshape(1, 690)), b(two.reshape(1, 690)), atol=1e-4)
+def test_sway_fades_out_in_a_crouch(nets):
+    p, _, b = nets; one = history((0, 0, p.FULL)); two = one.copy(); two[:, 7] = p.FULL; assert np.allclose(b(one.reshape(1, 690)), b(two.reshape(1, 690)), atol=1e-4)
+
+
+def test_arm_mode_file_is_the_same_network_in_the_other_joint_order(nets, tmp_path_factory):
+    p, a, b = nets; d = tmp_path_factory.getbasetemp(); src = next(d.glob("p*/a.onnx")); p.arms(str(src), str(src.parent / "c.onnx")); c = p.net(src.parent / "c.onnx"); x = history((.01, 0, .015)); back = np.argsort(p.A)
+    y = np.concatenate([x[:, :9], x[:, 9:29][:, back], x[:, 29:49][:, back], x[:, 49:69][:, back], np.ones((10, 6), np.float32)], 1); assert np.allclose(c(y.reshape(1, 750)), b(x.reshape(1, 690))[back], atol=1e-5)
+
+
+def test_crouch_keeps_soles_flat_and_weight_over_the_feet(monkeypatch):
+    pytest.importorskip("mujoco"); pytest.importorskip("scipy"); monkeypatch.syspath_prepend(str(TOOLS)); import posture, poses
+    for c in (.25, .5, 1.):
+        q = posture.REST + (posture.parts([(0, 0, c)])[0] @ posture.B)[0]; f, R, com = poses.pose(poses.P0, [0, 0, .73], q)
+        assert np.abs(R[:, 2, :2]).max() < .06 and abs(com[0] - f[:, 0].mean() - (poses.c0[0] - poses.mid[0])) < .02
 
 
 @pytest.fixture
 def live(tmp_path, monkeypatch):
-    clock = [0.]; sent = []; motor = types.SimpleNamespace(q=0., dq=0., tau_est=5.); pad = [0] * 40
+    clock = [0.]; sent = []; mode = [830]; arm = []; motor = types.SimpleNamespace(q=0., dq=0., tau_est=5.); pad = [0] * 40
     def body(): clock[0] += 1e-4; return types.SimpleNamespace(imu_state=types.SimpleNamespace(quaternion=[1, 0, 0, 0]), motor_state=[motor] * 35, wireless_remote=pad)
     made = lambda **k: types.SimpleNamespace(**k); api = types.SimpleNamespace(Request_=made, RequestHeader_=made, RequestIdentity_=made, RequestLease_=made, RequestPolicy_=made)
-    R = types.SimpleNamespace(r=None, state=body, latest=lambda _: body(), fsm=lambda tries=1: 830, moving=lambda m: 0., sport=types.SimpleNamespace(w=types.SimpleNamespace(write=sent.append)))
-    monkeypatch.setitem(sys.modules, "run_motion", R); monkeypatch.setitem(sys.modules, "lowlib", types.SimpleNamespace(api=api)); monkeypatch.setattr(sys, "argv", ["live_posture.py", "--go"])
+    R = types.SimpleNamespace(r=None, state=body, latest=lambda _: body(), fsm=lambda tries=1: mode[0], set_fsm=lambda i: mode.__setitem__(0, {811: 830}.get(i, i)), moving=lambda m: 0., sport=types.SimpleNamespace(w=types.SimpleNamespace(write=sent.append)))
+    class ArmSdk:
+        def __init__(s): s.msg = types.SimpleNamespace(motor_cmd=[types.SimpleNamespace() for _ in range(35)])
+        def write(s): arm.append((s.weight, mode[0], [s.msg.motor_cmd[i].q for i in (15, 16, 17, 18, 22, 23, 24, 25)]))
+    for n in ("unitree_dds_wrapper", "unitree_dds_wrapper.robots", "unitree_dds_wrapper.robots.r1"): monkeypatch.setitem(sys.modules, n, types.ModuleType(n))
+    monkeypatch.setitem(sys.modules, "unitree_dds_wrapper.robots.r1.r1_pub", types.SimpleNamespace(ArmSdk=ArmSdk)); monkeypatch.setitem(sys.modules, "run_motion", R); monkeypatch.setitem(sys.modules, "lowlib", types.SimpleNamespace(api=api)); monkeypatch.setattr(sys, "argv", ["live_posture.py", "--go"])
     spec = importlib.util.spec_from_file_location("live_posture", TOOLS / "robot/live_posture.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     def sleep(s): clock[0] += s
-    monkeypatch.setattr(m, "time", types.SimpleNamespace(time=lambda: clock[0], sleep=sleep)); monkeypatch.setattr(m, "HERE", str(tmp_path) + "/"); monkeypatch.setattr(m, "which", lambda: "ours")
-    import json; return types.SimpleNamespace(m=m, motor=motor, pad=pad, v=lambda: np.array([json.loads(q.parameter)["velocity"] for q in sent]), clock=clock)
+    monkeypatch.setattr(m, "time", types.SimpleNamespace(time=lambda: clock[0], sleep=sleep)); monkeypatch.setattr(m, "HERE", str(tmp_path) + "/"); monkeypatch.setattr(m, "which", lambda n=0: "ours")
+    import json; return types.SimpleNamespace(m=m, mode=mode, arm=arm, motor=motor, pad=pad, v=lambda: np.array([json.loads(q.parameter)["velocity"] for q in sent]), clock=clock)
 
 
 @pytest.mark.parametrize("step", ["crouch=1.5 2", "walk=0.05 2", "walk=0.3 lean=0.2 2", "turn=0.5 bounce=0.3 2", "jump=1 2"])
@@ -70,6 +86,23 @@ def test_he_comes_up_when_somebody_takes_the_remote(live, capsys):
 def test_the_beat_starts_and_ends_at_zero(live):
     b = live.m.parse("bounce=0.5 swing=0.4 hz=1 4")[3]; r = np.array([live.m.beat(t, 4., b) for t in np.arange(0, 4.001, .02)])
     assert np.abs(r[0]).max() == 0 and np.abs(r[-1]).max() < 1e-9 and .45 < r[:, 2].max() <= .5 and .35 < r[:, 1].max() <= .4
+
+
+def test_arms_move_in_mode_833_and_are_always_given_back(live):
+    live.m.main([live.m.parse("crouch=0.5 right_shoulder_pitch=-1.2 1")]); w = np.array([a[0] for a in live.arm]); q = np.array([a[2] for a in live.arm])
+    assert {a[1] for a in live.arm} == {833} and w.max() == 1 and np.abs(np.diff(w)).max() < .021 and w[-1] == 0 and live.mode == [830]
+    assert abs(q[:, 4].min() + 1.2) < 1e-6 and np.abs(np.diff(q, axis=0)).max() <= 1.5 / 50 + 1e-9 and abs(q[-1, 4]) < 1e-6 and np.abs(q[:, :4]).max() == 0
+
+
+def test_arms_are_given_back_after_an_error(live, monkeypatch):
+    monkeypatch.setattr(live.m, "beat", lambda t, sec, b: 1 / 0 if t is not None and live.clock[0] < 6 else (0., 0., 0.))
+    with pytest.raises(ZeroDivisionError): live.m.main([live.m.parse("elbow=0.3 9")])
+    assert live.arm[-1][0] == 0 and live.mode == [830]
+
+
+@pytest.mark.parametrize("step", ["right_shoulder_roll=1.0 2", "elbow=2.6 2"])
+def test_arms_never_past_their_reach(live, step):
+    with pytest.raises(SystemExit): live.m.parse(step)
 
 
 def test_limbs_plans_only_what_the_motors_can_follow(monkeypatch):

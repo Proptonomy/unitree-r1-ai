@@ -4,15 +4,18 @@ The walk network gets three live numbers 50 times a second: forward, left, turn.
 passes them on untouched, so they carry the posture: forward axis = lean (0..1), left axis = sway (-1..1, + = hips to his left), turn axis = crouch (0..1), each times 0.02.
 `build` wraps Unitree's own network: it is told that its joints (and the floor) are where they would be without the posture, and the posture is added to what it answers.
 Without posture values the answers are the same numbers as Unitree's. One axis can walk while another holds a posture (walk forward in a crouch).
+The crouch and the lean in a crouch are calculated (poses.py): soles flat, weight over the feet. That is why they hold together. Sway fades out as he crouches or leans: crouch + sway fell.
 
-python posture.py build UNITREE.onnx OUT.onnx     python posture.py check UNITREE.onnx OUT.onnx
+python posture.py build UNITREE.onnx OUT.onnx     python posture.py check UNITREE.onnx OUT.onnx       for FSM 830 (locomotion_20dofs)
+python posture.py arms ARMSDK.onnx OUT.onnx       python posture.py armcheck OUT.onnx                  for FSM 833 (locomotion_armsdk_gait): another program moves the arms.
+    833 is the only mode that passes the three numbers on AND leaves the arms free (831 zeroes them). Unitree's arm-mode network (locomotion_armsdk) goes in; the walk network falls when the arms are moved.
 """
 import sys
 import numpy as np
 from slot import J
 
 FULL, SMALL, W = 0.02, 0.025, 6                                # his own ramp starts at 0.03 (turn 0.05), so a normal walk never looks like a posture
-CROUCH, SWAY, LEAN, THIGH = 0.6, 0.10, 0.30, 0.38              # full scale, rad: half the knee bend, hip roll, hip pitch; THIGH: how the knee bend is shared so the feet stay under the hips
+SWAY, LEAN, DEEP = 0.10, 0.30, 0.4                            # rad: full sway, full lean standing tall; in a full crouch the lean goes DEEP further
 Y = [s + n for s in ("left_", "right_") for n in ("hip_pitch", "hip_roll", "hip_yaw", "knee", "ankle_pitch", "ankle_roll")] + [s + n for s in ("left_", "right_") for n in ("shoulder_pitch", "shoulder_roll", "shoulder_yaw", "elbow")]
 A = [Y.index(n) for n in J]                                    # locomotion_20dofs.yaml action_joint_idx: the network's order is slot.J
 REST = np.array([-.23, .03, -.11, .22, -.02, -.04, -.23, -.03, .11, .22, -.02, .04, .25, .2, 0, .8, .25, -.2, 0, .8])[A]
@@ -22,7 +25,18 @@ KP, KD = np.array([50, 50, 50, 50, 30, 30] * 2 + [40] * 8, float)[A], np.array([
 def legs(**kw): return np.array([kw.get(n.split("_", 1)[1], 0.0) for n in J])
 
 
-B = np.stack([legs(hip_pitch=-LEAN), legs(hip_roll=-SWAY, ankle_roll=SWAY), legs(hip_pitch=-2 * CROUCH * (1 - THIGH), knee=2 * CROUCH, ankle_pitch=-2 * CROUCH * THIGH)])
+def both(hip_pitch, hip_roll, hip_yaw, knee, ankle_pitch, ankle_roll):
+    v = dict(zip(Y[:6], (hip_pitch, hip_roll, hip_yaw, knee, ankle_pitch, ankle_roll))); return np.array([(-1 if n[0] == "r" and ("roll" in n or "yaw" in n) else 1) * v.get(n.replace("right", "left"), 0.0) for n in J])
+
+
+# what each part of a posture adds to the joints (poses.py prints the calculated rows): crouch, its square, its cube (16 cm lower; his joints sag to about 23), lean standing tall, lean in a crouch, sway
+B = np.stack([both(-1.8591, -.2907, -.8073, 2.8314, -1.1361, .0244), both(1.9044, .0994, .9295, -2.8261, 1.1779, -.0160), both(-.8959, -.0476, -.4195, 1.3170, -.5350, .0092),
+              legs(hip_pitch=-LEAN), both(-.3769, -.1750, -.0349, -.0085, .1202, .0202), legs(hip_roll=-SWAY, ankle_roll=SWAY)])
+
+
+def parts(K):
+    """(lean, sway, crouch) rows -> how much of each row of B, and how far the body leans (rad)."""
+    l, y, c = np.asarray(K, float).T; deep = l * (1 + DEEP * c ** 3); return np.stack([c, c * c, c ** 3, l * (1 - c), deep * c, y * np.maximum(0, 1 - l - 2 * c)], 1), LEAN * deep
 
 
 def build(src, out):
@@ -39,14 +53,27 @@ def build(src, out):
     prev = np.eye(10, k=-1); prev[0, 0] = 1                                                                # a posture counts only when the step before was small too: the last step of braking is not one
     k = op("Mul", op("Mul", small, op("MatMul", c("prev", prev), small)), op("Div", cmd, c("full", FULL)))
     k = op("Min", op("Max", k, c("lo", [0, -1, 0])), c("hi", [1, 1, 1]))
-    k = op("Div", k, op("Max", op("ReduceSum", op("Abs", k), axes=[1], keepdims=1), c("one2", 1.0)))       # together never more than one full posture
     M = np.zeros((10, 10)); [M.__setitem__((r, slice(max(1, r - W + 1), r + 1)), 1 / len(range(max(1, r - W + 1), r + 1))) for r in range(1, 10)]; M[0] = M[1]
-    K = op("MatMul", c("mean", M), k); off = op("MatMul", K, c("B", B)); a = op("MatMul", K, c("tip", [[LEAN], [0], [0]])); cs, sn = op("Cos", a), op("Sin", a)
+    K = op("MatMul", c("mean", M), k); l, y, d = cut(K, 0, 1), cut(K, 1, 2), cut(K, 2, 3); one = "p_one"; dd = op("Mul", d, d); ddd = op("Mul", dd, d); deep = op("Mul", l, op("Add", one, op("Mul", ddd, c("deep", DEEP))))      # parts(), in ONNX
+    free = op("Max", op("Sub", op("Sub", one, l), op("Add", d, d)), c("zero", 0.0)); off = op("MatMul", op("Concat", d, dd, ddd, op("Mul", l, op("Sub", one, d)), op("Mul", deep, d), op("Mul", y, free), axis=1), c("B", B))
+    a = op("Mul", deep, c("tip", LEAN)); cs, sn = op("Cos", a), op("Sin", a)
     gx2, gz2 = op("Add", op("Mul", cs, gx), op("Mul", sn, gz)), op("Sub", op("Mul", cs, gz), op("Mul", sn, gx))
     L = np.eye(10, k=-1); L[0, 0] = 1; scaled = op("Div", off, c("scale", .25))
     F = op("Concat", gyro, gx2, gy, gz2, walk, op("Sub", q, off), rest, op("Sub", last, op("MatMul", c("shift", L), scaled)), axis=1)
     N.append(h.make_node("Reshape", [F, c("s690", [1, 690], np.int64)], ["p_obs"])); now = h.make_node("Gather", [scaled, c("nine", [9], np.int64)], ["p_now"], axis=0)
     nodes = N + list(g.node) + [now, h.make_node("Add", ["p_act", "p_now"], [o])]; del g.node[:]; g.node.extend(nodes); g.initializer.extend(C)
+    onnx.checker.check_model(m); onnx.save(m, out); return m
+
+
+def arms(src, out):
+    """The same for FSM 833: 10 frames of 75 in Y order (the last six, a step clock, are not used) in, answers in Y order out."""
+    import onnx
+    from onnx import helper as h, numpy_helper as nh, TensorProto as T
+    m = build(src, out); g = m.graph; i, o = g.input[0].name, g.output[0].name; I = np.arange(9).tolist() + [b + int(a) for b in (9, 29, 49) for a in A]
+    for n in g.node: n.input[:] = ["q_obs" if x == i else x for x in n.input]; n.output[:] = ["q_act" if x == o else x for x in n.output]
+    k = lambda name, v: (g.initializer.append(nh.from_array(np.asarray(v, np.int64), name)), name)[1]
+    front = [h.make_node("Reshape", [i, k("q_s", [10, 75])], ["q_h"]), h.make_node("Gather", ["q_h", k("q_i", I)], ["q_f"], axis=1), h.make_node("Reshape", ["q_f", k("q_r", [1, 690])], ["q_obs"])]
+    nodes = front + list(g.node) + [h.make_node("Gather", ["q_act", k("q_o", np.argsort(A))], [o], axis=1)]; del g.node[:]; g.node.extend(nodes); g.input[0].CopyFrom(h.make_tensor_value_info(i, T.FLOAT, [1, 750]))
     onnx.checker.check_model(m); onnx.save(m, out); return m
 
 
@@ -71,6 +98,21 @@ class Walk:
     def ok(self): return bool(self.r.g[2] < -.6 and self.r.height > .35)
 
 
+class Armed(Walk):
+    """FSM 833 as the controller runs it, while somebody else moves the arms to random places (speed rad/s, reach 0..1 of their range)."""
+    AI = [J.index(n) for n in Y[12:]]; LO, HI = np.array([-2.6, -.15, -1.2, -.6, -2.6, -1.8, -1.2, -.6]), np.array([.8, 1.8, 1.2, 2.0, .8, .15, 1.2, 2.0]); UP, DOWN = np.array([.05, .06, .10]), np.array([.10, .10, .16])
+    def __init__(self, f, seed=0, speed=1.0, reach=.6, **world):
+        super().__init__(f, seed, **world); self.g, self.a, self.v, self.reach, self.n = np.random.default_rng(seed + 10), REST[self.AI].copy(), speed, reach, 50; self.goal = self.a.copy(); back = np.argsort(A)
+        self.f = lambda x: f(np.concatenate([x.reshape(10, 69)[:, np.r_[0:9, 9 + back, 29 + back, 49 + back]], np.zeros((10, 6), np.float32)], 1).reshape(1, 750))[A]
+        tick = self.r.tick
+        def moved(t, kp, kd): t = t.copy(); t[self.AI] = self.a; tick(t, kp, kd)
+        self.r.tick = moved
+    def step(self, cmd):
+        self.n -= 1
+        if self.n < 0: m = REST[self.AI]; self.goal = m + self.reach * (self.g.uniform(self.LO, self.HI) - m); self.n = int(self.g.uniform(25, 90))
+        self.a = self.a + np.clip(self.goal - self.a, -self.v / 50, self.v / 50); return super().step(cmd)
+
+
 def play(f, plan, seed=0, **world):
     """plan: (until second, walk (ahead, left, turn), posture (lean, sway, crouch)). The sender takes 1.5 s for a full posture. -> rows t, hips, lean deg, x, y and the Walk."""
     w = Walk(f, seed, **world); k = np.zeros(3); R = []
@@ -82,22 +124,36 @@ def play(f, plan, seed=0, **world):
 
 
 def _one(a):
-    path, name, go, want, world = a; from sim import WORLDS
-    Z = (0, 0, 0); R, w = play(net(path), [(1.5, Z, Z), (6, go, want), (9, Z, Z)], **WORLDS[world]); m = R[(R[:, 0] > 4) & (R[:, 0] < 6)]; m = m if len(m) else R[-5:]
-    return name, world, w.ok and len(R) == 450, 100 * (.73 - m[:, 1].mean()), m[:, 2].mean(), 100 * np.hypot(m[-1, 3] - m[0, 3], m[-1, 4] - m[0, 4]), 100 * m[0, 4], 100 * w.r.stat["tau"]
+    path, name, go, want, world, seed = a; from sim import WORLDS; import poses
+    w = (Walk if seed is None else Armed)(net(path), seed or 0, **WORLDS[world]); k = np.zeros(3); R = []
+    for i in range(400):
+        k = k + np.clip((np.array(want, float) if 50 <= i < 300 else 0) - k, -1 / 75, 1 / 75); ok = w.step(np.where(np.asarray(go) != 0, go, k * FULL) if 125 <= i < 300 else k * FULL); g, F = w.r.g, w.r.d.xpos[poses.F]
+        R.append((w.r.height, np.degrees(np.arctan2(g[0], -g[2])), w.r.d.qpos[1] - F[:, 1].mean(), *F[:, :2].ravel()))
+        if not ok: break
+    R = np.array(R); m = R[150:300] if len(R) > 160 else R[-5:]; return name, world, len(R) == 400, 100 * (.73 - m[:, 0].mean()), m[:, 1].mean(), 100 * m[:, 2].mean(), 100 * np.abs(R[:, 3:] - R[min(30, len(R) - 1), 3:]).max(), 100 * w.r.stat["tau"], w.r.stat["speed"]
+
+
+Z = (0, 0, 0); SIX = ("normal", "slippery", "heavier", "20 ms late", "sensor noise", "weak motors")
+CASES = [("crouch", Z, (0, 0, 1)), ("half a crouch", Z, (0, 0, .5)), ("lean", Z, (1, 0, 0)), ("crouch + lean", Z, (1, 0, 1)), ("half crouch + lean", Z, (1, 0, .5)), ("sway left", Z, (0, 1, 0)), ("sway right", Z, (0, -1, 0)), ("walk in half a crouch", (.4, 0, 0), (0, 0, .5))]
+
+
+def table(T):
+    from multiprocessing import Pool
+    out = {}
+    with Pool(4) as p:
+        for r in p.imap(_one, T, chunksize=2): out.setdefault(r[0], []).append(r[2:])
+    for n, v in out.items(): v = np.array(v, float); print("%-22s stayed up %d of %d | hips %5.1f cm lower | leans %5.1f deg | hips %5.1f cm to his left | feet moved %s cm | strongest motor %3.0f%%, %4.1f rad/s" % (n, v[:, 0].sum(), len(v), *v[:, 1:4].mean(0), " ".join("%3.0f" % x for x in v[:, 4]), v[:, 5].max(), v[:, 6].max()))
 
 
 def check(src, out):
-    from multiprocessing import Pool
     a, b = net(src), net(out); worst = 0.0                                       # the same walk, tick for tick: does ours ever answer differently?
-    for go in ((0, 0, 0), (.5, 0, 0), (-.3, 0, 0), (0, .4, 0), (0, 0, 1.5), (.37, .11, -.6), (1.0, 0, 0)):
+    for go in (Z, (.5, 0, 0), (-.3, 0, 0), (0, .4, 0), (0, 0, 1.5), (.37, .11, -.6), (1.0, 0, 0)):
         w = Walk(a)
-        for i in range(250): w.step(go if 50 <= i < 170 else (0, 0, 0)); worst = max(worst, np.abs(a(w.x) - b(w.x)).max())
-    print("largest difference from Unitree's answer on 7 normal walks: %.1e (answers are about 1)" % worst); Z = (0, 0, 0); T = []
-    for w in ("normal", "slippery", "heavier", "20 ms late", "sensor noise", "weak motors"):
-        T += [(out, n, go, k, w) for n, go, k in (("crouch half", Z, (0, 0, .5)), ("crouch full", Z, (0, 0, 1)), ("lean full", Z, (1, 0, 0)), ("sway left", Z, (0, 1, 0)), ("sway right", Z, (0, -1, 0)), ("crouch + lean, half each", Z, (.5, 0, .5)), ("walk in half a crouch", (.4, 0, 0), (0, 0, .5)))]
-    with Pool(5) as p:
-        for r in p.imap(_one, T, chunksize=2): print("%-25s %-13s %-4s hips %4.1f cm lower | leans %5.1f deg | moved while holding %5.1f cm | to his left %5.1f cm | motor %3.0f%%" % (r[0], r[1], "up" if r[2] else "FELL", *r[3:]))
+        for i in range(250): w.step(go if 50 <= i < 170 else Z); worst = max(worst, np.abs(a(w.x) - b(w.x)).max())
+    print("largest difference from Unitree's answer on 7 normal walks: %.1e (answers are about 1)" % worst); table([(out, n, go, k, w, None) for n, go, k in CASES for w in SIX])
 
 
-if __name__ == "__main__": {"build": build, "check": check}[sys.argv[1]](*sys.argv[2:4])
+def armcheck(out): table([(out, n, go, k, w, s) for n, go, k in [("stand", Z, Z)] + CASES[:7] + [("walk", (.4, 0, 0), Z), ("turn", (0, 0, .8), Z)] for s, w in enumerate(SIX)])
+
+
+if __name__ == "__main__": {"build": build, "check": check, "arms": arms, "armcheck": armcheck}[sys.argv[1]](*sys.argv[2:4])

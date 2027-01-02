@@ -352,4 +352,7 @@ simulator has 0.1. With 2.5 Nm in the simulated ankles the lifts went as well as
 Unitree's own dance gains on this robot point to about 0.021 kg m2 of rotor inertia in hips and knees and 0.008 in the ankles, where the simulator has 0.01 (worked out from the gains, not measured). With that, plus 0.8 Nm of friction in hips and knees
 and 2.5 in the ankles, the file he has held 32 of 36 lifts (31 without) and the new one 36 (35 without). From standing he turned 8 degrees at most in the simulator, against 65 on the real floor, so the cause is still open.
 
+Then with the friction measured on him joint by joint (Nm, leg in the air, slow: hip roll 0.37, hip yaw 0.41, knee 0.55, ankle pitch 2.1, ankle roll 1.1; hip pitch set to 1.0 for its 0.36 + 0.075 x load), legs 4.5 % heavier, and a floor grip of 1, 0.5 and 0.3,
+also 20 ms late: 57 of 60 lifts for the file he has, 60 of 60 for the new one, and 12 degrees of turning at most from standing. Almost no friction in the hip yaw: 56 of 60, 7 degrees. Play in the joints is not tried yet.
+
 `limbs.py` writes lying and sitting motions by joint name, without training.

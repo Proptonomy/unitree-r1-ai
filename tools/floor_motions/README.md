@@ -360,7 +360,7 @@ What does bring out hopping and turning with the right foot up is a steady small
 which starts to fail at twice that (7 and 8 of 9). His real joint sensors are far quieter when still (0.003 to 0.008 rad/s), so the disturbance on the real floor must come from something else.
 His tilt sensor is quiet too (gyro 0.004 rad/s at rest). Against the same lifts in the simulator, his logs from 1 January show 3 to 10 times more shaking in most joints of the standing leg in two of three lifts (1 to 3 degrees, 2 to 12 Hz); in the third he was
 still but leaned 5 degrees over the outer edge from the start. Starting the simulator from the stances he really had changes nothing (47 of 48). The program now logs the gyro as well.
-With the rotor inertia measured on him (kg m2: ankle pitch 0.02, rough; ankle roll 0.008; hip yaw 0.014; elbow 0.004; hips and knees still the calculated 0.0214) the picture is the same: 18 of 27 with the right foot up for the file he has, 1 of 9 of them with
+Rotor inertia, as far as it could be measured on him (kg m2): hip yaw 0.013, knee about 0.021, elbow 0.004 (rough), ankles somewhere from 0.005 to 0.03 because their friction hides it. Tried with the ankle pitch at 0.0067 and at 0.02 (hip yaw 0.0214 and 0.014), and the picture is the same. At 0.02: 18 of 27 with the right foot up for the file he has, 1 of 9 of them with
 the small disturbance, 27 of 27 with the left, and 108 of 108 for the new file. With the left foot up the old file held 27 of 27.
 
 `limbs.py` writes lying and sitting motions by joint name, without training.

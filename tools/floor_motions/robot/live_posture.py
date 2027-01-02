@@ -186,7 +186,7 @@ def main(plan):
             if arms and not switch(811, 830, 6): print("PROBLEM: still in mode %s" % R.fsm(tries=3))      # 811 is the name the list allows; on his model it leads to 830
     for s, h in old.items(): signal.signal(s, h)
     mode = R.fsm(tries=3); ahead, side = upright(R.state())
-    json.dump(dict(plan=plan, why=why, log=log), open(HERE + "last_posture.json", "w"))
+    json.dump(dict(plan=plan, why=why, t0=t0, log=log), open(HERE + "last_posture.json", "w"))
     print("%s | strongest leg motor %.0f Nm, fastest joint %.1f rad/s, furthest lean %.0f ahead %.0f to the side | now %.0f ahead, mode %s\nDONE" % ("STOP: " + why if why else "all steps done", top["tau"], top["speed"], top["ahead"], top["side"], ahead, mode))
 
 

@@ -355,4 +355,8 @@ and 2.5 in the ankles, the file he has held 32 of 36 lifts (31 without) and the 
 Then with the friction measured on him joint by joint (Nm, leg in the air, slow: hip roll 0.37, hip yaw 0.41, knee 0.55, ankle pitch 2.1, ankle roll 1.1; hip pitch set to 1.0 for its 0.36 + 0.075 x load), legs 4.5 % heavier, and a floor grip of 1, 0.5 and 0.3,
 also 20 ms late: 57 of 60 lifts for the file he has, 60 of 60 for the new one, and 12 degrees of turning at most from standing. Almost no friction in the hip yaw: 56 of 60, 7 degrees. Play in the joints is not tried yet.
 
+**Left and right as measured, 4 ms delay, 5 s holds** (the lifts above hold 3 s). Separate friction for left and right, equal friction and the two sides swapped all give the same picture, so the difference between his ankles is not the reason.
+What does bring out hopping and turning with the right foot up is a steady small disturbance. Joint noise of 0.005 rad and 0.1 rad/s: 1 of 9 lifts for the file he has (up to 73 cm moved and 155 degrees turned, like the real floor), 9 of 9 for the new one,
+which starts to fail at twice that (7 and 8 of 9). His real joint sensors are far quieter when still (0.003 to 0.008 rad/s), so the disturbance on the real floor must come from something else. With the left foot up the old file held 27 of 27.
+
 `limbs.py` writes lying and sitting motions by joint name, without training.

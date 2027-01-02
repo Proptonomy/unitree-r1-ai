@@ -11,7 +11,7 @@ _R = dict(shoulder_pitch=13.14, shoulder_roll=-11.67, shoulder_yaw=0.13, elbow=4
 STANCE = np.radians([(_L if n.startswith("left") else _R)[n.split("_", 1)[1]] for n in J])
 WORLDS = {"normal": {}, "slippery": dict(friction=0.5), "grippy": dict(friction=1.5), "weak motors": dict(kp=0.8), "strong motors": dict(kp=1.2),
           "heavier": dict(mass=1.12), "lighter": dict(mass=0.92), "20 ms late": dict(delay=1), "sensor noise": dict(noise=0.01),
-          "soft floor": dict(soft_floor=True), "no handle": dict(handle=False)}
+          "soft floor": dict(soft_floor=True), "blanket": dict(soft_floor=(.01, .1, .012)), "thin blanket": dict(soft_floor=(.02, .1, .006)), "thick blanket": dict(soft_floor=(.02, .3, .016)), "no handle": dict(handle=False)}
 FACE, HANDLE = ("jaw", "skull"), ("handle_bar", "handle_l", "handle_r")
 
 

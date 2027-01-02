@@ -10,9 +10,10 @@ both ways, and a softer way to lie down. With them the robot can get from any po
 | `roll_right` | the same, mirrored | 77 of 77 cases | **not run yet** |
 | `to_back` | from the stomach over the left side onto the back | 151 of 154 cases; all 154 end on the back | **ran 2026-12-31** on the first try, no safety stop |
 | `pushups` | on the stomach: two push-ups from the knees, then flops down | 149 of 154 cases (softer ending) | the first version **ran 2026-12-31**: 21 cm up, twice, and two knocks on the face. The softer one **ran the same evening**, see below |
-| `spin_left`, `spin_right` | on the back: turns the feet to one side with the legs, 76 to 94 degrees per go | 66 of 66 cases | `spin_left` **ran 2026-12-31**: 105 degrees in one go. `spin_right` **not run yet** |
+| `spin_left`, `spin_right` | on the back: turns the feet to one side with the legs, 76 to 94 degrees per go | 66 of 66 cases | `spin_left` **ran 2026-12-31**: 105 degrees in one go. `spin_right` **ran 2027-01-01**: about 90 degrees |
 | `scoot` | on the back: slides 49 cm towards the head | 66 of 66 cases | **not run yet** |
-| `soft_liedown` | from standing down onto the back, softer than Unitree's own | 125 of 154 cases (Unitree's own: 0); all 154 end on the back | **not run yet** |
+| `pull_free` | half sitting against something and unable to lie flat: digs in the heels and pulls itself forward, about 40 cm per go | one go 30 of 66 cases, two goes 64 of 66 | **ran 2027-01-01** on the first try: from 59 to 6 degrees in 6.4 s, 24 Nm, no safety stop |
+| `soft_liedown` | from standing down onto the back, softer than Unitree's own | 125 of 154 cases (Unitree's own: 0); all 154 end on the back | **ran 2027-01-01**: 3.4 g, Unitree's own 3.6. Hardly softer: the bump is when it sits down |
 
 Passing in the simulator doesn't prove the real robot does the same.
 
@@ -110,6 +111,14 @@ fall above, the robot turned itself 105 degrees on the floor (21 Nm in the legs,
 ```bash
 UNITREE=~/r1-originals py shift.py check spin_left
 python3 run_motion.py spin_left spin_left spin_left --turn 60 --go      # on the robot: up to three goes, stops when it has turned far enough
+```
+
+`pull_free.py` is for the other way of being stuck: on 2027-01-01 the robot stepped back too far, lay down against a chair and ended up half sitting, with a table at its right shoulder, where
+Unitree's get-up would have hit the table. It pulled itself forward and lay flat after one go, with nobody helping. `robot/pull_free.py` swaps the files in, runs it and puts Unitree's back.
+
+```bash
+UNITREE=~/r1-originals py pull_free.py check          # writes out/pull_free.*: copy both to new/ on the robot
+python3 pull_free.py --times 2 --go                    # on the robot; without --go it only looks
 ```
 
 ## An armchair: sitting down, using the arms, getting up
@@ -258,3 +267,100 @@ point (2.28 s).
 
 Each leg reached 75 degrees at the hip and 105 at the knee, about 1 s up and 1 s down. The resting leg moved 5 degrees at most.
 The strongest motor gave 20 Nm and the fastest joint moved at 2.5 rad/s.
+
+## Live posture on his own walk (`posture.py`, `poses.py`, `robot/live_posture.py`)
+
+The slot motions above play one file and need a controller restart (4 s, limp) for the next. The walk (FSM 830) is different: its network gets forward, left and
+turn 50 times a second, and `SetVelocity` (sport 7105) passes values far too small to walk on through untouched. `posture.py build` wraps Unitree's own network so that
+those small values steer crouch, lean and sway while it keeps the balance. Without them it answers like Unitree's. Install once while he lies down, then no restart between moves.
+
+FSM 833 (`locomotion_armsdk_gait`) is the one mode that passes the same three numbers on **and** lets another program move the arms. 831 zeroes them. Our file there is Unitree's
+arm-mode network (the one from 831) with the same postures on top: with the arms moved at random the normal walk network fell even standing. In from 830 with 833, back with 811.
+
+```
+python posture.py build WALK.onnx walk_posture.onnx;  python posture.py check WALK.onnx walk_posture.onnx
+python posture.py arms ARMSDK.onnx arms_posture.onnx; python posture.py armcheck arms_posture.onnx
+live_posture.py install --go            on the robot, lying down; `restore --go` puts Unitree's files back
+live_posture.py "crouch=0.5 2" "lean=1 crouch=1 2" "crouch=0.3 walk=0.3 2" "bounce=0.5 hz=0.7 8" --go
+live_posture.py "crouch=0.5 right_shoulder_pitch=-1.2 3" --go          arms too, in mode 833
+```
+
+Two sets of files. **plain**: Unitree's network plus the calculated pose. **trained**: the same with a small trained correction (`../posture_rl`). Simulator only so far (1 January 2027),
+ten seconds in each posture, normal / 20 ms late / heavier / 20 % weaker motors:
+
+| | plain | trained |
+|---|---|---|
+| Half a crouch | stays up, creeps and steps after about 10 s | no creep |
+| Full crouch, hips 21 to 24 cm lower | **fell in 2 of 4 after 7 s** | 4 of 4, feet in place, 44 % motor |
+| Full crouch + full lean | 4 of 4 | 4 of 4, feet in place, 38 % |
+| Full lean, full sway | 4 of 4, steps in some | 4 of 4, feet in place, 37 % |
+| Crouch + sway | not possible | 4 of 4, feet in place, 48 % |
+| One leg, other foot 14 cm up | not possible | 4 of 4 on either leg, 59 % |
+| One leg, arms moved slowly at random (833) | not possible | stays up, but a step in 2 of 8 |
+
+The first check held a posture for 2.5 s only and missed that the plain full crouch falls. Walking works down to a third of a crouch, sidestepping to a quarter, turning to a fifth (plain files only).
+Arms thrown around fast while he is on one leg: 30 of 36. `rehearse.py` runs the unchanged robot program against the simulated robot: use it on every new sequence before it goes to him.
+
+On the real robot, evening of 1 January 2027 (trained files, on a quilted blanket unless it says floor). One run each unless it says more:
+
+| | real robot |
+|---|---|
+| Full crouch for 6 s | still, 23 to 29 Nm |
+| Full lean | 17.1 degrees (simulator 17.2) |
+| Full crouch + full lean, 5 s | 16.5 degrees, 22 Nm |
+| Crouch while another program moves the right arm (833) | no step, 20 Nm |
+| Floor reach: crouch 1, lean 1, both arms | 24 Nm |
+| Bounce 0.5 | 25 Nm at 0.5 Hz, 25 to 35 at 0.7, grows from 24 to 57 at 1 Hz: bounce times hz is limited to 0.35 |
+| One leg, first files | up 1 s on the blanket. On the floor he lost it after 1.8 s, the program kept asking for the lift and he **fell forwards** |
+| One leg, files trained on soft floors (`lift_right=1 ease=1.5 3`, floor) | foot up 4.8 s, about 18 cm, while he turned 65 degrees and moved about 30 cm; second try 3.1 s |
+| One leg, the same, left foot | 1.7 s |
+
+Since the fall the program lets go by itself: over 11.5 degrees to the side with a foot up, both feet are down half a second later. It was needed in two of the three lifts after that and he stayed
+on his feet both times. The simulator never fell in these lifts, with or without the rule, so it can't say how much the rule helps. No single error in the model (balance point, tilt sensor, motors, grip,
+floor, 20 ms delay) explains the four real lifts better than the model as it is.
+
+**Larger errors in training made one leg worse.** With the balance point up to 2 cm off and the tilt sensor up to 2 degrees wrong in training, the new walk file held 11 of 126 lifts in `one_leg_exam.py`'s one-leg part, against 93
+for the file it started from. It had learned to hop on the standing foot, with about 50 Nm instead of 35. It coped slightly better with a moved balance point (28 of 48 against 25). Hopping was too cheap in the reward.
+
+Punishing hopping harder (and smaller errors) gave 86 of 126, so that file is not used either.
+
+### The lifted leg, joint by joint (simulator only, not on the robot yet)
+
+With a foot up, the walk file `walk_free.onnx` lets us place all six joints of that leg while the network balances on the other one. No restart and no other mode: a lifted foot doesn't use the forward number,
+so it carries one joint per tick, each joint about 8 times a second (`common.free` and `pack` in `../posture_rl`). The network was trained with that leg moved at random and isn't told where the leg is, only what we asked for.
+
+```
+live_posture.py install free --go
+live_posture.py "lift_right=1 ease=3 1" "lift_right=1 hip=20 knee=-30 2" "lift_right=1 out=15 speed=2 2" "lift_right=1 1" --go      degrees from the lifted pose
+```
+
+`robot/leg_reach.py` works out where knee, foot and sole end up, and the program refuses a pose, or a way to it, that brings the legs within 13 cm, the foot under 5 cm or a joint to its end (same verdict as MuJoCo in 3000 of 3000 poses).
+
+| Simulator, 1 and 2 January 2027 | file he has now | first training | **second training, used** |
+|---|---|---|---|
+| Leg moved one joint at a time, kicks, whole-leg poses (216, random numbers not used for choosing) | - | 203 | **213** |
+| Plain one-leg lifts on seven floors (126) | 93 | 100 | **123** |
+| Four random leg poses after each other through the robot program, five floors (120) | - | 98 | **114** |
+| The planned first try on him, both legs, eight floors, three starts (144) | - | 118 | **144** |
+
+The joints end up 1 to 3 degrees from where they were asked to be. Crouch, lean, walk, turn and sidestep passed on all six floors tried, and the normal walk still answers like Unitree's. Two of the last four checkpoints of the second training
+were compared on the 120 runs, so that number flatters the chosen one a little. In the first training plain lifts only worked that well with the joint numbers sent too (70 of 126 without), so the program always sends them while a foot is up.
+
+**Measured on the real motors** (2 January, lying down): the torque they report is the stiffness times the angle error minus the damping, with the gains we send and 6 to 8 ms late, as the simulator assumes. The ankles need 2 to 3 Nm before they move; the
+simulator has 0.1. With 2.5 Nm in the simulated ankles the lifts went as well as before (31 of 36 against 30 for the file he has, 36 against 35 for the new one), so neither explains why he hops on one leg in reality.
+
+Unitree's own dance gains on this robot point to about 0.021 kg m2 of rotor inertia in hips and knees and 0.008 in the ankles, where the simulator has 0.01 (worked out from the gains, not measured). With that, plus 0.8 Nm of friction in hips and knees
+and 2.5 in the ankles, the file he has held 32 of 36 lifts (31 without) and the new one 36 (35 without). From standing he turned 8 degrees at most in the simulator, against 65 on the real floor, so the cause is still open.
+
+Then with the friction measured on him joint by joint (Nm, leg in the air, slow: hip roll 0.37, hip yaw 0.41, knee 0.55, ankle pitch 2.1, ankle roll 1.1; hip pitch set to 1.0 for its 0.36 + 0.075 x load), legs 4.5 % heavier, and a floor grip of 1, 0.5 and 0.3,
+also 20 ms late: 57 of 60 lifts for the file he has, 60 of 60 for the new one, and 12 degrees of turning at most from standing. Almost no friction in the hip yaw: 56 of 60, 7 degrees. Play in the joints is not tried yet.
+
+**Left and right as measured, 4 ms delay, 5 s holds** (the lifts above hold 3 s). Separate friction for left and right, equal friction and the two sides swapped all give the same picture, so the difference between his ankles is not the reason.
+What does bring out hopping and turning with the right foot up is a steady small disturbance. Joint noise of 0.005 rad and 0.1 rad/s: 1 of 9 lifts for the file he has (up to 73 cm moved and 155 degrees turned, like the real floor), 9 of 9 for the new one,
+which starts to fail at twice that (7 and 8 of 9). His real joint sensors are far quieter when still (0.003 to 0.008 rad/s), so the disturbance on the real floor must come from something else.
+His tilt sensor is quiet too (gyro 0.004 rad/s at rest). Against the same lifts in the simulator, his logs from 1 January show 3 to 10 times more shaking in most joints of the standing leg in two of three lifts (1 to 3 degrees, 2 to 12 Hz); in the third he was
+still but leaned 5 degrees over the outer edge from the start. Starting the simulator from the stances he really had changes nothing (47 of 48). The program now logs the gyro as well, and `robot/record.py` keeps every message from his body beside it (1000 a second: gyro, tilt, angle, speed and torque of each leg joint).
+Rotor inertia, as far as it could be measured on him (kg m2): hip yaw 0.013, knee about 0.021, elbow 0.004 (rough), ankles somewhere from 0.005 to 0.03 because their friction hides it. Tried with the ankle pitch at 0.0067 and at 0.02 (hip yaw 0.0214 and 0.014), and the picture is the same. At 0.02: 18 of 27 with the right foot up for the file he has, 1 of 9 of them with
+the small disturbance, 27 of 27 with the left, and 108 of 108 for the new file. With the left foot up the old file held 27 of 27.
+
+`limbs.py` writes lying and sitting motions by joint name, without training.

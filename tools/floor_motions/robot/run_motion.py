@@ -8,6 +8,8 @@
 
     run_motion.py spin_left spin_left spin_left --turn 60 [--go]      on the back: turns the feet to the left until they have turned 60 degrees (scoot: slides towards the head)
 
+    run_motion.py NAME [NAME ...] [--go]    any motion made with limbs.py that lies in new/
+
     run_motion.py soft_liedown              look only
     run_motion.py soft_liedown --install    robot lying limp: put our softer lie-down in the slot. The person with the remote then stands it up
                                             (L2 + Up, L2 + X long) and lays it down (L2 + X long); this script never starts that.
@@ -30,7 +32,8 @@ UP = [(A + "config/trajs/qishen/r1_air_tangqi_faceup.csv", H + "originals/r1_air
 # limits that end the motion in damping. Simulated worst cases: legs 24 % motor and 2.8 rad/s, roll 61 % (37 Nm) and 4.0 rad/s
 LIMITS = {"legs_lying": dict(tau=45, speed=9, turn=20), "roll_left": dict(tau=50, speed=9, turn=None), "roll_right": dict(tau=50, speed=9, turn=None),
           "to_back": dict(tau=55, speed=9, turn=None), "pushups": dict(tau=55, speed=9, turn=25, arm=58, tip=60), "scoot": dict(tau=55, speed=9, turn=50), "spin_left": dict(tau=55, speed=9, turn=50), "spin_right": dict(tau=55, speed=9, turn=50), "soft_liedown": None}
-names = [a for a in sys.argv[1:] if a in LIMITS]
+OWN = dict(tau=45, speed=9, turn=25, arm=40, tip=100)                              # anything else that lies in new/, made with limbs.py: on the back
+names = [a for a in sys.argv[1:] if a in LIMITS or a.replace("_", "").isalnum() and os.path.exists(H + "new/%s.csv" % a)]
 if not names or len(names) > 1 and "soft_liedown" in names: sys.exit(__doc__)
 ARMS = [15, 16, 17, 18, 22, 23, 24, 25]
 go, deg = "--go" in sys.argv, math.degrees
@@ -42,7 +45,7 @@ def files(name): return [(ORIG[0][0], H + "new/%s.csv" % name), (ORIG[1][0], ORI
 def use(n):
     """The motion that is up next."""
     global name, lim, FACE_DOWN, NEW
-    name, lim, FACE_DOWN, NEW = n, LIMITS[n], n in ("to_back", "pushups"), files(n)      # FACE_DOWN: starts on the stomach
+    name, lim, FACE_DOWN, NEW = n, LIMITS.get(n, OWN), n in ("to_back", "pushups"), files(n)      # FACE_DOWN: starts on the stomach
 
 
 use(names[0]); TURN = float(sys.argv[sys.argv.index("--turn") + 1]) if "--turn" in sys.argv else None
@@ -130,7 +133,7 @@ def motion():
         elif v > lim["speed"]: why = "joint speed %.1f rad/s" % v
         elif arm > lim.get("arm", 99): why = "arm force %.0f Nm" % arm
         elif abs(tip) > lim.get("tip", 45): why = "head end %.0f deg up" % tip
-        elif lim["turn"] and abs((turn - turn0 + 180) % 360 - 180) > lim["turn"]: why = "body turned %.0f deg" % (turn - turn0)
+        elif lim["turn"] and abs(tip) < 65 and abs((turn - turn0 + 180) % 360 - 180) > lim["turn"]: why = "body turned %.0f deg" % (turn - turn0)
         if why: print("STOP:", why, "-> damping", set_fsm(1), flush=True); break
         time.sleep(.003)
     json.dump({"motion": name, "code": code, "stopped": why, "cols": "t turn tip tau speed q0..q28 arm-tau x8", "log": log}, open(H + "last_%s.json" % name, "w"))
@@ -144,7 +147,9 @@ def motion():
 
 def lie_down():
     if "--watch" in sys.argv: return watch()
+    global FACE_DOWN
     put_in, back = "--install" in sys.argv, "--restore" in sys.argv
+    if back: FACE_DOWN = abs(lying(state())[0]) > 90      # after a fall forwards he lies on his stomach, and to_back needs Unitree's own file in the slot first
     if not ready(("our lie-down is in the slot", same(NEW)) if back else None): sys.exit("NOT READY")
     if not (put_in or back): sys.exit("READY (nothing was moved or changed)")
     m, f = state(), fsm(tries=2)

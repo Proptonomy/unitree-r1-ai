@@ -20,19 +20,32 @@ the right]}, felt through the legs since the program started. Runs ON the robot 
 and someone in the room with the remote (hold L2 + B > 5 s = emergency stop). It never changes the mode, and one command never walks further than a metre.
 When standard input closes (laptop gone, Wi-Fi gone), the stick is centred and the program ends.
 """
-import collections, json, math, os, signal, sys, threading, time
+import collections, json, math, os, signal, struct, sys, threading, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from feet import Feet
 
 GESTURES = {"wave": 26, "low_wave": 25, "high_five": 18, "handshake": 27, "hug": 19, "hands_up": 15, "right_hand_up": 23, "hand_on_heart": 33,
             "blow_kiss": 11, "refuse": 22, "emphasize": 35, "arm_forward": 31}
 HOLDS, HOLD_S, RELEASE = {"high_five", "handshake", "hug", "hands_up", "right_hand_up", "arm_forward", "hand_on_heart"}, 3.0, 99     # these stay until let go
-STICK, EVERY, LEAN, WALKING, COAST = .3, .05, 14, 830, .12          # of full stick, s, degrees, mode number, s that a turn runs on (measured)
+STICK, EVERY, LEAN, WALKING, COAST = .3, .05, 14, 830, .14          # of full stick, s, degrees, mode number, s that a turn runs on (measured)
+QUICK, HOLD, PULL = .5, 2.5, .4                                         # turn: stick until shortly before the end, stick per metre it has drifted off its spot, the most of that. Without HOLD a quarter turn ended 10 to 20 cm away, with it 5
+BACK, SHORT, PACE = .6, (.6, .18), .78                                  # backwards: stick; a push of .6 s goes .18 m; every second more goes .78 m. Measured 31.12.2026: .6 s 17 to 19 cm, 1.1 s 56 (middle of 14), 1.2 s 70
 STRIDE, STEER, BUMP = .8, .3, 15                                       # stick for big steps, the most it steers while walking, degrees off course that mean it hit something
 SWING = 48                                                              # flow: degrees/s my body turns by itself when a side has caught on something
 QUIET, FAR, ASIDE, NEAR = .8, 1.6, 40, .12                            # flow: s without a new line, m the spot may be away, degrees to the side from which it turns on the spot first, m that count as there
 TRAIL, FORWARD, GLIDE = os.environ.get("BODY_TRAIL"), .5, .30                                            # stick (below half it doesn't start walking), s that a walk runs on
 wrap = lambda a: (a + 180) % 360 - 180
+
+
+class Taken(Exception): pass
+
+
+def hand(m):
+    """Somebody uses the real remote: a button, or a stick off the centre. That person steers then, and my own move ends."""
+    b = bytes(bytearray(m.wireless_remote)); return b[:2] == b"\x55\x51" and bool(b[2] or b[3] or any(abs(struct.unpack("<f", b[i:i + 4])[0]) > .08 for i in (4, 8, 12, 20)))
+
+
+def wrong(e): return str(e) if isinstance(e, Taken) else "error: %s" % e
 
 
 def yaw(m): w, x, y, z = m.imu_state.quaternion; return math.degrees(math.atan2(2 * (w * z + x * y), 1 - 2 * (y * y + z * z)))
@@ -88,18 +101,21 @@ class Body:
     def turn(self, want):
         m, s = self.look()
         if not s["ready"]: return dict(done=False, why=s["why"])
-        t0, last, turned, lean0, worst, sent, why = self.now(), yaw(m), 0.0, tip(m), 0.0, 0.0, "arrived"
+        t0, last, turned, lean0, worst, sent, why, feet, x, y0 = self.now(), yaw(m), 0.0, tip(m), 0.0, 0.0, "arrived", self.feet(), 0.0, 0.0; way = math.copysign(1, want)
+        pull = lambda v: max(-PULL, min(PULL, HOLD * v))
         try:
             while True:
-                m = self.state(.1); now = self.now(); y = yaw(m); turned += wrap(y - last); last = y; worst = max(worst, abs(tip(m) - lean0))
+                m = self.state(.1); now = self.now(); y = yaw(m); turned += wrap(y - last); last = y; worst = max(worst, abs(tip(m) - lean0)); rate = math.degrees(m.imu_state.gyroscope[2])
+                x, y0 = feet.feel([c.q for c in m.motor_state[:12]], m.imu_state.quaternion); left = (want - turned) * way
                 if self.halt.is_set(): why = "stopped"; break
                 if worst > LEAN: why = "leaning too much"; break
-                if (want - turned - math.degrees(m.imu_state.gyroscope[2]) * COAST) * math.copysign(1, want) <= 0: break
+                if left - rate * way * COAST <= 0: break
                 if now - t0 > 9: why = "took too long"; break
                 if now - t0 > 2.5 and abs(turned) < 4: why = "not turning"; break
-                if now - sent > EVERY: sent = now; self.stick(-math.copysign(STICK, want), 0.0)                                # right stick to the left = turn left
+                if now - sent > EVERY:                                                                                       # right stick to the left = turn left; the other stick keeps it on its spot
+                    sent = now; a = math.radians(y); self.stick(-way * (QUICK if left > 20 + abs(rate) * .5 else STICK), pull(-x * math.cos(a) - y0 * math.sin(a)), pull(x * math.sin(a) - y0 * math.cos(a)))
                 self.sleep(.01)
-        except Exception as e: why = "error: %s" % e
+        except Exception as e: why = wrong(e)
         finally: self.centre()
         self.sleep(.6)
         try: turned += wrap(yaw(self.state(.5)) - last)
@@ -121,14 +137,16 @@ class Body:
                 if t > s + brake + 5 or still and now - still > .3 and t > s + brake + .8: break
                 if now - sent > EVERY: sent = now; self.stick(max(-STEER, min(STEER, wrap(yaw(m) - yaw0) * .03)) if k else 0.0, k * ahead, k * left)
                 self.sleep(.01)
-        except Exception as e: why = "error: %s" % e
+        except Exception as e: why = wrong(e)
         finally: self.centre()
         a = math.radians(yaw0); return dict(done=why == "arrived", why=why, ahead=round(x * math.cos(a) + y * math.sin(a), 3), left=round(y * math.cos(a) - x * math.sin(a), 3), turned=round(wrap(yaw(m) - yaw0), 1), leaned=round(worst), seconds=round(self.now() - t0, 1))
 
     def stride(self, want): return self.walk(want, STRIDE)                   # bigger, quicker steps: over a door sill
-    def back(self, want): return self.walk(want, -FORWARD)                   # it can't see behind itself: only where it just came from
+    def back(self, want):
+        """It can't see behind itself: only where it just came from. A timed push: feeling the distance first let go at full speed, and then it ran on 40 cm."""
+        return self.walk(want, -BACK, SHORT[0] + (want - SHORT[1]) / PACE)
 
-    def walk(self, want, stick=FORWARD):
+    def walk(self, want, stick=FORWARD, push=None):
         m, s = self.look()
         if not s["ready"]: return dict(done=False, why=s["why"])
         t0 = self.now(); lean0, yaw0, worst, sent, why, speed, old, feet, trail = tip(m), yaw(m), 0.0, 0.0, "arrived", 0.0, (t0, 0.0), self.feet(), []
@@ -142,19 +160,20 @@ class Body:
                 if self.halt.is_set(): why = "stopped"; break
                 if worst > LEAN: why = "leaning too much"; break
                 if abs(wrap(yaw(m) - yaw0)) > BUMP: why = "something turned me"; break                                      # a foot or an arm has caught on something
-                if far + speed * GLIDE >= want: break
+                if far + speed * GLIDE >= want or push and now - t0 >= push: break
                 if now - t0 > 1.5 + want / .2: why = "took too long"; break
                 if now - t0 > 2.5 and far < .05: why = "not walking"; break
                 if now - sent > EVERY: sent = now; self.stick(max(-STEER, min(STEER, wrap(yaw(m) - yaw0) * .03)), stick)         # keep the direction
                 self.sleep(.01)
-        except Exception as e: why = "error: %s" % e
+        except Exception as e: why = wrong(e)
         finally: self.stick(0.0, 0.0)
         cut, off = round(trail[-1][1], 2) if trail else 0.0, None
         try:
             end = self.now() + 1.6                                          # it takes another step or two: keep feeling, and keep the stick centred
             while self.now() < end: self.stick(0.0, 0.0); m = self.state(.5); far = feel(m); self.sleep(.01)
             off = round(wrap(yaw(m) - yaw0))
-        except Exception as e: why = "error: %s" % e
+            if push and why == "arrived" and far < .05: why = "not walking"
+        except Exception as e: why = wrong(e)
         finally: self.centre()
         if TRAIL: json.dump(trail, open(TRAIL, "w"))
         return dict(done=why == "arrived", why=why, walked=trail[-1][1] if trail else None, let_go_at=cut, drifted=off, leaned=round(worst), seconds=round(self.now() - t0, 1))
@@ -195,7 +214,7 @@ class Body:
                     if turn: self.stick(-math.copysign(STICK, off), 0.0)
                     else: self.stick(-max(-STEER, min(STEER, off * .03)), STRIDE if big else FORWARD)
                 self.sleep(.01)
-        except Exception as e: why = "error: %s" % e
+        except Exception as e: why = wrong(e)
         finally: self.centre()
         self.spot = None; _, x, y, a, *_ = self.pose()
         return dict(done=why == "arrived", why=why, walked=round(gone, 2), turned=round(wrap(a - a0)), leaned=round(worst), seconds=round(self.now() - t0, 1), **(dict(side=side) if side else {}))
@@ -250,7 +269,7 @@ def live(body, lines, say):
             body.halt.clear()                                       # under the lock, so a stop that comes later isn't lost
         say(dict(move=line, started=True))
         try: r = body.look()[1] if job[0] == "state" else getattr(body, job[0])(job[1])
-        except Exception as e: body.centre(); r = dict(done=False, why="error: %s" % e)
+        except Exception as e: body.centre(); r = dict(done=False, why=wrong(e))
         say(dict(move=line, **r))
     body.centre()
 
@@ -278,7 +297,9 @@ def connect():
         t0 = time.time()
         while time.time() - t0 < wait:
             m = latest(r)
-            if m is not None: return m
+            if m is not None:
+                if hand(m): raise Taken("somebody steers me with the remote")
+                return m
             time.sleep(.002)
         raise RuntimeError("no state from the body")
 

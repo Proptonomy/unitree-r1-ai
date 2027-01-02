@@ -15,26 +15,28 @@ def body(back):
 
 @pytest.fixture
 def chair(tmp_path, monkeypatch):
-    """chair_motion with a robot whose controller takes a motion only every `takes`-th time, as the real one does."""
-    r = types.SimpleNamespace(mode=1, sent=[], asked=0, takes=2, back=45.); clock = [0.]
+    """chair_motion with a controller that behaves like the real one (measured 2027-01-01): stance is real at once only with its flag on, otherwise a hidden slow mode drops every motion."""
+    r = types.SimpleNamespace(mode=1, sent=[], asked=0, flag=False, deaf=False, back=45.); clock = [0.]
     def set_fsm(k, timeout=0):
         r.sent.append(k)
-        if k in (701, 702): r.asked += 1; k = k if r.takes and r.asked % r.takes == 0 else -1879064568
+        if k == 4: k = 4 if r.flag else -1879064568; r.flag = not r.flag
+        if k in (701, 702): r.asked += 1; k = k if r.mode == 4 and not r.deaf else r.mode
         r.mode = k; return 0, ""
     def tick(s=.003): clock[0] += s
-    R = types.SimpleNamespace(UP=[("u.csv", "uo.csv"), ("u.onnx", "uo.onnx")], ORIG=[("s.csv", "so.csv"), ("s.onnx", "so.onnx")], H=str(tmp_path) + "/", ARMS=[], r=None, same=lambda rows: True, deg=math.degrees,
+    R = types.SimpleNamespace(UP=[("u.csv", "uo.csv"), ("u.onnx", "uo.onnx")], ORIG=[("s.csv", "so.csv"), ("s.onnx", "so.onnx")], H=str(tmp_path) + "/", ARMS=[15, 16, 17, 18, 22, 23, 24, 25], r=None, same=lambda rows: True, deg=math.degrees,
                               set_fsm=set_fsm, fsm=lambda tries=1: r.mode, state=lambda: body(r.back), latest=lambda _: body(r.back), moving=lambda m: 0.)
     monkeypatch.setitem(sys.modules, "run_motion", R); monkeypatch.setattr(sys, "argv", ["chair_motion.py", "status"])
     spec = importlib.util.spec_from_file_location("chair_motion", TOOLS / "robot/chair_motion.py"); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
     monkeypatch.setattr(m, "time", types.SimpleNamespace(time=lambda: (tick(1e-3), clock[0])[1], sleep=tick)); r.sent.clear(); return types.SimpleNamespace(m=m, r=r)
 
 
-def test_door_asks_again_until_the_motion_has_the_legs(chair):
-    assert chair.m.door(701) and chair.r.sent == [4, 701, 1, 4, 701]
+@pytest.mark.parametrize("flag, sent", [(False, [4, 1, 4, 701]), (True, [4, 701])])
+def test_door_gets_the_motion_in_at_the_first_try(chair, flag, sent):
+    chair.r.flag = flag; assert chair.m.door(701) and chair.r.sent == sent
 
 
 def test_door_gives_up_in_damping(chair):
-    chair.r.takes = 0
+    chair.r.deaf = True
     assert not chair.m.door(702) and chair.r.sent[-1] == 1 and chair.r.asked == 5
 
 
@@ -64,3 +66,9 @@ def test_gestures_start_in_the_seat_and_keep_the_legs_still(sim):
     for name in g.G:
         q = np.asarray(g.plan(seat, name)); assert np.allclose(q[0], seat, atol=.06) and np.allclose(q[:, legs], seat[legs]) and (q >= sim.LO - 1e-9).all() and (q <= sim.HI + 1e-9).all()
         assert np.abs(np.diff(q, axis=0)).max() * 50 < 6, name      # rad/s
+
+
+@pytest.mark.parametrize("joint, speed, stops", [(3, 19., True), (15, 19., False), (15, 41., True)])
+def test_the_arms_may_snap_home_but_a_leg_may_not(chair, monkeypatch, joint, speed, stops):
+    m = body(10.); m.motor_state = [types.SimpleNamespace(q=0., dq=speed if i == joint else 0., tau_est=5.) for i in range(35)]; monkeypatch.setattr(chair.m.R, "latest", lambda _: m)
+    why, _ = chair.m.follow("rise", 701, lambda t, b, f: t > 1, 2, True); assert bool(why) == stops, why

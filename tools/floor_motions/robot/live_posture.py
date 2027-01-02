@@ -148,7 +148,7 @@ def main(plan):
             send([g if g else max(-1, min(1, a)) * FULL for a, g in zip(low, move)], .5); new = R.latest(R.r); now = time.time(); m, seen[0] = (new, now) if new is not None else (m, seen[0])
             ahead, side = upright(m); tau, sp = max(abs(c.tau_est) for c in m.motor_state[:12]), max(abs(c.dq) for c in m.motor_state[:12])
             for n, v in (("tau", tau), ("speed", sp), ("ahead", abs(ahead)), ("side", abs(side))): top[n] = max(top[n], v)
-            log.append([round(now - t0, 3), *[round(x, 3) for x in on], *move, round(ahead, 1), round(side, 1), *[round(c.q, 3) for c in m.motor_state[:12]], round(tau, 1), round(sp, 1), *[round(x, 3) for x in leg]])
+            log.append([round(now - t0, 3), *[round(x, 3) for x in on], *move, round(ahead, 1), round(side, 1), *[round(c.q, 3) for c in m.motor_state[:12]], round(tau, 1), round(sp, 1), *[round(x, 3) for x in leg], *[round(float(x), 4) for x in getattr(m.imu_state, "gyroscope", (0, 0, 0))]])
             pad = bytes(bytearray(m.wireless_remote)); stick = max(abs(struct.unpack("<f", pad[i:i + 4])[0]) for i in (4, 8, 12, 20))
             hard[0] = hard[0] + 1 if tau > LIMIT["tau"] else 0
             if not back:

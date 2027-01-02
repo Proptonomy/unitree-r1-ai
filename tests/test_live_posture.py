@@ -204,3 +204,8 @@ def test_a_leg_pose_that_hits_something_is_refused_before_he_moves(live, steps, 
     live.have[0] = "free"
     with pytest.raises(SystemExit) as e: live.m.main([live.m.parse(s) for s in steps])
     assert why in str(e.value)
+
+
+def test_the_log_holds_leg_and_gyro_at_the_end_of_each_row(live, tmp_path):
+    import json; live.have[0] = "free"; live.m.main([live.m.parse("lift_right=1 knee=10 1")]); rows = json.load(open(tmp_path / "last_posture.json"))["log"]
+    assert {len(r) for r in rows} == {23 + 6 + 3} and max(r[23 + 3] for r in rows) > .19 and rows[-1][-3:] == [0, 0, 0]

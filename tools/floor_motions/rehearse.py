@@ -34,7 +34,7 @@ class Robot(P.Walk):
     def body(self):
         m = [types.SimpleNamespace(q=0.0, dq=0.0, tau_est=0.0) for _ in range(35)]; q, dq = self.r.q, self.r.dq; tau = np.clip(KP * (self.prev - q) - KD * dq, -LIMIT, LIMIT)
         for y, s in enumerate(SLOT_OF): j = J.index(Y[y]); m[s] = types.SimpleNamespace(q=float(q[j]), dq=float(dq[j]), tau_est=float(tau[j]))
-        return types.SimpleNamespace(imu_state=types.SimpleNamespace(quaternion=[float(x) for x in self.r.d.qpos[3:7]]), motor_state=m, wireless_remote=[0] * 40)
+        return types.SimpleNamespace(imu_state=types.SimpleNamespace(quaternion=[float(x) for x in self.r.d.qpos[3:7]], gyroscope=[float(x) for x in self.r.d.qvel[3:6]]), motor_state=m, wireless_remote=[0] * 40)
 
 
 def rehearse(files, steps, world="normal", arms=False, where=None):

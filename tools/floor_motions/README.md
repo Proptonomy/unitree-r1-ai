@@ -349,4 +349,7 @@ were compared on the 120 runs, so that number flatters the chosen one a little. 
 **Measured on the real motors** (2 January, lying down): the torque they report is the stiffness times the angle error minus the damping, with the gains we send and 6 to 8 ms late, as the simulator assumes. The ankles need 2 to 3 Nm before they move; the
 simulator has 0.1. With 2.5 Nm in the simulated ankles the lifts went as well as before (31 of 36 against 30 for the file he has, 36 against 35 for the new one), so neither explains why he hops on one leg in reality.
 
+Unitree's own dance gains on this robot point to about 0.021 kg m2 of rotor inertia in hips and knees and 0.008 in the ankles, where the simulator has 0.01 (worked out from the gains, not measured). With that, plus 0.8 Nm of friction in hips and knees
+and 2.5 in the ankles, the file he has held 32 of 36 lifts (31 without) and the new one 36 (35 without). From standing he turned 8 degrees at most in the simulator, against 65 on the real floor, so the cause is still open.
+
 `limbs.py` writes lying and sitting motions by joint name, without training.
